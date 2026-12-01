@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ComponentType, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ComponentType, type ReactNode, type KeyboardEvent } from 'react'
 import { smartPunctuation } from '../chat/smart-punctuation.ts'
 import { modifierEnterLabel, sendModifier, type SendShortcut } from '../chat/send-shortcut.ts'
 import { createPortal } from 'react-dom'
@@ -39,7 +39,7 @@ function SendMessage({ canSend, sending, shortcut, L, onClick }: {
 
 export type ComposerActionsProps = {
   L: Localize; visible: boolean; sending: boolean; mode?: Mode; usage: CurrentContext
-  router: string; model?: string; modelBackend?: string; uploadDisabled: boolean
+  router: string; model?: string; modelBackend?: string; directModelPicker?:ReactNode; uploadDisabled: boolean
   onContext?: () => void; saveMode: (next: Mode) => Promise<void>; onModelSaved: () => Promise<void>
   onUsageOpen?: () => void
   onCommitTrail?: (opener: HTMLElement | null) => void
@@ -57,7 +57,7 @@ export type ComposerActionsProps = {
 }
 export type TextInputProps = Omit<ComponentPropsWithRef<'textarea'>, 'style'>
 
-export function ChatComposer({ L, visible, sending, mode, usage, router, model, modelBackend, uploadDisabled,
+export function ChatComposer({ L, visible, sending, mode, usage, router, model, modelBackend, directModelPicker, uploadDisabled,
   onContext, onUsageOpen, saveMode, onModelSaved, onCommitTrail, onEnter, loadSkills, skill, onSkillChange,
   loadReferences, onReference, planDraft, onPlanDraft, planning, onDraftCleared,
   sendShortcut = 'enter', Input = 'textarea', value, setText, onSend, canSend, onAttach, modelStore }: ComposerActionsProps & {
@@ -404,8 +404,8 @@ export function ChatComposer({ L, visible, sending, mode, usage, router, model, 
           {page === 'commands' && <CommandList items={items} skills={skillItems} empty={empty} slash={slashList} listId={listId} active={active}
             uploadDisabled={uploadDisabled} mode={mode} L={L} onHighlight={highlightAt} onChoose={choose} onSkill={selectSkill}/>}
           {page === 'permissions' && <ApprovalOptions mode={mode} L={L} onSave={saveMode} onClose={finish}/>}
-          {page === 'model' && <RouterModelOptions store={modelStore} L={L} model={model} backend={modelBackend} onSaved={onModelSaved}
-            onSaving={active => setModelWrites(count => count + (active ? 1 : -1))} onClose={finish} onBack={nested ? back : undefined}/>}
+          {page === 'model' && (directModelPicker??<RouterModelOptions store={modelStore} L={L} model={model} backend={modelBackend} onSaved={onModelSaved}
+            onSaving={active => setModelWrites(count => count + (active ? 1 : -1))} onClose={finish} onBack={nested ? back : undefined}/>)}
           {page === 'context' && onContext && <ContextOverview readout={readout} L={L} onDetails={() => { close(false); onContext() }}/>}
           {page === 'ref' && loadReferences && <ReferencePicker load={loadReferences} L={L} choose={reference => {
             close()

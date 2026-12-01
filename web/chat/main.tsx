@@ -67,6 +67,7 @@ import type {ChatDelivery} from '../../src/chat-deliveries.ts';
 import {WorkflowProvider,WorkflowCards,FileReviewCard,PlanReviewCard,RouterDecision,PendingTray,groupWorkflow,type ThinkingItem} from './workflow-cards.tsx';
 import {useAppearanceMode} from './appearance-store.ts';
 import './appearance-theme.css';
+import {DirectModelPicker} from './direct-model.tsx';
 import {ComposerControls} from './composer-actions.tsx';
 import {ChatTray} from '../ui/pending-requests.tsx';
 import {ThinkingActivity} from './run-thinking.tsx';
@@ -821,6 +822,12 @@ function Chat(p: ChatProps) {
     navExpanded,
     setNavExpanded,
   } = p;
+  const [allowSubagents,setAllowSubagents]=useState(()=>savedPending(id)?.allowSubagents===true);
+  const [switchingMode,setSwitchingMode]=useState(false);
+  const loadDirectModels=useCallback((signal:AbortSignal)=>api<ReturnType<ChatSessions['directModels']>>('/conversations/'+id+'/model',undefined,'GET',signal),[id]);
+  const openConversation=async(target:string)=>{
+    navigate(target);history.replaceState(null,'','/chat#conversation/'+target);await refreshList()
+  };
   const showTranscriptDetails = p.detailMode !== "simple";
   const configuring = !route.startsWith("/chat");
   const [trayOpen,setTrayOpen]=useState(()=>read('roppo.chat.pendingTray')==='open');
@@ -1392,10 +1399,11 @@ function Chat(p: ChatProps) {
       if ((!text&&!attachments.length) || sending || readonly) return;
       if(!p.sends.begin({
         conversationId:id??uploadConversationId.current,files,quote:sentQuote,skill:sentSkill,
-        input:{text,attachments,quote:quoteReference(sentQuote),skillId:sentSkill?.id,startPlan,planningId,locale:navigator.language||lang,
+        input:{text,attachments,allowSubagents:allowSubagents&&snapshot?.conversation.executionMode==='direct'?true:undefined,quote:quoteReference(sentQuote),skillId:sentSkill?.id,startPlan,planningId,locale:navigator.language||lang,
           timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,openingLocale:lang},
       }))return;
       setError("");
+      setAllowSubagents(false);
       if(sentQuote)saveQuote(null);
       if(sentSkill)saveSkill(null);
       if(planDraftCurrent.current)savePlanDraft(false);
@@ -1431,6 +1439,7 @@ function Chat(p: ChatProps) {
     composer.setText(message.input.text);
     saveQuote(message.quote);
     saveSkill(message.skill??null);
+    setAllowSubagents(message.input.allowSubagents===true);
     savePlanDraft(message.input.startPlan===true);
     planningDraftId.current=message.input.planningId??'';write(planBindingKey(id),planningDraftId.current);
     for(const file of message.files)await composer.addAttachment(file);
@@ -1836,6 +1845,14 @@ function Chat(p: ChatProps) {
                       {localMessages.map(message=><OutgoingBubble key={message.id} message={message} draftHasContext={!!quote||!!skill}
                         retry={()=>p.sends.retry(message.id)} edit={()=>void editOutgoing(message.id).catch(fail)}/>)}
                       <WorkflowCards anchor="pending"/>
+                      {!readonly&&snapshot?.assistants?.map(assistant=><details key={assistant.id} className="direct-assistant">
+                        <summary>{L('Temporary assistant','临时助手')} · {assistant.template??assistant.task}</summary>
+                        <p>{assistant.template&&assistant.task+' · '}{({starting:L('Starting','启动中'),running:L('Working','执行中'),completed:L('Completed','已完成'),cancelled:L('Stopped','已停止'),failed:L('Failed','失败'),interrupted:L('Interrupted','已中断')} as Record<string,string>)[assistant.state]}</p>
+                        {assistant.report&&<p>{assistant.report}</p>}{assistant.error&&<p>{assistant.error}</p>}
+                        {run&&['running','starting'].includes(assistant.state)&&<button type="button" onClick={async()=>{
+                          try{await api('/conversations/'+id+'/assistants',{runId:run.id,jobId:assistant.id});await refresh()}catch(error){fail(error)}
+                        }}>{L('Stop this assistant','停止此助手')}</button>}
+                      </details>)}
                       {showTranscriptDetails&&run&&standaloneStatus?<div className="run-activity" aria-live="polite">
                         <div className={"run-status "+run.state}><StatusIcon state={run.state}/><span>{standaloneStatus}</span></div>
                       </div>:null}
@@ -1858,6 +1875,30 @@ function Chat(p: ChatProps) {
                       </div>
                     ) : null}
                     {import.meta.env.VITE_WORKBENCH_PREVIEW==='1'&&id&&!readonly&&<WorkbenchDemo conversation={id} refresh={()=>refresh()} L={L}/>}
+                    {!readonly&&<div className="conversation-mode">
+                      <label>{L('Session','会话')} <select aria-label={L('Execution mode','执行模式')} value={snapshot?.conversation.executionMode??'team'}
+                        disabled={switchingMode||sending||loadingAttachments} onChange={async event=>{
+                          const mode=event.target.value;
+                          setSwitchingMode(true);
+                          try{
+                            const next=snapshot?.conversation.project
+                              ?await api<Snapshot['conversation']>('/conversations?mode='+mode+'&from='+id,{},'POST')
+                              :(await api<ChatSpace>('/space?mode='+mode,{},'POST')).conversation;
+                            if(next)await openConversation(next.id)
+                          }catch(error){setError(error instanceof ApiError?error.code:'conversation_missing')}
+                          finally{setSwitchingMode(false)}
+                        }}>
+                        <option value="team">{L('Agent team','团队协作')}</option><option value="direct">{L('Direct agent','普通模式')}</option>
+                      </select></label>
+                      {id&&snapshot?.conversation.executionMode==='direct'&&<button type="button" disabled={switchingMode||sending} onClick={async()=>{
+                        setSwitchingMode(true)
+                        try{const next=await api<Snapshot['conversation']>('/conversations?mode=direct&from='+id,{},'POST');await openConversation(next.id)}
+                        catch(e){setError(e instanceof ApiError?e.code:'conversation_missing')}
+                        finally{setSwitchingMode(false)}
+                      }}>{L('New session','新会话')}</button>}
+                      {snapshot?.conversation.executionMode==='direct'&&<label><input type="checkbox" checked={allowSubagents} onChange={e=>setAllowSubagents(e.target.checked)}/>
+                        {L('Allow assistants for this message','本条消息允许调用子 Agent')}</label>}
+                    </div>}
                     <Readiness ready={ready} />
                     {livePlan&&!readonly&&!snapshot?.conversation.archived&&<div className="planning-status">
                       <span role="status">{livePlan.state==='review'?L('Send a message to revise the plan.','发送消息可修改方案。'):
@@ -1874,6 +1915,11 @@ function Chat(p: ChatProps) {
                       <QuotePreview quote={quote} L={L} onClear={()=>saveQuote(null)}/>
                       <div className="composer-attachments"><ComposerPrimitive.Attachments components={{Attachment:ComposerAttachment}}/></div>
                       <ComposerControls visible={!configuring} L={L} sendShortcut={p.sendShortcut} sending={outstanding?.stage==='sending'} router={currentRouter.label}
+                        directModelPicker={id&&snapshot?.conversation.executionMode==='direct'?<DirectModelPicker L={L} backend={ready?.backend} model={ready?.model} started={!!snapshot.run}
+                          load={loadDirectModels} save={async(backendId,model)=>{
+                            const next=await api<Snapshot['conversation']>('/conversations/'+id+'/model',{backendId,model},'POST')
+                            if(next.id===id)await refresh();else await openConversation(next.id)
+                          }}/>:undefined}
                         model={ready?.model || ready?.backend} modelBackend={ready?.backend} mode={p.approvalMode} usage={usage}
                         loadSkills={loadSkills} skill={skill} onSkillChange={saveSkill}
                         loadReferences={id ? loadReferences : undefined} onReference={quoteMessage}
@@ -1894,7 +1940,9 @@ function Chat(p: ChatProps) {
                     {[
                       preferenceStarter?{Icon:ListChecks,label:preferenceStarter.starter,text:preferenceStarter.prompt}
                         :{Icon:ListChecks,label:L("Make a checklist","整理清单"),text:L("Prepare a launch checklist grouped by owner.","把发布前的检查项按负责人整理成一份清单。")},
-                      {Icon:UsersRound,label:L("Meet the team","查看分工"),text:L("Which Agents are in this workspace and what can they do?","我的团队里有哪些 Agent？各自负责什么？")},
+                      snapshot?.conversation.executionMode==='direct'
+                        ?{Icon:FileText,label:L("Explore the project","了解项目"),text:L("Read the project and explain where to start.","阅读这个项目，告诉我应该从哪里开始。")}
+                        :{Icon:UsersRound,label:L("Meet the team","查看分工"),text:L("Which Agents are in this workspace and what can they do?","我的团队里有哪些 Agent？各自负责什么？")},
                       {Icon:FileText,label:L("Draft a brief","起草简报"),text:L("Draft a short progress brief for this release.","帮我起草一份发布进度简报。")}
                     ].map(({Icon,label,text})=><button key={label} onClick={()=>{runtime.thread.composer.setText(text);threadRef.current?.querySelector<HTMLTextAreaElement>('.composer-input')?.focus()}}><Icon size={16}/>{label}</button>)}
                   </div>:null}
