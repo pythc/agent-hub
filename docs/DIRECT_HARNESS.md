@@ -2,6 +2,13 @@
 
 在网页 Chat 的输入框上方选择 **普通模式**。主 Agent 可以在同一会话里读代码、修改文件、运行命令、检查结果和交付可下载的文件。它可以自己做完整项工作。使用 **本条消息允许调用子 Agent** 可以让它安排临时助手。下一条消息恢复为单 Agent。已有团队会话继续使用原有模式。
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/direct-harness-dark.png">
+  <img src="images/direct-harness-light.png" alt="普通会话中，主 Agent 先独立读取测试，下一轮与临时助手分别核对实现和断言。输入框上方可为每条消息选择是否允许助手。">
+</picture>
+
+[查看手机端示例](images/direct-harness-mobile.png)
+
 ## 在终端使用
 
 先运行 `roppo login` 连接实例。在已配置的本地项目下可以运行以下命令。
