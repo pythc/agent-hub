@@ -3,7 +3,7 @@ const guide = {
   step: 0,
   furthest: 0,
   touched: false,
-  mode: 'codex',
+  mode: 'api',
   channel: 'local',
   folderMode: 'suggested',
   folder: '',

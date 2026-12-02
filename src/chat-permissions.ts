@@ -2,6 +2,7 @@ import { stableDigest } from './sources.ts'
 import type { Store } from './store.ts'
 import type { ToolContent } from './model.ts'
 import type { ApprovalOrigin } from './approvals.ts'
+import { workspaceTool, webFetchTool } from './worker-development-tools.ts'
 import { desktopNeedsApproval } from './cua-desktop.ts'
 
 export type ApprovalMode = 'ask' | 'full'
@@ -237,9 +238,10 @@ export class ChatPermissions {
   }
 }
 
+const managedJobTools = new Set(['superagent_shell',workspaceTool,webFetchTool])
 type ShellOutcome = {id?:string; ticketId?:string; state?:string; exitCode?:number}
 function shellReceipt(a: PermissionAction): ShellOutcome | undefined {
-  if (a.tool !== 'superagent_shell') return
+  if (!managedJobTools.has(a.tool)) return
   try { return JSON.parse(a.receipt?.contentItems[0]?.text ?? 'null') ?? undefined } catch { return }
 }
 function cloneReceipt(a:PermissionAction){
@@ -252,7 +254,7 @@ function cloneReceipt(a:PermissionAction){
 }
 export function permissionCard(a: PermissionAction, store?:Store) {
   let executionState:Phase|'failed' = a.phase === 'complete' && a.receipt?.success === false ? 'failed' : a.phase
-  if (a.phase === 'complete' && a.tool === 'superagent_shell') {
+  if (a.phase === 'complete' && managedJobTools.has(a.tool)) {
     const receipt = shellReceipt(a)
     const jobId = a.jobId ?? receipt?.id
     const job = jobId && store?.get<ShellOutcome>('work',jobId)

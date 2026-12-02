@@ -25,8 +25,8 @@ createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line)
  if(m.method==='session/new'){if(mode==='auth')return send({id:m.id,error:{code:-32000,message:'SECRET_PROVIDER_ERROR'}});return result(m.id,{sessionId:'session-1'})}
  if(m.method==='session/load'){update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'PRIVATE_HISTORY'}});return result(m.id,{})}
  if(m.method==='session/close')return result(m.id,{})
- if(m.method==='session/cancel'){if(mode==='cancel-confirm')return result(prompt.id,{stopReason:'cancelled'});if(mode==='cancel-ignore-answer')answer();return}
- if(m.method==='session/prompt'){prompt=m;if(mode==='crash'){process.stderr.write('SECRET_STDERR');process.exit(3)}if(mode==='hang'||mode.startsWith('cancel-'))return;if(mode==='permission'){send({id:'permission-1',method:'session/request_permission',params:{sessionId:'session-1',toolCall:{toolCallId:'call-1',kind:'edit',title:'SECRET_TITLE',rawInput:{token:'SECRET_TOKEN'}},options:[{optionId:'once',kind:'allow_once',name:'Allow'},{optionId:'always',kind:'allow_always',name:'Always'},{optionId:'deny',kind:'reject_once',name:'Reject'}]}});return}if(mode==='fs'){send({id:'fs-1',method:'fs/read_text_file',params:{path:'/secret'}});return}if(mode==='bad-json'){process.stdout.write('{bad\n');return}answer();return}
+ if(m.method==='session/cancel'){if(mode==='cancel-confirm')return setTimeout(()=>result(prompt.id,{stopReason:'cancelled'}),250);if(mode==='cancel-ignore-answer')answer();return}
+ if(m.method==='session/prompt'){prompt=m;if(mode==='crash'){process.stderr.write('SECRET_STDERR');process.exit(3)}if(mode==='hang'||mode.startsWith('cancel-')){update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Prompt received'}});return;}if(mode==='permission'){send({id:'permission-1',method:'session/request_permission',params:{sessionId:'session-1',toolCall:{toolCallId:'call-1',kind:'edit',title:'SECRET_TITLE',rawInput:{token:'SECRET_TOKEN'}},options:[{optionId:'once',kind:'allow_once',name:'Allow'},{optionId:'always',kind:'allow_always',name:'Always'},{optionId:'deny',kind:'reject_once',name:'Reject'}]}});return}if(mode==='fs'){send({id:'fs-1',method:'fs/read_text_file',params:{path:'/secret'}});return}if(mode==='bad-json'){process.stdout.write('{bad\n');return}answer();return}
  if(m.id==='permission-1'||m.id==='fs-1')answer()
 })
 `
@@ -111,12 +111,24 @@ it('requires advertised loading support and matching workspace/endpoint for an e
  await expect(new AcpModel({...f.config,args:[...f.config.args,'changed']},f.data).run({...f.request,threadId:result.threadId})).rejects.toMatchObject({code:'configuration_invalid'})
  await expect(f.model.run({...f.request,cwd:f.root,threadId:result.threadId})).rejects.toMatchObject({code:'configuration_invalid'})
 })
-it.each(['cancel-confirm','hang','cancel-ignore-answer'])('distinguishes confirmed cancellation from unknown outcomes (%s)',async mode=>{
- const f=fixture(mode),controller=new AbortController();let thread=''
- const call=f.model.run({...f.request,signal:controller.signal,onThread:id=>{thread=id},onTurn:()=>setTimeout(()=>controller.abort(),30)})
- await expect(call).rejects.toMatchObject({code:mode==='cancel-confirm'?'cancelled':'outcome_unknown'})
- expect(f.calls().filter(c=>c.method==='session/cancel')).toHaveLength(1)
- expect(new AcpState(f.data).read(thread).state).toBe(mode==='cancel-confirm'?'ready':'uncertain')
+it.each([
+ {mode:'cancel-confirm',grace:2000,expected:'cancelled'},
+ {mode:'cancel-confirm',grace:100,expected:'outcome_unknown'},
+ {mode:'hang',grace:100,expected:'outcome_unknown'},
+ {mode:'cancel-ignore-answer',grace:2000,expected:'outcome_unknown'},
+])('distinguishes confirmed cancellation from unknown outcomes ($mode, $grace ms)',async ({mode,grace,expected})=>{
+ // This crosses a real stdio/process boundary. Cancel only after the peer has
+ // received the prompt, and give responding peers the normal production grace.
+ const f=fixture(mode,{requestTimeoutMs:4000,cancelTimeoutMs:grace})
+ const controller=new AbortController();let thread='',promptReceived=false
+ const call=f.model.run({...f.request,signal:controller.signal,onThread:id=>{thread=id},onOutput:event=>{
+  if(event.type==='delta'&&event.text==='Prompt received'){promptReceived=true;controller.abort()}
+ }})
+ await expect(call).rejects.toMatchObject({code:expected})
+ expect(promptReceived).toBe(true)
+ expect(f.calls().filter(c=>['session/prompt','session/cancel'].includes(c.method)).map(c=>c.method))
+  .toEqual(['session/prompt','session/cancel'])
+ expect(new AcpState(f.data).read(thread).state).toBe(expected==='cancelled'?'ready':'uncertain')
 })
 it('classifies malformed output after prompt as uncertain and exposes no stderr or raw protocol errors',async()=>{
  const f=fixture('bad-json')

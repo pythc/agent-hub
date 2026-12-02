@@ -14,9 +14,7 @@ import {memoryContexts} from './memory-workspace.ts'
 import {marketState} from './plugin-market-state.ts'
 import {viewCatalog} from './workspace-view-package.ts'
 import {backendPackages} from './backends/plugin-package.ts'
-import {bundledCLI} from './backends/bundled-opencode.ts'
 import {openCodeTools,supportsOpenCodeTools} from '../plugins/backend-opencode/native-tools.ts'
-import {isApiBackend} from './backend-config.ts'
 import {nativeToolFor} from './cli-native-tools.ts'
 import {verifyCliMcpGrant} from './cli-mcp-profile.ts'
 import {clientGroup,profileInventory} from './capability-profiles.ts'
@@ -112,13 +110,6 @@ function hostEntries(host:Runtime,owner:string,bridgeTools:CapabilityTool[]){
     const roles=workers.filter(w=>w.backend===id&&w.nativeTool===native&&w.state!=='paused'&&w.state!=='retiring').map(w=>w.id)
     if(native)put('CLI · '+id,native,{kind:'tool',name:native,status:roles.length?'conditional':'disabled',roles})
   }
-  const eligible=[...backends].filter(id=>{const d=config.backends[id];return d&&isApiBackend(d)&&!d.images})
-  if(eligible.length&&bundledCLI){
-    const roles=workers.filter(w=>eligible.includes(w.backend)&&w.state!=='paused'&&w.state!=='retiring'&&assigned(w,w.backend,'tools')===undefined).map(w=>w.id)
-    for(const name of openCodeTools(config.work.network)){
-      put('OpenCode harness',name,{kind:'tool',name,status:roles.length&&config.work.sandboxDriver!=='disabled'?'conditional':'disabled',roles,version:bundledCLI.cliVersion,facts:eligible.map(id=>config.backends[id]?.label??id)})
-    }
-  }
   const managedTools=[...rows.values()].filter(e=>e.source==='Roppo'&&e.kind==='tool'&&e.roles?.length&&e.status==='conditional')
   const bridgeFor=(source:string,name:string,roles:string[],enabled:boolean)=>{
     const tools=new Map<string,CapabilityTool>()
@@ -126,7 +117,6 @@ function hostEntries(host:Runtime,owner:string,bridgeTools:CapabilityTool[]){
     put(source,'bridge/'+name,{kind:'mcp',name,status:enabled&&tools.size?'conditional':'disabled',roles,tools:[...tools.values()]})
   }
   const roleIds=(id:string)=>[...(id===routerBackend?['Router']:[]),...workers.filter(w=>w.backend===id&&w.state!=='paused'&&w.state!=='retiring').map(w=>w.id)]
-  if(eligible.length&&bundledCLI)bridgeFor('OpenCode harness','roppo',eligible.flatMap(roleIds),config.work.sandboxDriver!=='disabled')
   for(const id of backends){
     const d=config.backends[id],roles=roleIds(id),source='CLI · '+id
     if(d?.kind==='codex'||id==='codex'&&!d||d?.kind==='plugin'&&d.plugin==='codex-cli'){

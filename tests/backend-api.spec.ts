@@ -1,8 +1,11 @@
 import {createServer,type Server} from 'node:http'
-import {mkdtempSync,rmSync,mkdirSync,writeFileSync} from 'node:fs'
+import {mkdtempSync,rmSync,mkdirSync,writeFileSync,readFileSync,realpathSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {afterEach,it,expect} from 'vitest'
+import {afterEach,it,expect,vi} from 'vitest'
+import {Ajv} from 'ajv'
+import {workerSpecs} from '../src/worker-tools.ts'
+import {workspaceCommand,workspaceInput} from '../src/worker-development-tools.ts'
 import {ApiModel,type ThreadStore} from '../src/backends/api.ts'
 import {BackendRegistry} from '../src/backends/registry.ts'
 import {backendDefinition,type ApiDefinition} from '../src/backend-config.ts'
@@ -561,3 +564,153 @@ it('requires an isolated activation and keeps a plain evidence reader tool-free'
  expect(endpoint.requests[0]!.body.instructions).toBe(base.instructions)
  expect(endpoint.requests[0]!.body.tools??[]).toEqual([])
 })
+
+it.each([
+ {decision:'accept',runner:'live'},{decision:'decline',runner:'live'},
+ {decision:'accept',runner:'receipt'},{decision:'decline',runner:'receipt'},
+] as const)('uses the actual API Worker tool schema, finds a basename and binds the Chinese write notice ($decision, $runner runner)',async ({decision,runner})=>{
+  const kind='openai-chat',root=mkdtempSync(join(tmpdir(),'api-dev-workflow-'))
+  roots.push(root)
+  const cwd=join(root,'repo'),file='packages/widget/src/deep-marker.txt',request='Assign a Worker to find deep-marker.txt and update its text.'
+  mkdirSync(join(cwd,'packages/widget/src'),{recursive:true})
+  const original=Buffer.from('unchanged 汉字\n'),updated=Buffer.from('approved 汉字\n')
+  writeFileSync(join(cwd,file),original)
+  const notice='请审批修改已定位的 deep-marker.txt 文件。'
+  const planned={action:'edit',path:file,before:'unchanged',after:'approved',requestId:'edit-marker',pendingNotice:notice}
+  const registered=workerSpecs.find(t=>t.name==='superagent_workspace')!
+  expect(new Ajv({strict:false}).validate(registered.inputSchema,planned)).toBe(true)
+
+  // This exercises the real wire, progressive validator, permission store
+  // and restart. Stub only shell execution; real file search and command
+  // behavior are tested separately and the denial must not reach this stub.
+  const spawn:unknown[]=[]
+  const expectSearch=workspaceCommand(workspaceInput.parse({action:'search',by:'name',query:'deep-marker.txt',requestId:'locate-marker'}))
+  const readAction={action:'read',path:file,requestId:'read-marker'}
+  const expectRead=workspaceCommand(workspaceInput.parse(readAction))
+  const expectEdit=workspaceCommand(workspaceInput.parse({action:'edit',path:file,before:'unchanged',after:'approved',requestId:'edit-marker'}))
+  const stubRunner=(h:Runtime)=>runner==='receipt'&&vi.spyOn(h.work,'shell').mockImplementation(async (owner,command,_id,_yield,_paths,options)=>{
+   expect(options).toEqual({runtimeNode:true,developmentTool:'superagent_workspace'})
+   spawn.push(command)
+   const search=command===expectSearch, read=command===expectRead
+   if(!search&&!read)expect(command).toBe(expectEdit)
+   expect(owner.sandbox).toBe(search||read?'read-only':'workspace-write')
+   expect(owner.network).toBe(false)
+   return {id:search?'fixture-search':read?'fixture-read':'fixture-edit',ticketId:owner.ticketId,kind:'shell',state:'completed',exitCode:0,developmentTool:options?.developmentTool,
+    output:JSON.stringify(search?{matches:[{path:file}],truncated:false}:read?{path:file,text:original.toString(),truncated:false}:{updated:[file]}),
+    outputOffset:0,outputCharacters:100,nextOffset:null} as Awaited<ReturnType<typeof h.work.shell>>
+  })
+  const validReport=JSON.stringify({state:'ready',summary:'Marker checked',reply:'Marker checked',question:null,askedBy:null,handbacks:[],decision:null,files:[]})
+  let fixtureFailure:unknown,step=0,router=0,settled=false
+  const wire=await server(b=>{
+   try{
+    const names=(b.tools??[]).map((t:any)=>t.function.name)
+    const has=(name:string)=>names.includes(name)
+    const turn=(name:string,args:any,id:string)=>({...output(kind,'',[{id,name,args}]),usage:{prompt_tokens:23,completion_tokens:7,total_tokens:30}})
+    const final=(text:string)=>({...output(kind,text),usage:{prompt_tokens:23,completion_tokens:7,total_tokens:30}})
+    if(has('superagent_workspace')){
+     expect(names).not.toContain('roppo_superagent_workspace')
+     switch(++step){
+     case 1:
+      expect(names.sort()).toEqual(['superagent_tool','superagent_tools','superagent_workspace','tool_describe'])
+      return turn('superagent_workspace',{action:'search',by:'name',query:'deep-marker.txt',requestId:'locate-marker'},'find-marker')
+     case 2: {
+      const receipt=JSON.parse(results(kind,b).find((m:any)=>m.tool_call_id==='find-marker').content)
+      expect(receipt).toMatchObject({developmentTool:'superagent_workspace',state:'completed',exitCode:0})
+      expect(receipt).not.toHaveProperty('command')
+      expect(JSON.parse(receipt.output)).toMatchObject({matches:[{path:file}]})
+      return turn('superagent_workspace',readAction,'read-marker')
+     }
+     case 3: {
+      const receipt=JSON.parse(results(kind,b).find((m:any)=>m.tool_call_id==='read-marker').content)
+      expect(receipt).toMatchObject({developmentTool:'superagent_workspace',state:'completed',exitCode:0})
+      expect(receipt).not.toHaveProperty('command')
+      expect(JSON.parse(receipt.output)).toEqual({path:file,text:original.toString(),truncated:false})
+      return turn('superagent_workspace',planned,'edit-marker')
+     }
+     case 4:
+      expect(JSON.stringify(results(kind,b))).toContain('pending')
+      return final(JSON.stringify({state:'waiting',summary:'Waiting for edit decision',reply:'',question:null,askedBy:null,handbacks:[],decision:null,files:[]}))
+     default: {
+      const input=JSON.parse(b.messages.findLast((m:any)=>m.role==='user').content)
+      const note=input.inputs.find((i:any)=>i.kind==='note'&&i.text.startsWith('{"kind":"approval_decision",'))
+      expect(JSON.parse(note.text)).toMatchObject({kind:'approval_decision',decision:decision==='accept'?'approved':'denied',tool:'superagent_workspace'})
+      if(decision==='accept'){
+       const receipt=JSON.parse(input.permissionReceipts[0].contentItems[0].text)
+       expect(receipt).toMatchObject({developmentTool:'superagent_workspace',state:'completed',exitCode:0})
+       expect(receipt).not.toHaveProperty('command')
+      }else expect(input).not.toHaveProperty('permissionReceipts')
+      settled=true
+      return final(validReport)
+     }
+     }
+    }
+    if(has('worker_manage')&&router<2){
+     if(has('chat_opening')&&router++===0)return turn('chat_opening',{text:'I will check the worker assignment.'},'opening')
+     router=2
+     return turn('worker_manage',{action:'assign',id:'builder',revision:0,requestId:'assign-marker',text:request},'assign-worker')
+    }
+    return final(JSON.stringify({reply:'Marker workflow acknowledged.'}))
+   }catch(error){fixtureFailure=error;throw error}
+  })
+  const config=configSchema.parse({stateDir:join(root,'state'),codex:'/missing/codex',watchdog:{enabled:false},
+   execution:{backend:'api',router:{mode:'host',backend:'api'},management:{enabled:true},workers:[{id:'builder',backend:'api',tools:['superagent_workspace','superagent_tools','superagent_tool']}]},
+   backends:{api:definition(kind,wire.url,{requestTimeoutMs:5000})},
+   work:{sandboxDriver:process.platform==='darwin'?'seatbelt':'bubblewrap',network:false},
+   sources:[{id:'local',kind:'local',cwd,allowedActors:['operator'],sandbox:'workspace-write',workspace:{mode:'source'}}],
+  })
+  let host=new Runtime(config);hosts.push(host)
+  stubRunner(host)
+  host.scopes.command({action:'scope.put',operationId:'dev-scope',expectedRevision:0,scope:{id:'dev',tenantId:'local',name:'Development',
+    managers:[JSON.stringify(['local','operator'])],workerIds:['builder'],sourceIds:['local'],backendIds:['api']}})
+  const chat=host.chat.create('owner')
+  host.chat.send(chat.id,'owner',{text:request,clientMessageId:'marker-request'})
+  const until=(check:()=>void)=>vi.waitFor(async()=>{await host.tick();if(fixtureFailure)throw fixtureFailure;check()},{timeout:12000,interval:30})
+  await until(()=>{
+   expect(step).toBe(4)
+   expect(host.activeExecutions).toBe(0)
+   expect(host.permissions.forChat(chat.id)).toEqual([expect.objectContaining({phase:'pending',notice})])
+  })
+  expect(readFileSync(join(cwd,file))).toEqual(original)
+  if(runner==='receipt')expect(spawn).toEqual([expectSearch,expectRead])
+  else{
+   const jobs=host.work.list()
+   expect(jobs).toHaveLength(2)
+   for(const job of jobs)expect(job).toMatchObject({kind:'shell',developmentTool:'superagent_workspace',sandbox:'read-only',network:false,exitCode:0,state:'completed'})
+  }
+  const {id,actor}=host.permissions.forChat(chat.id)[0]!
+  const ticket=actor.ticketId!
+  const {threadId:thread,cwd:runCwd}=host.store.get<{threadId:string;cwd:string}>('run',ticket)!
+  expect(thread).toMatch(/^api:/)
+  expect(runCwd).toBe(realpathSync(cwd))
+  await host.close()
+  hosts.splice(hosts.indexOf(host),1)
+  host=new Runtime(config)
+  hosts.push(host)
+  stubRunner(host)
+  expect(host.permissions.get(id)).toMatchObject({phase:'pending',notice})
+  host.chat.answerApproval(chat.id,'owner',id,decision)
+  await until(()=>expect(settled).toBe(true))
+  expect(host.store.get<{threadId:string}>('run',ticket)?.threadId).toBe(thread)
+  expect(readFileSync(join(cwd,file))).toEqual(decision==='accept'&&runner==='live'?updated:original)
+  const saved=host.permissions.get(id)!
+  expect(saved.phase).toBe(decision==='accept'?'complete':'denied')
+  expect(saved).toMatchObject({tool:'superagent_workspace',notice,facts:{commandDigest:expect.stringMatching(/^[a-f0-9]{64}$/)}})
+  if(decision==='accept'){
+   const receipt=JSON.parse(saved.receipt!.contentItems[0]!.text!)
+   expect(receipt).toMatchObject({id:saved.jobId,developmentTool:'superagent_workspace',exitCode:0})
+   expect(receipt).not.toHaveProperty('command')
+   expect(JSON.parse(receipt.output)).toMatchObject({updated:[file]})
+  }else expect(saved.jobId).toBeUndefined()
+  if(runner==='receipt'){
+   expect(spawn).toEqual(decision==='accept'?[expectSearch,expectRead,expectEdit]:[expectSearch,expectRead])
+   if(decision==='accept')expect(saved.jobId).toBe('fixture-edit')
+  }else{
+   const jobs=host.work.list(ticket)
+   expect(jobs).toHaveLength(decision==='accept'?3:2)
+   if(decision==='accept')expect(jobs.find(job=>job.id===saved.jobId)).toMatchObject({exitCode:0,state:'completed'})
+  }
+  const history=await host.model.history!(thread,runCwd)
+  expect(JSON.stringify(history)).toContain('find-marker')
+  expect(JSON.stringify(history)).toContain('edit-marker')
+  expect(host.usage.summary().tokens.totalTokens).toBeGreaterThan(0)
+ },35000)

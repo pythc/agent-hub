@@ -1,5 +1,6 @@
 import {ChatHistoryResources,privateChatResources} from './chat-history-resources.ts'
 import {phaseJobs} from './worker-phase.ts'
+import {presentWork} from './work.ts'
 import {readDependency} from './goal-supervision.ts'
 import {resourcePage,maxResourceBytes,maxInlineImageBytes} from './execution-limits.ts'
 import {textPage} from './context-budget.ts'
@@ -322,7 +323,7 @@ export class Resources {
    this.admin(p);return this.host.model.catalog?this.host.model.catalog(id):{provider:id??'codex',model:this.host.config.model,roles:this.host.config.models,effort:this.host.config.effort}
   }
   if(resource==='job-index'&&p.ticketId&&p.assignmentId)return phaseJobs(this.host.work.list(p.ticketId).filter(j=>!continuation?.priorJobs.includes(j.id)),{ticketId:p.ticketId,assignmentId:p.assignmentId,agentId:p.agentId})
-  if(resource==='jobs')return this.host.work.list(p.ticketId).filter(w=>!continuation?.priorJobs.includes(w.id)).filter(w=>!p.agentId||w.agentId===p.agentId).reverse().map(w=>({...w,resource:'job/'+w.id}))
+  if(resource==='jobs')return this.host.work.list(p.ticketId).filter(w=>!continuation?.priorJobs.includes(w.id)).filter(w=>!p.agentId||w.agentId===p.agentId).reverse().map(w=>({...presentWork(w),resource:'job/'+w.id}))
   if(head==='asset'){
    const asset=store.get<any>('asset',id!)
    if(asset?.kind==='chat-artifact-input'&&(!p.ticketId||!p.assignmentId||!this.host.chat.retained.canReadInput(asset,{ticketId:p.ticketId,assignmentId:p.assignmentId,agentId:p.agentId})))throw Error('Attachment is outside this reader')

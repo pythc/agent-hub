@@ -111,7 +111,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
   expect(r.complete.includes('plugin')).toBe(mode==='legacy')
 })
 
-it('serves workspace metadata only to the operator, resolves real content and keeps role restrictions on harness bridges',async()=>{
+it('serves workspace metadata only to the operator, resolves real content and keeps role restrictions without advertising the retired default harness',async()=>{
   const {home,source}=setup()
   const {Runtime}=await import('../src/runtime.ts'),{serve}=await import('../src/server.ts')
   const {readFileSync}=await import('node:fs')
@@ -130,11 +130,8 @@ it('serves workspace metadata only to the operator, resolves real content and ke
     expect(skill.sourceGroup).toBe('Roppo')
     expect(await (await fetch(endpoint+'?id='+skill.id,{headers})).json()).toMatchObject({body:'Use verified totals.',sourceGroup:skill.sourceGroup})
     expect((await fetch(endpoint+'?id=../../config.json',{headers})).status).toBe(404)
-    const harness=snapshot.items.find((i:any)=>i.kind==='mcp'&&i.source==='OpenCode harness')
-    if((await import('../src/backends/bundled-opencode.ts')).bundledCLI){
-      expect(harness.sourceGroup).toBe('OpenCode harness')
-      expect(harness.tools.map((t:any)=>t.name)).toEqual(['router_read'])
-    }
+    expect(snapshot.items.some((i:any)=>i.source==='OpenCode harness')).toBe(false)
+    expect(snapshot.items.find((i:any)=>i.kind==='tool'&&i.name==='superagent_workspace').status).toBe('disabled')
   }finally{service.server.closeAllConnections();await new Promise<void>(r=>service.server.close(()=>r()));await service.closeRuntime()}
 })
 

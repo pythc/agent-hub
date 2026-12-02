@@ -6,12 +6,15 @@ import {fileURLToPath} from 'node:url'
 import {promisify} from 'node:util'
 import {hostPrivateFiles} from './private-files.ts'
 export type SandboxDriver='codex'|'seatbelt'|'bubblewrap'|'disabled'
-export interface CommandSpec {sandboxDriver?:SandboxDriver;codex:string;cwd:string;sandbox:'read-only'|'workspace-write';privateState?:string;privatePaths?:string[];network:boolean;gitDirectory?:string;attachments?:string[];writablePaths?:string[];command:string;scratch:string}
+export interface CommandSpec {sandboxDriver?:SandboxDriver;codex:string;cwd:string;sandbox:'read-only'|'workspace-write';privateState?:string;privatePaths?:string[];network:boolean;gitDirectory?:string;attachments?:string[];writablePaths?:string[];command:string;scratch:string;runtimeNode?:boolean}
 const canon=(p:string)=>existsSync(p)?realpathSync(p):resolve(p)
 const q=(p:string)=>JSON.stringify(canon(p))
 const nested=(parent:string,p:string)=>{const r=relative(canon(parent),canon(p));return !!r&&r!=='..'&&!r.startsWith('..'+sep)&&!r.startsWith(sep)}
 export function sandboxCommand(s:CommandSpec,platform=process.platform):{command:string;args:string[];profile?:string;developerBin?:string}{
  const driver=s.sandboxDriver??'codex'
+ // WorkManager's typed operations run the host's exact interpreter. Do not
+ // expose the surrounding installation, HOME, or a model-supplied executable.
+ const runtimeNode=s.runtimeNode?canon(process.execPath):undefined
  if(driver==='disabled')throw Error('Managed shell is disabled; configure an installed sandbox driver')
  if(lstatSync(s.cwd).isSymbolicLink())throw Error('Sandbox workspace root was replaced with a symbolic link')
  const shell=platform==='win32'?['cmd.exe','/d','/s','/c',s.command]:['/bin/sh','-c',s.command]
@@ -27,6 +30,7 @@ export function sandboxCommand(s:CommandSpec,platform=process.platform):{command
  if(driver==='codex'){
   const profile='superagent-managed',entries:Record<string,string>={':root':'deny',':minimal':'read','/opt/homebrew':'read',':tmpdir':'write',':slash_tmp':'write',[s.cwd]:s.sandbox==='read-only'?'read':'write'}
   for(const path of developerReads)entries[path]='read'
+  if(runtimeNode)entries[runtimeNode]='read'
   if(s.privateState)entries[s.privateState]='deny';if(s.gitDirectory)entries[s.gitDirectory]='read';for(const p of s.attachments??[])entries[p]='read';for(const p of s.writablePaths??[])entries[p]='write'
   for(const p of s.privatePaths??[])entries[p]='deny'
   return {command:s.codex,args:['sandbox','-P',profile,'-c','permissions.'+profile+'.extends='+JSON.stringify(s.sandbox==='read-only'?':read-only':':workspace'),'-c','permissions.'+profile+'.network.enabled='+String(s.network),'-c','permissions.'+profile+'.filesystem={'+Object.entries(entries).map(([p,a])=>JSON.stringify(p)+'='+JSON.stringify(a)).join(',')+'}','-C',s.cwd,'--',...shell],developerBin}
@@ -35,6 +39,7 @@ export function sandboxCommand(s:CommandSpec,platform=process.platform):{command
   if(platform!=='darwin')throw Error('Seatbelt sandbox requires macOS')
   const reads=['/System','/usr','/bin','/sbin','/opt/homebrew','/private/etc','/dev/null','/dev/random','/dev/urandom',...developerReads,s.cwd,s.scratch,...(s.gitDirectory?[s.gitDirectory]:[]),...(s.attachments??[]),...(s.writablePaths??[])].filter(existsSync)
   const rules=['(version 1)','(deny default)','(import "system.sb")','(allow process-exec process-fork)','(allow signal (target self) (target children))','(allow sysctl-read)','(allow file-read-metadata)','(allow file-read* '+reads.map(p=>'(subpath '+q(p)+')').join(' ')+')','(allow file-write* (literal "/dev/null") (subpath '+q(s.scratch)+')'+(s.sandbox==='workspace-write'?' (subpath '+q(s.cwd)+')':'')+(s.writablePaths??[]).map(p=>' (subpath '+q(p)+')').join('')+')']
+  if(runtimeNode)rules.push('(allow file-read* (literal '+JSON.stringify(runtimeNode)+'))')
   // Keep the granted directory itself in place across managed commands. Its contents remain writable.
   rules.push('(deny file-write-unlink (literal '+q(s.cwd)+'))')
   if(s.network){
@@ -56,7 +61,7 @@ export function sandboxCommand(s:CommandSpec,platform=process.platform):{command
  const args=['--die-with-parent','--new-session','--unshare-all',...(s.network?['--share-net']:[]),'--proc','/proc','--dev','/dev','--tmpfs','/tmp']
  // Construct a minimal mount namespace rather than exposing the user's home.
  const mounts=new Set<string>()
- for(const p of ['/usr','/bin','/sbin','/lib','/lib64','/etc','/opt',s.cwd,s.scratch,...(s.gitDirectory?[s.gitDirectory]:[]),...(s.attachments??[]),...(s.writablePaths??[])])if(existsSync(p))for(const target of new Set([resolve(p),canon(p)]))if(!mounts.has(target)){mounts.add(target);args.push(p===s.cwd&&s.sandbox==='workspace-write'||p===s.scratch||s.writablePaths?.includes(p)?'--bind':'--ro-bind',canon(p),target)}
+ for(const p of ['/usr','/bin','/sbin','/lib','/lib64','/etc','/opt',...(runtimeNode?[runtimeNode]:[]),s.cwd,s.scratch,...(s.gitDirectory?[s.gitDirectory]:[]),...(s.attachments??[]),...(s.writablePaths??[])])if(existsSync(p))for(const target of new Set([resolve(p),canon(p)]))if(!mounts.has(target)){mounts.add(target);args.push(p===s.cwd&&s.sandbox==='workspace-write'||p===s.scratch||s.writablePaths?.includes(p)?'--bind':'--ro-bind',canon(p),target)}
  if(s.privateState){
   for(const p of new Set([resolve(s.privateState),canon(s.privateState)]))args.push('--tmpfs',p)
   // Workspaces and assigned attachments may live under stateDir. Re-expose only

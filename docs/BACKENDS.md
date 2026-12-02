@@ -78,13 +78,24 @@ AgentHub 的客户端入口、任务来源和执行后端独立。MCP 客户端�
 - `outputFormat` 默认 `prompt`：提示模型输出 JSON，并用本地 schema 校验；失败最多修正两次。`json-schema` 额外启用供应商结构化输出；`json-object` 启用 OpenAI JSON 模式。Anthropic 的 `json-object` 与 prompt 模式相同，使用本地校验。模板的 json-schema 要求所选模型支持该功能，否则改用 prompt。
 - `images` 默认 false。启用前确认模型支持图片。图片保持协议要求的工具结果顺序；未启用时不向模型发送图片字节。纯文本工具仍可使用。
 - `maxSteps` 和 `maxToolCalls` 分别限制每轮模型请求和工具调用次数，`maxContextBytes` 限制单次传输大小。每次 HTTP 请求受后端的 `requestTimeoutMs` 限制，整个 turn 受 `turnTimeoutMs` 限制。超限时保留历史和模型绑定。
-- 启用自动恢复的私聊托管目标使用内置 OpenCode 执行时，若单轮时限将到、近期有实际工具进展且回执齐全，宿主会在下一次请求模型前交接。旧会话停止后，调度器再次核对原任务、权限、执行记录和剩余轮数，再由同一执行者接续。后台命令有可核验的宿主进程时可按原作业 ID 接管。缺少回执、存在未确认操作或预算已耗尽时保留阻塞状态。
+- 启用自动恢复的私聊托管目标仍由旧内置 OpenCode 会话执行时，若单轮时限将到、近期有实际工具进展且回执齐全，宿主会在下一次请求模型前交接。旧会话停止后，调度器再次核对原任务、权限、执行记录和剩余轮数，再由同一执行者接续。后台命令有可核验的宿主进程时可按原作业 ID 接管。缺少回执、存在未确认操作或预算已耗尽时保留阻塞状态。
 
 `models` 资源同时列出后端和角色分配。API 返回 `configuredOnly=true`；它是配置清单，不是远端模型发现或凭据验证。setup 只检查环境变量存在和本地依赖，也会明确返回 `remoteVerified=false`。
 
 ## 工具和生命周期
 
 三个 API agent loop 将同一组宿主工具转换为各自协议：Responses 的 function_call/function_call_output、Chat 的 tool_calls/tool 消息，以及 Anthropic 的 tool_use/tool_result。模型不能直接执行本机 shell、调用未注册工具或绕过工作作用域。工具输入经过 JSON schema 和宿主权限双重校验。
+
+新建 API/订阅会话直接使用宿主工具，不安装或启动 OpenCode。首次设置默认选择模型 API，升级不会改写显式保存的 Codex/CLI 或角色工具白名单。容器或管理员预先设为只读、禁网的工作区仍遵守原限制，不会因更换模型而获得写入或网络授权。已有会话若绑定到旧内置 OpenCode，继续使用需要保留匹配的旧安装和固定适配器；不能用新 API 会话冒充旧会话。订阅会话会固定已验证的登录主体；没有可核对主体的旧直连订阅会话应显式新建，不自动向另一个账号传送历史。升级前保留配置、状态备份和旧版本；回退不会撤销已经执行的外部操作。
+
+| 任务操作 | 入口及边界 |
+|---|---|
+| 浏览和读取文件 | Worker 的 superagent_read（directory/、files/、image/）；按作用域读取和分页 |
+| 查找和编辑 | superagent_workspace；支持按文件名/文本查找、新建、唯一片段替换与结构化多文件补丁；写入仍由受管命令沙箱和共享目录审批约束。不覆盖二进制、删除或重命名 |
+| 命令和长日志 | superagent_shell、superagent_job；按返回的 nextOffset 读取原始日志；独立宿主沙箱不可用时不降级 |
+| 网页和批处理 | 有网络授权的本地 Chat Worker 可用 superagent_web_fetch（最多四个显式 URL，原始文本，无重定向或厂商搜索服务）；交互式站点继续用 superagent_browser。code_mode 用于组合已准入的 Worker 工具，不提供自身的文件或网络权限 |
+| 提问、计划和分派 | Chat 的问题卡及计划模式、Router 的 router_goal/worker_manage；可选子任务通过 superagent_spawn，普通开发不要求额外子代理 |
+| GitHub | 已授权的连接使用 github_git（clone/fetch/push）、github_write（create_pull）和 github_read 回读，不借用 shell 登录，不自动合并 |
 
 文件、资源、图片、shell、后台作业、子代理、停止、同讨论跟进和历史查看共用宿主实现。API 的 `api:<backend>:<uuid>` 是宿主会话 ID，不是客户端原生聊天 ID。控制台不会对 API 工作显示 Codex 深链接或接管按钮；`agent_takeover` 也会在改变状态前拒绝。使用 `agent_read` 读取 `ticket/<id>/transcript` 和 `ticket/<id>/message/<n>`。
 

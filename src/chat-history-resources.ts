@@ -124,7 +124,7 @@ export class ChatHistoryResources {
     if(!c)return
     const {item,runId,manifest:source}=this.job(c,jobId)
     const tail=this.host.work.savedOutputTail(item,768).replace(/^[\uDC00-\uDFFF]/u,'')
-    const command=textPage(item.command??'',0,240)
+    const command=textPage(item.developmentTool??item.command??'',0,240)
     this.bind(c,{principal,manifest},runId,source)
     return {resource:'chat-job/'+item.id,command:command.text,...(command.nextOffset!==null?{commandTruncated:true}:{}),
       exitCode:item.exitCode,outputTail:tail}
@@ -168,7 +168,7 @@ export class ChatHistoryResources {
       }else if(row.kind==='work'){
         try{
           const {item}=this.job(c,id)
-          items.push({kind:'job',tool:'superagent_shell',resource:'chat-job/'+id,ticketId:item.ticketId,at:item.createdAt,state:item.state,exitCode:item.exitCode})
+          items.push({kind:'job',tool:item.developmentTool??'superagent_shell',resource:'chat-job/'+id,ticketId:item.ticketId,at:item.createdAt,state:item.state,exitCode:item.exitCode})
         }catch{continue}
       }else if(row.kind==='chat-call'){
         try{items.push(this.call(c,id))}catch{continue}
@@ -195,7 +195,7 @@ export class ChatHistoryResources {
       const output=this.host.work.view(item,input.offset,input.limit)
       const cursor=stableDigest([c.chat.id,item.id,item.endedAt,item.state,output.outputCharacters])
       if(input.cursor&&input.cursor!==cursor)throw Error('Job output changed. Open its first page again.')
-      return {resource:input.resource,command:item.command,state:item.state,exitCode:item.exitCode,text:output.output,
+      return {resource:input.resource,command:output.command,developmentTool:output.developmentTool,state:item.state,exitCode:item.exitCode,text:output.output,
         offset:output.outputOffset,characters:output.outputCharacters,nextOffset:output.nextOffset,cursor}
     }
     if(family==='chat-call'){

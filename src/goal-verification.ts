@@ -96,7 +96,7 @@ export class GoalVerification {
     const log=readArtifact(this.host.work.directory,w.id+'.output')
     output=log.missing?{complete:false,reason:'Host output is unavailable'}:{text:log.content.slice(0,8000),complete:log.content.length<=8000,hash:stableDigest(log.content)}
    }catch{output={complete:false,reason:'Host output could not be captured within the bounded evidence limit'}}
-   return {id:w.id,assignmentId:w.assignmentId,kind:w.kind,state:w.state,exitCode:w.exitCode,error:w.error?.slice(0,1000),command:w.command?.slice(0,16000),commandTruncated:(w.command?.length??0)>16000,commandHash:w.command?stableDigest(w.command):undefined,recordedPolicy:policy,output,...(approvals.has(w.id)?{userApproval:approvals.get(w.id)}:{})}
+   return {id:w.id,assignmentId:w.assignmentId,kind:w.kind,state:w.state,exitCode:w.exitCode,error:w.error?.slice(0,1000),developmentTool:w.developmentTool,command:w.developmentTool?undefined:w.command?.slice(0,16000),commandTruncated:!w.developmentTool&&(w.command?.length??0)>16000,commandHash:w.command?stableDigest(w.command):undefined,recordedPolicy:policy,output,...(approvals.has(w.id)?{userApproval:approvals.get(w.id)}:{})}
   })
   let receiptBytes=128*1024
   const externalTools=receipts.slice(0,100).map(r=>{

@@ -13,7 +13,7 @@ import type {WorkItem,WorkOwner} from './work.ts'
 
 export function phaseJobs(items:WorkItem[],owner:Pick<WorkOwner,'ticketId'|'assignmentId'|'agentId'>){
  return items.filter(j=>j.ticketId===owner.ticketId&&j.assignmentId===owner.assignmentId&&j.agentId===owner.agentId)
-  .reverse().map(j=>({id:j.id,state:j.state,kind:j.kind,exitCode:j.exitCode,description:previewText(j.command??j.prompt??'',180)}))
+  .reverse().map(j=>({id:j.id,state:j.state,kind:j.kind,exitCode:j.exitCode,description:previewText(j.developmentTool??j.command??j.prompt??'',180)}))
 }
 
 interface PhaseHandoff {
