@@ -50,7 +50,7 @@ export class HostWatchdog {
       {id:'artifacts',kind:'host_observation',value:observed},
       {id:'report',kind:'worker_assertion',value:a.report??null},
       {id:'calls',kind:'host_execution',value:calls.slice(-30).map(c=>({name:c.name,kind:c.kind,state:c.state,action:c.action,startedAt:c.startedAt,endedAt:c.endedAt}))},
-      {id:'jobs',kind:'host_execution',value:jobs.slice(-20).map(w=>({id:w.id,kind:w.kind,state:w.state,deadline:w.deadline,exitCode:w.exitCode,command:w.command?.slice(0,2000)}))},
+      {id:'jobs',kind:'host_execution',value:jobs.slice(-20).map(w=>({id:w.id,kind:w.kind,state:w.state,deadline:w.deadline,exitCode:w.exitCode,command:(w.developmentTool??w.command)?.slice(0,2000)}))},
       {id:'external-event',kind:'host_execution',value:eventWait?{id:eventWait.id,ruleId:eventWait.ruleId,state:eventWait.state,deadline:eventWait.deadline}:null},
       {id:'inputs',kind:'delivery',value:{pending:t.undelivered.length,assignmentId:a.id}},
      ]

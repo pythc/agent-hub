@@ -585,16 +585,21 @@ it.each([
   // behavior are tested separately and the denial must not reach this stub.
   const spawn:unknown[]=[]
   const expectSearch=workspaceCommand(workspaceInput.parse({action:'search',by:'name',query:'deep-marker.txt',requestId:'locate-marker'}))
+  const readAction={action:'read',path:file,requestId:'read-marker'}
+  const expectRead=workspaceCommand(workspaceInput.parse(readAction))
   const expectEdit=workspaceCommand(workspaceInput.parse({action:'edit',path:file,before:'unchanged',after:'approved',requestId:'edit-marker'}))
-  const stubRunner=(h:Runtime)=>runner==='receipt'&&vi.spyOn(h.work,'shell').mockImplementation(async (owner,command)=>{
+  const stubRunner=(h:Runtime)=>runner==='receipt'&&vi.spyOn(h.work,'shell').mockImplementation(async (owner,command,_id,_yield,_paths,options)=>{
+   expect(options).toEqual({runtimeNode:true,developmentTool:'superagent_workspace'})
    spawn.push(command)
-   const search=command===expectSearch
-   if(!search)expect(command).toBe(expectEdit)
-   return {id:search?'fixture-search':'fixture-edit',ticketId:owner.ticketId,kind:'shell',state:'completed',exitCode:0,
-    output:JSON.stringify(search?{matches:[{path:file}],truncated:false}:{updated:[file]}),
+   const search=command===expectSearch, read=command===expectRead
+   if(!search&&!read)expect(command).toBe(expectEdit)
+   expect(owner.sandbox).toBe(search||read?'read-only':'workspace-write')
+   expect(owner.network).toBe(false)
+   return {id:search?'fixture-search':read?'fixture-read':'fixture-edit',ticketId:owner.ticketId,kind:'shell',state:'completed',exitCode:0,developmentTool:options?.developmentTool,
+    output:JSON.stringify(search?{matches:[{path:file}],truncated:false}:read?{path:file,text:original.toString(),truncated:false}:{updated:[file]}),
     outputOffset:0,outputCharacters:100,nextOffset:null} as Awaited<ReturnType<typeof h.work.shell>>
   })
-  const validReport=JSON.stringify({state:'ready',summary:'Marker checked',reply:'Marker checked',question:null,askedBy:null,handbacks:[],decision:null,files:[],appliedChatInputs:[]})
+  const validReport=JSON.stringify({state:'ready',summary:'Marker checked',reply:'Marker checked',question:null,askedBy:null,handbacks:[],decision:null,files:[]})
   let fixtureFailure:unknown,step=0,router=0,settled=false
   const wire=await server(b=>{
    try{
@@ -606,18 +611,37 @@ it.each([
      expect(names).not.toContain('roppo_superagent_workspace')
      switch(++step){
      case 1:
-      expect(has('code_mode')).toBe(true)
+      expect(names.sort()).toEqual(['superagent_tool','superagent_tools','superagent_workspace','tool_describe'])
       return turn('superagent_workspace',{action:'search',by:'name',query:'deep-marker.txt',requestId:'locate-marker'},'find-marker')
-     case 2:
-      expect(JSON.stringify(results(kind,b))).toContain(file)
+     case 2: {
+      const receipt=JSON.parse(results(kind,b).find((m:any)=>m.tool_call_id==='find-marker').content)
+      expect(receipt).toMatchObject({developmentTool:'superagent_workspace',state:'completed',exitCode:0})
+      expect(receipt).not.toHaveProperty('command')
+      expect(JSON.parse(receipt.output)).toMatchObject({matches:[{path:file}]})
+      return turn('superagent_workspace',readAction,'read-marker')
+     }
+     case 3: {
+      const receipt=JSON.parse(results(kind,b).find((m:any)=>m.tool_call_id==='read-marker').content)
+      expect(receipt).toMatchObject({developmentTool:'superagent_workspace',state:'completed',exitCode:0})
+      expect(receipt).not.toHaveProperty('command')
+      expect(JSON.parse(receipt.output)).toEqual({path:file,text:original.toString(),truncated:false})
       return turn('superagent_workspace',planned,'edit-marker')
-     case 3:
+     }
+     case 4:
       expect(JSON.stringify(results(kind,b))).toContain('pending')
-      return final(JSON.stringify({state:'waiting',summary:'Waiting for edit decision',reply:'',question:null,askedBy:null,handbacks:[],decision:null,files:[],appliedChatInputs:[]}))
-     default:
-      expect(JSON.stringify(b.messages)).toContain(decision==='accept'?'approved':'denied')
+      return final(JSON.stringify({state:'waiting',summary:'Waiting for edit decision',reply:'',question:null,askedBy:null,handbacks:[],decision:null,files:[]}))
+     default: {
+      const input=JSON.parse(b.messages.findLast((m:any)=>m.role==='user').content)
+      const note=input.inputs.find((i:any)=>i.kind==='note'&&i.text.startsWith('{"kind":"approval_decision",'))
+      expect(JSON.parse(note.text)).toMatchObject({kind:'approval_decision',decision:decision==='accept'?'approved':'denied',tool:'superagent_workspace'})
+      if(decision==='accept'){
+       const receipt=JSON.parse(input.permissionReceipts[0].contentItems[0].text)
+       expect(receipt).toMatchObject({developmentTool:'superagent_workspace',state:'completed',exitCode:0})
+       expect(receipt).not.toHaveProperty('command')
+      }else expect(input).not.toHaveProperty('permissionReceipts')
       settled=true
       return final(validReport)
+     }
      }
     }
     if(has('worker_manage')&&router<2){
@@ -629,7 +653,7 @@ it.each([
    }catch(error){fixtureFailure=error;throw error}
   })
   const config=configSchema.parse({stateDir:join(root,'state'),codex:'/missing/codex',watchdog:{enabled:false},
-   execution:{backend:'api',router:{mode:'host',backend:'api'},management:{enabled:true},workers:[{id:'builder',backend:'api'}]},
+   execution:{backend:'api',router:{mode:'host',backend:'api'},management:{enabled:true},workers:[{id:'builder',backend:'api',tools:['superagent_workspace','superagent_tools','superagent_tool']}]},
    backends:{api:definition(kind,wire.url,{requestTimeoutMs:5000})},
    work:{sandboxDriver:process.platform==='darwin'?'seatbelt':'bubblewrap',network:false},
    sources:[{id:'local',kind:'local',cwd,allowedActors:['operator'],sandbox:'workspace-write',workspace:{mode:'source'}}],
@@ -642,13 +666,17 @@ it.each([
   host.chat.send(chat.id,'owner',{text:request,clientMessageId:'marker-request'})
   const until=(check:()=>void)=>vi.waitFor(async()=>{await host.tick();if(fixtureFailure)throw fixtureFailure;check()},{timeout:12000,interval:30})
   await until(()=>{
-   expect(step).toBe(3)
+   expect(step).toBe(4)
    expect(host.activeExecutions).toBe(0)
    expect(host.permissions.forChat(chat.id)).toEqual([expect.objectContaining({phase:'pending',notice})])
   })
   expect(readFileSync(join(cwd,file))).toEqual(original)
-  if(runner==='receipt')expect(spawn).toEqual([expectSearch])
-  else expect(host.work.list()).toEqual([expect.objectContaining({kind:'shell',exitCode:0,state:'completed'})])
+  if(runner==='receipt')expect(spawn).toEqual([expectSearch,expectRead])
+  else{
+   const jobs=host.work.list()
+   expect(jobs).toHaveLength(2)
+   for(const job of jobs)expect(job).toMatchObject({kind:'shell',developmentTool:'superagent_workspace',sandbox:'read-only',network:false,exitCode:0,state:'completed'})
+  }
   const {id,actor}=host.permissions.forChat(chat.id)[0]!
   const ticket=actor.ticketId!
   const {threadId:thread,cwd:runCwd}=host.store.get<{threadId:string;cwd:string}>('run',ticket)!
@@ -666,12 +694,19 @@ it.each([
   expect(readFileSync(join(cwd,file))).toEqual(decision==='accept'&&runner==='live'?updated:original)
   const saved=host.permissions.get(id)!
   expect(saved.phase).toBe(decision==='accept'?'complete':'denied')
+  expect(saved).toMatchObject({tool:'superagent_workspace',notice,facts:{commandDigest:expect.stringMatching(/^[a-f0-9]{64}$/)}})
+  if(decision==='accept'){
+   const receipt=JSON.parse(saved.receipt!.contentItems[0]!.text!)
+   expect(receipt).toMatchObject({id:saved.jobId,developmentTool:'superagent_workspace',exitCode:0})
+   expect(receipt).not.toHaveProperty('command')
+   expect(JSON.parse(receipt.output)).toMatchObject({updated:[file]})
+  }else expect(saved.jobId).toBeUndefined()
   if(runner==='receipt'){
-   expect(spawn).toEqual(decision==='accept'?[expectSearch,expectEdit]:[expectSearch])
+   expect(spawn).toEqual(decision==='accept'?[expectSearch,expectRead,expectEdit]:[expectSearch,expectRead])
    if(decision==='accept')expect(saved.jobId).toBe('fixture-edit')
   }else{
    const jobs=host.work.list(ticket)
-   expect(jobs).toHaveLength(decision==='accept'?2:1)
+   expect(jobs).toHaveLength(decision==='accept'?3:2)
    if(decision==='accept')expect(jobs.find(job=>job.id===saved.jobId)).toMatchObject({exitCode:0,state:'completed'})
   }
   const history=await host.model.history!(thread,runCwd)

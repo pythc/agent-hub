@@ -58,10 +58,15 @@ it('reads the previous task from a new private Chat Worker and Router through th
    expect(permission,JSON.stringify(indexed)).toBeDefined()
    expect(saved).toBeDefined()
    const job=indexed.items.find((v:any)=>v.kind==='job')
+   expect(job.tool).toBe('superagent_web_fetch')
    const head=await read(job.resource)
    const tail=await read(job.resource,{offset:head.nextOffset,cursor:head.cursor})
    expect(head.text+tail.text).toBe(log)
    expect(tail.nextOffset).toBeNull()
+   for(const page of [head,tail]){
+    expect(page.developmentTool).toBe('superagent_web_fetch')
+    expect(page).not.toHaveProperty('command')
+   }
    toolRef=saved.resource
    const history=await read('chat-history')
    ticketMessage=history.items.find((v:any)=>v.preview==='Original private instructions').resource
@@ -84,7 +89,7 @@ it('reads the previous task from a new private Chat Worker and Router through th
  expect(task.attention?.triggerId).toBe(task.origin.triggerId)
  // Shape of the already-persisted 4337 push receipt. No GitHub write is sent by this test.
  h.store.put('work',jobId,{id:jobId,ticketId:source,assignmentId:task.assignments.at(-1)!.id,kind:'shell',
-  command:'run tests',createdAt:Date.now(),endedAt:Date.now(),state:'completed',exitCode:0})
+  command:'internal fetch script '.repeat(250),developmentTool:'superagent_web_fetch',createdAt:Date.now(),endedAt:Date.now(),state:'completed',exitCode:0})
  writeFileSync(join(h.work.directory,jobId+'.output'),log)
  const permission='permission:'+randomUUID()
  h.store.put('chat-permission',permission,{id:permission,actor:{ticketId:source,conversationId:chat.id,triggerId:first,runId:first,workerId:'builder',mode:'full'},

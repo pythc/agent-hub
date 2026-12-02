@@ -187,3 +187,17 @@ it.skipIf(!supported)('uses the configured proxy in a network-enabled managed sh
   expect(f.manager.read(f.owner,job.id).output).toContain('proxy-reached');expect(requests).toEqual(['http://proxy-fixture.invalid/test'])
  }finally{vi.unstubAllEnvs();proxy.closeAllConnections();await new Promise<void>(r=>proxy.close(()=>r()))}
 })
+
+it('grants only the exact host Node executable to managed runtime commands',()=>{
+ const f=fixture('read-only'),node=realpathSync(process.execPath)
+ const spec={codex:'/missing/codex',cwd:f.cwd,scratch:f.cwd,sandbox:'read-only' as const,network:false,command:'true'}
+ const enabled=sandboxCommand({...spec,sandboxDriver:'seatbelt',runtimeNode:true},'darwin')
+ const disabled=sandboxCommand({...spec,sandboxDriver:'seatbelt'},'darwin')
+ expect(enabled.profile).toContain('(allow file-read* (literal '+JSON.stringify(node)+'))')
+ expect(disabled.profile).not.toContain(JSON.stringify(node))
+ expect(enabled.profile).not.toContain(JSON.stringify(dirname(node)))
+ const linux=sandboxCommand({...spec,sandboxDriver:'bubblewrap',runtimeNode:true},'linux')
+ const mount=linux.args.indexOf(node)
+ expect(linux.args.slice(mount-1,mount+2)).toEqual(['--ro-bind',node,node])
+ expect(linux.args).not.toContain(dirname(node))
+})

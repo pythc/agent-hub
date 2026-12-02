@@ -4,7 +4,8 @@ import {tmpdir} from 'node:os'
 import {it,expect,afterEach} from 'vitest'
 import {configSchema} from '../src/config.ts'
 import {Store} from '../src/store.ts'
-import {WorkManager,type WorkOwner} from '../src/work.ts'
+import {WorkManager,type WorkOwner,type WorkItem} from '../src/work.ts'
+import {workspaceCommand,workspaceInput,workspaceTool,webFetchTool} from '../src/worker-development-tools.ts'
 const roots:string[]=[],managers:WorkManager[]=[],stores:Store[]=[]
 afterEach(async()=>{for(const m of managers.splice(0))await m.close();for(const s of stores.splice(0))s.close();for(const r of roots.splice(0))rmSync(r,{recursive:true,force:true})})
 function fixture(timeout=2000,capture=false){
@@ -17,14 +18,18 @@ function fixture(timeout=2000,capture=false){
  return {manager,store,owner,wakes,cwd,root,patches}
 }
 async function settle(f:ReturnType<typeof fixture>,id:string){for(let i=0;i<200;i++){await f.manager.tick();const item=f.store.get<any>('work',id);if(!['running','starting'].includes(item.state))return item;await new Promise(r=>setTimeout(r,25))}throw Error('Managed process did not finish')}
-it('pages a large UTF-8 log through a code point split across disk blocks',()=>{
+it.each([undefined,workspaceTool,webFetchTool] as const)('pages a large UTF-8 log through a code point split across disk blocks (%s)',developmentTool=>{
  const f=fixture(),id='unicode-log',file=join(f.manager.directory,id+'.output')
- const item={...f.owner,id,kind:'shell' as const,state:'completed' as const,createdAt:0,notify:'held' as const}
+ const item={...f.owner,id,kind:'shell' as const,state:'completed' as const,createdAt:0,notify:'held' as const,developmentTool,command:'very long command '.repeat(300)}
  const body='x'.repeat(65535)+'😀'+'界'.repeat(90000)
  writeFileSync(file,body)
  const first=f.manager.view(item,65534,2)
  expect(first).toMatchObject({output:'x',nextOffset:65535,outputCharacters:body.length})
  const next=f.manager.view(item,first.nextOffset!,128000)
+ if(developmentTool){
+  expect(first).toMatchObject({developmentTool})
+  expect(first).not.toHaveProperty('command');expect(next).not.toHaveProperty('command')
+ }else expect(first.command).toBe(item.command)
  expect(next.output).toBe(body.slice(65535));expect(next.nextOffset).toBeNull()
 })
 it('keeps a command after its caller returns, deduplicates starts and sends one completion',async()=>{
@@ -165,7 +170,8 @@ it('does not attribute overlapping workspace snapshots to different workers',asy
 it('runs a background command and pages its original oversized output to the exact footer',async()=>{
  const f=fixture(10000),end='ROPPO_NATIVE_WORKFLOW_END'
  const body='x'.repeat(150_000)
- const started=await f.manager.shell(f.owner,"node -e 'process.stdout.write(\"x\".repeat(150000)+\""+end+"\")'",'oversized',0)
+ const runtime="'"+process.execPath.replaceAll("'","'\\''")+"'"
+ const started=await f.manager.shell(f.owner,runtime+" -e 'process.stdout.write(\"x\".repeat(150000)+\""+end+"\")'",'oversized',0,undefined,{runtimeNode:true})
  expect(started.state).toBe('running')
  expect((await settle(f,started.id)).exitCode).toBe(0)
  const read=(offset:number)=>f.manager.read(f.owner,started.id,offset,7333)
@@ -177,4 +183,29 @@ it('runs a background command and pages its original oversized output to the exa
  }
  expect(pages).toBeGreaterThan(10)
  expect(output).toBe(body+end)
+})
+
+it('keeps named workspace output pageable to its end without echoing the retained command',async()=>{
+ const f=fixture(10000),end='NAMED_OPERATION_OUTPUT_END',file='large.txt'
+ writeFileSync(join(f.cwd,file),Array.from({length:99},()=> 'match '+ 'x'.repeat(410)).concat('match '+end).join('\n'))
+ const owner={...f.owner,sandbox:'read-only' as const,network:false}
+ const requestId='named-search',command=workspaceCommand(workspaceInput.parse({action:'search',query:'match',path:file,requestId}))
+ const receipt=await f.manager.shell(owner,command,requestId,5000,undefined,{runtimeNode:true,developmentTool:workspaceTool})
+ expect(receipt).toMatchObject({developmentTool:workspaceTool,exitCode:0,state:'completed',resource:'job/'+receipt.id})
+ expect(receipt).not.toHaveProperty('command')
+ expect(receipt.nextOffset).not.toBeNull()
+ expect(receipt.output).not.toContain(end)
+ const stored=f.store.get<WorkItem>('work',receipt.id)!
+ expect(stored.command).toBe(command)
+ expect(f.manager.matchesRequest(stored,requestId)).toBe(true)
+ let page=receipt,raw=receipt.output
+ for(let count=0;page.nextOffset!==null;count++){
+  expect(count).toBeLessThan(15)
+  page=f.manager.read(owner,receipt.id,page.nextOffset,2048)
+  expect(page).not.toHaveProperty('command')
+  raw+=page.output
+ }
+ expect(raw).toHaveLength(receipt.outputCharacters)
+ expect(JSON.parse(raw).matches).toHaveLength(100)
+ expect(JSON.parse(raw).matches.at(-1)).toMatchObject({path:file,line:100,text:'match '+end})
 })

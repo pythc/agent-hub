@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {realpathSync} from 'node:fs'
 
 const path=z.string().min(1).max(500)
 const body=z.string().max(24_000)
@@ -7,6 +8,7 @@ const edit=z.object({path,before:body.min(1),after:body}).strict()
 const change=z.union([edit,z.object({path,create:body}).strict()])
 const workspaceActions=z.discriminatedUnion('action',[
  z.object({action:z.literal('search'),path:path.optional(),by:z.enum(['text','name']).optional(),query:z.string().min(1).max(300),requestId:id}).strict(),
+ z.object({action:z.literal('read'),path,requestId:id}).strict(),
  z.object({action:z.literal('write'),path,text:body,requestId:id}).strict(),
  z.object({action:z.literal('edit'),...edit.shape,requestId:id}).strict(),
  z.object({action:z.literal('patch'),changes:z.array(change).min(1).max(8),requestId:id}).strict(),
@@ -15,7 +17,7 @@ const workspaceActions=z.discriminatedUnion('action',[
 // bridge. The host still validates the exact fields for each action after
 // stripping presentation-only metadata such as pendingNotice.
 export const workspaceInput=z.object({
- action:z.enum(['search','write','edit','patch']),requestId:id,
+ action:z.enum(['search','read','write','edit','patch']),requestId:id,
  path:path.optional(),by:z.enum(['text','name']).optional(),query:z.string().min(1).max(300).optional(),
  text:body.optional(),before:edit.shape.before.optional(),after:body.optional(),changes:z.array(change).min(1).max(8).optional(),
 }).strict().refine(v=>workspaceActions.safeParse(v).success&&Buffer.byteLength(JSON.stringify(v))<=32_000,
@@ -28,13 +30,16 @@ export const webInput=z.object({
  catch{return false}
 }),'Use HTTP(S) URLs without credentials or fragments')
 
+export const workspaceTool='superagent_workspace'
+export const webFetchTool='superagent_web_fetch'
+export type DevelopmentTool=typeof workspaceTool|typeof webFetchTool
 export const workspaceDefinition={
- name:'superagent_workspace',
- description:'Search with query and by=text (default) or by=name (filename substring), optionally under a relative path. Write a new UTF-8 file with path and text. Edit one exact unique text span with path, before and after. Patch up to eight distinct files using changes [{path,before,after} or {path,create}]. Use directory/ and files/ in superagent_read for listing and reading. A patch checks every match before writing; it is not a filesystem transaction. Deletions, renames, binaries and external directories are outside this tool. Uses the managed shell’s sandbox, approval and job receipt.',
+ name:workspaceTool,
+ description:'Search with query and by=text (default) or by=name (filename substring), optionally under a relative path. Write a new UTF-8 file with path and text. Edit one exact unique text span with path, before and after. Patch up to eight distinct files using changes [{path,before,after} or {path,create}]. Read one exact relative UTF-8 file with path (at most 2048 characters, with a truncation flag). Use directory/ in superagent_read for listing. A patch checks every match before writing; it is not a filesystem transaction. Deletions, renames, binaries and external directories are outside this tool. Uses the managed command sandbox and job receipts; shared writes require the usual authorization.',
  validator:workspaceInput,schema:z.toJSONSchema(workspaceInput,{target:'draft-7',io:'input'}),
 }
 export const webDefinition={
- name:'superagent_web_fetch',
+ name:webFetchTool,
  description:'Fetch up to four explicit HTTP(S) URLs with GET in the managed command sandbox. Requires the usual network authorization; redirects, credentials and binary responses are not supported. Returns each status and up to 24 KiB of raw text (including HTML). Use the browser for signed-in or rendered pages.',
  validator:webInput,schema:z.toJSONSchema(webInput,{target:'draft-7',io:'input'}),
 }
@@ -136,6 +141,12 @@ function update(item){
 }
 try{
  if(args.action==='search')console.log(JSON.stringify(search()))
+ else if(args.action==='read'){
+  const {value}=read(scoped(args.path))
+  let text='', count=0
+  for(const char of value){if(count===2048)break;text+=char;count++}
+  console.log(JSON.stringify({path:args.path,text,truncated:text.length<value.length}))
+ }
  else{
   const changes=args.action==='patch'?args.changes:args.action==='write'?[{path:args.path,create:args.text}]:[args]
   const items=changes.map(prepared)
@@ -173,9 +184,10 @@ Promise.all(urls.map(get)).then(results=>console.log(JSON.stringify({results})))
 `
 
 const quote=(value:string)=>"'"+value.replaceAll("'","'\\''")+"'"
-export function workspaceCommand(args:z.infer<typeof workspaceInput>){
- return 'node -e '+quote(workspaceProgram)+' -- '+quote(JSON.stringify(args))
+const runtime=quote(realpathSync(process.execPath))
+export function workspaceCommand({requestId:_requestId,...args}:z.infer<typeof workspaceInput>){
+ return runtime+' -e '+quote(workspaceProgram)+' -- '+quote(JSON.stringify(args))
 }
-export function webFetchCommand(args:z.infer<typeof webInput>){
- return 'node -e '+quote(webProgram)+' -- '+quote(JSON.stringify(args))
+export function webFetchCommand({requestId:_requestId,...args}:z.infer<typeof webInput>){
+ return runtime+' -e '+quote(webProgram)+' -- '+quote(JSON.stringify(args))
 }
