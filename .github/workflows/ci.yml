@@ -41,5 +41,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - run: npm ci
       - run: npm run check
+        env:
+          # Leave runner capacity for the Node and tool subprocesses started by integration tests.
+          VITEST_MAX_WORKERS: ${{ runner.os == 'macOS' && '2' || '' }}
       - name: Check whitespace
         run: git show --format= --check HEAD
