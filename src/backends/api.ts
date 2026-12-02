@@ -175,7 +175,15 @@ export class ApiModel implements Model {
     const usageId=turn.id+':'+step
     r.onUsage?.({id:usageId})
     const response=await this.http(this.definition.kind==='openai-chat'?'chat/completions':this.definition.kind==='anthropic'?'messages':'responses',signal,body,r.onOutput,value=>r.onUsage?.(providerUsage(usageId,this.definition.kind,value)))
-    signal.throwIfAborted();if(typeof response.model==='string'){(turn as any).providerModel=response.model;r.onModel?.(response.model)}const accepted=this.accept(response,t),seen=new Set<string>()
+    signal.throwIfAborted()
+    // Receiving a response confirms the provider accepted the input. An
+    // invalidated Worker activation must not admit the provider's queued calls.
+    if(r.workerInputState?.().current===false)throw Error('Worker input changed before tool dispatch')
+    r.workerInputAccepted?.()
+    // An authorized live input arrived while this request was in flight.
+    // Send it in the next request before admitting calls based on stale text.
+    if(queue.some(item=>item.onRead))continue
+    if(typeof response.model==='string'){(turn as any).providerModel=response.model;r.onModel?.(response.model)}const accepted=this.accept(response,t),seen=new Set<string>()
     if((toolCalls+=accepted.calls.length)>this.definition.maxToolCalls)throw Error('Backend tool call budget exceeded')
     for(const call of accepted.calls){if(typeof call.id!=='string'||!call.id||typeof call.name!=='string'||typeof call.arguments!=='string'||Buffer.byteLength(call.arguments)>maxToolArgumentBytes||seen.has(call.id)||t.effects[call.id])throw Error('Backend returned an invalid or repeated tool call ID');seen.add(call.id)}
     t.messages.push(...accepted.wire)

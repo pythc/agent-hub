@@ -10,12 +10,14 @@ import {managedFiles,prepareManagedConfig,prepareManagedFiles,managedConnections
 import {backupState,verifyBackup,restoreState} from '../src/backup.ts'
 import {Store} from '../src/store.ts'
 import {Setup} from '../src/setup.ts'
+import {preparePersonalSetup} from '../src/personal-setup.ts'
+import {workerProfiles} from '../src/worker-pool.ts'
 
 const cleanup:(()=>Promise<void>)[]=[],roots:string[]=[],envKeys:string[]=[]
 afterEach(async()=>{for(const close of cleanup.splice(0).reverse())await close();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true});for(const key of envKeys.splice(0))delete process.env[key]})
-async function fixture(options:{preview?:boolean;failRestart?:boolean}={}){
+async function fixture(options:{preview?:boolean;failRestart?:boolean;personal?:boolean}={}){
  const root=mkdtempSync(join(tmpdir(),'agenthub-first-run-'));roots.push(root)
- const config=configSchema.parse({stateDir:join(root,'state'),port:0,codex:'/missing/codex',work:{sandboxDriver:'disabled',network:false},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]})
+ const config=options.personal?preparePersonalSetup(root).config:configSchema.parse({stateDir:join(root,'state'),port:0,codex:'/missing/codex',work:{sandboxDriver:'disabled',network:false},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]})
  let failures=options.failRestart?1:0
  const createRuntime=(cfg:Config)=>{if(failures-->0)throw Error('Injected restart failure');return new Runtime(cfg)}
  const runtime=new Runtime(config),host=await serve(runtime,{configurationPreview:options.preview,createRuntime})
@@ -280,4 +282,21 @@ it('reports exhausted reasoning output separately from authentication and hides 
  const draft=await f.post('/entry-setup/model/plan',{revision:0,select:false,connection:{kind:'api',protocol:'openai-chat',baseUrl:rejected.url,model:'fixture',apiKey:secret}})
  const result=await f.post('/entry-setup/model/check',{id:draft.body.id})
  expect(result.body.checks[0]).toEqual({id:'connection',status:'required',code:'api_key_rejected',detail:'HTTP 401'})
+})
+
+it('keeps the default personal Router, inherited Worker and workspace policy when connecting an API',async()=>{
+ const api=await provider(),f=await fixture({personal:true})
+ const initial=f.runtime.config.sources[0]!
+ const sandbox=f.runtime.config.work.sandboxDriver
+ const plan=await f.post('/entry-setup/model/plan',{revision:0,connection:{kind:'api',protocol:'openai-chat',baseUrl:api.url,model:'fixture',apiKey:'synthetic-onboarding-key'}})
+ expect(plan.status).toBe(200)
+ expect((await f.post('/entry-setup/model/check',{id:plan.body.id})).body).toMatchObject({ok:true,remoteVerified:true})
+ expect((await f.post('/entry-setup/model/apply',{id:plan.body.id})).status).toBe(200)
+ const config=f.host.runtime.config,backend=plan.body.connection.id
+ expect(config.execution).toMatchObject({backend,router:{mode:'host'},management:{enabled:true}})
+ expect(workerProfiles(config)[0]?.backend).toBe(backend)
+ expect(config.sources[0]).toEqual(initial)
+ expect(config.work.sandboxDriver).toBe(sandbox)
+ const connection=config.backends[backend]
+ if(connection&&'apiKeyEnv'in connection&&connection.apiKeyEnv)envKeys.push(connection.apiKeyEnv)
 })

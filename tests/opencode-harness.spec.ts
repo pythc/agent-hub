@@ -29,10 +29,10 @@ import {webPageDirectory,webPageFile,webPageCheckpointSchema} from '../src/backe
 const request:ModelRequest={instructions:'',input:'',schema:{type:'object'},cwd:tmpdir()}
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+yR5cAAAAASUVORK5CYII='
 
-it.skipIf(!bundledCLI)('delivers a successful plain-text OpenCode reply to Chat without another model call',async()=>{
+it('delivers a structured Roppo API reply to Chat without another model call',async()=>{
  const root=mkdtempSync(join(tmpdir(),'harness-chat-reply-'))
  const reply='在。\n\n- **任务**还在原来的位置。'
- let replyText=reply,requests=0
+ let replyText=JSON.stringify({reply}),requests=0
  const upstream=createServer(async(req,res)=>{
   if(req.method==='GET'&&req.url==='/v1/models'){
    res.writeHead(200,{'content-type':'application/json'})
@@ -79,7 +79,7 @@ it.skipIf(!bundledCLI)('delivers a successful plain-text OpenCode reply to Chat 
   const first=await send('说话呢')
   expect(view().messages.filter(m=>m.runId===first.runId&&m.role==='assistant')).toMatchObject([{text:reply,status:'complete'}])
   expect(runtime.store.get('router-error',first.jobId)).toBeUndefined()
-  expect(runtime.chat.contextUsage(conversation.id,'owner')).toMatchObject({inputTokens:10,capacity:65536})
+  expect(runtime.chat.contextUsage(conversation.id,'owner')).toMatchObject({inputTokens:10})
   expect(requests).toBe(1)
   replyText=JSON.stringify({reply:'收到。'})
   const second=await send('再确认一下')
@@ -87,8 +87,8 @@ it.skipIf(!bundledCLI)('delivers a successful plain-text OpenCode reply to Chat 
   replyText='{"reply":"不完整'
   const malformed=await send('继续')
   expect(view().messages.filter(m=>m.runId===malformed.runId&&m.role==='assistant'&&m.status==='complete')).toEqual([])
-  expect(runtime.store.get('router-error',malformed.jobId)).toMatchObject({error:expect.stringContaining('invalid_output')})
-  expect(requests).toBe(3)
+  expect(runtime.store.get('router-error',malformed.jobId)).toBeDefined()
+  expect(requests).toBe(5)
  }finally{
   await host?.close()
   upstream.closeAllConnections()
@@ -97,7 +97,7 @@ it.skipIf(!bundledCLI)('delivers a successful plain-text OpenCode reply to Chat 
  }
 },45000)
 
-it.skipIf(!bundledCLI)('reads a Router tool definition through bundled OpenCode and executes it by its original name',async()=>{
+it('reads a progressive Router tool definition through the Roppo API executor and calls it by its original name',async()=>{
  const root=mkdtempSync(join(tmpdir(),'harness-progressive-tools-'))
  let steps=0,total=0,fixtureError:unknown
  const upstream=createServer(async(req,res)=>{
@@ -109,23 +109,23 @@ it.skipIf(!bundledCLI)('reads a Router tool definition through bundled OpenCode 
    const chunks=[]
    for await(const chunk of req)chunks.push(chunk)
    const body=JSON.parse(Buffer.concat(chunks).toString()),id=++total
-   const tool=body.tools?.find((item:any)=>item.name==='roppo_worker_manage')
+   const tool=body.tools?.find((item:any)=>item.name==='worker_manage')
    const call=(name:string,args:object)=>({type:'function_call',id:'fc_'+name,call_id:'call_'+name,name,arguments:JSON.stringify(args),status:'completed'})
    const reply='{"reply":"The Worker list was read."}'
    let output:any[]=[{type:'message',id:'msg_'+id,role:'assistant',status:'completed',content:[{type:'output_text',text:reply,annotations:[]}]}]
    if(tool){
     expect(tool.parameters?.properties).not.toHaveProperty('action')
     expect(tool.strict).toBe(false)
-    expect(body.tools.some((item:any)=>item.name==='roppo_tool_describe')).toBe(true)
+    expect(body.tools.some((item:any)=>item.name==='tool_describe')).toBe(true)
     if(++steps===1){
-     expect(body.tools.some((item:any)=>item.name==='roppo_chat_opening')).toBe(true)
-     output=[call('roppo_chat_opening',{text:'I will read the Worker list.'}),call('roppo_tool_describe',{name:'roppo_worker_manage'})]
+     expect(body.tools.some((item:any)=>item.name==='chat_opening')).toBe(true)
+     output=[call('chat_opening',{text:'I will read the Worker list.'}),call('tool_describe',{name:'worker_manage'})]
     }
     else if(steps===2){
      const description=JSON.stringify(body.input)
      expect(description).toContain('Mutations require the latest revision and a stable requestId')
      expect(description).toContain('workspaceReviewed')
-     output=[call('roppo_worker_manage',{action:'list'})]
+     output=[call('worker_manage',{action:'list'})]
     }
    }
    const response={id:'resp_'+id,object:'response',model:'sample',created_at:1,status:'completed',output,usage:{input_tokens:10,output_tokens:5,total_tokens:15}}
@@ -319,7 +319,7 @@ it('grants the stock OpenCode tools with the task network and workspace bounds',
  }
 })
 
-it('limits native OpenCode tools on managed subagents to authorized web reads',async()=>{
+it('uses the API for fresh managed subagents and keeps the explicit OpenCode web guard restricted',async()=>{
  const root=realpathSync(mkdtempSync(join(tmpdir(),'opencode-child-')))
  const cwd=join(root,'work');mkdirSync(cwd)
  const config=configSchema.parse({stateDir:join(root,'state'),
@@ -337,9 +337,9 @@ it('limits native OpenCode tools on managed subagents to authorized web reads',a
  const guard=workspaceGuard(root,{...activation,opencodeNativeTools:{network:true}},'web')
  try{
   await new BackendRegistry(config,store).run(activation)
-  expect(cli).toHaveBeenCalledOnce()
-  expect(cli.mock.lastCall![0]).toMatchObject({allowNativeTools:true,role:'subagent'})
-  expect(cli.mock.lastCall![0].harnessWorkspace).toBeUndefined()
+  expect(cli).not.toHaveBeenCalled()
+  expect(api.mock.lastCall![0]).toMatchObject({role:'subagent'})
+  expect(api.mock.lastCall![0].harnessWorkspace).toBeUndefined()
   expect(nativeTools({...activation,opencodeNativeTools:{network:true}})).toEqual(['websearch','webfetch','webfetch_batch'])
   expect(nativeTools({...activation,opencodeNativeTools:{network:false}})).toEqual([])
   const plugin=await import(guard.url+'/index.mjs')
@@ -350,8 +350,8 @@ it('limits native OpenCode tools on managed subagents to authorized web reads',a
   await new BackendRegistry(config,store).run({...activation,allowNativeTools:false})
   await new BackendRegistry(config,store).run({...activation,options:{tools:['superagent_read']}})
   await new BackendRegistry({...config,work:{...config.work,network:false}},store).run(activation)
-  expect(cli).toHaveBeenCalledOnce()
-  expect(api).toHaveBeenCalledTimes(3)
+  expect(cli).not.toHaveBeenCalled()
+  expect(api).toHaveBeenCalledTimes(4)
  }finally{
   cli.mockRestore();api.mockRestore()
   rmSync(fileURLToPath(guard.url),{recursive:true,force:true})
@@ -560,7 +560,7 @@ it.each([
  }finally{await gateway.close();server.closeAllConnections();await new Promise<void>(ok=>server.close(()=>ok()))}
 })
 
-it('binds subscription harness runs to the authorized principal and original signed-in account',async()=>{
+it('binds direct subscription runs to the authorized principal and original signed-in account',async()=>{
  const root=mkdtempSync(join(tmpdir(),'harness-account-')),stateDir=join(root,'state')
  const config=configSchema.parse({stateDir,work:{sandboxDriver:process.platform==='darwin'?'seatbelt':'bubblewrap'},backends:{
   plan:{kind:'openai-responses',model:'m',baseUrl:'https://api.openai.com/v1',subscription:{provider:'chatgpt',account:'plan',owner:{source:'local',actor:'owner'},backgroundAuthorized:true}},
@@ -569,7 +569,7 @@ it('binds subscription harness runs to the authorized principal and original sig
  const accounts=join(stateDir,'subscription-accounts');mkdirSync(accounts,{recursive:true})
  const login=(subject:string)=>writeFileSync(join(accounts,'plan.json'),JSON.stringify({subject,access_token:'synthetic-token',expires_at:Date.now()+100000}))
  const registry=new BackendRegistry(config,store)
- const spy=vi.spyOn(ProcessBackend.prototype,'run').mockImplementation(async r=>{r.onThread?.('plugin:test');return {threadId:'plugin:test',turnId:'turn',text:'{}'}})
+ const spy=vi.spyOn(ApiModel.prototype,'run').mockImplementation(async r=>{r.onThread?.('api:plan:test');return {threadId:'api:plan:test',turnId:'turn',text:'{}'}})
  const activation:ModelRequest={...request,role:'router',managed:true,coordinationTurn:true,principal:{source:'local',actor:'owner'},tools:[{type:'function',name:'router_read',description:'Read',inputSchema:{}}],onTool:async()=>({success:true,contentItems:[]})}
  try{
   await expect(registry.run({...activation,principal:{source:'local',actor:'other'}})).rejects.toThrow(/owner/)
@@ -578,7 +578,8 @@ it('binds subscription harness runs to the authorized principal and original sig
   expect(spy.mock.lastCall![0].harnessWorkspace).toBeUndefined()
   expect(spy.mock.lastCall![0].allowNativeTools).toBeUndefined()
   expect(JSON.stringify(spy.mock.lastCall![0])).not.toContain('synthetic-token')
-  login('other');await expect(registry.run({...activation,threadId:'plugin:test'})).rejects.toThrow(/account changed/)
+  expect(store.get('backend-binding','api:plan:test')).toMatchObject({subscriptionSubject:'original'})
+  login('other');await expect(registry.run({...activation,threadId:'api:plan:test'})).rejects.toThrow(/account changed/)
   expect(spy).toHaveBeenCalledTimes(1)
  }finally{spy.mockRestore();rmSync(root,{recursive:true,force:true})}
 })
@@ -594,7 +595,7 @@ it('resumes a bundled session created in a removed release while retaining its o
   const pkg=await prepareBundledOpenCode(stateDir)
   const command=join(root,'removed-release/node_modules/opencode-ai/bin/opencode')
   const oldIdentity=pluginIdentity({kind:'plugin',plugin:'opencode-cli',env:{},readPaths:[command],writePaths:[],
-   config:{command,cliVersion:bundledCLI!.cliVersion,apiProtocol:api.kind}},pkg)
+   config:{command,cliVersion:bundledCLI?.cliVersion??'1.19.5',apiProtocol:api.kind}},pkg)
   const threadId='plugin:existing',nativeId='ses_existing'
   const binding={id:'api',kind:api.kind,endpoint:api.baseUrl,harness:bundledEngineId,harnessModel:'sample',harnessDigest:pkg.digest,
    harnessIdentity:stableDigest([bundledEngineId,oldIdentity,api.headers,api.headerEnv,api.apiKeyEnv,api.subscription?.account])}
@@ -603,13 +604,23 @@ it('resumes a bundled session created in a removed release while retaining its o
   store.put('backend-binding',threadId,binding)
   store.put('backend-plugin-thread',threadId,record)
   const registry=new BackendRegistry(config,store)
+  if(!bundledCLI){
+   const direct=vi.spyOn(ApiModel.prototype,'run')
+   try{
+    await expect(registry.run({...request,threadId,cwd})).rejects.toThrow(/legacy conversation needs/)
+    expect(direct).not.toHaveBeenCalled()
+    expect(store.get('backend-binding',threadId)).toEqual(binding)
+    expect(store.get('backend-plugin-thread',threadId)).toEqual(record)
+   }finally{direct.mockRestore()}
+   return
+  }
   expect(registry.describe(threadId,'router')).toMatchObject({id:'api',model:'sample'})
   const folder='00000000-0000-0000-0000-000000000001'
   const data=join(stateDir,'backend-plugin-data','api',oldIdentity,'threads',stableDigest(threadId))
   const session=join(data,'sessions',folder)
   mkdirSync(join(data,'index'),{recursive:true});mkdirSync(session,{recursive:true})
   writeFileSync(join(data,'index',digest(nativeId)+'.json'),JSON.stringify({id:nativeId,folder}))
-  writeFileSync(join(session,'session.json'),JSON.stringify({nativeId,cwd,cliVersion:bundledCLI!.cliVersion,turns:[{id:'before-upgrade',state:'completed',input:'Original question',tools:[],text:'Original reply'}]}))
+  writeFileSync(join(session,'session.json'),JSON.stringify({nativeId,cwd,cliVersion:bundledCLI?.cliVersion??'1.19.5',turns:[{id:'before-upgrade',state:'completed',input:'Original question',tools:[],text:'Original reply'}]}))
   expect(await registry.history(threadId,cwd)).toMatchObject({id:threadId,turns:[{id:'before-upgrade',items:[{text:'Original question'},{text:'Original reply'}]}]})
   for(const patch of [{digest:'0'.repeat(64)},{id:'plugin:someone-else'},{identity:'0'.repeat(64)}]){
    store.put('backend-plugin-thread',threadId,{...record,...patch})

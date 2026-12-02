@@ -116,7 +116,10 @@ export class Onboarding {
    }
   }
   const definition=next.backends[backendId]??{kind:'codex'}
-  next.execution={backend:backendId,roles:{}};next.models={}
+  // The regular personal launcher already enables the host Router and local
+  // Worker management. Selecting a model must not turn that workflow off.
+  const managedPersonal=next.personalWorkspace&&next.execution.router?.mode==='host'
+  next.execution={backend:backendId,roles:{},...(managedPersonal?{router:{mode:'host'},management:next.execution.management}:{})};next.models={}
   next.sources.push(configSchema.shape.sources.element.parse({id:sourceId,kind:'local',cwd:workspace,allowedActors:['operator'],sandbox:'read-only',workspace:{mode:'source'}}))
   const plan:Plan={id,revision:input.revision,expiresAt:Date.now()+600000,connection:{id:backendId,kind:definition.kind,label:connectionLabel(definition),...('model'in definition?{model:definition.model}:{})},workspace,sourceId,channel:input.channel,next,keyName,key,backend}
   this.plans.set(id,plan);return this.view(plan)

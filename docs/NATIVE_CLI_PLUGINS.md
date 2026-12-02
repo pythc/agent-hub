@@ -115,32 +115,11 @@ The grant pins the selected entry and lists the Workers allowed to use it. Crede
 
 In **Agent team → Tools**, hosted roles can opt in to Codex cached web search or the Claude Code and Gemini CLI task lists. Older OpenCode packages also offer `todowrite` as an opt-in. OpenCode adapter 1.2 and later grant the pinned CLI's built-in tools by default for eligible Router and Worker turns, including on explicitly configured OpenCode connections. Roppo records task ownership and completion independently.
 
-## Built-in tools for API and subscription connections
+## API connections and existing OpenCode sessions
 
-Choose a model connection for the host Router or Worker. Roppo uses its bundled OpenCode CLI for eligible managed text tasks. The CLI is included with standard macOS and Linux installations and the Roppo image. It runs with the model and credentials from the selected connection.
+New managed Router and Worker sessions using OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, or an authorized subscription use Roppo’s API executor and host tools. The regular installation and image no longer bundle OpenCode. No new engine selector is required. Explicit third-party CLI connections remain opt-in.
 
-Roppo retains its direct model executor for image-enabled connections, hosts without an available bundled CLI or enabled sandbox, and background inference. Explicit CLI model connections use their own executor. Existing conversations keep their original engine and adapter.
-
-The model connection supplies the model ID, upstream address, credentials, provider options and limits. Supported protocols are OpenAI Chat Completions, OpenAI Responses and Anthropic Messages with streaming. A ChatGPT subscription requires a signed-in Roppo account with plan inference permission, background authorization and a matching source and actor. The host rechecks the account before forwarding subscription requests. The CLI receives a per-turn loopback endpoint.
-
-| Role | OpenCode workspace tools | Roppo tools |
-| --- | --- | --- |
-| Host Router | Native built-ins such as `webfetch`, `read`, and `bash` within the read-only source workspace | Coordination and the other tools enabled for this Router |
-| Assigned Worker | The same native tools with write access for assignments with a writable workspace | Assigned shell jobs, browser actions, connected tools and delivery through the host |
-
-The default grant applies to foreground work with an inherited tool list. An explicit tool list keeps the role's previous tool restrictions. Network tools require `work.network`. OpenCode controls which built-ins the model sees, including provider-specific tools, experimental features and tools that require an interactive terminal. Independent URLs can run in parallel when the model emits multiple native `webfetch` calls in one turn.
-
-For eligible network-enabled turns, adapter 1.3 enables OpenCode 1.19.5's native `websearch` through Exa. The child honors the host's proxy environment and sends private loopback traffic directly. The bundled `webfetch_batch` extension fetches up to 32 supplied URLs concurrently in one call, with a 15-second deadline and a 5 MB response limit per page. It counts each requested URL toward the tool limit. Both batch and native single-page `webfetch` retain source URLs and return up to four passages ranked against the current task and search queries, within a 4,000-byte budget per page. The batch also has a 48 KiB total excerpt budget. The adapter uses the full CLI-managed text when OpenCode has archived a long native result. A page without a matching passage reports that outcome explicitly.
-
-In adapter 1.5, each successful batch page saves its excerpts as soon as it finishes. When the host can reconcile a managed Worker’s interrupted batch as read-only, a replacement session for the same task can reuse those excerpts and fetch the missing pages. The tool checks the current web permissions for the full batch on each attempt.
-
-OpenCode 1.2 adapter sessions use private storage scoped to the thread. Existing sessions keep their pinned package and storage layout. Preserve the matching Roppo release when rolling back after creating 1.2 sessions. Native tool outcomes appear in task history and the execution timeline. After an interrupted native operation, review its recorded outcome before resuming.
-
-Run the end-to-end check from a standard installation. It exercises native file operations, native Shell and parallel page reads, plus managed Shell, delivery back to the original discussion and interruption after an edit. The exercise uses a local model provider and local test pages.
-
-```sh
-npx tsx tests/manual/opencode-harness.ts
-```
+Existing conversations keep their backend binding. A session pinned to the former bundled adapter still needs its pinned package and compatible OpenCode installation. Keep the old installation and a state backup if those sessions need to stay usable. A fresh conversation on the same API connection uses Roppo’s executor; it does not copy legacy thread history or replay operations. See [Backends](BACKENDS.md) for the host tool and permission boundaries.
 
 ## Isolation, budgeting and recovery
 

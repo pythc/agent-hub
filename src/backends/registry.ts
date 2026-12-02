@@ -1,6 +1,5 @@
 import {openHarnessProvider} from './harness-provider.ts'
 import {apiModelCatalog,catalogModelWindow} from './model-catalog.ts'
-import {probeSandbox,type SandboxDriver} from '../sandbox.ts'
 import {hostPrivateFiles} from '../private-files.ts'
 import {join,resolve} from 'node:path'
 import {realpathSync,existsSync} from 'node:fs'
@@ -8,7 +7,7 @@ import {stableDigest} from '../sources.ts'
 import {nativeToolFor} from '../cli-native-tools.ts'
 import {boundedBackendOptions} from '../backend-admission.ts'
 import {ProcessBackend,pluginIdentity,type PluginThread} from './plugin-process.ts'
-import {bundledCLI,bundledEngineId,prepareBundledOpenCode} from './bundled-opencode.ts'
+import {bundledCLI,bundledEngineId} from './bundled-opencode.ts'
 import {backendObjects,backendPackages,readBackendPackage,type BackendPackage} from './plugin-package.ts'
 import type {Config} from '../config.ts'
 import {validateBackendSelection,type BackendDefinition,type AgentOptions,type ApiDefinition,isApiBackend} from '../backend-config.ts'
@@ -21,12 +20,10 @@ import {ApiModel,type ThreadStore} from './api.ts'
 import {supportsOpenCodeTools} from '../../plugins/backend-opencode/native-tools.ts'
 interface Binding {
  id:string;kind:string;endpoint?:string;identity?:string
- harness?:string;harnessIdentity?:string;harnessDigest?:string;harnessModel?:string;harnessAccount?:string
+ harness?:string;harnessIdentity?:string;harnessDigest?:string;harnessModel?:string;harnessAccount?:string;subscriptionSubject?:string
 }
 /** New work follows role settings; existing conversations stay bound to their original backend. */
 export class BackendRegistry implements Model {
- private sandboxCheck?:{driver:SandboxDriver;codex:string;available:Promise<boolean>}
- private bundled?:Promise<BackendPackage>
  private writers=new Set<string>()
  private windowCatalog=new Map<string,{key:string;expires:number;rows:Promise<unknown[]>}>()
  private async modelWindow(id:string,d:ApiDefinition,model:string,subject?:string,credential?:()=>Promise<string>){
@@ -75,7 +72,7 @@ export class BackendRegistry implements Model {
  private harness(id:string,engineId:string,bundled?:BackendPackage,threadId?:string,saved?:Binding){
   const api=this.definition(id)
   if(!isApiBackend(api))throw Error('A harness requires an API model connection')
-  if(engineId===bundledEngineId&&(!bundled||!bundledCLI))throw Error('This conversation requires the OpenCode runtime shipped with Roppo')
+  if(engineId===bundledEngineId&&(!bundled||!bundledCLI))throw Error('This legacy conversation needs its pinned adapter and the matching OpenCode installation; preserve the old installation or explicitly start fresh')
   const engine=engineId===bundledEngineId&&bundledCLI
    ?{kind:'plugin' as const,plugin:'opencode-cli',config:{...bundledCLI,args:undefined},readPaths:[bundledCLI.command]}
    :this.definition(engineId)
@@ -105,11 +102,11 @@ export class BackendRegistry implements Model {
   }
   return {api,identity,digest:pkg.digest,model:new ProcessBackend(id,definition,pkg,this.config,this.store,sessionIdentity)}
  }
- private harnessSubscription(id:string,subscription:NonNullable<ApiDefinition['subscription']>,principal:ModelRequest['principal'],previous?:Binding){
+ private subscriptionAuthorization(id:string,subscription:NonNullable<ApiDefinition['subscription']>,principal:ModelRequest['principal'],resuming:boolean,previousSubject?:string){
   const accounts=new SubscriptionAccounts(this.config.stateDir)
   const subject=()=>accounts.signedInSubject(subscription.account)
   const account=subject()
-  if(!account||previous&&previous.harnessAccount!==account)throw Error('Subscription account changed or signed out; a new session is required')
+  if(!account||resuming&&previousSubject!==account)throw Error('Subscription account changed or signed out; a new session is required')
   const assertAuthorized=()=>{
    const current=this.definition(id)
    const selected=isApiBackend(current)?current.subscription:undefined
@@ -130,30 +127,17 @@ export class BackendRegistry implements Model {
   if(!binding.harnessDigest||!/^[a-f0-9]{64}$/.test(binding.harnessDigest))throw Error('Bundled engine session has no valid package identity')
   return readBackendPackage(join(backendObjects(this.config.stateDir),binding.harnessDigest),binding.harnessDigest)
  }
- private presetSandboxAvailable(){
-  const driver=this.config.work.sandboxDriver,codex=this.config.codex
-  if(driver==='disabled')return false
-  if(this.sandboxCheck?.driver!==driver||this.sandboxCheck.codex!==codex){
-   // Probe before binding a new session. A host without process isolation retains its direct API tools.
-   this.sandboxCheck={driver,codex,available:probeSandbox(driver,codex).then(check=>check.verified,()=>false)}
-  }
-  return this.sandboxCheck.available
- }
- private prepareBundle(){
-  this.bundled??=prepareBundledOpenCode(this.config.stateDir).catch(error=>{this.bundled=undefined;throw error})
-  return this.bundled
- }
  private threadModel(threadId:string,deleting=false,id=this.forThread(threadId,deleting)){
   const saved=this.store.get<Binding>('backend-binding',threadId)
   if(!saved?.harness)return this.model(id)
   return this.harness(id,saved.harness,this.pinnedBundle(saved),threadId,saved).model
  }
- private model(id:string,options:AgentOptions={}):Model{
+ private model(id:string,options:AgentOptions={},credential?:()=>Promise<string>):Model{
   const d=this.definition(id)
   if(d.kind==='plugin'){const pkg=backendPackages(this.config).get(d.plugin);if(!pkg)throw Error('Unknown execution backend plugin');return new ProcessBackend(id,d,pkg,this.config,this.store)}
   if(d.kind==='codex')return new CodexModel({...this.config,model:d.model??this.config.model,codex:d.command??this.config.codex,turnTimeoutMs:options.timeoutMs??this.config.turnTimeoutMs},d.args??[],d.env)
   const definition=apiOptions(d,options)
-  return new ApiModel(id,definition,this.store,options.timeoutMs??this.config.turnTimeoutMs,d.subscription?()=>new SubscriptionAccounts(this.config.stateDir).credential(d.subscription!.account):undefined)
+  return new ApiModel(id,definition,this.store,options.timeoutMs??this.config.turnTimeoutMs,credential)
  }
  describe(threadId?:string,role:'router'|'worker'|'subagent'='worker'):BackendDescription{
   if(!threadId){const id=this.selected(role);return {...this.model(id).describe!(),id}}
@@ -168,9 +152,8 @@ export class BackendRegistry implements Model {
   const options=boundedBackendOptions(id,definition,r.options??(role==='router'?this.config.execution.router:undefined),this.config.turnTimeoutMs)
   const profile=role==='worker'?this.config.execution.workers?.find(w=>w.id===r.activity?.workerId):role==='router'?this.config.execution.router:undefined
   const profileBackend=profile?.backend??this.selected(role)
-  const {allowNativeTools,coordinationTurn,nativeTool:ignored,harnessWorkspace:unusedWorkspace,harnessProviderUrl:unusedProvider,harnessModelWindow:unusedWindow,harnessPrivateFiles:unusedFiles,opencodeNativeTools:unusedOpenCode,...activation}=r
+  const {allowNativeTools,coordinationTurn:unusedCoordination,nativeTool:ignored,harnessWorkspace:unusedWorkspace,harnessProviderUrl:unusedProvider,harnessModelWindow:unusedWindow,harnessPrivateFiles:unusedFiles,opencodeNativeTools:unusedOpenCode,...activation}=r
   const managed=r.managed===true&&!r.ephemeral
-  const coordinator=managed&&role==='router'&&coordinationTurn===true
   const nativeWorker=managed&&role==='worker'&&allowNativeTools===true
   const subagentWeb=managed&&role==='subagent'&&allowNativeTools===true&&!r.operator&&this.config.work.network&&
    options.tools===undefined&&!!r.onTool&&!!r.tools?.length
@@ -182,10 +165,8 @@ export class BackendRegistry implements Model {
    if(!sub.backgroundAuthorized||!r.principal||r.principal.source!==sub.owner.source||r.principal.actor!==sub.owner.actor)throw Error('Subscription requires its owner and authorized background activity')
   }
   const previous=r.threadId?this.store.get<Binding>('backend-binding',r.threadId):undefined
-  // The bundled text harness requires a managed sandbox. Vision connections retain the image-capable API executor.
-  const eligible=(coordinator||nativeWorker||subagentWeb)&&bundledCLI&&isApiBackend(definition)&&!definition.images
-  let engineId=previous?.harness
-  if(!r.threadId&&eligible&&await this.presetSandboxAvailable())engineId=bundledEngineId
+  // A pinned legacy thread keeps its original executor. New API threads are always host-native.
+  const engineId=previous?.harness
   if((nativeWorker||subagentWeb)&&(engineId||definition.kind==='plugin'&&definition.plugin==='opencode-cli'))r={...r,allowNativeTools:true}
   if(r.threadId&&this.writers.has(r.threadId))throw Error('Backend thread already has an active writer')
   let locked=r.threadId;if(locked)this.writers.add(locked)
@@ -198,12 +179,12 @@ export class BackendRegistry implements Model {
   try{
    let executor:Model,runOptions=options
    if(engineId){
-    const pkg=previous?this.pinnedBundle(previous):await this.prepareBundle()
+    const pkg=this.pinnedBundle(previous!)
     const engine=this.harness(id,engineId,pkg,r.threadId,previous)
     const d=apiOptions(engine.api,options)
     const model=previous?.harnessModel??r.model??(!r.useConnectionDefault?profile?.model:undefined)??d.model
     Object.assign(binding,{harness:engineId,harnessIdentity:engine.identity,harnessModel:model,...(engineId===bundledEngineId?{harnessDigest:engine.digest}:{})})
-    const authorization=d.subscription?this.harnessSubscription(id,d.subscription,r.principal,previous):undefined
+    const authorization=d.subscription?this.subscriptionAuthorization(id,d.subscription,r.principal,!!previous,previous?.harnessAccount):undefined
     if(authorization)binding.harnessAccount=authorization.account
     const timebox=options.timeoutMs??this.config.turnTimeoutMs
     const checkpointAt=engineId===bundledEngineId&&role==='worker'&&r.workerCheckpointReady
@@ -224,7 +205,12 @@ export class BackendRegistry implements Model {
       maxOutputTokens:d.maxOutputTokens,maxToolCalls:d.maxToolCalls,maxSteps:d.maxSteps}})}
     runOptions={...options,parameters:{},effort:undefined,maxOutputTokens:undefined,maxSteps:d.maxSteps,maxToolCalls:d.maxToolCalls}
     executor=engine.model
-   }else executor=this.model(id,options)
+   }else{
+    const authorization=isApiBackend(definition)&&definition.subscription
+     ?this.subscriptionAuthorization(id,definition.subscription,r.principal,!!previous,previous?.subscriptionSubject):undefined
+    if(authorization)binding.subscriptionSubject=authorization.account
+    executor=this.model(id,options,authorization?.credential)
+   }
    const prepared:ModelRequest={...r,options:runOptions,compactBeforeTurn:!!compact,
     onActive:r.onActive?control=>r.onActive!({...control,supportsSteering:executor.describe?.()?.steering}):undefined,onContextReady:()=>{if(definition.kind==='codex'&&r.managed&&nativeThread&&(!legacyContext||compact))this.store.put('native-context',nativeThread,{version:nativeContextProfile,at:Date.now(),compacted:!!compact});r.onContextReady?.()},instructions:appendAgentPrompt(r.instructions,options.prompt,options.persona),model:r.model??(!r.threadId&&role==='router'&&!r.useConnectionDefault?this.config.execution.router?.model:undefined),onThread:threadId=>{nativeThread=threadId;if(!locked){locked=threadId;this.writers.add(threadId)}this.store.put('backend-binding',threadId,binding);r.onThread?.(threadId)}}
    onPrepared?.(prepared)

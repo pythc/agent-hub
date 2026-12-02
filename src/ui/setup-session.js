@@ -36,7 +36,7 @@ function resetGuideSession() {
     context: null,
     contextError: false,
     existingId: '',
-    mode: 'codex',
+    mode: 'api',
     channel: 'local',
     folder: '',
     folderMode: 'suggested',

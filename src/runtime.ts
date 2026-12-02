@@ -980,7 +980,8 @@ export class Runtime {
   }
   routerToolCatalog(){return [chatStatusTool,chatSendImagesTool,...managementSpecs,routerReadSpec,chatReactionSpec,...chatArtifactSpecs,...(this.config.execution.teamTargets?.length?teamSpecs:[]),...candidateSpecs,...followupSpecs,...memoryToolSpecs,...skillSpecs,...proactiveSpecs,...knowledgeSpecs,...journalSpecs,...goalSpecs]}
   availableWorkerSpecs({githubConnector=true,network=true,localOutputs=false}:{githubConnector?:boolean;network?:boolean;localOutputs?:boolean}={}){
-    return workerSpecs.filter(s=>(this.config.work.sandboxDriver!=='disabled'||s.name!=='superagent_shell')&&
+    return workerSpecs.filter(s=>(this.config.work.sandboxDriver!=='disabled'||!['superagent_shell','superagent_workspace','superagent_web_fetch'].includes(s.name))&&
+      (s.name!=='superagent_web_fetch'||this.config.work.network&&network)&&
       (s.name!=='superagent_artifact'||localOutputs||this.delegation.enabled)&&
       (!s.name.startsWith('github_')||this.config.work.network&&network&&(githubConnector||s.name===githubReadSpec.name)))
       .map(s=>!githubConnector&&s.name===githubReadSpec.name?githubPublicReadSpec:s)

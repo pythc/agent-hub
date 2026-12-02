@@ -161,3 +161,20 @@ it('does not attribute overlapping workspace snapshots to different workers',asy
  expect(readFileSync(join(f.cwd,'a.txt'),'utf8')).toBe('A\n')
  expect(readFileSync(join(f.cwd,'b.txt'),'utf8')).toBe('B\n')
 })
+
+it('runs a background command and pages its original oversized output to the exact footer',async()=>{
+ const f=fixture(10000),end='ROPPO_NATIVE_WORKFLOW_END'
+ const body='x'.repeat(150_000)
+ const started=await f.manager.shell(f.owner,"node -e 'process.stdout.write(\"x\".repeat(150000)+\""+end+"\")'",'oversized',0)
+ expect(started.state).toBe('running')
+ expect((await settle(f,started.id)).exitCode).toBe(0)
+ const read=(offset:number)=>f.manager.read(f.owner,started.id,offset,7333)
+ let page=read(0),output=page.output,pages=1
+ while(page.nextOffset!==null){
+  page=read(page.nextOffset)
+  output+=page.output
+  if(++pages>30)throw Error('Output cursor did not terminate')
+ }
+ expect(pages).toBeGreaterThan(10)
+ expect(output).toBe(body+end)
+})

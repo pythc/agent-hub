@@ -9,10 +9,7 @@ COPY tsconfig.json ./
 COPY src ./src
 COPY web ./web
 COPY plugins ./plugins
-RUN npm run build:chat \
-    && node --import tsx src/cli.ts backend-plugins pack plugins/backend-opencode/index.ts plugins/backend-opencode/manifest.json dist/engines/opencode \
-    && npm prune --omit=dev \
-    && test "$(node_modules/.bin/opencode --version)" = "1.19.5"
+RUN npm run build:chat && npm prune --omit=dev
 
 FROM ${NODE_IMAGE} AS runtime
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -28,8 +25,7 @@ COPY --from=build /opt/roppo/src ./src
 COPY --from=build /opt/roppo/plugins ./plugins
 COPY --from=build /opt/roppo/dist ./dist
 COPY --from=build /opt/roppo/browser-runtime ./browser-runtime
-RUN chmod -R a+rX /opt/roppo/dist/engines \
-    && chown -R node:node /opt/roppo/browser-runtime
+RUN chown -R node:node /opt/roppo/browser-runtime
 COPY deployment/container-entrypoint.py deployment/MOBY-PROFILES-LICENSE ./deployment/
 COPY LICENSE NOTICE THIRD_PARTY.md ./
 COPY docs/THIRD_PARTY_CHAT.md docs/THIRD_PARTY_BROWSER.md ./docs/
