@@ -144,6 +144,7 @@ interface ChatRun {
   resumeAssistantId?:string
   peerTeamId?:string
   backgroundWork?:string[]
+  foregroundEndedAt?:number
   directCheckpoint?:{binding:string;retried:boolean;effect?:string;turn?:{threadId:string;turnId:string}}
   directReplyIndex?:number
   executionMode?:ChatExecutionMode;allowSubagents?:true;workerTargets?:import('./chat-worker-steering.ts').ChatWorkerTarget[];workerReceipt?:import('./chat-worker-steering.ts').ChatWorkerReceipt;beforeWork?:true;resumedAt?:number;namedParticipants?:import('./chat-supplied-evidence.ts').EvidenceGroup;suppliedEvidence?:import('./chat-supplied-evidence.ts').EvidenceGroup;interjection?:ChatInterjection;inquiryIds?:string[];textReplyAttempt?:{jobId:string;threadId:string;turnId:string};openingLocale?:'zh-CN'|'en';permissionEpoch?:number;directApprovalMode?:ApprovalMode;decisionTicketId?:string;id:string; conversationId:string; triggerId:string; clientMessageId:string; locale?:string; timeZone?:string; createdAt:number; cancelRequested?:boolean; cancelled?:boolean;feedback?:ReactionChange[];skill?:SelectedChatSkill;router?:ChatRouterBinding;recovery?:import('./chat-status.ts').ChatRecovery;planningId?:string;startPlan?:true;planApproval?:PlanApproval}
@@ -153,7 +154,7 @@ type ResolveChatSkill = (skillId:string,project:string|undefined)=>SelectedChatS
 interface ReactionChange {messageId:string;before:string[];after:string[]}
 interface PendingReactions {timeZone?:string;id:string;conversationId:string;changes:ReactionChange[];createdAt:number;dueAt:number}
 interface Delegation {ticketId:string; workerId:string; discussion:string; parentTrigger?:string}
-type ChatCall=ExecutionCall&{conversationId:string;runId:string;usageRevision?:number;checkpointAt?:number;timelineAt?:number}
+type ChatCall=ExecutionCall&{conversationId:string;runId:string;usageRevision?:number;checkpointAt?:number;timelineAt?:number;foregroundEndedAt?:number}
 export type ChatDetailMode='detailed'|'simple'
 export type ChatProgressMode='completion'|'autonomous'
 type ChatSpaceSettings={conversationId?:string;display?:'group'|'agents';detailMode?:ChatDetailMode;progressMode?:ChatProgressMode;nativeId?:string}
@@ -2624,7 +2625,12 @@ export class ChatSessions {
     const replying=replyJobs[0]
     const backgroundRuns=conversationJobs.filter(job=>job.state==='background').flatMap(job=>{
       const run=runs.find(entry=>entry.id===job.runId)
-      return run?.backgroundWork?.length && !run.cancelRequested ? [{id:run.id,createdAt:run.createdAt,jobs:run.backgroundWork.length}] : []
+      if(!run?.backgroundWork?.length || run.cancelRequested || run.cancelled)return []
+      const jobs=run.backgroundWork.filter(id=>{
+        const state=this.host.store.get<WorkItem>('work',id)?.state
+        return state==='starting'||state==='running'
+      }).length
+      return [{id:run.id,createdAt:run.createdAt,jobs}]
     })
     const batch=last?this.rows<MessageBatch>('router-batch','discussion',c.discussion).reverse().find(b=>b.triggerIds.includes(last.triggerId)):undefined
     const jobs=last?this.host.store.db.prepare(`SELECT state,kind='router' AND json_type(payload,'$.messageId')='text' AS workerReport
@@ -2657,7 +2663,7 @@ export class ChatSessions {
       else if(pendingWork==='paused')state='paused'
       else if(last.executionMode==='direct'&&jobs.some(j=>j.state==='uncertain'||j.state==='blocked'))state='blocked'
       else if(last.executionMode==='direct'&&managedRequests.some(a=>a.actor.runId===last.id&&a.phase==='pending'))state='waiting'
-      else if(jobs.some(j=>j.state==='background'))state='waiting'
+      else if(jobs.some(j=>j.state==='background'))state=last.foregroundEndedAt===undefined?'waiting':'completed'
       else if(jobs.some(j=>j.state==='running')||batch?.state==='evaluating')state='running'
       else if(jobs.some(j=>j.state==='pending')||batch?.state==='pending')state='queued'
       else if(jobs.some(j=>j.state==='failed'&&!j.workerReport)||batch?.state==='failed')state='failed'
@@ -2690,6 +2696,7 @@ export class ChatSessions {
     const page=messages.slice(-100)
     const pageRuns=new Set(page.map(message=>message.runId))
     if(last && !before)pageRuns.add(last.id)
+    for(const task of backgroundRuns)pageRuns.add(task.id)
     const callRows=c.executionMode==='direct'
       ? this.host.store.db.prepare(`SELECT rowid AS position,body FROM records WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=?
           AND json_extract(body,'$.runId') IN (SELECT value FROM json_each(?))
@@ -2697,8 +2704,11 @@ export class ChatSessions {
       : this.host.store.db.prepare("SELECT body FROM records WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=? ORDER BY json_extract(body,'$.startedAt') DESC,rowid DESC LIMIT 200").all(id).reverse()
     const storedCalls=callRows.map(r=>({call:JSON.parse(String(r.body)) as ChatCall,position:Number(r.position)}))
     if(c.executionMode==='direct')restoreWebActivities(this.host,storedCalls)
-    const calls=storedCalls.map(row=>row.call)
-      .filter(call=>call.permission!=='pending'||!correctedFullRuns.has(call.runId))
+    const foregroundEnds=new Map(runs.filter(run=>run.foregroundEndedAt!==undefined).map(run=>[run.id,run.foregroundEndedAt!]))
+    const calls=storedCalls.map(({call})=>{
+      const foregroundEndedAt=call.kind==='direct'?foregroundEnds.get(call.runId):undefined
+      return foregroundEndedAt===undefined?call:{...call,foregroundEndedAt}
+    }).filter(call=>call.permission!=='pending'||!correctedFullRuns.has(call.runId))
     // Context follows the latest execution even while the user is viewing an older page.
     const directContextRow=c.executionMode==='direct' ? this.host.store.db.prepare(`SELECT body FROM records
       WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=? AND json_extract(body,'$.kind')='direct'
@@ -2743,6 +2753,7 @@ export class ChatSessions {
     if (c.executionMode === 'direct' && !workerView) {
       for (const message of page) if (message.role === 'user') assistantRuns.add(message.runId)
       if (last) assistantRuns.add(last.id)
+      for (const task of backgroundRuns) assistantRuns.add(task.id)
       const liveRuns = new Set(conversationJobs.map(job => String(job.runId)))
       for (const run of runs) if (run.cancelled || run.cancelRequested) liveRuns.delete(run.id)
       const todoRuns = new Set(page.map(message => message.runId))
@@ -2751,8 +2762,9 @@ export class ChatSessions {
       publicPlans.push(...directTodoPlans(this.host.store, todoRuns, liveRuns))
     }
     const assistantsByRun = this.host.direct.assistantsByRun(assistantRuns)
+    const backgroundTasks = backgroundRuns.map(task => ({...task, assistants: assistantsByRun.get(task.id) ?? []}))
     const wordPreviews=this.latestWordPreviews(runs).map(({edits:_edits,...preview})=>preview)
-    const result={backgroundRuns,wordPreviews,pausedTasks,handoffs,pendingCards,approvals,plans,publicPlans,sessionRouterPlans,conversation:this.publicConversation(c),messages:page.map(m=>({...m,...(m.role==='user' && assistantsByRun.has(m.runId) ? {assistants:assistantsByRun.get(m.runId)} : {}),text:transcriptText(m.id,m.text),quote:m.quote?this.resolveQuote(c,m.quote):undefined,agentReactions:m.agentReactions?.map(r=>({...r,actor:{...r.actor,label:displaySpeaker(r.actor).label}})),...(m.speaker?{speaker:displaySpeaker(m.speaker)}:{}),...(m.recipient?{recipient:displaySpeaker(m.recipient)}:{})})),hasMore:messages.length>100,hasLater:!!before&&before<=c.sequence,run:last?{id:last.id,state,...directRun,...(pendingWork?{beforeWork:true as const}:{}),...(state==='waiting'&&currentTasks.some(t=>t.state==='waiting')?{waitingOnTask:true as const}:{}),...(heldTargets?.size?{questionTicketIds:runGoals.filter(g=>heldTargets.has(g.id)).flatMap(g=>g.taskIds)}:{}),createdAt:last.createdAt,...(last.recovery?{recovery:last.recovery}:{})}:null,workers,calls,contextActivity,routerId:router.id,participants:agents,readiness:this.readiness(c.executionMode,c.directModel)}
+    const result={backgroundRuns:backgroundTasks,wordPreviews,pausedTasks,handoffs,pendingCards,approvals,plans,publicPlans,sessionRouterPlans,conversation:this.publicConversation(c),messages:page.map(m=>({...m,...(m.role==='user' && assistantsByRun.has(m.runId) ? {assistants:assistantsByRun.get(m.runId)} : {}),text:transcriptText(m.id,m.text),quote:m.quote?this.resolveQuote(c,m.quote):undefined,agentReactions:m.agentReactions?.map(r=>({...r,actor:{...r.actor,label:displaySpeaker(r.actor).label}})),...(m.speaker?{speaker:displaySpeaker(m.speaker)}:{}),...(m.recipient?{recipient:displaySpeaker(m.recipient)}:{})})),hasMore:messages.length>100,hasLater:!!before&&before<=c.sequence,run:last?{id:last.id,state,...directRun,...(pendingWork?{beforeWork:true as const}:{}),...(state==='waiting'&&currentTasks.some(t=>t.state==='waiting')?{waitingOnTask:true as const}:{}),...(heldTargets?.size?{questionTicketIds:runGoals.filter(g=>heldTargets.has(g.id)).flatMap(g=>g.taskIds)}:{}),createdAt:last.createdAt,...(last.recovery?{recovery:last.recovery}:{})}:null,workers,calls,contextActivity,routerId:router.id,participants:agents,readiness:this.readiness(c.executionMode,c.directModel)}
     // Older captures had no publication event. Keep their historical presentation.
     const screenshots=this.host.browser.screenshots(id,true)
     for(const message of [...result.messages].reverse()){

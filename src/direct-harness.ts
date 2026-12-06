@@ -2743,7 +2743,7 @@ export class DirectHarness {
           active.parked={}
           store.atomic(()=>{
             const current=store.get<ChatRun>('chat-run',id)!
-            store.put('chat-run',id,{...current,backgroundWork:pending})
+            store.put('chat-run',id,{...current,backgroundWork:pending,foregroundEndedAt:current.foregroundEndedAt??Date.now()})
             this.setExecutionState(id,'background')
           })
         }

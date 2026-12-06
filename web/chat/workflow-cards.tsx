@@ -1,5 +1,5 @@
 import {internalChatTools} from '../../src/chat-visible-tools.ts'
-import {ArrowLeft, ChevronDown, ChevronRight, CircleHelp, FileText, History, ListChecks, Search, ShieldCheck} from 'lucide-react'
+import {ArrowLeft, ChevronDown, ChevronRight, CircleHelp, FileText, History, ListChecks, Search, ShieldCheck, Square} from 'lucide-react'
 import {pendingHref} from './pending-links.ts'
 import { DisclosureRoot, DisclosureSummary } from '../ui/overlays.tsx'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -58,7 +58,9 @@ export function groupWorkflow(
     const turn=byRun.get(runId)??[]
     // Place the event after the preceding visible message, also when the Worker transcript is filtered.
     const before=turn.filter(m=>m.createdAt<=item.at)
-    const anchor=direct&&(item.kind==='thinking'||item.kind==='background'||item.kind==='todo')
+    const anchor=item.kind==='background'
+      ? turn.findLast(m=>m.role==='assistant' && m.status==='complete' && !m.commentary && !m.opening && !m.imageShare && !m.recipient)?.id ?? 'pending'
+      : direct&&(item.kind==='thinking'||item.kind==='todo')
       ? turn.find(m=>m.role==='user')?.id ?? (turn[0]?'before:'+turn[0].id:'pending')
       : (ticketId&&before.findLast(m=>m.ticketId===ticketId)?.id)||before.at(-1)?.id||turn[0]?.id||(active?'pending':undefined)
     if(!anchor)return false
@@ -120,11 +122,12 @@ export function groupWorkflow(
       const first=calls[0], execution=executions.get(runId)
       const current=snapshot.run?.id===runId ? snapshot.run : undefined
       const executionActive=execution?.state==='running'||calls.some(call=>call.state==='running')
-      const running = workerId ? executionActive : current ? (['queued','running','cancel_requested'].includes(current.state) || current.state==='waiting' && snapshot.reply?.runId===runId && snapshot.reply.state==='running') :
-        executionActive || (snapshot.reply?.runId===runId && snapshot.reply.state==='running')
+      const foregroundEndedAt=execution?.foregroundEndedAt
+      const running = foregroundEndedAt===undefined && (workerId ? executionActive : current ? (['queued','running','cancel_requested'].includes(current.state) || current.state==='waiting' && snapshot.reply?.runId===runId && snapshot.reply.state==='running') :
+        executionActive || (snapshot.reply?.runId===runId && snapshot.reply.state==='running'))
       const startedAt=current?.createdAt??byRun.get(runId)?.find(m=>m.role==='user')?.createdAt??execution?.startedAt??entries[0]?.at
       if(startedAt===undefined)continue
-      const endedAt=Math.max(startedAt,current?.endedAt??0,execution?.endedAt??0,calls.reduce((end,call)=>Math.max(end,call.endedAt??call.startedAt),0),entries.at(-1)?.at??0)
+      const endedAt=foregroundEndedAt??Math.max(startedAt,current?.endedAt??0,execution?.endedAt??0,calls.reduce((end,call)=>Math.max(end,call.endedAt??call.startedAt),0),entries.at(-1)?.at??0)
       add(runId,first?.ticketId,{kind:'thinking',at:startedAt,runId,conversation:snapshot.conversation.id,entries,running,startedAt,endedAt},running)
     }
   }
@@ -416,10 +419,13 @@ export function WorkflowCards({ anchor }: { anchor: string }) {
       continue
     }
     if(item.kind==='background'){
-      rows.push(<div key={'background:'+item.runId} className="workflow-background">
-        <span role="status">{L(item.jobs===1?'1 background task running':item.jobs+' background tasks running',item.jobs+' 个后台任务运行中')}</span>
-        {!readonly&&<button type="button" disabled={changingRun} onClick={()=>void stopBackground(item.runId)}>
-          {L('Stop background work','终止后台任务')}
+      rows.push(<div key={'background:'+item.runId} className="workflow-background" data-waiting={item.jobs===0||undefined}>
+        <span role="status">{item.jobs
+          ? L(item.jobs===1?'1 background task running':item.jobs+' background tasks running','后台运行 · '+item.jobs+' 项')
+          : L('Waiting for background results','等待后台回报')}</span>
+        {!readonly&&<button type="button" disabled={changingRun} onClick={()=>void stopBackground(item.runId)}
+          aria-label={L('Stop background work','停止后台任务')} title={L('Stop background work','停止后台任务')}>
+          <Square size={11} aria-hidden="true"/>{L('Stop','停止')}
         </button>}
       </div>)
       continue

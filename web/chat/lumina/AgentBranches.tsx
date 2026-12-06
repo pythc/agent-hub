@@ -26,6 +26,7 @@ type AgentBranchesProps = {
   start?: number
   end?: number
   running: boolean
+  leadRunning: boolean
   primaryUsage?: ContextReading
   loadTeam?: (signal: AbortSignal) => Promise<Team>
   teamRevision?: string
@@ -81,7 +82,7 @@ function status(assistant: DirectAssistant, L: Localize): { phase: CompanionPhas
   }
 }
 
-export default function AgentBranches({ assistants, target, revealMember, calls, start, end, running, primaryUsage, loadTeam, teamRevision, onStop, L }: AgentBranchesProps) {
+export default function AgentBranches({ assistants, target, revealMember, calls, start, end, running, leadRunning, primaryUsage, loadTeam, teamRevision, onStop, L }: AgentBranchesProps) {
   const [width, setWidth] = useState(0)
   const [overviewAt, setOverviewAt] = useState<number>()
   const overview = overviewAt !== undefined
@@ -213,10 +214,10 @@ export default function AgentBranches({ assistants, target, revealMember, calls,
         <div className="rp-branch__dock">
           <div className="rp-branch__dock-item is-lead" data-tone="blue">
             <span className="rp-branch__dock-accent" />
-            <span className="rp-branch__dock-sprite"><RoppoCharacter phase={running ? 'working' : 'idle'} paused={!running} /></span>
+            <span className="rp-branch__dock-sprite"><RoppoCharacter phase={leadRunning ? 'working' : 'idle'} paused={!leadRunning} /></span>
             <span className="rp-branch__dock-meta">
               <span className="rp-branch__dock-name" title={rootName}>{rootName}</span>
-              <span className="rp-branch__dock-sub">{L('Coordination', '调度')}</span>
+              <span className="rp-branch__dock-sub">{running && !leadRunning ? L('Replied', '已回复') : L('Coordination', '调度')}</span>
             </span>
           </div>
           {rows.map(row => <button type="button" key={row.id} data-tone={row.tone} aria-expanded={selectedId === row.id}
@@ -278,16 +279,16 @@ export default function AgentBranches({ assistants, target, revealMember, calls,
             <div className="rp-branch__lane" data-lead="" style={{ top: 0, height: laneHeight }}
               data-faded={hoveredId ? '' : undefined}>
               {leadPeriods.map(period => {
-                const stop = period.end ?? (running ? horizon : latest)
+                const stop = period.end ?? (leadRunning ? horizon : latest)
                 if (stop < origin || period.start > horizon || stop < period.start) return null
                 const left = Math.max(0, x(period.start))
                 const right = Math.min(worldWidth, x(stop))
                 const title = leadTitle(period, L)
                 return <span key={period.id} className="rp-branch__block" tabIndex={0} data-tone="blue"
-                  data-overview-title={title} data-overview-meta={overviewMeta(rootName, period.start, period.end ?? (!running ? latest : undefined), L)}
+                  data-overview-title={title} data-overview-meta={overviewMeta(rootName, period.start, period.end ?? (!leadRunning ? latest : undefined), L)}
                   data-overview-detail={period.kind === 'tool' && period.calls.length > 1
                     ? [...new Set(period.calls.map(call => leadToolTitle(call, L)))].join(L(', ', '、')) : undefined}
-                  data-live={running && period.end === undefined ? '' : undefined}
+                  data-live={leadRunning && period.end === undefined ? '' : undefined}
                   data-failed={period.kind === 'tool' && period.calls.every(call => call.state === 'failed') ? '' : undefined}
                   style={{ left, width: Math.max(2, right - left) }}>
                   <span className="rp-branch__block-label">{title}</span>

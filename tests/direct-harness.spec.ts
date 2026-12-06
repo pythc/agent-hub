@@ -1868,17 +1868,25 @@ it('frees the conversation during background delegation and resumes it once with
   const snap=()=>f.h.chat.view(f.c.id,'owner')
   try{
     await f.wait(()=>f.state(run)?.state==='background')
-    expect(snap().run?.state).toBe('waiting')
+    expect(snap().run?.state).toBe('completed')
     expect(snap().reply).toBeNull()
     expect(snap().messages.filter(m=>m.runId===run&&m.role==='assistant')).toHaveLength(1)
+    const cutoff=snap().calls.find(call=>call.runId===run&&call.kind==='direct')?.foregroundEndedAt
+    expect(cutoff).toEqual(expect.any(Number))
+    expect(snap().backgroundRuns).toMatchObject([{id:run,jobs:1,assistants:[{state:'running'}]}])
     const next=f.send('another user question')
     await f.wait(()=>calls.includes('new user turn'))
+    expect(snap().backgroundRuns).toMatchObject([{id:run,jobs:1,assistants:[{state:'running'}]}])
     child.resolve()
     await f.wait(()=>snap().messages.some(m=>m.assistants?.some(a=>a.state==='completed')))
+    expect(snap().backgroundRuns).toMatchObject([{id:run,jobs:0,assistants:[{state:'completed'}]}])
     expect(calls).toEqual(['dispatch','new user turn'])
     other.resolve()
     await f.settle(next)
     await f.settle(run)
+    const original=snap().calls.filter(call=>call.runId===run&&call.kind==='direct')
+    expect(original.map(call=>call.foregroundEndedAt)).toEqual([cutoff,cutoff])
+    expect(snap().backgroundRuns).toEqual([])
   }finally{child.resolve();other.resolve()}
   expect(calls).toEqual(['dispatch','new user turn','wake'])
   expect(snap().messages.filter(m=>m.runId===run&&m.role==='assistant').map(m=>m.text))
@@ -1912,6 +1920,8 @@ it('retains the parked turn after a host restart without repeating background wo
   })
   const run=f.send('Start a background check',true)
   await f.wait(()=>f.state(run)?.state==='background')
+  const cutoff=f.h.chat.view(f.c.id,'owner').calls.find(call=>call.kind==='direct')?.foregroundEndedAt
+  expect(cutoff).toEqual(expect.any(Number))
   await f.close()
   let inferences=0
   const next=new Runtime(f.h.config,{model:{run:async()=>{inferences++;throw Error('Unexpected repeat')}}})
@@ -1920,6 +1930,7 @@ it('retains the parked turn after a host restart without repeating background wo
     expect(inferences).toBe(0)
     const view=next.chat.view(f.c.id,'owner')
     expect(view.run).toMatchObject({state:'blocked',recovery:{state:'held'}})
+    expect(view.calls.find(call=>call.kind==='direct')?.foregroundEndedAt).toBe(cutoff)
     expect(view.messages.find(m=>m.role==='assistant')?.text).toBe('work started')
     expect(view.assistants).toHaveLength(1)
   }finally{await next.close()}

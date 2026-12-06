@@ -181,7 +181,41 @@
 .chat-record-link:hover { text-decoration: underline; text-underline-offset: .2em; }
 @media (prefers-reduced-motion: reduce) { .chat-approval-option { transition: none; } }
 
-.workflow-background { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px; color:var(--c-muted); }
-.workflow-background button { font:inherit; color:inherit; background:none; border:0; padding:4px; cursor:pointer; text-decoration:underline; }
-.workflow-background button:disabled { cursor:default; opacity:.6; }
-@media (pointer:coarse) { .workflow-background button { min-height:44px; } }
+.workflow-background {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  max-inline-size: 100%;
+  gap: 8px;
+  padding: 3px 4px 3px 10px;
+  border-radius: 8px;
+  background: var(--c-soft);
+  color: var(--c-muted);
+  font-size: var(--roppo-font-meta, 12px);
+  line-height: 1.4;
+}
+.workflow-background > [role=status] { display: flex; align-items: center; gap: 7px; padding-block: 5px; }
+.workflow-background > [role=status]::before {
+  content: '';
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--c-success);
+}
+.workflow-background[data-waiting] > [role=status]::before { background: currentColor; }
+.workflow-background button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  min-block-size: 26px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  color: var(--c-text);
+  cursor: pointer;
+}
+.workflow-background button:hover:not(:disabled) { background: var(--c-hover); }
+.workflow-background button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.workflow-background button:disabled { cursor: default; opacity: .6; }
+@media (pointer:coarse) { .workflow-background button { min-block-size: 44px; } }

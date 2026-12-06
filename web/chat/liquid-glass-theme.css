@@ -695,7 +695,7 @@ select.rp-select-field:not([multiple]) {
   padding: 10px 16px !important;
 }
 
-.assistant-body pre {
+.assistant-body pre:not(.code-frame > pre) {
   background: var(--lg-glass-code) !important;
   border: 1px solid var(--lg-rim) !important;
   border-radius: 14px !important;

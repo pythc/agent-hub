@@ -3,8 +3,57 @@
 .copy-button[data-state=copied]{color:var(--c-success)}
 .copy-button[data-state=failed]{color:var(--c-error,var(--c-text))}
 .copy-button>span:empty{display:none}
-.code-header{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;color:var(--c-muted);padding:7px 10px 7px 16px;background:var(--c-hover);border:1px solid var(--c-line);border-bottom:0;border-radius:12px 12px 0 0}
-.code-header+pre{margin-top:0!important;border-top-left-radius:0!important;border-top-right-radius:0!important}
+.code-frame {
+  position: relative;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin-block: 14px;
+  border: 1px solid var(--c-line);
+  border-radius: 12px;
+  background: var(--lg-glass-code, var(--c-side));
+}
+.code-frame:first-child { margin-block-start: 0; }
+.code-frame:last-child { margin-block-end: 0; }
+.code-frame > .code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 5px 0 14px;
+  color: var(--c-muted);
+  font-size: var(--roppo-font-meta, 12px);
+  line-height: 1.3;
+}
+.code-frame .code-header > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-frame > .code-header:not([data-language]) {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 5px;
+  z-index: 1;
+  padding: 0;
+}
+.code-frame .copy-button { inline-size: 30px; block-size: 29px; padding-inline: 0; }
+.code-frame .copy-button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.message .code-frame > pre {
+  margin: 0;
+  padding: 12px 14px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  overflow: auto;
+  white-space: pre;
+  tab-size: 2;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: var(--appearance-code-size, 13px);
+  line-height: 1.65;
+}
+.code-frame > pre code { font: inherit; }
+.message .code-header[data-language] + pre { padding-block-start: 3px; }
+.message .code-header:not([data-language]) + pre { margin-inline-end: 36px; padding-inline-end: 7px; }
+@media (pointer: coarse) {
+  .code-frame .copy-button { inline-size: 44px; block-size: 44px; }
+  .message .code-header:not([data-language]) + pre { margin-inline-end: 50px; }
+}
 .user-bubble>div>p:first-child{margin-top:0}.user-bubble>div>p:last-child{margin-bottom:0}
 .user-bubble pre{overflow:auto;max-width:100%;white-space:pre;tab-size:2}
 .message .katex{font-size:1.08em}.message .katex-display{max-width:100%;overflow-x:auto;overflow-y:hidden;padding-block:4px;margin-block:16px}

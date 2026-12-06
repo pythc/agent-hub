@@ -1325,6 +1325,8 @@ function Chat(p: ChatProps) {
       attachmentBlocked || readingTeam ||
       sending;
   const hasCurrentAssistants=!!snapshot?.assistants.length;
+  const backgroundTeam=snapshot?.backgroundRuns.findLast(task=>task.assistants?.length);
+  const assistantRunId=running&&hasCurrentAssistants ? run?.id : backgroundTeam?.id ?? (hasCurrentAssistants ? run?.id : undefined);
   // The latest message may be queued behind the request that's actually executing.
   const stoppableRun=snapshot?.conversation.id===id && !snapshot?.conversation.archived
     ? reply?.runId ?? (run && (running || run.waitingOnTask) ? run.id : undefined) : undefined;
@@ -1335,13 +1337,13 @@ function Chat(p: ChatProps) {
     const current=assistantReveal.current;
     const hadSnapshot=current.initialized;
     current.initialized=true;
-    if(!run||!hasCurrentAssistants||current.run===run.id)return;
-    current.run=run.id;
-    setRevealedAssistantRun(run.id);
+    if(!assistantRunId||current.run===assistantRunId)return;
+    current.run=assistantRunId;
+    setRevealedAssistantRun(assistantRunId);
     // The initial read may include history or a newly submitted run that already finished.
-    if(hadSnapshot||running||submittedRun.current===run.id)openBench('branches');
+    if(hadSnapshot||running||backgroundTeam?.id===assistantRunId||submittedRun.current===assistantRunId)openBench('branches');
   },[id,snapshot?.conversation.id,snapshot?.conversation.executionMode,snapshot?.conversation.archived,
-    configuring,readonly,around,run?.id,running,hasCurrentAssistants]);
+    configuring,readonly,around,assistantRunId,running,backgroundTeam?.id]);
   const welcome=!snapshot?.conversation.forkedFrom&&!readonly&&!loading&&!snapshot?.messages.length&&!localMessages.length&&!running;
   const planning=snapshot?.conversation.id===id?snapshot?.planning??null:null;
   const livePlan=planning&&planning.state!=='approved'&&planning.state!=='cancelled'?planning:null;
@@ -1375,12 +1377,18 @@ function Chat(p: ChatProps) {
   const [usageRefresh, setUsageRefresh] = useState(0);
   const usage = useCurrentContext(configuring || readonly ? null : id, surface === 'direct' ? rootCall?.runId : run?.id, ready?.model, ready?.backend,
     rootCall?.id, rootCall?.usageRevision, surface !== 'direct' && (running || (panel && contextCard!=='hidden')), loadContext, usageRefresh, surface === 'direct');
-  const selectedRun = branchTarget && snapshot?.messages.find(message => message.runId===branchTarget.runId && message.assistants?.length)?.assistants;
-  const branchAssistants = selectedRun ?? (snapshot?.assistants.length ? snapshot.assistants
-    : snapshot?.messages.findLast(message => message.role === 'user' && message.assistants?.length)?.assistants ?? []);
+  const selectedAssistants = branchTarget && (snapshot?.backgroundRuns.find(task => task.id===branchTarget.runId)?.assistants
+    ?? snapshot?.messages.find(message => message.runId===branchTarget.runId && message.assistants?.length)?.assistants);
+  const activeAssistants = assistantRunId && (assistantRunId===backgroundTeam?.id ? backgroundTeam.assistants : snapshot?.assistants);
+  const branchAssistants = selectedAssistants || activeAssistants ||
+    snapshot?.messages.findLast(message => message.role === 'user' && message.assistants?.length)?.assistants || [];
   const branchRunId = branchAssistants[0]?.runId;
+  const branchStart = snapshot?.calls.find(call => call.kind === 'direct' && call.runId === branchRunId)?.startedAt;
   const branchCall = snapshot?.calls.findLast(call => call.kind === 'direct' && call.runId === branchRunId);
-  const branchTiming = run?.id === branchRunId ? run : branchCall;
+  const branchLeadRunning = !!branchRunId && (run?.id===branchRunId && running ||
+    reply?.runId===branchRunId && reply.state==='running' || branchCall?.state==='running');
+  const branchBackgroundRunning = !!snapshot?.backgroundRuns.some(task => task.id===branchRunId && task.jobs>0);
+  const branchRunning = branchLeadRunning || branchBackgroundRunning;
   const arrivals = p.arrivals;
   if (snapshot && arrivals.current.conversationId !== snapshot.conversation.id) arrivals.current = {
     conversationId:snapshot.conversation.id, since:Date.now(), seen:new Set(snapshot.messages.map(m=>m.id)),
@@ -1390,7 +1398,7 @@ function Chat(p: ChatProps) {
       setError(e instanceof ApiError ? e.code : "network_error");
   };
   const stopAssistant=async (runId:string,jobId:string)=>{
-    if (!id || run?.id!==runId) return;
+    if (!id || snapshot?.conversation.id!==id) return;
     try { await api('/conversations/'+id+'/assistants',{runId,jobId}); await refresh(); }
     catch (e) { fail(e); }
   };
@@ -2450,11 +2458,11 @@ function Chat(p: ChatProps) {
                     <AgentBranches key={branchRunId} assistants={branchAssistants} calls={snapshot?.calls}
                       target={branchTarget?.runId===branchRunId ? branchTarget : undefined}
                       revealMember={(runId,id)=>setBranchTarget({runId,id})}
-                      start={branchTiming?.startedAt ?? branchCall?.startedAt} end={branchTiming?.endedAt ?? branchCall?.endedAt}
-                      running={!!branchRunId && run?.id===branchRunId && running}
+                      start={branchStart} end={branchCall?.endedAt}
+                      running={branchRunning} leadRunning={branchLeadRunning}
                       primaryUsage={rootCall?.runId===branchRunId ? usage.data : undefined}
                       loadTeam={id ? loadTeamContext : undefined} teamRevision={teamUsageRevision} L={L}
-                      onStop={branchRunId && !readonly && !snapshot?.conversation.archived && run?.id===branchRunId
+                      onStop={branchRunId && branchRunning && !readonly && !snapshot?.conversation.archived
                         ?jobId=>stopAssistant(branchRunId,jobId):undefined}/>
                   </Suspense>,
                   context:active=><ContextUsageInspector conversation={id??undefined} current={usage} L={L} direct focusOnReveal={false}

@@ -2,6 +2,7 @@ import {defaultUrlTransform} from 'react-markdown'
 import type {ChatDelivery} from '../../src/chat-deliveries.ts'
 import {deliveryHref} from './delivery-links.ts'
 import {MarkdownTextPrimitive, type SyntaxHighlighterProps} from '@assistant-ui/react-markdown'
+import type {Element, Root} from 'hast'
 import remarkMath from 'remark-math'
 import remarkGfm from 'remark-gfm'
 import rehypeKatex from 'rehype-katex'
@@ -9,6 +10,18 @@ import {normalizeMath,remarkDisplayMath} from './math.ts'
 import {CopyButton} from './copy-button.tsx'
 import { SlackSearchLink, liveLink } from './slack-live-search.tsx'
 import 'katex/dist/katex.min.css'
+
+function codeFrames(){
+  function wrap(node:Root|Element){
+    node.children.forEach((child,index)=>{
+      if(child.type!=='element')return
+      if(child.tagName==='pre' && child.children.some(item=>item.type==='element' && item.tagName==='code')){
+        node.children[index]={type:'element',tagName:'div',properties:{className:['code-frame']},children:[child]}
+      }else wrap(child)
+    })
+  }
+  return wrap
+}
 
 function DiffCode({code, components: {Pre, Code}}: SyntaxHighlighterProps) {
   const lines = code.replace(/\n$/, '').split('\n')
@@ -22,7 +35,17 @@ export default function Markdown({L,files}:{L:(en:string,zh:string)=>string;file
   return <MarkdownTextPrimitive smooth={false} defer preprocess={normalizeMath}
     componentsByLanguage={{diff: {SyntaxHighlighter: DiffCode}}}
     remarkPlugins={[remarkGfm,remarkMath,remarkDisplayMath]}
-    rehypePlugins={[[rehypeKatex,{trust:false,strict:'ignore',maxExpand:1000}]]}
+    rehypePlugins={[[rehypeKatex,{trust:false,strict:'ignore',maxExpand:1000}],codeFrames]}
     urlTransform={url=>defaultUrlTransform(files?deliveryHref(url,files):url)}
-    components={{a:({href,children})=>href && liveLink.test(href)?<SlackSearchLink href={href} L={L}>{children}</SlackSearchLink>:href?<a href={href}>{children}</a>:<span>{children}</span>,img:({alt})=><span>{alt}</span>,CodeHeader:({language,code})=><div className="code-header"><span>{language}</span><CopyButton value={code} L={L} label={L('Copy code','复制代码')}/></div>}}/>
+    components={{
+      a:({href,children})=>href && liveLink.test(href)?<SlackSearchLink href={href} L={L}>{children}</SlackSearchLink>:href?<a href={href}>{children}</a>:<span>{children}</span>,
+      img:({alt})=><span>{alt}</span>,
+      CodeHeader:({language,code})=>{
+        const label=language && !/^(text|txt|plain|plaintext)$/i.test(language) ? language : undefined
+        return <div className="code-header" data-language={label||undefined}>
+          {label && <span>{label}</span>}
+          <CopyButton value={code} L={L} label={label?L('Copy code','复制代码'):L('Copy text block','复制文本块')}/>
+        </div>
+      },
+    }}/>
 }
