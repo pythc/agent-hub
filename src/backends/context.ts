@@ -1,14 +1,17 @@
+import { webHistory, type EvidenceEffect, type WebHistoryMode } from './web-history.ts'
 import {EvidenceIndex,passages,type EvidencePassage} from '#roppo-harness'
 import {resourcePage} from '../execution-limits.ts'
 import {textPage,fitResourcePage} from '../context-budget.ts'
 import type {ToolSpec,ToolContent} from '../model.ts'
 
 export const recallSpec:ToolSpec={type:'function',name:'backend_recall',description:'Read retained history from this API conversation. Omit IDs to list/search prior turns; turnId pages a complete turn; callId pages an original tool result or returns its original images. Archived/pruned context remains here. This tool cannot execute work.',inputSchema:{type:'object',properties:{turnId:{type:'string'},callId:{type:'string'},query:{type:'string',maxLength:2000},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:resourcePage.maxCharacters}},additionalProperties:false}}
-interface History {messages:any[];turns:any[];effects:Record<string,{result?:{contentItems:ToolContent[];success:boolean}}>}
+interface History {messages:any[];turns:any[];effects:Record<string,EvidenceEffect>}
 /** A wire projection only: canonical messages, original results and tool receipts are never rewritten. */
-export function contextProjection(history:History,budgetBytes:number,query?:string){
+export function contextProjection(history:History,budgetBytes:number,query?:string,mode?:WebHistoryMode){
+ const indexes = webHistory(history, mode)
  const inlineBytes=Math.max(1024,Math.floor(budgetBytes/2))
  const clipped=(value:string,callId:string)=>{
+  value = indexes.get(callId) ?? value
   if(Buffer.byteLength(value)<=inlineBytes)return value
   const notice='Full tool result is available through backend_recall callId='+callId+'.'
   // Keep machine-readable results valid even when the projection must refer to history.

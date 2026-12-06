@@ -1,3 +1,4 @@
+import type { ModelRequest } from './model.ts'
 import { isAlias, isNode, parseDocument, visit } from 'yaml'
 import { z } from 'zod'
 import { writeTodos, type TodoBoard } from '#roppo-harness'
@@ -48,19 +49,34 @@ export function parseTeamTemplate(raw: string): TeamTemplate {
 
 /** Same instructions for every activation. Only the first one needs the seed.
  * A saved board with zero items was deliberately cleared and must stay empty. */
-export function teamPrompt(node: TeamNode | undefined, board: TodoBoard | undefined, hasTodos=true): string {
-  return [
-    hasTodos && 'Maintain your own Todo with todo_write. Use todo_read as needed. Adjust steps and dependencies freely, patch only changes and verify results before marking complete. Todo never gates tools, delegation or handoff.',
-    !hasTodos ? undefined : board
+function promptParts(node: TeamNode | undefined, board: TodoBoard | undefined, hasTodos: boolean) {
+  const guide = hasTodos && 'Maintain your own Todo with todo_write. Use todo_read as needed. Adjust steps and dependencies freely, patch only changes and verify results before marking complete. Todo never gates tools, delegation or handoff.'
+  const progress = !hasTodos ? undefined : board
       ? 'Continue your existing Todo (' + board.items.filter(item => item.status === 'completed').length + '/' +
         board.items.length + ' completed). Do not reinitialize it.'
       : node
         ? 'Adapt this initial Todo to your assignment and initialize with todo_write: ' + JSON.stringify({ items: node.todo })
-        : 'Create your own Todo for the assignment with todo_write.',
-    node && 'Your role: ' + node.id + ' — ' + node.description + '\n' + node.instructions,
+        : 'Create your own Todo for the assignment with todo_write.'
+  const role = node && 'Your role: ' + node.id + ' — ' + node.description + '\n' + node.instructions
+  const rest = [
     node?.tools?.length && 'Optional tool suggestions: ' + node.tools.join(', '),
     node?.children.length && 'Direct members: ' + JSON.stringify(node.children.map(({ id, description }) => ({ id, description }))) +
       '\nUse a role ID as direct_delegate template for a new instance or assistant_message id to contact a member. Use the returned instance ID to continue a specific assistant. Optionally pass parentTodoId to link work to your Todo. Update your own progress after reviewing results.',
     'You can work independently, delegate suitable parallel work, or create temporary assistants without a template.',
-  ].filter(Boolean).join('\n')
+  ]
+  const lines = (parts: (string | false | 0 | undefined)[]) => parts.filter(Boolean).join('\n')
+  return {
+    source: lines([guide, progress, role, ...rest]),
+    stable: lines([guide, role]),
+    live: lines([progress, ...rest]),
+  }
+}
+
+export function teamPrompt(node: TeamNode | undefined, board: TodoBoard | undefined, hasTodos=true) {
+  return promptParts(node, board, hasTodos).source
+}
+
+export function withTeamPrompt(request: ModelRequest, node: TeamNode | undefined, board: TodoBoard | undefined, hasTodos: boolean): ModelRequest {
+  const layout = promptParts(node, board, hasTodos)
+  return { ...request, directLayout: layout, instructions: layout.source + '\n' + request.instructions }
 }

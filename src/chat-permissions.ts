@@ -72,7 +72,8 @@ export function operationResult(value: ToolResult): ToolResult {
       return {success:(decision==='complete'||decision==='executing')&&value.success,contentItems:[{type:'inputText',text}]}
     }
   }
-  return operation
+  // Preserve the host-owned connector mark on an already public read result.
+  return 'permission' in value ? operation : value
 }
 
 /** Retry IDs and display-only facts are excluded from the durable identity of a Chat operation. */

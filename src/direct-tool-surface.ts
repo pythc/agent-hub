@@ -10,6 +10,7 @@ import type { ModelRequest } from './model.ts'
 import { isParallelRead } from './tool-dispatch.ts'
 import { modelToolCalls } from './execution-limits.ts'
 import { z } from 'zod'
+import { webPreview } from './direct-web-results.ts'
 import { collectDirectAccess, receiptInput, withDirectSignal } from './direct-tool-results.ts'
 
 type Result = Awaited<ReturnType<NonNullable<ModelRequest['onTool']>>>
@@ -57,7 +58,10 @@ export function withDirectToolSurface(
     if (scopedReader) issued.add(ref)
     return ref
   }
-  const helps = 'Use tools.<name>(args) inside code_mode. Each action returns {success,contentItems}.'
+  const helps = 'Use tools.<name>(args) inside code_mode. Each action returns {success,contentItems}.' +
+    (tools.some(t => t.name === 'direct_connector_read' || t.name === 'connector_tool_call')
+      ? ' For known batches you can filter, deduplicate or sort there. Return evidence, exceptions and source links.'
+      : '')
   const definitions: ToolDefinition[] = [...tools] as ToolDefinition[]
   if (scopedReader)
     definitions.push({
@@ -122,10 +126,23 @@ export function withDirectToolSurface(
         reader,
       )) as Json,
   })
-  const guidance = [surface.guidance, surface.tools.some((t) => t.name === codeTool.name) && helps]
+  const guidance = [surface.guidance, surface.tools.some((t) => t.name === codeTool.name) && helps,
+    surface.tools.some(t => t.name === 'todo_write') &&
+      'Add {"items":[{"id":"a","title":"Verify"}]}, patch {"updates":[{"id":"a","status":"running"}]}. Batch Todo changes with independent reads in one reply when useful. Verify before completing.',
+  ]
     .filter(Boolean)
     .join(' ')
-  const offered = surface.tools.map((t) => ({ type: 'function' as const, ...t }))
+  // A display preference on direct calls only. Programs always get the original
+  // tool contract and input, and grants never see the presentation option.
+  const webTools = new Set(['direct_connector_read', 'connector_tool_call'])
+  const offered = surface.tools.map((t) => {
+    const spec = { type: 'function' as const, ...t }
+    const fields = t.inputSchema.properties
+    if (!webTools.has(t.name) || !fields || typeof fields !== 'object' || Array.isArray(fields)) return spec
+    return { ...spec, inputSchema: { ...t.inputSchema, properties: { ...fields,
+      webView: { type: 'string', enum: ['compact', 'full'], description: 'Optional for web calls. Compact shortens search snippets. Full pins details or returns a receipt.' },
+    } } }
+  })
   return {
     ...request,
     tools: offered,
@@ -140,6 +157,13 @@ export function withDirectToolSurface(
         })),
     onTool: (name, args, id) =>
       collectDirectAccess(async () => {
+        let view: 'compact' | 'full' | undefined
+        if (webTools.has(name) && args && typeof args === 'object' && 'webView' in args &&
+            (args.webView === 'compact' || args.webView === 'full')) {
+          const { webView, ...input } = args
+          view = webView
+          args = input
+        }
         const result = await surface.call(name, args, id)
         if (name === reader) return fitResourcePage(result, Math.min(16 * 1024, budget))
         // A requested page and image are both direct evidence. Their backend wire cap still applies.
@@ -147,7 +171,9 @@ export function withDirectToolSurface(
           explicitPages.has(name) || result.contentItems.some((b) => b.type === 'inputImage')
             ? budget
             : Math.min(3072, budget)
-        return projectHostedResult(result, limit, (r) => resource(id, r), reader)
+        const present = webTools.has(name) ? webPreview(result, budget, view) : undefined
+        return projectHostedResult(result, limit, (r) => resource(id, r), reader,
+          present ? { maxBytes: budget, present } : undefined)
       }),
   }
 }

@@ -4,6 +4,7 @@ import {inquiryInventory,inquiryInventoryBytes,statusQuestion} from './router-in
 import {begin as beginWorkerAttempt,observe as observeWorkerEvent,isCurrent as currentWorkerAttempt,isDeliverable as deliverableWorkerEvent,type WorkerAttempt,type WorkerEventReceipt} from './async-worker-inbox.ts'
 import {answerCheckpointInquiries,authorizedQuestion,readInquiryReport,finishInquiry,inquiryForInput,unansweredInquiries,queueInquiryReplies,type WorkerInquiry} from './worker-inquiry.ts'
 import {ApiUsage} from './api-usage.ts'
+import {resultWebActivity} from './web-activity.ts'
 
 import {splitPendingNotice,withPendingNotice,withoutPendingNotice} from './chat-pending-notice.ts'
 import {existingFileRequest} from './chat-file-pickup.ts'
@@ -776,7 +777,9 @@ export class Runtime {
       // Code Mode can return a reference to the full result already saved within this call.
       if(call?.saved)return id
       this.store.put('model-tool-receipt',id,{id,activity,...context,scopeId,assignmentId:receiptAssignment,
-        contextId:manifest?.id,at:Date.now(),...(call?{tool:call.name}:{}),...(request.directTurn && {connectorAccessVersion:2,connectorAccess:directAccess()}),result})
+        contextId:manifest?.id,at:Date.now(),...(call?{tool:call.name}:{}),
+        ...(request.directTurn && {connectorAccessVersion:2,connectorAccess:directAccess(),
+          ...(result && typeof result==='object' && resultWebActivity(result) ? {webReceipt:true} : {})}),result})
       if(call)call.saved=true
       return id
     }

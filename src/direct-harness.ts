@@ -1,4 +1,4 @@
-import { teamPrompt, type TeamNode, type TeamTemplate } from './direct-team-template.ts'
+import { withTeamPrompt, type TeamNode, type TeamTemplate } from './direct-team-template.ts'
 import { activateTeamTodos, currentTodos, directTodoCall, directTodoTools, linkDirectTodos, memberTodoPlans, type DirectTodoPlan } from './direct-todos.ts'
 import { todoGuidance } from '#roppo-harness'
 import { DirectPeers, assertPeerGrants } from './direct-peers.ts'
@@ -265,6 +265,7 @@ type ChildInput = {
   forkThread?: string
   forkInstructions?: string
   resumeOf?: string
+  history?: 'focused' | 'full'
   binding?: string
 }
 
@@ -833,6 +834,24 @@ export class DirectHarness {
       return perform(id)
     }, undefined, undefined, shellCallId, readShell), signal)
   }
+  // A continuation has a fresh work ID. Reopen a prior web original only for
+  // the same assistant instance with the same pinned reads. Normal conversation,
+  // cleanup, memory and live connector checks below still apply.
+  private resumedWebRead(owner: WorkOwner, row: {
+    agentId?: string; triggerId: string; webReceipt?: boolean; connectorAccessVersion?: number; connectorAccess?: ConnectorAccess[]
+  }) {
+    if (!owner.agentId || !row.agentId || !row.webReceipt || row.connectorAccessVersion !== 2 ||
+        row.connectorAccess?.length !== 1 || row.connectorAccess[0]!.connection !== 'web-search') return false
+    const current = this.host.store.get<WorkItem>('work', owner.agentId)
+    const origin = this.host.store.get<WorkItem>('work', row.agentId)
+    if (!current?.assistantId || !origin || current.assignmentId !== owner.assignmentId ||
+        origin.assignmentId !== row.triggerId || current.assistantId !== assistantIdentity(origin) ||
+        this.host.memory.cleanup.blocked('work', origin.id, origin)) return false
+    const proof = row.connectorAccess[0]!
+    return !!current.connectorReads?.some(grant => grant.connection === proof.connection &&
+      grant.tool === proof.tool && grant.revision === proof.revision) &&
+      stableDigest(current.connectorReads) === stableDigest(origin.connectorReads ?? [])
+  }
   private async readReceipt(owner: WorkOwner, args: unknown) {
     const { resource, offset, limit } = receiptInput.parse(args),
       id = resource.slice('model-tool-receipt/'.length)
@@ -842,12 +861,13 @@ export class DirectHarness {
       contextId?: string
       connectorAccess?: ConnectorAccess[]
       connectorAccessVersion?: number
+      webReceipt?: boolean
       tool?: string
       result: unknown
     }>('model-tool-receipt', id)
     if (
       !row ||
-      row.agentId !== owner.agentId ||
+      (row.agentId !== owner.agentId && !this.resumedWebRead(owner, row)) ||
       this.host.memory.cleanup.blocked('model-tool-receipt', id, row)
     )
       throw Error('Tool receipt unavailable')
@@ -1048,8 +1068,7 @@ export class DirectHarness {
     const node=teamNode(active.template,path)
     const hasTodos=!!request.tools?.some(t=>t.name==='todo_write')
     const board=hasTodos ? currentTodos(this.host.store,{assignmentId:triggerId,agentId},active.todoHeads?.get(agentId ?? triggerId)) : undefined
-    const guidance=teamPrompt(node,board,hasTodos)
-    return guidance ? {...request,instructions:guidance+'\n'+request.instructions} : request
+    return withTeamPrompt(request,node,board,hasTodos)
   }
   private async peerTurn(request:ModelRequest,inbox:PeerInbox,includeTask:true):Promise<ModelResult>
   private async peerTurn(request:ModelRequest,inbox:PeerInbox,includeTask:false):Promise<ModelResult|undefined>
@@ -1167,7 +1186,7 @@ export class DirectHarness {
     }
     if(!item.threadId || !['completed','failed','interrupted','cancelled'].includes(item.state))throw Error('Assistant has no available conversation to resume')
     const actor=owner.agentId ? this.actors.get(owner.agentId) : undefined
-    const next:ChildInput={...previous,task:message,resumeOf:item.id,binding:this.assistantBinding(owner),
+    const next:ChildInput={...previous,task:message,resumeOf:item.id,history:input.history,binding:this.assistantBinding(owner),
       toolLimit:intersectTools(actor?.tools,previous.toolLimit)}
     if(previous.workspaceTask && previous.project){
       const record=this.workspaces.manager.child(conversation.id,item.id)
@@ -1585,7 +1604,11 @@ export class DirectHarness {
       const assignedReads = allowedTools.has(readAssigned.name) && input.connectorReads
         ? await Promise.all(input.connectorReads.map(read => this.active.get(owner.assignmentId)!.connectors!.describeRead(read, signal)))
         : undefined
-      const codeMode=((input.connectorReads?.length ?? 0)>1 || !!officeTools.length) &&
+      // One parameterized web grant can serve a whole batch of queries or URLs.
+      const webBatch = allowedTools.has(readAssigned.name) && input.connectorReads?.some(read =>
+        read.connection === 'web-search' && read.arguments === 'assistant' &&
+        (read.tool === 'web_search' || read.tool === 'web_read'))
+      const codeMode=((input.connectorReads?.length ?? 0)>1 || !!officeTools.length || !!webBatch) &&
         (!input.toolLimit || input.toolLimit.includes('code_mode'))
       const actor={input,owner:processOwner,tools:[...tools.map(tool=>tool.name),...(codeMode?['code_mode']:[])],instructions:'',threadId:undefined as string|undefined,
         material:(path:string)=>({...get(path),...patches.read(path)}),control:undefined as Parameters<NonNullable<ModelRequest['onActive']>>[0]|undefined}
@@ -1616,6 +1639,7 @@ export class DirectHarness {
         signal,
         activity: { triggerId: run.id, sourceId: conversation.sourceId, agentId: item.id },
         threadId:previous?.threadId, resumeArchived:!!previous,
+        directHistory:previous ? input.history : undefined,
         reuseDynamicTools:!!previous && nativeToolsMatch,
         forkFromThreadId:previous ? undefined : input.forkThread,
         onActive:control=>{actor.control=control;inbox.live(control)},
@@ -1640,7 +1664,7 @@ export class DirectHarness {
           files:input.project ? undefined : input.materials.map(f=>f.path),
           ...(assignedReads && {assignedReads}),
           ...(shared && {sharedWord:shared.path}),
-          instruction:'Continue your own prior investigation. Use your earlier tool results or recheck the assigned file if needed.'}) : JSON.stringify({
+          instruction:'Continue your investigation. Reuse verified findings and check unresolved points. Recover missing evidence before citing.'}) : JSON.stringify({
           task: input.task,
           ...(roster.length && {peers:roster}),
           ...(input.localFileAccess && {localFileAccess:true}),

@@ -84,9 +84,12 @@ export async function projectHostedResult<R extends HostedToolResult>(
   inlineBytes: number,
   retain: (result: R) => Promise<string> | string,
   reader: string,
+  preview?: { maxBytes: number; present(resource: string, reader: string): R | undefined },
 ) {
   if (protocolBytes(result) <= inlineBytes) return result
   const resource = await retain(result)
+  const shown = preview?.present(resource, reader)
+  if (shown && preview && protocolBytes(shown) <= preview.maxBytes) return shown
   return {
     success: result.success,
     contentItems: [

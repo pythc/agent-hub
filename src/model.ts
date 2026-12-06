@@ -22,6 +22,9 @@ export interface ModelOutput {id:string;type:'start'|'delta'|'end'|'commit';text
 export interface ModelRequest {
   /** Chat owns this model turn and supplies its entire tool surface. */
   directTurn?:boolean
+  /** Host-built instruction segments. Never persist these in a provider thread. */
+  directLayout?: { source: string; stable: string; live: string }
+  directHistory?: 'focused' | 'full'
   /** Host identity shared across tool loops, child executions and parent continuations. */
   harnessTask?:import('#roppo-harness').HarnessTaskRef
   onHarnessActivation?:(activation:import('./backends/harness-turn-store.ts').HarnessActivation)=>void

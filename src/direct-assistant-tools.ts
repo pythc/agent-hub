@@ -46,6 +46,7 @@ export const delegateInput = z
   .strict()
 // Keep an object at the schema root for providers that reject top-level unions.
 const messageFields = z.strictObject({
+  history: z.enum(['focused','full']).optional().describe('Resuming a child: focus on indexed evidence or keep full web history for close reading.'),
   scope: z.literal('peer').optional(),
   question: z.literal(true).optional(),
   replyTo: z.string().regex(/^[a-f0-9]{64}$/).optional(),
@@ -56,9 +57,9 @@ const messageFields = z.strictObject({
   offset: z.number().int().nonnegative().optional(),
 })
 export const messageInput=messageFields.transform((args,ctx)=>{
-  if (args.list && !args.parentTodoId && !args.id && !args.message && !args.question && !args.replyTo) return {list:true as const,scope:args.scope,offset:args.offset ?? 0}
-  if (!args.list && args.id && args.message && args.offset===undefined && ((!args.question && !args.replyTo) || args.scope==='peer' && !(args.question && args.replyTo)))
-    return {id:args.id,message:args.message,scope:args.scope,question:args.question,replyTo:args.replyTo,parentTodoId:args.parentTodoId}
+  if (args.list && !args.history && !args.parentTodoId && !args.id && !args.message && !args.question && !args.replyTo) return {list:true as const,scope:args.scope,offset:args.offset ?? 0}
+  if (!args.list && (!args.history || !args.scope) && args.id && args.message && args.offset===undefined && ((!args.question && !args.replyTo) || args.scope==='peer' && !(args.question && args.replyTo)))
+    return {id:args.id,message:args.message,history:args.history,scope:args.scope,question:args.question,replyTo:args.replyTo,parentTodoId:args.parentTodoId}
   ctx.addIssue({code:'custom',message:'Supply id and message, or list=true and an optional offset.'})
   return z.NEVER
 })

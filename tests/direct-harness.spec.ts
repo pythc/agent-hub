@@ -4719,3 +4719,50 @@ it.runIf(Boolean(process.env.ROPPO_TEST_WORD_BINARY))(
     const head=f.h.chat.wordPreview(f.c.id,'owner',summary!.attachmentId,summary!.sharedHead!)
     expect(Buffer.from(await f.h.chat.wordPreviewBytes(f.c.id,'owner',head,false))).toEqual(readFileSync(filePath))
   },45000)
+
+it('keeps compact web originals scoped to the same resumed assistant and verifies the original on demand', async () => {
+  const data = { queries:[{query:'annual report'}], candidates:[
+    {url:'https://archive.example/item',title:'Revision',snippet:'summary '.repeat(2300)+'original-only'},
+  ] }
+  const reads=[{connection:'web-search',tool:'web_search',arguments:'assistant'}]
+  let resource='', restored=false, denied=false
+  const f=fixture(async request=>{
+    if (request.role !== 'subagent') {
+      const [job]=await use(request,'direct_delegate',{tasks:[{task:'check',files:[],connectorReads:reads}]})
+      expect(job).toMatchObject({state:'completed'})
+      const [sibling]=await use(request,'direct_delegate',{tasks:[{task:'sibling',files:[],connectorReads:reads}]})
+      expect(sibling).toMatchObject({state:'completed'})
+      await use(request,'assistant_message',{id:job.assistantId??job.id,message:'recheck',history:'focused'})
+      return 'done'
+    }
+    const input=JSON.parse(request.input)
+    if(input.task==='check') {
+      expect(request.tools?.some(t=>t.name==='code_mode')).toBe(true)
+      const result=await use(request,'direct_connector_read',{index:0,arguments:{text:JSON.stringify(data)}})
+      expect(result.candidates[0].snippet.length).toBeLessThan(130)
+      resource=result.roppoOriginal.resource
+    } else if(input.task==='sibling') {
+      denied=!(await request.onTool!('resource_read',{resource},randomUUID())).success
+    } else {
+      expect(request.directHistory).toBe('focused')
+      let original='', offset:number|null=0
+      while(offset!==null) {
+        const page=await use(request,'resource_read',{resource,offset,limit:12000})
+        original+=page.text
+        offset=page.nextOffset
+      }
+      expect(JSON.parse(JSON.parse(original).contentItems[0].text)).toEqual(data)
+      restored=true
+    }
+    return 'verified'
+  }, cwd=>({
+    execution:{direct:{toolConnections:['web-search']},workers:[]},
+    toolConnections:{'web-search':{
+      transport:{kind:'stdio',command:process.execPath,args:[fileURLToPath(new URL('./fixtures/mcp-tool-server.mjs',import.meta.url)),join(cwd,'web-calls'),'web-plain']},
+      allowedTools:['web_search'],readOnlyTools:['web_search'],assistantReadTools:['web_search'],timeoutMs:5000,
+    }},
+  }))
+  await f.settle(f.send('audit with assistants',true))
+  expect(resource).toMatch(/^model-tool-receipt\//)
+  expect({denied,restored}).toEqual({denied:true,restored:true})
+})

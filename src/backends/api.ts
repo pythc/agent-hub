@@ -1,3 +1,5 @@
+import { responsesInstructions } from './direct-instructions.ts'
+import { webEvidenceKind } from '../direct-web-results.ts'
 import {HarnessTurnStore, hostArtifactBindings} from './harness-turn-store.ts'
 import {undispatchedToolResult,WorkerToolNotDispatched} from '../worker-tool-dispatch.ts'
 import {createGeminiProvider, runHarness, type ModelProvider, type HarnessTool, type JsonObject, type Message, type ModelUsage as HarnessUsage} from '#roppo-harness'
@@ -30,7 +32,7 @@ export interface ThreadStore {
 }
 type Call={id:string;name:string;arguments:string;namespace?:string}
 type ToolResult={contentItems:ToolContent[];success:boolean}
-type Effect={call:Call;digest:string;state:'started'|'completed';result?:ToolResult}
+type Effect={call:Call;digest:string;webEvidence?:'search'|'read';state:'started'|'completed';result?:ToolResult}
 interface ApiThread {
  format:1;id:string;backendId:string;kind:string;endpoint:string;model:string;cwd:string;messages:any[];turns:any[];effects:Record<string,Effect>;pending?:Call[];geminiHistoryBinding?:string
 }
@@ -143,7 +145,7 @@ export class ApiModel implements Model {
  }
  private body(t:ApiThread,instructions:string,r:ModelRequest,historyBytes=Infinity){
   const d=this.definition,tools=r.tools??[]
-  const context=tools.some(t=>t.name===recallSpec.name)?contextProjection(t,Math.min(historyBytes,Math.floor(Math.min(d.maxContextBytes,r.contextBudget?.maxBytes??d.maxContextBytes)/2)),r.input):{messages:t.messages,notice:''}
+  const context=tools.some(t=>t.name===recallSpec.name)?contextProjection(t,Math.min(historyBytes,Math.floor(Math.min(d.maxContextBytes,r.contextBudget?.maxBytes??d.maxContextBytes)/2)),r.input,r.directTurn ? r.directHistory ?? 'auto' : undefined):{messages:t.messages,notice:''}
   t={...t,messages:context.messages}
   const freeText=(r.suppliedText||r.directTurn)&&r.schema.type!=='object'
   const format=freeText?{}:apiOutputFormat(d,r.schema)
@@ -153,13 +155,14 @@ export class ApiModel implements Model {
   if(d.kind==='gemini')return {model:t.model,messages:[{role:'system',content:finalInstructions},...t.messages],tools}
   if(d.kind==='anthropic')return {...d.parameters,...(r.onOutput?{stream:true}:{}),model:t.model,max_tokens:d.maxOutputTokens,system:finalInstructions,messages:t.messages,...format,...(tools.length?{tools:tools.map(s=>({name:s.name,description:s.description,input_schema:s.inputSchema}))}:{})}
   if(d.kind==='openai-responses'){
+   const layout = responsesInstructions(r,t.model,d.baseUrl,finalInstructions)
    const functions=tools.map(s=>({type:'function',name:s.name,description:s.description,parameters:s.inputSchema,strict:false}))
    return {
     ...this.parameters(),
     model:t.model,
     ...(!d.subscription&&{max_output_tokens:d.maxOutputTokens}),
-    instructions:finalInstructions,
-    input:t.messages,
+    instructions:layout?.instructions ?? finalInstructions,
+    input:layout ? [layout.developer,...t.messages] : t.messages,
     store:false,
     ...(d.subscription||r.onOutput?{stream:true}:{}),
     include:['reasoning.encrypted_content'],
@@ -533,6 +536,7 @@ export class ApiModel implements Model {
           call,
           digest: hash(call.name + '\n' + call.arguments),
           state: 'completed',
+          ...(r.directTurn && webEvidenceKind(result) && { webEvidence: webEvidenceKind(result) }),
           result,
         }
         turn.items.push({
