@@ -12,7 +12,7 @@ import { DirectConnectors, readAssigned, readWithAssistantArguments } from './di
 import { type PinnedRead } from './connector-read-grants.ts'
 import { directInstructions, directAssistantInstructions } from './direct-instructions.ts'
 import { stableDigest } from './sources.ts'
-import { basename, isAbsolute, join } from 'node:path'
+import { basename, extname, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { AssistantPatches, privateWorkspaceProposal, applyArtifactInput, directArtifactReader, reviewDirectProposal, type DirectFileProposal } from './direct-proposals.ts'
 import { HostedApprovalGate, TaskTeam, parseDelegation, scheduleDelegation, withDependencyProposals, InFlight, changeSchema, parseFileChange, fileChangeCommand, type JsonObject, applyTextReplacements, readReportText, ToolNotExecutedError } from '#roppo-harness'
@@ -29,6 +29,7 @@ import { CapabilityLibrary } from './capability-library.ts'
 import type { TemplateEntry } from './worker-templates.ts'
 import type { ToolResult } from './chat-permissions.ts'
 import { ChatError } from './chat-errors.ts'
+import { chatScreenshotId, chatSendImagesInput, chatSendImagesTool } from './chat-images.ts'
 import { terminalFacts, terminalInput, terminalRead, workspaceTerminalTool as terminalDefinition } from './terminal-contract.ts'
 import { abortable } from './abortable.ts'
 import { textPage } from './context-budget.ts'
@@ -67,7 +68,7 @@ import {
 
 import { changeLocalFile, localFilePath, localFiles, localMutationTarget, parseLocalChange, saveLocalText, withLocalMutation } from './local-files.ts'
 import { sharedWord } from './connected-apps/shared-word.ts'
-import { isOfficeConnection } from './connected-apps/office-operations.ts'
+import { isOfficeConnection, officeExtensions, officeKinds } from './connected-apps/office-operations.ts'
 
 
 const directJobInput = jobInput.extend({ action: z.enum([...jobInput.shape.action.options, 'input']),
@@ -181,7 +182,7 @@ const deliverTool = spec(
 )
 const attachmentTool = spec(
   'direct_attachment',
-  'Read a file attached to this conversation. Text results can be paged.',
+  'Open a sent chat attachment by ID. Read images using a direct tool call. Continue text and Office pages with nextOffset.',
   attachmentInput
 )
 type TurnRef = Pick<ModelResult, 'threadId' | 'turnId'>
@@ -483,6 +484,10 @@ export class DirectHarness {
     return this.workspace(next,workspace)
   }
   private needsWorkspaceTool(name:string,args:unknown){
+    if(name===chatSendImagesTool.name){
+      const input=chatSendImagesInput.safeParse(args)
+      return input.success && input.data.images.some(reference=>!chatScreenshotId(reference))
+    }
     if(name==='connector_tool_call'){
       const input=connectionCallInput.safeParse(args)
       const path=input.success && input.data.arguments.filePath
@@ -1969,7 +1974,8 @@ export class DirectHarness {
         case 'direct_attachment': {
           const { id, offset } = attachmentInput.parse(args)
           const value = this.host.chat.uploads.directRead(id, owner.assignmentId, offset)
-          this.active.get(owner.assignmentId)!.attachments.add(id)
+          const active = this.active.get(owner.assignmentId)!
+          active.attachments.add(id)
           if (value.kind === 'image')
             return {
               success: true,
@@ -1977,6 +1983,17 @@ export class DirectHarness {
                 { type: 'inputImage' as const, imageUrl: 'data:' + value.mimeType + ';base64,' + value.data }
               ]
             }
+          if(value.kind==='file' && this.toolAllowed(owner,'connector_tool_call')){
+            const kind=officeKinds.find(kind=>officeExtensions[kind]===extname(value.name).toLowerCase())
+            const connectors=active.connectors!
+            const connection=kind && 'app:office-'+kind
+            if(connection && connectors.apps.entries().some(([id])=>id===connection)){
+              const tool=kind+'_read'
+              const {revision,readOnly}=connectors.apps.prepare(connection,tool)
+              if(!readOnly)throw new ToolNotExecutedError('Office attachment reader is unavailable')
+              return await connectors.callApp(owner,{connection,tool,requestId:callId,arguments:{attachmentId:id,offset}},revision,signal)
+            }
+          }
           return response(value)
         }
         case 'router_memory': {
@@ -2180,6 +2197,9 @@ export class DirectHarness {
           this.assert(owner, signal)
           return response(this.host.chat.deliverDirect(owner.assignmentId, basename(path), bytes))
         }
+        case chatSendImagesTool.name:
+          if(owner.agentId || !this.toolAllowed(owner,name))throw new ToolNotExecutedError('Image sharing is unavailable for this turn')
+          return this.host.chat.sendImages({triggerId:owner.assignmentId},owner.cwd,args)
         case 'workspace_terminal': {
           const input = terminalInput.parse(args)
           if (input.action==='open') {
@@ -2398,6 +2418,7 @@ export class DirectHarness {
       const trigger = store.triggers.get(id)!,
         scoped = this.host.scopes.context(trigger, conversation.discussion)
       let tools = [listTool, searchTool, readTool, deliverTool, attachmentTool, receiptTool, run.allowSubagents ? assistantJobTool : jobTool]
+      if(this.toolAllowed(owner,chatSendImagesTool.name))tools.push(chatSendImagesTool)
       if (scoped && this.host.agentMemory.enabled(scoped)) tools.push(...memoryToolSpecs)
       const mcpConnections = this.connections(owner)
       if (active.connectors.apps.size || mcpConnections.length) tools.push(...mcpSpecs)
@@ -2471,7 +2492,7 @@ export class DirectHarness {
         allowSubagents: run.allowSubagents === true,
         planOnly: run.startPlan === true,
         quote,
-        attachments: message.attachments?.map(({ id, name }) => ({ id, name })),
+        attachments: message.attachments?.map(({ id, name, mimeType, bytes }) => ({ id, name, mimeType, bytes })),
         workspace: cwd
       }
       let input = JSON.stringify(payload)
@@ -2535,6 +2556,8 @@ export class DirectHarness {
           todos.some(tool => tool.name==='todo_write')
             ? todoGuidance(canDelegate) + (canDelegate ? ' When assigning a listed item, pass todoId in direct_delegate and update its status yourself.' : '')
             : undefined,
+          message.attachments?.length
+            ? 'Use direct_attachment with the supplied IDs to inspect the attachments needed for this request. Call it directly when reading an image.' : undefined,
           mcpConnections.some(id => id.startsWith('ssh:'))
             ? 'For a task that names an SSH workspace, use the matching ssh: connection for its files and commands. Use workspace_info to confirm the remote directory. Local file and shell tools work on this host.'
             : undefined,

@@ -61,6 +61,7 @@
     "remark-gfm": "4.0.1",
     "remark-math": "6.0.0",
     "remark-parse": "11.0.0",
+    "sharp": "0.35.6",
     "smol-toml": "1.9.1",
     "string-width": "7.2.0",
     "tsx": "4.23.15",

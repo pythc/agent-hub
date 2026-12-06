@@ -1,5 +1,5 @@
 import {afterEach, expect, it, vi} from 'vitest'
-import {apiModelCatalog,catalogModelWindow, selectableModelIds, subscriptionContextWindow} from '../src/backends/model-catalog.ts'
+import {apiModelCatalog,catalogModelWindow, selectableModelIds, subscriptionModelMetadata} from '../src/backends/model-catalog.ts'
 import {catalogReasoning} from '../src/model-capabilities.ts'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -12,13 +12,16 @@ it('enables compaction only for the selected model with valid token limits',()=>
  for(const id of ['unknown','invalid','other'])expect(catalogModelWindow(rows,id)).toBeUndefined()
 })
 
-it('reads the default subscription window separately from the maximum and compaction limits',()=>{
- const rows=[{slug:'sol',context_window:500000,max_context_window:872000},
-  {id:'other',context_window:32000},{slug:'no-default',max_context_window:1000000},{slug:'invalid',context_window:-1}]
- expect(subscriptionContextWindow(rows,'sol')).toBe(500000)
- expect(subscriptionContextWindow(rows,'other')).toBe(32000)
+it('reads default windows and image input for each subscription model independently',()=>{
+ const rows=[{slug:'sol',context_window:500000,max_context_window:872000,input_modalities:['text','image']},
+  {id:'other',context_window:32000,input_modalities:['text']},
+  {slug:'no-default',max_context_window:1000000,input_modalities:['image']},
+  {slug:'invalid',context_window:-1,input_modalities:['image',null]}]
+ expect(subscriptionModelMetadata(rows,'sol')).toEqual({context:500000,images:true})
+ expect(subscriptionModelMetadata(rows,'other')).toEqual({context:32000,images:false})
+ expect(subscriptionModelMetadata(rows,'no-default')).toEqual({context:undefined,images:true})
  expect(catalogModelWindow(rows,'sol')).toBeUndefined()
- for(const id of ['no-default','invalid','unknown'])expect(subscriptionContextWindow(rows,id)).toBeUndefined()
+ for(const id of ['invalid','unknown'])expect(subscriptionModelMetadata(rows,id)).toEqual({context:undefined,images:undefined})
 })
 
 it.each([

@@ -13,10 +13,13 @@ import { z } from 'zod'
 import { collectDirectAccess, receiptInput, withDirectSignal } from './direct-tool-results.ts'
 
 type Result = Awaited<ReturnType<NonNullable<ModelRequest['onTool']>>>
+export const defaultDirectToolBudget = 128 * 1024
 const inline = [
   'direct_list',
   'direct_read',
   'direct_search',
+  'direct_attachment',
+  'chat_send_images',
   'direct_delegate',
   'todo_write',
   'todo_read',
@@ -44,7 +47,7 @@ export function withDirectToolSurface(
 ): ModelRequest {
   const { onTool, retainToolResult, tools } = request
   if (!onTool || !tools?.length) return request
-  const budget = request.contextBudget?.toolReserveBytes ?? 128 * 1024
+  const budget = request.contextBudget?.toolReserveBytes ?? defaultDirectToolBudget
   const issued = new Set<string>()
   const scopedReader = !tools.some((t) => t.name === 'resource_read') && request.readDirectPage
   const reader = scopedReader ? 'tool_result' : 'resource_read'
@@ -71,8 +74,8 @@ export function withDirectToolSurface(
     inline: [...inline, reader],
     discoveryOnly: ['latex_build'],
     lazySchemas: request.role === 'subagent' ? ['todo_write', 'todo_read'] : undefined,
-    // Adding the two inline checklist tools must not hide existing workspace tools.
-    threshold: 20 + definitions.filter(tool => tool.name === 'todo_write' || tool.name === 'todo_read').length,
+    // Preserve the existing workspace catalog when these controls are added.
+    threshold: 20 + definitions.filter(tool => ['todo_write', 'todo_read', 'chat_send_images'].includes(tool.name)).length,
     maxCalls,
     programTools,
     aliases: Object.fromEntries(programTools.map((name) => ['roppo_' + name, name])),

@@ -291,6 +291,58 @@ it('retains interrupted Todo progress after restart without leaking it into the 
   } finally { await next.close() }
 })
 
+it('shares workspace images and current browser captures in ordinary Chat exactly once',async()=>{
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE9sAAAAASUVORK5CYII=','base64')
+  const f=fixture(async request=>{
+    const id=request.activity!.triggerId!
+    const screenshot=f.h.browser.saveCapture({ticketId:'direct:'+id,assignmentId:id,cwd:request.cwd,sandbox:'read-only',depth:0},'image/png',png)
+    expect(screenshot.runId).toBe(id)
+    const send=(args:unknown)=>request.onTool!('chat_send_images',args,randomUUID())
+    const args={requestId:'example',images:['figure.png',screenshot.resource],caption:'Two views'}
+    expect((await send({...args,images:['figure.png','missing.png']})).success).toBe(false)
+    expect(f.h.store.list('chat-delivery')).toHaveLength(0)
+    const image=await send(args)
+    expect(image.success,image.contentItems[0]?.text).toBe(true)
+    expect(await send(args)).toEqual(image)
+    expect((await send({...args,caption:'Different message'})).success).toBe(false)
+    expect(f.h.chat.hasVisibleAnswer(id)).toBe(false)
+    return 'Image delivery complete.'
+  })
+  const cwd=await f.h.chat.prepareWorkbench(f.c.id,'owner')
+  writeFileSync(join(cwd,'figure.png'),png)
+  const run=f.send('Send these pictures.')
+  await f.settle(run)
+  const published=f.h.chat.view(f.c.id,'owner').messages.filter(message=>message.imageShare)
+  expect(published).toMatchObject([{runId:run,text:'Two views',attachments:[
+    {name:'figure.png',mimeType:'image/png'}, {name:'screenshot.png',mimeType:'image/png'}
+  ]}])
+  expect(Buffer.from(f.h.chat.delivery(f.c.id,'owner',published[0]!.attachments![0]!.id).bytes)).toEqual(png)
+  const screenshot=f.h.browser.screenshot('owner',published[0]!.attachments![1]!.id)
+  expect(readFileSync(screenshot.path)).toEqual(png)
+})
+
+it.runIf(Boolean(process.env.ROPPO_TEST_WORD_BINARY))(
+  'reads a sent Word document by attachment ID through paged Office reads',async()=>{
+    const binary=process.env.ROPPO_TEST_WORD_BINARY!,id=randomUUID()
+    const f=fixture(async request=>{
+      const first=await use(request,'direct_attachment',{id})
+      expect(first).toMatchObject({attachmentId:id,name:'example.docx',nextOffset:16})
+      expect(JSON.stringify(first.blocks)).toContain('First Word marker')
+      const rest=await use(request,'direct_attachment',{id,offset:first.nextOffset})
+      expect(JSON.stringify(rest.blocks)).toContain('Last Word marker')
+      return 'Read the uploaded document.'
+    },{officeCliPath:binary})
+    const path=join(f.source,'example.docx')
+    const office=(args:string[])=>execFileSync(binary,args,{env:{...process.env,OFFICECLI_SKIP_UPDATE:'1'},stdio:'pipe'})
+    office(['create',path])
+    for (const text of ['First Word marker',...Array.from({length:15},(_,i)=>'Paragraph '+i),'Last Word marker'])
+      office(['add',path,'/body','--type','paragraph','--prop','text='+text])
+    office(['close',path])
+    await f.h.chat.uploads.upload(f.c.id,'owner',id,{name:'example.docx',mimeType:'application/octet-stream'},(async function*(){yield readFileSync(path)})())
+    await f.settle(f.h.chat.send(f.c.id,'owner',{text:'Read this Word file.',attachments:[id],clientMessageId:randomUUID()}).runId)
+  },20000,
+)
+
 it('exchanges a question at the depth limit and projects team progress without a parent relay',async()=>{
   const asked=gateForSibling(), calls:string[]=[], seen:string[]=[]
   let cursor=0

@@ -1,5 +1,5 @@
 import {it,expect,afterEach,vi} from 'vitest'
-import {generateKeyPairSync,sign,createHash} from 'node:crypto'
+import {generateKeyPairSync,sign,createHash,randomBytes,randomUUID} from 'node:crypto'
 import {mkdirSync,mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -8,6 +8,7 @@ import {readResponsesStream} from '../src/backends/api.ts'
 import {BackendRegistry} from '../src/backends/registry.ts'
 import {configSchema} from '../src/config.ts'
 import {Runtime} from '../src/runtime.ts'
+import sharp from 'sharp'
 const roots:string[]=[],accounts:SubscriptionAccounts[]=[]
 afterEach(()=>{for(const a of accounts.splice(0))a.close();for(const r of roots.splice(0))rmSync(r,{recursive:true,force:true})})
 function stream(text:string,chunk=3){const b=Buffer.from(text);let i=0;return new ReadableStream<Uint8Array>({pull(c){if(i===b.length){c.close();return}c.enqueue(b.subarray(i,Math.min(b.length,i+chunk)));i=Math.min(b.length,i+chunk)}}).getReader()}
@@ -102,6 +103,56 @@ function stubSubscriptionFetch(infer:(url:URL|string,init:RequestInit)=>Promise<
   return infer(url,init)
  })
 }
+
+it.each(['original','preview','text-only'] as const)('reads a ChatGPT subscription attachment with %s image input',async mode=>{
+ const host=await ordinarySubscriptionChat()
+ const original=mode==='preview'
+  ? await sharp(randomBytes(640*480*3),{raw:{width:640,height:480,channels:3}}).png().toBuffer()
+  : await sharp({create:{width:40,height:30,channels:3,background:'#168559'}}).png().toBuffer()
+ const chat=host.chat.chooseDirectModel(undefined,'owner',{backendId:'plan'}),id=randomUUID()
+ const attachment=await host.chat.uploads.upload(chat.id,'owner',id,{name:'sample.png',mimeType:'image/png'},(async function*(){yield original})())
+ const call={type:'function_call',namespace:'roppo',call_id:'read-image',name:'direct_attachment',arguments:JSON.stringify({id})}
+ const wire:any[]=[]
+ const completed=(output:unknown[])=>new Response(
+  'data: '+JSON.stringify({type:'response.completed',response:{status:'completed',output}})+'\n\n',
+  {headers:{'content-type':'text/event-stream'}},
+ )
+ stubSubscriptionFetch(async(_url,init)=>{
+  wire.push(JSON.parse(String(init.body)))
+  if(wire.length===1)return completed([call])
+  return completed([{type:'message',role:'assistant',content:[{type:'output_text',text:'Attachment checked.'}]}])
+ },()=>Response.json({models:[
+  {slug:'other',input_modalities:['text','image']},
+  {slug:'sol',context_window:500000,input_modalities:mode==='text-only'?['text']:['text','image']},
+ ]}))
+ try{
+  expect(host.config.backends.plan).toMatchObject({images:false})
+  const {runId}=host.chat.send(chat.id,'owner',{text:'Open the attached image.',attachments:[id],clientMessageId:'fixture-image'})
+  await expect.poll(async()=>{
+   await host.tick()
+   return host.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+runId)
+  },{timeout:6000}).toMatchObject({state:'done'})
+  expect(wire).toHaveLength(2)
+  expect(wire[0].tools[0].tools).toContainEqual(expect.objectContaining({name:'direct_attachment'}))
+  expect(JSON.stringify(wire[0].input)).not.toContain(original.toString('base64'))
+  const output=wire[1].input.find((item:any)=>item.type==='function_call_output'&&item.call_id===call.call_id).output
+  const image=output.find((item:any)=>item.type==='input_image')
+  if(mode==='original')expect(image?.image_url).toBe('data:image/png;base64,'+original.toString('base64'))
+  else if(mode==='preview'){
+   expect(image?.image_url,JSON.stringify(output).slice(0,400)).toMatch(/^data:image\/webp;base64,/)
+   expect(Buffer.byteLength(image.image_url)).toBeLessThan(512*1024)
+   expect((await sharp(Buffer.from(image.image_url.split(',')[1],'base64')).metadata()).format).toBe('webp')
+  }else{
+   expect(image).toBeUndefined()
+   expect(output[0].text).toContain('without image support')
+  }
+  expect(host.chat.view(chat.id,'owner').messages.at(-1)?.text).toBe('Attachment checked.')
+  expect(host.chat.uploads.downloadVersion(chat.id,'owner',id,attachment.reference!.sha256!).content).toEqual(original)
+ }finally{
+  vi.unstubAllGlobals()
+  await host.close()
+ }
+},15000)
 
 it.each(['none', 'connect', 'stream', 'catalog unavailable'] as const)(
  'runs ordinary subscription Chat and preserves completed tool results (%s)',

@@ -40,7 +40,7 @@ import type {EntryBinding,RouterRoute,ScopeContext} from './router-scope.ts'
 import type {MessageBatch} from './router-proactive.ts'
 import type {ContextManifest} from './router-memory.ts'
 import {ChatAttachments,chatUploadLimits,type ChatAttachment} from './chat-attachments.ts'
-import {chatSendImagesInput,imagePreviewMime} from './chat-images.ts'
+import {chatScreenshotId,chatSendImagesInput,imagePreviewMime} from './chat-images.ts'
 import {evidenceBytes} from './goal-artifacts.ts'
 import {ChatDeliveries,routerFileInput,type ChatDelivery} from './chat-deliveries.ts'
 import { directTodoPlans } from './direct-todos.ts'
@@ -1079,11 +1079,16 @@ export class ChatSessions {
     this.changed(c.id)
     return true
   }
-  private cardTarget(triggerId:string){
+  private currentOutputTarget(triggerId:string){
     const run=this.host.store.get<ChatRun>('chat-run',triggerId)
     if(!run||run.cancelRequested||run.cancelled||run.feedback)throw new ChatError('decision_unavailable','A current Chat request is required.')
     const c=this.host.store.get<Conversation>('chat-conversation',run.conversationId)!
-    this.get(c.id,c.owner);this.host.routerIngress.authority(triggerId,c.discussion)
+    this.get(c.id,c.owner)
+    return {run,c}
+  }
+  private cardTarget(triggerId:string){
+    const {run,c}=this.currentOutputTarget(triggerId)
+    this.host.routerIngress.authority(triggerId,c.discussion)
     return {run,c}
   }
   sendImages(context:ExecutionContext,cwd:string,args:unknown,assignmentId?:string):ToolResult{
@@ -1100,7 +1105,8 @@ export class ChatSessions {
            !current||current.assignmentId!==assignmentId||current.cwd!==cwd||!['starting','running','background'].includes(current.phase))
           throw new ChatError('image_chat_unavailable','The current task has no active Chat destination.')
       }
-      const {c,run}=worker??this.cardTarget(context.triggerId??'')
+      const {c,run}=worker??this.currentOutputTarget(context.triggerId??'')
+      if(!worker)this.authorizeOutput(run,c)
       if(c.archived)throw new ChatError('image_chat_unavailable','The originating Chat is archived.')
       const runId=worker?.displayRunId??run.id
       const id='chat-images:'+stableDigest([c.id,runId,ticketId??null,requestId])
@@ -1114,8 +1120,9 @@ export class ChatSessions {
         }
         const deliveries:ChatDelivery[]=[]
         const attachments=references.map(ref=>{
-          if(/^asset\/[a-f0-9-]{36}$/i.test(ref)){
-            const asset=this.host.browser.shareScreenshot(ref.slice(6),c.id,[run.id,runId],ticketId)
+          const screenshot=chatScreenshotId(ref)
+          if(screenshot){
+            const asset=this.host.browser.shareScreenshot(screenshot,c.id,[run.id,runId],ticketId)
             if(!asset)throw new ChatError('image_unavailable','Use a browser screenshot owned by the current Chat task.')
             return asset
           }

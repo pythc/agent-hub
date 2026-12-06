@@ -15,12 +15,12 @@ import {chatReactionSpec} from './chat-interactions.ts'
 import {chatReplyPreferences} from './chat-personalization.ts'
 import {collectFeishuGroupMessage,flushDueFeishuGroupMessages} from './feishu-group-inbox.ts'
 import {publicPlanTool,decisionTool} from './chat-workflow.ts'
-import {chatSendImagesTool} from './chat-images.ts'
+import {chatSendImagesTool,fitChatAttachmentImage} from './chat-images.ts'
 import {DirectHarness} from './direct-harness.ts'
 import {chatOpeningSchema,chatOpeningTool,chatStatusTool,firstReplyInstructions,firstReplySchema} from './chat-status.ts'
 import {codeTool} from '#roppo-harness'
 import {withCodeMode} from './code-mode.ts'
-import { withDirectToolSurface } from './direct-tool-surface.ts'
+import { defaultDirectToolBudget, withDirectToolSurface } from './direct-tool-surface.ts'
 import { checkDirectProgram, directAccess, withDirectMcpRead } from './direct-tool-results.ts'
 import {withProgressiveTools} from './progressive-tools.ts'
 import {isParallelRead,isReadOnlyOperation,ToolDispatch} from './tool-dispatch.ts'
@@ -748,11 +748,12 @@ export class Runtime {
     request=this.delegation.restrict(request)
     if(request.tools?.some(tool=>tool.name===chatStatusTool.name))request={...request,instructions:request.instructions+'\nDuring substantial work, use chat_status_update to keep the Chat status concise and current in the user language. Update only when the work stage changes. Lifecycle states are managed by the host.'}
     let hasNativeTooling=false
-    if(request.onTool && request.contextBudget){
-      const invoke=request.onTool,scopeLimit=request.contextBudget.toolReserveBytes
+    if(request.onTool && (request.contextBudget||request.directTurn)){
+      const {onTool:invoke,directTurn,signal}=request,scopeLimit=request.contextBudget?.toolReserveBytes
       request={...request,onTool:async(name,args,id)=>{
         const result=await invoke(name,args,id)
-        if(['router_read','resource_read','orchestrator_eval_read','orchestrator_followup_read'].includes(name))return fitResourcePage(result,scopeLimit)
+        if(directTurn&&name==='direct_attachment')return fitChatAttachmentImage(result,scopeLimit??defaultDirectToolBudget,signal)
+        if(scopeLimit!==undefined&&['router_read','resource_read','orchestrator_eval_read','orchestrator_followup_read'].includes(name))return fitResourcePage(result,scopeLimit)
         return result
       }}
     }
