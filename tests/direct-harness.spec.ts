@@ -187,13 +187,28 @@ it.each([true, false])('keeps parallel Todos advisory when delegation is availab
 it('links a delegated Todo to its real task, keeps child Todos private and requires lead confirmation', async () => {
   const f = fixture(async request => {
     if (request.role === 'subagent') {
-      const stub = request.tools?.find(tool => tool.name==='todo_write')
-      expect(stub?.description).toContain('tool_describe')
-      const schema = await use(request,'tool_describe',{name:'todo_write'})
-      expect(JSON.stringify(schema)).toContain('updates')
+      const write = request.tools?.find(tool => tool.name==='todo_write')
+      const status = {enum:['pending','running','completed','blocked']}
+      expect(write?.inputSchema).toMatchObject({
+        additionalProperties:false,
+        properties:{
+          items:{items:{required:['id','title'],properties:{status,after:{type:'array'}}}},
+          updates:{items:{required:['id'],properties:{status,after:{type:'array'}}}},
+          remove:{type:'array'},
+          revision:{type:'integer'},
+        },
+      })
+      expect(write?.description).toContain('Add new IDs with items')
+      expect(write?.description).toContain('Edit existing IDs with updates')
+      expect(write?.description).toContain('running while working')
+      expect(request.tools?.find(tool => tool.name==='todo_read')?.description).toContain('tool_describe')
       expect((await use(request,'todo_read',{})).items).toEqual([])
-      await use(request,'todo_write',{items:[{id:'a',title:'Private verification',status:'completed'}]})
-      expect((await use(request,'todo_read',{id:'a'})).items).toMatchObject([{title:'Private verification'}])
+      const added = await use(request,'todo_write',{items:[{id:'a',title:'Private verification'}]})
+      expect(added.ready).toEqual(['a'])
+      const invalid = await request.onTool!('todo_write',{updates:[{id:'a',status:'in_progress'}]},randomUUID())
+      expect(invalid.success).toBe(false)
+      await use(request,'todo_write',{revision:added.revision,updates:[{id:'a',status:'completed'}]})
+      expect((await use(request,'todo_read',{id:'a'})).items).toMatchObject([{title:'Private verification',status:'completed'}])
       return 'Verified A'
     }
     await use(request,'todo_write',{items:[

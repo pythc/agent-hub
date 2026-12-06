@@ -73,7 +73,7 @@ export function withDirectToolSurface(
     tools: definitions,
     inline: [...inline, reader],
     discoveryOnly: ['latex_build'],
-    lazySchemas: request.role === 'subagent' ? ['todo_write', 'todo_read'] : undefined,
+    lazySchemas: request.role === 'subagent' ? ['todo_read'] : undefined,
     // Preserve the existing workspace catalog when these controls are added.
     threshold: 20 + definitions.filter(tool => ['todo_write', 'todo_read', 'chat_send_images'].includes(tool.name)).length,
     maxCalls,

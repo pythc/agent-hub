@@ -42,7 +42,12 @@ function schema(input: z.ZodType): JsonObject {
 export const todoTools: ToolDefinition[] = [
   {
     name: 'todo_write',
-    description: 'Track multi-step work. Append items with stable IDs. Omitted after follows the previous item, [] starts independently, shared prerequisites allow parallel work. Patch changed fields via updates, remove by ID. Optional revision guards against stale edits. No work starts here.',
+    description:
+      'Track this task’s checklist. Add new IDs with items (id and title required, status defaults to pending). ' +
+      'Edit existing IDs with updates (id plus changed title, status or after). ' +
+      'Use pending before starting, running while working, completed after verification, or blocked when work cannot proceed. ' +
+      'For new items, omit after to follow the previous item or use [] for no prerequisites. ' +
+      'Use remove to delete by ID and revision to guard stale edits.',
     inputSchema: schema(write),
   },
   {
