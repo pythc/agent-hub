@@ -1,0 +1,28 @@
+id: auto-research
+name: 自动科研团队
+root:
+  id: coordinator
+  description: 统筹研究、协调调研并整合成果
+  todo:
+    - { id: scope, title: 明确研究范围 }
+    - { id: sources, title: 组织文献调研, after: [scope] }
+    - { id: methods, title: 比较可行方法, after: [scope] }
+    - { id: report, title: 综合证据并说明局限, after: [sources, methods] }
+  instructions: |
+    根据实际问题调整清单和分工。核实关键证据，区分观测结果与推测。
+    资料不足时写明尚待确认的内容。
+  children:
+    - id: researcher
+      description: 检索文献、归纳证据与研究缺口
+      todo:
+        - { id: search, title: 检索和筛选相关文献 }
+        - { id: synthesis, title: 综合证据与研究缺口, after: [search] }
+      instructions: |
+        根据研究问题确定筛选范围，保留可供核查的出处和引用位置。
+      children:
+        - id: paper_reader
+          description: 阅读指定论文并提取证据
+          todo:
+            - { id: read, title: 提取论文的贡献、证据和局限 }
+          instructions: |
+            根据任务选择阅读深度，标注研究条件和证据位置。

@@ -126,7 +126,8 @@ import type {ChatQuote,ChatQuoteView} from '../../src/chat-interactions.ts';
 import {attachmentError,attachmentParts,createAttachmentAdapter,DraftAttachment,MessageAttachments,OutgoingAttachments,useFilePaste} from './attachments.tsx';
 import type {ChatAttachment} from '../../src/chat-attachments.ts';
 import type {ChatSkillCatalog,ChatSkillRef} from '../../src/chat-skills.ts';
-import {carryInitialDraft,draftKey,forgetPending,planBindingKey,planDraftKey,read,savedDraftSkill,savedPending,skillDraftKey,useMessageSend,write,type OutgoingMessage} from './message-send.ts';
+import {readTeamFile,teamDraftError,type TeamDraft} from './team-template-draft.ts';
+import {carryInitialDraft,teamDraftKey,savedDraftTeam,draftKey,forgetPending,planBindingKey,planDraftKey,read,savedDraftSkill,savedPending,skillDraftKey,useMessageSend,write,type OutgoingMessage} from './message-send.ts';
 const AppearanceSettings = lazy(() => import('./appearance-settings.tsx').then(module => ({default: module.AppearanceSettings})));
 const RichMarkdown=lazy(()=>import("./markdown.tsx"));
 import "../../src/ui/theme.css";
@@ -230,7 +231,7 @@ function IconButton({
 }
 function ErrorNotice({ code, clear }: { code: string; clear: () => void }) {
   const { L } = useUI();
-  const message =
+  const message = teamDraftError(code,L) ?? (
     code==='skill_unavailable'?L('This skill is unavailable. Select a skill again or remove it from the draft.','这个技能已不可用。请重新选择，或从草稿中移除。'):
     code==='message_missing'?L('The original message is no longer available.','原消息已不可用。'):
     code==='artifact_unavailable'||code==='delivery_missing'?L('This file is no longer available here.','此文件在当前聊天中已不可用。'):
@@ -263,7 +264,7 @@ function ErrorNotice({ code, clear }: { code: string; clear: () => void }) {
               : L(
                   "Couldn’t complete this action. Your draft is saved.",
                   "操作未完成，草稿已保留。",
-                );
+                ));
   return (
     <div className="notice error" role="alert">
       <AlertCircle size={17} />
@@ -337,7 +338,7 @@ function OutgoingBubble({message,retry,edit,draftHasContext}:{message:OutgoingMe
   const {stage,input,files,quote,createdAt,skill}=message;
   const waiting=stage==='slow'||stage==='unconfirmed';
   const status=stage==='unconfirmed'?L('Delivery not confirmed yet.','还未确认送达。'):
-    stage==='rejected'?(message.error==='plan_closed'?L('This plan has closed. Your draft was kept.','此规划已结束，草稿已保留。')
+    stage==='rejected'?teamDraftError(message.error,L)??(message.error==='plan_closed'?L('This plan has closed. Your draft was kept.','此规划已结束，草稿已保留。')
       :message.error==='plan_backend_unavailable'?L('Choose an API or Codex connection to plan first.','先规划需要 API 或 Codex 连接。')
         :L('Message not sent. Your draft is saved.','发送失败，草稿已保留。')):undefined;
   const receipt=status?undefined:stage==='accepted'?'read':'sending';
@@ -691,6 +692,7 @@ function App() {
     sends.confirm(target, new Set(sends.messages.filter(message => message.conversationId === target).map(message => message.id)));
     const pending = savedPending(target);
     if (pending) forgetPending(target,pending.id);
+    write(teamDraftKey(target),'null');
     if (currentId.current === target && location.pathname === '/chat') {
       const next = remaining.find(thread => !thread.archived && (thread.executionMode ?? 'team') === surfaceRef.current);
       navigate(next?.id ?? null, true);
@@ -1170,6 +1172,12 @@ function Chat(p: ChatProps) {
     const saved=savedPending(id),draft=read(draftKey(id));
     return savedDraftSkill(id)??(saved&&!p.sends.has(saved.id)&&(!draft||draft.trim()===saved.text)?saved.skill??null:null);
   });
+  const teamInput=useRef<HTMLInputElement>(null);
+  const [readingTeam,setReadingTeam]=useConversationState(id,()=>false);
+  const [teamDraft,setTeamDraft]=useConversationState<TeamDraft|null>(id,()=>{
+    const saved=savedPending(id),draft=read(draftKey(id));
+    return savedDraftTeam(id)??(saved&&!p.sends.has(saved.id)&&(!draft||draft.trim()===saved.text)?saved.team??null:null);
+  });
   const [planDraft,setPlanDraft]=useConversationState(id, ()=>{
     const saved=savedPending(id);
     return read(planDraftKey(id))==='true'||!!(saved?.startPlan&&!p.sends.has(saved.id));
@@ -1227,12 +1235,31 @@ function Chat(p: ChatProps) {
     if(uploadConversationId.current&&uploadConversationId.current!==id)
       write(skillDraftKey(uploadConversationId.current),JSON.stringify(selected));
   },[id]);
+  const saveTeamDraft=useCallback((team:TeamDraft|null)=>{
+    setTeamDraft(team);
+    write(teamDraftKey(id),JSON.stringify(team));
+    if(uploadConversationId.current&&uploadConversationId.current!==id)
+      write(teamDraftKey(uploadConversationId.current),JSON.stringify(team));
+  },[id]);
+  async function chooseTeam(file:File) {
+    setReadingTeam(true);
+    try {
+      const next=await readTeamFile(file);
+      if(!alive.current)return;
+      saveTeamDraft(next);
+      setError('');
+      threadRef.current?.querySelector<HTMLTextAreaElement>('.composer-input')?.focus();
+    } catch (e) {
+      queuedEnter.current=null;
+      setError(e instanceof Error&&e.message.startsWith('team_template_')?e.message:'team_template_unreadable');
+    } finally { setReadingTeam(false); }
+  }
   const loadSkills=useCallback((signal:AbortSignal)=>api<ChatSkillCatalog>(
     '/skills'+(id?'?'+new URLSearchParams({conversation:id}):''),undefined,'GET',signal,
   ),[id]);
   const ensureConversation=useCallback(()=>{
     if(id)return Promise.resolve(id);
-    if(!uploadConversation.current)uploadConversation.current=api<ChatSpace>('/space?mode='+surface,{},'POST').then(space=>{const target=space.conversation!.id;uploadConversationId.current=target;p.handoffCursor.current={id:target,sequence:space.conversation!.sequence};write(draftKey(target),read(draftKey(null)));write(skillDraftKey(target),read(skillDraftKey(null),'null'));return target}).catch(error=>{uploadConversation.current=null;throw error});
+    if(!uploadConversation.current)uploadConversation.current=api<ChatSpace>('/space?mode='+surface,{},'POST').then(space=>{const target=space.conversation!.id;uploadConversationId.current=target;p.handoffCursor.current={id:target,sequence:space.conversation!.sequence};write(draftKey(target),read(draftKey(null)));write(skillDraftKey(target),read(skillDraftKey(null),'null'));write(teamDraftKey(target),read(teamDraftKey(null),'null'));return target}).catch(error=>{uploadConversation.current=null;throw error});
     return uploadConversation.current;
   },[id,surface]);
   const shellRef=useRef<HTMLDivElement>(null);
@@ -1295,7 +1322,7 @@ function Chat(p: ChatProps) {
       !!snapshot?.conversation.archived ||
       loading ||
       loadingAttachments ||
-      attachmentBlocked ||
+      attachmentBlocked || readingTeam ||
       sending;
   const hasCurrentAssistants=!!snapshot?.assistants.length;
   // The latest message may be queued behind the request that's actually executing.
@@ -1318,6 +1345,16 @@ function Chat(p: ChatProps) {
   const welcome=!snapshot?.conversation.forkedFrom&&!readonly&&!loading&&!snapshot?.messages.length&&!localMessages.length&&!running;
   const planning=snapshot?.conversation.id===id?snapshot?.planning??null:null;
   const livePlan=planning&&planning.state!=='approved'&&planning.state!=='cancelled'?planning:null;
+  const isDirect = snapshot?.conversation.executionMode
+    ? snapshot.conversation.executionMode === 'direct'
+    : surface === 'direct';
+  const activeTeam=snapshot?.conversation.team;
+  const canLoadTeam=isDirect&&welcome&&!activeTeam&&!livePlan&&!planDraft&&!snapshot?.conversation.sequence&&
+    (id?snapshot?.conversation.id===id:p.spaceLoaded);
+  // Another tab may have used the first message while a template was selected.
+  // Don't silently submit a plain request or replace the active team's definition.
+  const pendingTeam=isDirect?teamDraft:null;
+  const staleTeam=!!pendingTeam&&!canLoadTeam&&!loading&&!sending;
   const unansweredFailure = !readonly && !around && run?.state==='failed' && !snapshot?.messages.some(message =>
     message.runId===run.id && message.role==='assistant' && message.speaker?.kind!=='worker' &&
     !message.opening && !message.commentary && !message.recipient && !message.workerPatchReceipt &&
@@ -1571,7 +1608,7 @@ function Chat(p: ChatProps) {
   const runtime = useExternalStoreRuntime({
     isRunning: !readonly && !!reply,
     isLoading: loading,
-    isSendDisabled: disabled,
+    isSendDisabled: disabled||staleTeam,
     adapters:{attachments:attachmentAdapter,threadList:{threadId:id??'new'}},
     activeRunId: reply?.runId,
     messages: visibleMessages,
@@ -1616,15 +1653,16 @@ function Chat(p: ChatProps) {
       const sentSkill=skillCurrent.current??undefined;
       const planningId=planningDraftId.current||livePlan?.id;
       const startPlan=planDraftCurrent.current&&!planningId?true:undefined;
-      if ((!text&&!attachments.length) || sending || readonly) return;
+      if ((!text&&!attachments.length) || sending || readonly || readingTeam || staleTeam) return;
       if(!p.sends.begin({
-        conversationId:id??uploadConversationId.current,files,quote:sentQuote,skill:sentSkill,
-        input:{text,attachments,quote:quoteReference(sentQuote),skillId:sentSkill?.id,startPlan,planningId,locale:navigator.language||lang,
+        conversationId:id??uploadConversationId.current,files,quote:sentQuote,skill:sentSkill,teamName:pendingTeam?.name,
+        input:{text,attachments,quote:quoteReference(sentQuote),skillId:sentSkill?.id,teamTemplate:pendingTeam?.source,startPlan,planningId,locale:navigator.language||lang,
           timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,openingLocale:lang},
       }))return;
       setError("");
       if(sentQuote)saveQuote(null);
       if(sentSkill)saveSkill(null);
+      if(pendingTeam)saveTeamDraft(null);
       if(planDraftCurrent.current)savePlanDraft(false);
       clearDraftBinding();
       if(around)setAround(undefined);
@@ -1671,6 +1709,12 @@ function Chat(p: ChatProps) {
     composer.setText(message.input.text);
     saveQuote(message.quote);
     saveSkill(message.skill??null);
+    if(message.input.teamTemplate&&message.teamName){
+      saveTeamDraft({source:message.input.teamTemplate,name:message.teamName});
+      // Editing a rejected request transfers ownership back to the composer.
+      // Otherwise removing the file and refreshing would restore the old template.
+      forgetPending(message.conversationId,message.id);
+    }
     savePlanDraft(message.input.startPlan===true);
     planningDraftId.current=message.input.planningId??'';write(planBindingKey(id),planningDraftId.current);
     for(const file of message.files)await composer.addAttachment(file);
@@ -1726,6 +1770,7 @@ function Chat(p: ChatProps) {
       const restoredText=runtime.thread.composer.getState().text===saved.text;
       if(restoredText&&saved.skill&&skillCurrent.current?.id===saved.skill.id)saveSkill(null);
       if(restoredText&&saved.startPlan)savePlanDraft(false);
+      if(saved.team&&teamDraft?.source===saved.team.source)saveTeamDraft(null);
       if(restoredText&&saved.planningId)clearDraftBinding();
       for(const [index,file] of [...runtime.thread.composer.getState().attachments.entries()].reverse())
         if(saved.attachments?.includes(file.id))void runtime.thread.composer.getAttachmentByIndex(index).remove();
@@ -1917,9 +1962,6 @@ function Chat(p: ChatProps) {
     try{await api('/conversations/'+id+'/schedules',{id:planId,expectedRevision,operationId:crypto.randomUUID(),...patch},'PATCH')}finally{await refresh()}
   };
   const latestMessages=()=>{locateRequest.current++;locateAfterLoad.current=null;if(around)setAround(undefined);motion.latest()};
-  const isDirect = snapshot?.conversation.executionMode
-    ? snapshot.conversation.executionMode === 'direct'
-    : surface === 'direct';
   const startNewDirectThread = async (project?:string) => {
     if (switchingMode || sending) return;
     setSwitchingMode(true);
@@ -1969,6 +2011,10 @@ function Chat(p: ChatProps) {
   };
   const taskMenuActions: ComposerMenuAction[] = [];
   if (!readonly && !snapshot?.conversation.archived) {
+    if (canLoadTeam) taskMenuActions.push({
+      id:'team-template', label:pendingTeam?L('Replace team template','更换团队模板'):L('Load team template','加载团队模板'),
+      disabled:readingTeam||loadingAttachments, onChoose:()=>teamInput.current?.click(),
+    });
     if (livePlan) {
       taskMenuActions.push({
         id:'cancel-plan', label:L('Cancel plan','取消规划'),
@@ -2318,10 +2364,30 @@ function Chat(p: ChatProps) {
                       </div>
                     ) : null}
                     <Readiness ready={ready} />
+                    {staleTeam&&!error&&<p role="alert" className="chat-send-status">
+                      {L('Remove the template or load it in a new normal chat.', '请移除模板，或在新建的普通会话里加载。')}
+                    </p>}
                     {livePlan?.state==='failed'&&!readonly&&<p className="chat-send-status" role="alert">
                       {L('Planning was interrupted. Send a message to try again.','方案生成中断，可发送消息重试。')}
                     </p>}
                     {readonly ? <div className="composer worker-readonly"><textarea disabled rows={1} aria-label={L("Message "+currentRouter.label+" to continue", "请与 "+currentRouter.label+" 对话")} placeholder={L("Message "+currentRouter.label+" to continue", "请与 "+currentRouter.label+" 对话")}/><button onClick={()=>selectAgent(currentRouter.id)}>{L("Message "+currentRouter.label, "前往 "+currentRouter.label)}</button></div> : <ComposerPrimitive.Root className="composer">
+                      {canLoadTeam&&<input key={id} ref={teamInput} type="file" hidden accept=".yaml,.yml,.json"
+                        aria-label={L('Choose team template','选择团队模板')} onChange={event=>{
+                          const file=event.currentTarget.files?.[0];
+                          event.currentTarget.value='';
+                          if(file)void chooseTeam(file);
+                        }}/>}
+                      {(activeTeam||pendingTeam)&&<div className="composer-skill composer-team">
+                        <UsersRound size={14} aria-hidden="true"/>
+                        <span title={pendingTeam?.name??activeTeam?.name}>{L('Team','团队')} · {pendingTeam?.name??activeTeam?.name}</span>
+                        {pendingTeam&&<button type="button" aria-label={L('Remove team template','移除团队模板')} onClick={()=>{
+                          saveTeamDraft(null);
+                          const saved=savedPending(id);
+                          if(saved?.team&&!p.sends.has(saved.id))forgetPending(id,saved.id);
+                          if(error.startsWith('team_template_'))setError('');
+                          threadRef.current?.querySelector<HTMLTextAreaElement>('.composer-input')?.focus();
+                        }}><X size={13}/></button>}
+                      </div>}
                       <QuotePreview quote={quote} L={L} onClear={()=>saveQuote(null)}/>
                       <div className="composer-attachments"><ComposerPrimitive.Attachments components={{Attachment:ComposerAttachment}}/></div>
                       <ComposerControls visible={!configuring} L={L} sendShortcut={p.sendShortcut} sending={outstanding?.stage==='sending'} router={isDirect ? L('Direct agent', 'Roppo') : currentRouter.label}
@@ -2343,7 +2409,7 @@ function Chat(p: ChatProps) {
                         model={ready?.model || ready?.backend} modelBackend={ready?.backend} mode={p.approvalMode} usage={usage}
                         loadSkills={loadSkills} skill={skill} onSkillChange={saveSkill}
                         loadReferences={id ? loadReferences : undefined} onReference={quoteMessage}
-                        planDraft={planDraft} onPlanDraft={savePlanDraft} planning={!!livePlan}
+                        planDraft={planDraft} onPlanDraft={(pendingTeam||readingTeam)&&!planDraft?undefined:savePlanDraft} planning={!!livePlan}
                         onDraftCleared={clearDraftBinding}
                         uploadDisabled={uploadsDisabled}
                         onContext={revealContext}
@@ -2351,7 +2417,7 @@ function Chat(p: ChatProps) {
                         onCommitTrail={openCommitTrail} onCheckpoints={()=>openBench('checkpoints')} onOpenDiff={() => openBench('diff')} saveMode={p.saveApprovalMode}
                         onModelSaved={id ? refresh : p.refreshReady}
                         onEnter={text => {
-                          if ((sending || loading || loadingAttachments) && text.trim()) { queuedEnter.current = text; return }
+                          if ((sending || loading || loadingAttachments || readingTeam) && text.trim()) { queuedEnter.current = text; return }
                           runtime.thread.composer.send();
                         }}/>
                     </ComposerPrimitive.Root>}
@@ -2383,6 +2449,7 @@ function Chat(p: ChatProps) {
                   branches:active=>active && <Suspense fallback={null}>
                     <AgentBranches key={branchRunId} assistants={branchAssistants} calls={snapshot?.calls}
                       target={branchTarget?.runId===branchRunId ? branchTarget : undefined}
+                      revealMember={(runId,id)=>setBranchTarget({runId,id})}
                       start={branchTiming?.startedAt ?? branchCall?.startedAt} end={branchTiming?.endedAt ?? branchCall?.endedAt}
                       running={!!branchRunId && run?.id===branchRunId && running}
                       primaryUsage={rootCall?.runId===branchRunId ? usage.data : undefined}

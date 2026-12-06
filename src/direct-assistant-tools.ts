@@ -22,6 +22,7 @@ export const delegateInput = z
             template: z.string().max(130).optional(),
             fork: z.literal(true).optional().describe('Inherit the parent conversation history.'),
             todoId: z.string().trim().min(1).max(64).optional().describe('Optional checklist item ID.'),
+            parentTodoId: z.string().trim().min(1).max(64).optional(),
             key: z.string().trim().min(1).max(64).optional(),
             after: z.array(z.string().trim().min(1).max(64)).max(maxSubagents - 1).optional(),
             connectorReads:z.array(directDelegatedRead).max(8).optional(),
@@ -48,28 +49,36 @@ const messageFields = z.strictObject({
   scope: z.literal('peer').optional(),
   question: z.literal(true).optional(),
   replyTo: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  id: z.string().uuid().optional(),
+  id: z.union([z.string().uuid(),z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/)]).optional(),
+  parentTodoId: z.string().trim().min(1).max(64).optional(),
   message: z.string().trim().min(1).max(8000).optional(),
   list: z.literal(true).optional(),
   offset: z.number().int().nonnegative().optional(),
 })
 export const messageInput=messageFields.transform((args,ctx)=>{
-  if (args.list && !args.id && !args.message && !args.question && !args.replyTo) return {list:true as const,scope:args.scope,offset:args.offset ?? 0}
+  if (args.list && !args.parentTodoId && !args.id && !args.message && !args.question && !args.replyTo) return {list:true as const,scope:args.scope,offset:args.offset ?? 0}
   if (!args.list && args.id && args.message && args.offset===undefined && ((!args.question && !args.replyTo) || args.scope==='peer' && !(args.question && args.replyTo)))
-    return {id:args.id,message:args.message,scope:args.scope,question:args.question,replyTo:args.replyTo}
+    return {id:args.id,message:args.message,scope:args.scope,question:args.question,replyTo:args.replyTo,parentTodoId:args.parentTodoId}
   ctx.addIssue({code:'custom',message:'Supply id and message, or list=true and an optional offset.'})
   return z.NEVER
 })
-export const messageTool=spec('assistant_message','Continue a previous child by id and message, or list your children with list=true.',messageFields.omit({scope:true,replyTo:true,question:true}))
-export const peerTool=spec('assistant_message','Message a teammate with scope=peer, id and message. Add question=true for an answer or replyTo for the answer to a question. list=true with scope=peer lists teammates. Omit scope to contact your own child.',messageInput)
+const standardMessage=messageFields.omit({parentTodoId:true}).extend({id:z.string().uuid().optional()})
+const rootMessage='Continue a previous child by id and message, or list your children with list=true.'
+const peerMessage='Message a teammate with scope=peer, id and message. Add question=true for an answer or replyTo for the answer to a question. list=true with scope=peer lists teammates. Omit scope to contact your own child.'
+const teamMessage=' A direct role ID wakes its standby member. Use an instance ID for a specific child.'
+const rootOnly={scope:true,replyTo:true,question:true} as const
+export const messageTool=spec('assistant_message',rootMessage,standardMessage.omit(rootOnly))
+export const peerTool=spec('assistant_message',peerMessage,standardMessage)
+export const teamMessageTool=spec('assistant_message',rootMessage+teamMessage,messageFields.omit(rootOnly))
+export const teamPeerTool=spec('assistant_message',peerMessage+teamMessage,messageFields)
 export const boardInput=z.strictObject({since:z.number().int().nonnegative().optional()})
 export const boardTool=spec('team_status','Read team stages, blockers and deliverable references. Pass the last cursor as since for changes only.',boardInput)
 export const planReads=new Set(['direct_list','direct_read','direct_search','direct_attachment','resource_read','direct_delegate','assistant_message','assistant_progress','team_status'])
 export const delegateFilesHint = 'Use "files": [] if the task needs no workspace files.'
 interface ParentGrant {project?:boolean;localFileAccess?:boolean;writable:boolean;proposals:boolean}
-export function delegateTool(templates: readonly { id: string }[], connectors=false, parent?:ParentGrant, planning=false, sharedWordAvailable=false, assistantReads=false) {
+export function delegateTool(templates: readonly { id: string }[], connectors=false, parent?:ParentGrant, planning=false, sharedWordAvailable=false, assistantReads=false, team=false) {
   const task=delegateInput.shape.tasks.element.shape
-  const {template:_template,todoId,connectorReads,commands,startingPaths,localFileAccess,createFiles,workspaceTask,proposeEdits,sharedWord,...common}=task
+  const {template:_template,todoId,parentTodoId,connectorReads,commands,startingPaths,localFileAccess,createFiles,workspaceTask,proposeEdits,sharedWord,...common}=task
   const reads = assistantReads
     ? connectorReads.describe('Use a fixed arguments object or arguments="assistant" for a listed tool the child can call with its own arguments.')
     : z.array(delegatedRead).max(8).optional()
@@ -77,7 +86,7 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
     ...common,
     ...((!parent || parent.project) && {startingPaths}),
     ...(!planning && {
-      todoId,
+      todoId, ...(team && {parentTodoId}),
       ...(!parent && {commands}),
       ...(!parent && sharedWordAvailable && {sharedWord}),
       ...((!parent || parent.localFileAccess) && {localFileAccess}),

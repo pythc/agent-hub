@@ -674,14 +674,23 @@
   white-space: pre-wrap;
 }
 
-.rp-branch__details ol {
+.rp-branch__details > ol {
   margin: 4px 0;
   padding-inline-start: 20px;
 }
 .rp-branch__details .rp-branch__peer-history { padding-inline-start: 0; list-style: none; }
 .rp-branch__peer-history time { margin-inline-end: 6px; font-family: var(--font-mono); color: var(--rpb-muted); }
 
-.rp-branch__details button {
+.rp-branch__details .chat-todo {
+  --chat-card-heading: 34px;
+  --chat-card-inset: 0px;
+  margin-block: 7px;
+  color: var(--rpb-ink);
+  border-block: 1px solid var(--rpb-line);
+}
+.rp-branch__details .chat-todo__agent { margin-inline-end: 0; }
+
+.rp-branch__details > button {
   display: inline-flex;
   align-items: center;
   gap: 5px;

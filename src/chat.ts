@@ -43,6 +43,7 @@ import {ChatAttachments,chatUploadLimits,type ChatAttachment} from './chat-attac
 import {chatScreenshotId,chatSendImagesInput,imagePreviewMime} from './chat-images.ts'
 import {evidenceBytes} from './goal-artifacts.ts'
 import {ChatDeliveries,routerFileInput,type ChatDelivery} from './chat-deliveries.ts'
+import { parseTeamTemplate, type TeamTemplate } from './direct-team-template.ts'
 import { directTodoPlans } from './direct-todos.ts'
 import {decisionSchema,goalPlan,publicApproval,publicPlanSchema,type ChatDecision,type ChatPlan} from './chat-workflow.ts'
 import type {Approval} from './approvals.ts'
@@ -76,6 +77,7 @@ export {ChatError} from './chat-errors.ts'
 
 export type ChatExecutionMode = 'direct' | 'team'
 interface Conversation {
+  team?: Pick<TeamTemplate,'id'|'name'>
   fork?: CheckpointFork
   directWorkspaceOrigin?: 'session'
   directSeed?: string
@@ -132,6 +134,7 @@ type PendingCard =
   | {kind:'question';id:string;messageId:string;createdAt:number;question:ReturnType<ChatSessions['businessDecisions']>[number]}
 type ChatRouterBinding=Pick<ModelRequest,'backendId'|'model'|'options'|'useConnectionDefault'>
 interface ChatRun {
+  teamTemplateDigest?: string
   wordPreviews?: Record<string, WordPreview>
   /** Older persisted turns may carry a narrower ceiling for delegated work. */
   delegationGrant?: {scope:'project'} | {scope:'files';paths:string[]}
@@ -145,7 +148,7 @@ interface ChatRun {
   directReplyIndex?:number
   executionMode?:ChatExecutionMode;allowSubagents?:true;workerTargets?:import('./chat-worker-steering.ts').ChatWorkerTarget[];workerReceipt?:import('./chat-worker-steering.ts').ChatWorkerReceipt;beforeWork?:true;resumedAt?:number;namedParticipants?:import('./chat-supplied-evidence.ts').EvidenceGroup;suppliedEvidence?:import('./chat-supplied-evidence.ts').EvidenceGroup;interjection?:ChatInterjection;inquiryIds?:string[];textReplyAttempt?:{jobId:string;threadId:string;turnId:string};openingLocale?:'zh-CN'|'en';permissionEpoch?:number;directApprovalMode?:ApprovalMode;decisionTicketId?:string;id:string; conversationId:string; triggerId:string; clientMessageId:string; locale?:string; timeZone?:string; createdAt:number; cancelRequested?:boolean; cancelled?:boolean;feedback?:ReactionChange[];skill?:SelectedChatSkill;router?:ChatRouterBinding;recovery?:import('./chat-status.ts').ChatRecovery;planningId?:string;startPlan?:true;planApproval?:PlanApproval}
 interface PlanApproval {messageId:string;turns:string[]}
-interface ChatSendInput {resumeAssistantId?:string;allowSubagents?:true;clientMessageId:string;text:string;locale?:string;timeZone?:string;openingLocale?:'zh-CN'|'en';attachments?:string[];quote?:ChatQuote;skillId?:string;startPlan?:true;planningId?:string}
+interface ChatSendInput {teamTemplate?:string;resumeAssistantId?:string;allowSubagents?:true;clientMessageId:string;text:string;locale?:string;timeZone?:string;openingLocale?:'zh-CN'|'en';attachments?:string[];quote?:ChatQuote;skillId?:string;startPlan?:true;planningId?:string}
 type ResolveChatSkill = (skillId:string,project:string|undefined)=>SelectedChatSkill|undefined
 interface ReactionChange {messageId:string;before:string[];after:string[]}
 interface PendingReactions {timeZone?:string;id:string;conversationId:string;changes:ReactionChange[];createdAt:number;dueAt:number}
@@ -627,7 +630,7 @@ export class ChatSessions {
     const kind=binding?.backendId ? this.host.config.backends[binding.backendId]?.kind : undefined
     return {...options,...reasoningOverride(kind??'codex',options.parameters,effort)}
   }
-  private publicConversation(c:Conversation){const {backend,model,effort}=this.readiness(c.executionMode,c.directModel);return {executionMode:c.executionMode??'team',...(c.fork?{forkedFrom:{conversation:c.fork.parent,point:c.fork.point}}:{}),...(c.directPrepared?{workspace:c.directPrepared.cwd}:{}),id:c.id,sequence:c.sequence,title:c.title,createdAt:c.createdAt,updatedAt:c.updatedAt,archived:c.archived,...(c.project?{project:c.project}:{}),backend,model,effort}}
+  private publicConversation(c:Conversation){const {backend,model,effort}=this.readiness(c.executionMode,c.directModel);return {executionMode:c.executionMode??'team',...(c.team && {team:c.team}),...(c.fork?{forkedFrom:{conversation:c.fork.parent,point:c.fork.point}}:{}),...(c.directPrepared?{workspace:c.directPrepared.cwd}:{}),id:c.id,sequence:c.sequence,title:c.title,createdAt:c.createdAt,updatedAt:c.updatedAt,archived:c.archived,...(c.project?{project:c.project}:{}),backend,model,effort}}
   private routerBinding(ready=this.readiness()):ChatRouterBinding{
     const router=this.host.config.execution.router??{}
     const definition=this.host.model instanceof BackendRegistry?this.host.model.definition(ready.backend!):undefined
@@ -2137,10 +2140,11 @@ export class ChatSessions {
         input={...input,resumeAssistantId:target}
       }
       if(input.allowSubagents&&c.executionMode!=='direct')throw new ChatError('direct_mode_required','Choose a direct conversation to call temporary assistants.',400)
+      const teamTemplateDigest=input.teamTemplate===undefined ? undefined : stableDigest(input.teamTemplate)
       const previous=this.rows<ChatRun>('chat-run','conversationId',id).find(r=>r.clientMessageId===input.clientMessageId)
       if(previous){
         const message=this.host.store.get<Message>('chat-message','user:'+previous.id)
-        if(message?.text!==text||previous.resumeAssistantId!==input.resumeAssistantId||previous.startPlan!==input.startPlan||input.planningId&&previous.planningId!==input.planningId||
+        if(previous.teamTemplateDigest!==teamTemplateDigest||message?.text!==text||previous.resumeAssistantId!==input.resumeAssistantId||previous.startPlan!==input.startPlan||input.planningId&&previous.planningId!==input.planningId||
           JSON.stringify(message.attachments?.map(a=>a.id)??[])!==JSON.stringify(input.attachments??[])||
           message.quote?.messageId!==input.quote?.messageId||message.quote?.excerpt!==input.quote?.excerpt||message.skill?.id!==input.skillId)
           throw new ChatError('message_conflict','Message identity was reused with different content.')
@@ -2151,6 +2155,25 @@ export class ChatSessions {
       const attachments=this.uploads.resolve(id,owner,input.attachments??[],approval&&new Set(approval.turns))
       if(!text&&!attachments.length)throw new ChatError('message_empty','Add a message or file.',400)
       if(c.archived)throw new ChatError('conversation_archived','Restore this conversation before sending.')
+      if(input.teamTemplate!==undefined){
+        if(c.executionMode!=='direct'||input.startPlan||approval)
+          throw new ChatError('team_template_requires_direct','Load a team in ordinary Chat execution mode.',400)
+        if(c.sequence||c.team||c.fork)
+          throw new ChatError('team_template_requires_new_chat','Load a team on the first message of a new chat.')
+        let template: TeamTemplate
+        try { template=parseTeamTemplate(input.teamTemplate) }
+        catch(error) { throw new ChatError('team_template_invalid',error instanceof Error ? error.message : 'Invalid team template.',400) }
+        const {backendId,model,effort}=template.root
+        if(backendId||model||effort!==undefined){
+          const backend=backendId ?? this.readiness('direct',c.directModel).backend
+          if(!backend)throw new ChatError('model_unavailable','No model is available for this team.')
+          this.chooseDirectModel(id,owner,{backendId:backend,model:model ?? (backend===c.directModel?.backendId ? c.directModel.model : undefined),effort})
+          c.directModel=this.get(id,owner).directModel
+        }
+        c.team={id:template.id,name:template.name}
+        this.host.store.put('direct-team-template',id,{conversationId:id,template})
+        this.host.store.put('chat-conversation',id,c)
+      }
       const ready=this.readiness(c.executionMode,c.directModel);if(!ready.ready)throw new ChatError(ready.code,c.executionMode==='direct'?'The direct agent is not ready to receive a message.':'The Router is not ready to receive a message.')
       const source=this.host.sources.get(c.sourceId)?.config
       if(!source?.enabled||source.kind!=='local'||!source.allowedActors.includes(c.actor))throw new ChatError('source_unavailable','This conversation source is no longer available.')
@@ -2181,7 +2204,7 @@ export class ChatSessions {
       const ordinary=c.executionMode!=='direct'&&!approval&&!fileRequest&&!hostCommand
       const direct=c.executionMode==='direct'?{executionMode:c.executionMode,allowSubagents:true as const,startPlan:input.startPlan,...(input.resumeAssistantId && {resumeAssistantId:input.resumeAssistantId})}:{}
       const permission=this.permissionSetting(owner)
-      const run:ChatRun={...direct,...(ordinary?{beforeWork:true as const}:{}),permissionEpoch:permission.epoch,
+      const run:ChatRun={...direct,...(teamTemplateDigest && {teamTemplateDigest}),...(ordinary?{beforeWork:true as const}:{}),permissionEpoch:permission.epoch,
         ...(c.executionMode==='direct' && {directApprovalMode:permission.mode}),id:received.triggerId,triggerId:received.triggerId,conversationId:id,clientMessageId:input.clientMessageId,locale:input.locale,timeZone:input.timeZone,openingLocale:input.openingLocale,createdAt:Date.now(),router:c.executionMode==='direct'?{backendId:ready.backend,model:ready.model,options:this.directOptions(c.directModel)}:this.routerBinding(ready),...(skill?{skill}:{}),...(approval?{planApproval:approval}:{})}
       this.host.store.put('chat-run',run.id,run)
       this.uploads.bind(attachments.map(a=>a.id),run.id)

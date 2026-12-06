@@ -109,7 +109,7 @@
   .transcript .patch-inline-head { min-height: 44px; }
 }
 
-.transcript .chat-todo {
+.chat-todo {
   --todo-accent: var(--lg-accent, var(--c-text));
   --todo-check: color-mix(in srgb, var(--lg-emerald, var(--c-success)) 78%, var(--c-text));
   overflow: hidden;

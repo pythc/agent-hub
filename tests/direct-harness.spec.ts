@@ -206,6 +206,7 @@ it('links a delegated Todo to its real task, keeps child Todos private and requi
   expect(plans).toMatchObject([{live:false,steps:[
     {id:'a',state:'completed',assistantId:jobs[0]!.id},{id:'b',state:'completed'},
   ]}])
+  expect(f.h.chat.view(f.c.id,'owner').assistants[0]!.todo).toBeUndefined()
   expect(plans[0]!.steps[1]!.assistantId).toBeUndefined()
   const cleanup = planChatHistory(f.h.store,f.h.config.stateDir,'scope','op',Date.now(),[f.c.id])
   expect(cleanup.records.filter(([kind]) => kind==='direct-todo')).toHaveLength(2)
@@ -252,6 +253,246 @@ it('allows serial work and nested agents to delegate independently of checklist 
   await f.settle(run)
   expect(f.h.work.list('direct:'+run).filter(job=>job.state==='completed')).toHaveLength(2)
   expect(f.h.chat.view(f.c.id,'owner').publicPlans).toHaveLength(1)
+})
+
+it('applies a late team wake to the newest revision without changing an earlier transcript snapshot', async () => {
+  const {activateTeamTodos, directTodoCall, directTodoPlans} = await import('../src/direct-todos.ts')
+  const f=fixture(), store=f.h.store
+  const first={assignmentId:'initial'}, second={assignmentId:'later'}
+  const head=activateTeamTodos(store,first,f.c.id)
+  directTodoCall(store,first,'todo_write',{items:[{id:'a',title:'Draft'}]},'start',true,head)
+  expect(activateTeamTodos(store,second,f.c.id)).toBe(head)
+  directTodoCall(store,second,'todo_write',{updates:[{id:'a',title:'Revised'}]},'edit',true,head)
+  expect(()=>directTodoCall(store,first,'todo_write',{revision:1,updates:[{id:'a',status:'completed'}]},'stale',true,head)).toThrow(/stale/i)
+  directTodoCall(store,first,'todo_write',{updates:[{id:'a',status:'completed'}]},'finish',true,head)
+  expect(directTodoCall(store,second,'todo_read',{},'get',true,head)).toMatchObject({
+    revision:3,items:[{id:'a',title:'Revised',status:'completed'}],
+  })
+  expect(directTodoPlans(store,new Set(['later']),new Set())[0]!.steps).toMatchObject([{title:'Revised',state:'pending'}])
+})
+
+const researchTeam = JSON.stringify({
+  id:'research', name:'Research team',
+  root:{
+    id:'lead', description:'Coordinate research', instructions:'Integrate the findings.',
+    todo:[{id:'work',title:'Initial scope'}],
+    children:[{
+      id:'researcher', description:'Explore a topic', instructions:'Compare the sources.',
+      todo:[{id:'work',title:'Initial search'}], tools:['direct_read'],
+      children:[{
+        id:'reader', description:'Inspect one paper', instructions:'Check the methods.',
+        todo:[{id:'work',title:'Initial reading'}],
+      }],
+    }],
+  },
+})
+
+it('gives each recursive team instance its own editable Todo and only advertises direct children', async () => {
+  const f = fixture(async req => {
+    const {task} = JSON.parse(req.input)
+    const prompt = req.instructions
+    expect((await use(req,'todo_read',{})).items).toEqual([])
+    if (req.role !== 'subagent') {
+      expect(prompt).toContain('Initial scope')
+      expect(prompt).toContain('Integrate the findings.')
+      expect(prompt).toContain('Explore a topic')
+      expect(prompt + req.input).not.toMatch(/Initial search|Initial reading|Inspect one paper|Check the methods/)
+      await use(req,'todo_write',{items:[{id:'work',title:'Review both topics',status:'blocked'}]})
+      const jobs = await use(req,'direct_delegate',{tasks:[
+        {template:'researcher',task:'Study A',files:[],parentTodoId:'work'},
+        {template:'researcher',task:'Study B',files:[],todoId:'work'},
+      ]})
+      expect(jobs).toMatchObject([{state:'completed',result:{report:'Study A'}},{state:'completed',result:{report:'Study B'}}])
+      expect((await use(req,'todo_read',{})).items).toMatchObject([{title:'Review both topics',status:'blocked'}])
+      return 'Received both reports'
+    }
+    if (task.startsWith('Read ')) {
+      expect(prompt).toContain('Initial reading')
+      expect(prompt).toContain('Check the methods.')
+      expect(prompt).not.toMatch(/Initial scope|Initial search/)
+      await use(req,'todo_write',{items:[{id:'work',title:task,status:'completed'}]})
+      return task
+    }
+    expect(prompt).toContain('Initial search')
+    expect(prompt).toContain('Compare the sources.')
+    expect(prompt).toContain('Inspect one paper')
+    expect(prompt).not.toMatch(/Initial scope|Initial reading/)
+    // Suggested tools on a role do not narrow the host's existing grants.
+    expect(req.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['todo_write','direct_delegate','assistant_message']))
+    await use(req,'todo_write',{items:[{id:'work',title:task,status:'blocked'}]})
+    const [reader] = await use(req,'assistant_message',{id:'reader',message:'Read '+task,parentTodoId:'work'})
+    expect(reader).toMatchObject({state:'completed',result:{report:'Read '+task}})
+    expect((await use(req,'todo_read',{})).items).toMatchObject([{title:task,status:'blocked'}])
+    return task
+  })
+  const run = f.h.chat.send(f.c.id,'owner',{teamTemplate:researchTeam,text:'Compare',clientMessageId:randomUUID()}).runId
+  await f.settle(run)
+  const view = f.h.chat.view(f.c.id,'owner')
+  expect(view.conversation.team).toEqual({id:'research',name:'Research team'})
+  expect(view.publicPlans).toMatchObject([{steps:[{title:'Review both topics',state:'blocked'}]}])
+  expect(view.assistants).toHaveLength(4)
+  for (const topic of ['Study A','Study B']) {
+    const parent = view.assistants.find(a => a.task===topic)!
+    const reader = view.assistants.find(a => a.parentTaskId===parent.id)!
+    expect(view.publicPlans[0]!.steps[0]!.assistantIds).toContain(parent.id)
+    expect(parent.todo?.steps).toMatchObject([{title:topic,state:'blocked',assistantId:reader.id}])
+    expect(reader.todo?.steps).toMatchObject([{title:'Read '+topic,state:'completed'}])
+  }
+})
+
+it('creates fresh instances for identical team assignments but resumes only the addressed member', async () => {
+  let started = 0
+  const f = fixture(async req => {
+    if (req.role === 'subagent') {
+      const board = await use(req,'todo_read',{})
+      if (JSON.parse(req.input).followup) return board.items[0].title
+      expect(board.items).toEqual([])
+      const title = 'Instance '+(++started)
+      await use(req,'todo_write',{items:[{id:'work',title}]})
+      return title
+    }
+    const task = {template:'researcher',task:'Check the evidence',files:[]}
+    const [first] = await use(req,'direct_delegate',{tasks:[task]})
+    const [second] = await use(req,'direct_delegate',{tasks:[task]})
+    expect(first.id).not.toBe(second.id)
+    const contact = async (id:string) => (await use(req,'assistant_message',{id,message:'Check the evidence'}))[0]
+    const standby = await contact('researcher')
+    expect(standby.result.report).toBe('Instance 3')
+    expect(await contact(first.id)).toMatchObject({assistantId:first.id,result:{report:'Instance 1'}})
+    expect(await contact('researcher')).toMatchObject({assistantId:standby.assistantId ?? standby.id,result:{report:'Instance 3'}})
+    return 'Checked'
+  })
+  await f.settle(f.h.chat.send(f.c.id,'owner',{text:'Check',teamTemplate:researchTeam,clientMessageId:randomUUID()}).runId)
+  expect(started).toBe(3)
+  expect(f.calls).toHaveLength(6)
+})
+
+it('wakes a standby role before planning and preserves both edited Todos across a host restart', async () => {
+  let identity = ''
+  const f = fixture(async req => {
+    if (req.role === 'subagent') {
+      await use(req,'todo_write',{items:[{id:'work',title:'Revised search',status:'running'}]})
+      return 'Started'
+    }
+    const [job] = await use(req,'assistant_message',{id:'researcher',message:'Begin immediately'})
+    expect(job.state).toBe('completed')
+    identity = job.assistantId ?? job.id
+    await use(req,'todo_write',{items:[{id:'work',title:'Revised scope',status:'blocked'}]})
+    return 'Review later'
+  })
+  const input = {teamTemplate:researchTeam,text:'Begin',clientMessageId:randomUUID()}
+  const first = f.h.chat.send(f.c.id,'owner',input)
+  expect(f.h.chat.send(f.c.id,'owner',input).runId).toBe(first.runId)
+  await f.settle(first.runId)
+  expect(f.calls).toHaveLength(2)
+  await f.close()
+  const next = new Runtime(f.h.config,{model:{async run(req: ModelRequest) {
+    const threadId = req.threadId ?? randomUUID()
+    req.onThread?.(threadId)
+    const child = req.role==='subagent'
+    expect(req.instructions).toContain(child ? 'Compare the sources.' : 'Integrate the findings.')
+    expect(req.instructions).toContain('todo_read')
+    expect(req.instructions + req.input).not.toMatch(/Initial scope|Initial search/)
+    expect((await use(req,'todo_read',{})).items).toMatchObject([{
+      title:child ? 'Revised search' : 'Revised scope',status:child ? 'running' : 'blocked',
+    }])
+    if (!child) {
+      const [job] = await use(req,'assistant_message',{id:'researcher',message:'Finish',parentTodoId:'work'})
+      expect(job).toMatchObject({assistantId:identity,state:'completed',result:{report:'Checked'}})
+      expect((await use(req,'todo_read',{})).items[0].status).toBe('blocked')
+    }
+    await use(req,'todo_write',{updates:[{id:'work',status:'completed'}]})
+    return {threadId,turnId:randomUUID(),text:child ? 'Checked' : 'Reviewed'}
+  }}})
+  try {
+    const followup = next.chat.send(f.c.id,'owner',{text:'Continue',clientMessageId:randomUUID()}).runId
+    await vi.waitFor(async () => {
+      await next.tick()
+      const job = next.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+followup)
+      expect(job,String(job?.error ?? '')).toMatchObject({state:'done'})
+    },{timeout:5000})
+    const view = next.chat.view(f.c.id,'owner')
+    expect(view.assistants).toHaveLength(1)
+    expect(view.assistants[0]!.todo?.steps).toMatchObject([{title:'Revised search',state:'completed'}])
+    expect(view.publicPlans.find(plan => plan.runId===first.runId)?.steps).toMatchObject([
+      {title:'Revised scope',state:'blocked'},
+    ])
+    expect(next.direct.assistants(first.runId)[0]!.todo?.steps).toMatchObject([{title:'Revised search',state:'running'}])
+    expect(view.publicPlans.find(plan => plan.runId===followup)?.steps).toMatchObject([
+      {title:'Revised scope',state:'completed',assistantId:view.assistants[0]!.id},
+    ])
+  } finally { await next.close() }
+})
+
+it('lets a team fork an ad hoc assistant without inheriting the parent checklist or waiting for initialization', async () => {
+  const f = fixture(async req => {
+    if (req.role === 'subagent') {
+      expect(req.forkFromThreadId).toBeTruthy()
+      expect(req.instructions).toContain('todo_write')
+      expect(req.instructions).not.toContain('Initial scope')
+      expect((await use(req,'todo_read',{})).items).toEqual([])
+      await use(req,'todo_write',{items:[{id:'work',title:'Independent check',status:'completed'}]})
+      return 'Done'
+    }
+    const [job] = await use(req,'direct_delegate',{tasks:[{task:'Check',fork:true,files:[],parentTodoId:'missing'}]})
+    expect(job).toMatchObject({state:'completed',result:{report:'Done'}})
+    expect((await use(req,'todo_read',{})).items).toEqual([])
+    return 'Accepted'
+  })
+  await f.settle(f.h.chat.send(f.c.id,'owner',{teamTemplate:researchTeam,text:'Fork',clientMessageId:randomUUID()}).runId)
+  expect(f.calls).toHaveLength(2)
+  expect(f.h.chat.view(f.c.id,'owner').publicPlans).toEqual([])
+})
+
+it('uses each activated team role’s model, effort and skills while keeping suggested tools optional', async () => {
+  const template=JSON.parse(researchTeam)
+  Object.assign(template.root,{model:'lead-model',effort:'low',skills:['lead'],tools:['direct_read']})
+  Object.assign(template.root.children[0],{model:'research-model',effort:'medium',skills:['research']})
+  const f=fixture(async req=>{
+    const child=req.role==='subagent'
+    expect(req.model).toBe(child?'research-model':'lead-model')
+    expect(req.options?.effort).toBe(child?'medium':'low')
+    expect(req.instructions).toContain(child?'Check sources carefully.':'Summarize your work.')
+    expect(req.instructions).not.toContain(child?'Summarize your work.':'Check sources carefully.')
+    expect(req.tools?.some(tool=>tool.name==='direct_delegate')).toBe(true)
+    if(!child){
+      const [result]=await use(req,'assistant_message',{id:'researcher',message:'Use the research skill'})
+      expect(result,result.error).toMatchObject({state:'completed'})
+    }
+    return 'OK'
+  },{prompts:{skills:{lead:'Summarize your work.',research:'Check sources carefully.'}}})
+  await f.settle(f.h.chat.send(f.c.id,'owner',{teamTemplate:JSON.stringify(template),text:'Research',clientMessageId:randomUUID()}).runId)
+  expect(f.calls).toHaveLength(2)
+})
+
+it('binds a valid template only once and isolates the same role and Todo IDs in different conversations', async () => {
+  const f = fixture(async req => {
+    const {message,task} = JSON.parse(req.input)
+    const title = task ?? message
+    expect((await use(req,'todo_read',{})).items).toEqual([])
+    await use(req,'todo_write',{items:[{id:'work',title}]})
+    if (req.role !== 'subagent') {
+      const [result] = await use(req,'assistant_message',{id:'researcher',message:'Child '+title})
+      expect(result).toMatchObject({state:'completed',result:{report:'Child '+title}})
+    }
+    return title
+  })
+  const send = (id:string,text:string,teamTemplate=researchTeam) =>
+    f.h.chat.send(id,'owner',{text,teamTemplate,clientMessageId:randomUUID()}).runId
+  expect(() => send(f.c.id,'Invalid','{id: broken}')).toThrow()
+  expect(f.h.chat.view(f.c.id,'owner').messages).toHaveLength(0)
+  const other = f.h.chat.create('owner',undefined,'direct')
+  await f.settle(send(f.c.id,'One'))
+  expect(() => send(f.c.id,'Replace')).toThrow()
+  await f.settle(send(other.id,'Two'))
+  for (const [id,title] of [[f.c.id,'One'],[other.id,'Two']] as const) {
+    const view = f.h.chat.view(id,'owner')
+    expect(view.publicPlans).toMatchObject([{steps:[{title}]}])
+    expect(view.assistants[0]!.todo?.steps).toMatchObject([{title:'Child '+title}])
+  }
+  const plan = planChatHistory(f.h.store,f.h.config.stateDir,'scope','op',Date.now(),[f.c.id])
+  expect(plan.records.filter(([kind]) => kind==='direct-team-template')).toEqual([['direct-team-template',f.c.id]])
+  expect(plan.records.filter(([kind]) => kind==='direct-team-todo')).toHaveLength(2)
 })
 
 it('retains interrupted Todo progress after restart without leaking it into the next turn', async () => {

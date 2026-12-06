@@ -1,3 +1,5 @@
+import { stableDigest } from './sources.ts'
+import type { TeamNode, TeamTemplate } from './direct-team-template.ts'
 import type { Store } from './store.ts'
 import type { WorkItem } from './work.ts'
 import type { WorkerTemplate } from './worker-templates.ts'
@@ -11,6 +13,17 @@ export interface AssistantRole extends AssistantProfile {
   loadedSkills?: SelectedChatSkill[]
 }
 
+export function teamNode(template: TeamTemplate | undefined, path: string[] | undefined): TeamNode | undefined {
+  if (!template || !path) return
+  let node=template.root
+  for (const id of path) {
+    const child=node.children.find(role=>role.id===id)
+    if(!child)throw Error('Team member no longer exists')
+    node=child
+  }
+  return node
+}
+
 export function assistantIdentity(item: WorkItem) { return item.assistantId ?? item.id }
 
 // The durable identity belongs to the conversation. Each activation keeps its own
@@ -19,12 +32,30 @@ export class DirectAssistantSessions {
   constructor(private store: Store) {
     store.db.exec("CREATE INDEX IF NOT EXISTS work_assistant_identity ON records(coalesce(json_extract(body,'$.assistantId'),id)) WHERE kind='work'")
   }
-  roles() {
+  team(conversationId: string) {
+    const saved=this.store.get<{template:TeamTemplate}>('direct-team-template',conversationId)
+    if (!saved?.template) throw Error('The conversation team template is unavailable')
+    return saved.template
+  }
+  // Standby roles cost no work items or model calls. Materialize the slot only
+  // on first contact; two instances of the same parent role have distinct slots.
+  standby(conversationId: string, parent: string | undefined, role: string) {
+    const id=stableDigest(['standby',conversationId,parent ?? null,role])
+    return { id, assistantId:this.store.get<{assistantId:string}>('direct-team-slot',id)?.assistantId }
+  }
+  bindStandby(id: string, conversationId: string, item: WorkItem) {
+    const old = this.store.get<{assistantId:string}>('direct-team-slot',id)
+    const assistantId=assistantIdentity(item)
+    if(old && old.assistantId!==assistantId) throw Error('This team member just started. Retry the message by role ID.')
+    this.store.put('direct-team-slot',id,{conversationId,assistantId,runId:item.assignmentId})
+  }
+  roles(node?: TeamNode) {
     const rows=this.store.db.prepare(`
       SELECT id,json_extract(body,'$.manifest.label') AS label FROM records
       WHERE kind='worker-template' AND json_extract(body,'$.removedAt') IS NULL ORDER BY rowid
     `).all()
-    return rows.map(row=>({id:String(row.id),label:String(row.label)}))
+    return [...(node?.children.map(child=>({id:child.id,label:child.description})) ?? []),
+      ...rows.map(row=>({id:String(row.id),label:String(row.label)}))]
   }
   parent(item: WorkItem) {
     if (item.assistantParentId) return item.assistantParentId

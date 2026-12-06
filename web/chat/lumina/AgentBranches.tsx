@@ -6,6 +6,7 @@ import { shortAssistantTitle, type AssistantStage } from '../../../src/assistant
 import type { Localize } from '../composer-commands.tsx'
 import type { CompanionPhase } from '../companion-state.ts'
 import { toolLabel } from '../tool-trace.tsx'
+import { TodoChecklist } from '../todo-checklist.tsx'
 import { RoppoCharacter } from '../roppo-character.tsx'
 import { timelineWindowMs, useTimelineMotion, useTimelineViewport } from './use-timeline-viewport.ts'
 import { useTimelineReadings } from './use-timeline-readings.ts'
@@ -20,6 +21,7 @@ type ContextReading = Pick<Team[number], 'inputTokens' | 'cachedInputTokens' | '
 type AgentBranchesProps = {
   assistants: DirectAssistant[]
   target?: { id: string }
+  revealMember: (runId: string, id: string) => void
   calls?: readonly LeadCall[]
   start?: number
   end?: number
@@ -79,7 +81,7 @@ function status(assistant: DirectAssistant, L: Localize): { phase: CompanionPhas
   }
 }
 
-export default function AgentBranches({ assistants, target, calls, start, end, running, primaryUsage, loadTeam, teamRevision, onStop, L }: AgentBranchesProps) {
+export default function AgentBranches({ assistants, target, revealMember, calls, start, end, running, primaryUsage, loadTeam, teamRevision, onStop, L }: AgentBranchesProps) {
   const [width, setWidth] = useState(0)
   const [overviewAt, setOverviewAt] = useState<number>()
   const overview = overviewAt !== undefined
@@ -332,6 +334,8 @@ export default function AgentBranches({ assistants, target, calls, start, end, r
         .map(id => rows.find(row => row.id === id)?.name).filter(Boolean).join(L(', ', '、'))}</p> : null}
       <p>{selected.label}{selected.blocked && ' · ' + L('Needs a decision', '需要协调')}</p>
       {!!waitingFor?.length && <p>{L('Waiting for a reply from', '等待回复')} {waitingFor.join(L(', ', '、'))}</p>}
+      {selected.todo && <TodoChecklist key={selected.id} plan={selected.todo} assistants={assistants}
+        reveal={(_, id) => revealMember(selected.runId, id)} L={L}/>}
       <PeerHistory links={peerLinks} rows={rows} selected={selected.index} time={relativeTime} L={L} />
       {!!selected.stages?.length && <ol>{selected.stages.map(stage=><li key={stage.id}>{stageTitle(stage,L)}</li>)}</ol>}
       {selected.error && <p>{selected.error}</p>}

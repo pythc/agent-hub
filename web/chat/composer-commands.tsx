@@ -1,4 +1,4 @@
-import { ArrowUpRight, Box, Check, ChevronRight, CircleGauge, ClipboardList, GitBranch, GitCommitHorizontal, GitCompareArrows, Hand, Paperclip, Quote, ShieldCheck, ShieldOff, SlidersHorizontal } from 'lucide-react'
+import { ArrowUpRight, Box, Check, ChevronRight, CircleGauge, ClipboardList, GitBranch, GitCommitHorizontal, GitCompareArrows, Hand, Paperclip, Quote, ShieldCheck, ShieldOff, SlidersHorizontal, UsersRound } from 'lucide-react'
 import type { ComposerMenuAction } from '../ui/chat-composer.tsx'
 import { useId, useState } from 'react'
 import type { ChatSpace } from './chat-settings.tsx'
@@ -62,6 +62,7 @@ export function CommandList({ items, skills, empty, active, slash, listId, uploa
     {extras?.map(action => <button key={action.id} type="button" className="palette-row"
       role={action.checked === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={action.checked}
       disabled={action.disabled} onClick={() => onExtra?.(action)}>
+      {action.id==='team-template'&&<UsersRound size={16} aria-hidden="true"/>}
       <span>{action.label}</span>{action.checked && <Check size={15} aria-hidden="true"/>}
     </button>)}
     {!!skills.length && <div role="group" aria-label={L('Skills','技能')}>

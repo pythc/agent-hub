@@ -2,6 +2,7 @@ import {useCallback,useEffect,useRef,useState} from 'react'
 import type {CompleteAttachment} from '@assistant-ui/react'
 import type {ChatQuote} from '../../src/chat-interactions.ts'
 import type {ChatSkillRef} from '../../src/chat-skills.ts'
+import type {TeamDraft} from './team-template-draft.ts'
 import type {DraftQuote} from './message-interactions.tsx'
 
 export function read(key:string,fallback=''){
@@ -12,6 +13,13 @@ export function write(key:string,value:string){
 }
 export const draftKey=(id:string|null)=>'roppo.chat.draft.'+(id??'new')
 export const skillDraftKey=(id:string|null)=>'roppo.chat.draft.skill.'+(id??'new')
+export const teamDraftKey=(id:string|null)=>'roppo.chat.draft.team.'+(id??'new')
+export function savedDraftTeam(id:string|null):TeamDraft|null {
+  try{
+    const value=JSON.parse(read(teamDraftKey(id),'null'))
+    return typeof value?.source==='string'&&typeof value.name==='string'?value:null
+  }catch{return null}
+}
 export const planDraftKey=(id:string|null)=>'roppo.chat.draft.plan.'+(id??'new')
 export const planBindingKey=(id:string|null)=>'roppo.chat.draft.plan-binding.'+(id??'new')
 export function savedDraftSkill(id:string|null):ChatSkillRef|null {
@@ -21,17 +29,19 @@ export function savedDraftSkill(id:string|null):ChatSkillRef|null {
   }catch{return null}
 }
 export function carryInitialDraft(id:string){
-  const text=read(draftKey(null)),skill=savedDraftSkill(null),plan=read(planDraftKey(null))
-  if((!text&&!skill&&!plan)||read(draftKey(id))||savedDraftSkill(id)||read(planDraftKey(id)))return
+  const text=read(draftKey(null)),skill=savedDraftSkill(null),team=savedDraftTeam(null),plan=read(planDraftKey(null))
+  if((!text&&!skill&&!team&&!plan)||read(draftKey(id))||savedDraftSkill(id)||savedDraftTeam(id)||read(planDraftKey(id)))return
   write(draftKey(id),text)
   write(draftKey(null),'')
   write(skillDraftKey(id),JSON.stringify(skill))
   write(skillDraftKey(null),'null')
+  write(teamDraftKey(id),JSON.stringify(team))
+  write(teamDraftKey(null),'null')
   write(planDraftKey(id),plan)
   write(planDraftKey(null),'')
 }
 const pendingKey=(id:string|null)=>'roppo.chat.pending.'+(id??'new')
-type Pending={id:string;conversationId:string|null;text:string;attachments?:string[];quote?:ChatQuote;draftQuote?:DraftQuote;skill?:ChatSkillRef;startPlan?:true;planningId?:string}
+type Pending={id:string;conversationId:string|null;text:string;attachments?:string[];quote?:ChatQuote;draftQuote?:DraftQuote;skill?:ChatSkillRef;team?:TeamDraft;startPlan?:true;planningId?:string}
 
 export function savedPending(id:string|null):Pending|null {
   try{
@@ -43,8 +53,8 @@ export function forgetPending(id:string|null,messageId:string){
   if(savedPending(id)?.id===messageId)write(pendingKey(id),'null')
 }
 
-type MessageInput={text:string;attachments:string[];quote?:ChatQuote;skillId?:string;startPlan?:true;planningId?:string;locale:string;timeZone:string;openingLocale:'en'|'zh-CN'}
-type Draft={input:MessageInput;files:readonly CompleteAttachment[];quote:DraftQuote|null;skill?:ChatSkillRef;conversationId:string|null}
+type MessageInput={text:string;attachments:string[];quote?:ChatQuote;skillId?:string;teamTemplate?:string;startPlan?:true;planningId?:string;locale:string;timeZone:string;openingLocale:'en'|'zh-CN'}
+type Draft={input:MessageInput;files:readonly CompleteAttachment[];quote:DraftQuote|null;skill?:ChatSkillRef;teamName?:string;conversationId:string|null}
 export type OutgoingMessage=Draft&{id:string;createdAt:number;stage:'initial'|'sending'|'slow'|'unconfirmed'|'rejected'|'accepted';error?:string}
 type Transport={
   open:(signal:AbortSignal)=>Promise<string>
@@ -96,6 +106,7 @@ export function useMessageSend(transport:Transport,adopt:(id:string)=>void){
     }
     const remember=()=>write(pendingKey(message.conversationId),JSON.stringify({id,conversationId:message.conversationId,
       text:input.text,attachments:input.attachments,quote:input.quote,draftQuote:message.quote??undefined,skill:message.skill,
+      team:input.teamTemplate&&message.teamName?{name:message.teamName,source:input.teamTemplate}:undefined,
       startPlan:input.startPlan,planningId:input.planningId} satisfies Pending))
     update({stage:'initial',error:undefined})
     remember()
@@ -128,7 +139,7 @@ export function useMessageSend(transport:Transport,adopt:(id:string)=>void){
   function begin(draft:Draft){
     if([...entries.current.values()].some(m=>m.conversationId===draft.conversationId&&m.stage!=='accepted'))return false
     const saved=savedPending(draft.conversationId),{input}=draft
-    const same=saved?.text===input.text&&saved.skill?.id===input.skillId&&saved.startPlan===input.startPlan&&saved.planningId===input.planningId&&
+    const same=saved?.text===input.text&&saved.skill?.id===input.skillId&&saved.team?.source===input.teamTemplate&&saved.startPlan===input.startPlan&&saved.planningId===input.planningId&&
       JSON.stringify(saved.attachments??[])===JSON.stringify(input.attachments)&&
       JSON.stringify(saved.quote??null)===JSON.stringify(input.quote??null)
     void transmit({...draft,id:same?saved.id:crypto.randomUUID(),createdAt:Date.now(),stage:'initial'})
