@@ -61,14 +61,14 @@
 .process-overview { --fold-duration: 240ms; }
 .process-fold[data-open=false] { grid-template-rows: 0fr; opacity: 0; visibility: hidden; }
 .process-fold > div { min-width: 0; min-height: 0; overflow: hidden; }
-.process-sheen { display: inline-block; }
+.process-sheen { display: inline-block; --process-glint-width: 54px; }
 @keyframes roppo-process-step-in {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
 }
 @keyframes roppo-process-sheen {
-  from { background-position: -72px center; }
-  78%, to { background-position: calc(100% + 72px) center; }
+  from { background-position: calc(-1 * var(--process-glint-width)) center; }
+  84%, to { background-position: calc(100% + var(--process-glint-width)) center; }
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-appearance-motion='on']) .process-list > [data-arrival='true'] {
@@ -81,10 +81,11 @@
   :root:not([data-appearance-motion='on']) .process-chevron { transition: transform 200ms var(--process-ease); }
   @supports (background-clip:text) {
     :root:not([data-appearance-motion='on']) .process-sheen {
-      color: transparent; background-color: var(--process-base);
-      background-image: linear-gradient(100deg,transparent,var(--process-glint),transparent);
-      background-repeat: no-repeat; background-size: 72px 100%; background-clip: text;
-      animation: roppo-process-sheen 2.6s linear infinite;
+      color: transparent;
+      background-color: color-mix(in srgb, var(--process-base) 68%, var(--lum-ink-tertiary));
+      background-image: linear-gradient(100deg, transparent 0%, var(--process-glint) 39% 61%, transparent 100%);
+      background-repeat: no-repeat; background-size: var(--process-glint-width) 100%; background-clip: text;
+      animation: roppo-process-sheen 1.85s linear infinite;
     }
     .process-fold[inert] .process-sheen { animation-play-state: paused; }
   }

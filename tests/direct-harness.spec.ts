@@ -29,6 +29,7 @@ import type { ModelRequest } from '../src/model.ts'
 import { permissionCard } from '../src/chat-permissions.ts'
 import { planChatHistory } from '../src/history-cleanup.ts'
 import { fileDigest, listPage, listInput, searchFiles, searchInput } from '../src/direct-files.ts'
+import { readWorkbenchFile } from '../src/chat-workbench-files.ts'
 import { parseArgs } from '../src/terminal/main.ts'
 import { AssistantPatches } from '../src/direct-proposals.ts'
 import { assistantReport, needsParent } from '../src/direct-coordination.ts'
@@ -103,6 +104,16 @@ function fixture(
 function projectFixture(perform?: Parameters<typeof fixture>[0], extra?: Parameters<typeof fixture>[1]) {
   return fixture(perform,extra,true)
 }
+it('opens current workspace file references and resolves the selected project path against its chat copy',async()=>{
+  const f=projectFixture(async()=> 'ready')
+  writeFileSync(join(f.source,'review.ts'),'original\n')
+  await f.settle(f.send('prepare this workspace'))
+  writeFileSync(join(f.cwd,'review.ts'),'chat copy\n')
+  const read=async(path:string)=>readWorkbenchFile(await f.h.chat.workbenchFile(f.c.id,'owner',path))
+  expect(await read(join(f.cwd,'review.ts'))).toMatchObject({text:'chat copy\n'})
+  expect(await read(join(f.source,'review.ts'))).toMatchObject({text:'chat copy\n'})
+  await expect(read(join(f.source,'..','state','state.sqlite'))).rejects.toThrow('This workspace file is unavailable')
+})
 it('stops by client message ID before or after acceptance and preserves an already finished reply',async()=>{
   const f=fixture(async()=>'answer')
   const first={text:'do not dispatch',clientMessageId:randomUUID()}

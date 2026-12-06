@@ -1691,7 +1691,13 @@ export class ChatSessions {
   }
   async workbenchFile(id:string,owner:string,path:string,patchId?:string){
     const source=await this.prepareWorkbench(id,owner)
-    if(!patchId)return openWorkbenchFile(source,path)
+    if(!patchId){
+      if(!isAbsolute(path))return openWorkbenchFile(source,path)
+      const project=this.get(id,owner).project
+      const root=withinWorkspace(source,path)?source:project && withinWorkspace(project,path)?project:undefined
+      if(!root)throw unavailableFile()
+      return openWorkbenchFile(source,relative(root,path).split(sep).join('/'))
+    }
     const patch=this.workerPatch(id,owner,patchId)
     if(patch.path!==path)throw unavailableFile()
     const state=this.host.config.stateDir,run=this.host.store.get<Run>('run',patch.ticketId)

@@ -25,6 +25,7 @@ import { AgentCheckpoints, type CheckpointPanelProps } from './AgentCheckpoints.
 import type { Localize } from '../composer-commands.tsx';
 import { SidebarSeparator } from '../sidebar-separator.tsx';
 import { displayFilePath, FileManager, type WorkFile } from '../workbench-files.tsx';
+import type { WorkspaceReference } from '../workspace-reference.ts';
 import { FilePath } from '../worker-file-diff.tsx';
 import type { DiffTarget, WorkerReports } from '../worker-report-groups.ts';
 import { WorkerFileDiffCard } from './WorkerFileDiffCard.tsx';
@@ -72,10 +73,11 @@ function WordPane({conversation, summary, active, L}: {
 
 export type BenchRequest = {
   serial: number;
-  kind: 'resume' | 'diff' | 'browser' | 'checkpoints' | 'terminal' | 'context' | 'word' | 'branches';
+  kind: 'resume' | 'diff' | 'browser' | 'checkpoints' | 'terminal' | 'context' | 'word' | 'branches' | 'file';
   target?: DiffTarget;
   browser?: BrowserOpenRequest;
   word?: string[];
+  source?: WorkspaceReference;
 };
 
 export function WorkspaceWorkbenchCard({
@@ -117,7 +119,7 @@ export function WorkspaceWorkbenchCard({
   const [active, setActive] = useConversationSetting<Tab>(stateId,'workbench-active',initialPane);
   const [activeWord,setActiveWord] = useConversationSetting<string | null>(stateId,'workbench-word',()=>null);
   const [query, setQuery] = useConversationSetting(stateId,'workbench-query',() => '');
-  const [selection, setSelection] = useConversationSetting<{path:string;patch?:string}|undefined>(stateId,'workbench-file',() => undefined);
+  const [selection, setSelection] = useConversationSetting<{path:string;patch?:string;reference?:WorkspaceReference}|undefined>(stateId,'workbench-file',() => undefined);
   const [browserRequest, setBrowserRequest] = useState<BrowserOpenRequest>();
   const [browser, setBrowser] = useConversationSetting<BrowserPageStrip|undefined>(stateId,'workbench-browser-pages',() => undefined);
   const [browserSession, setBrowserSession] = useConversationSetting<string|undefined>(stateId,'workbench-browser-session',() => undefined);
@@ -268,6 +270,9 @@ export function WorkspaceWorkbenchCard({
     if (request.kind === 'diff' || request.kind === 'checkpoints' || request.kind === 'terminal' ||
       ((request.kind === 'context' || request.kind === 'branches') && sessionTools)) {
       activate(request.kind, active === 'home');
+    } else if (request.kind === 'file' && request.source) {
+      setSelection({ path: request.source.path, reference: request.source });
+      activate('files', active === 'home');
     } else if (request.kind === 'word' && request.word) {
       openWords(request.word);
     } else if (request.kind === 'browser') {
@@ -584,12 +589,14 @@ export function WorkspaceWorkbenchCard({
 
               {tab === 'files' && <>
                 {fileStatus}
-                {(sourceFiles || files.length > 0) && <FileManager
+                {(sourceFiles || files.length > 0 || selection?.reference) && <FileManager
                   reloadToken={reload}
                   files={files}
                   conversation={conversation ?? ''}
                   path={selection?.path}
                   patch={selection?.patch}
+                  reference={selection?.reference}
+                  active={open && active === 'files'}
                   select={(path) => setSelection(path ? { path } : undefined)}
                   reload={() => setReload((n) => n + 1)}
                   L={L}

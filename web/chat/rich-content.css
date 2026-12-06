@@ -43,7 +43,7 @@
   overflow: auto;
   white-space: pre;
   tab-size: 2;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--roppo-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--appearance-code-size, 13px);
   line-height: 1.65;
 }
@@ -54,6 +54,50 @@
   .code-frame .copy-button { inline-size: 44px; block-size: 44px; }
   .message .code-header:not([data-language]) + pre { margin-inline-end: 50px; }
 }
+.message .chat-inline-link {
+  display: inline-block;
+  max-inline-size: 100%;
+  vertical-align: baseline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: color-mix(in srgb, var(--lum-blue) 54%, var(--lum-ink));
+  font: inherit;
+  font-weight: 550;
+  text-decoration: none;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.chat-inline-link:hover .chat-link-label { text-decoration: underline; text-underline-offset: .2em; }
+.chat-inline-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 2px; }
+.chat-link-mark {
+  display: inline-flex;
+  inline-size: 14px;
+  block-size: 14px;
+  margin-inline-end: 4px;
+  align-items: center;
+  justify-content: center;
+  vertical-align: -.13em;
+  color: var(--c-muted);
+}
+.message .chat-link-mark img { inline-size: 14px; block-size: 14px; object-fit: contain; }
+.chat-link-extension {
+  display: grid;
+  place-items: center;
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--link-icon-ink, var(--c-muted)) 74%, var(--lum-ink));
+  color: var(--lum-surface);
+  font: 700 7px/1 var(--roppo-font-mono, monospace);
+}
+.chat-link-extension[data-tone=blue] { --link-icon-ink: var(--lum-blue); }
+.chat-link-extension[data-tone=green] { --link-icon-ink: var(--lum-emerald); }
+.chat-link-extension[data-tone=rose] { --link-icon-ink: var(--lum-rose); }
+.chat-link-extension[data-tone=amber] { --link-icon-ink: var(--lum-amber); }
+.chat-link-mark svg[data-tone=blue] { color: var(--lum-blue); }
+.chat-link-line { margin-inline-start: .3em; font-size: .88em; font-weight: 450; }
 .user-bubble>div>p:first-child{margin-top:0}.user-bubble>div>p:last-child{margin-bottom:0}
 .user-bubble pre{overflow:auto;max-width:100%;white-space:pre;tab-size:2}
 .message .katex{font-size:1.08em}.message .katex-display{max-width:100%;overflow-x:auto;overflow-y:hidden;padding-block:4px;margin-block:16px}

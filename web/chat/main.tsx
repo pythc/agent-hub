@@ -64,6 +64,8 @@ import type {HeartbeatChange,HeartbeatStatus} from '../../src/heartbeat.ts';
 import type {TaskExecutionDetail} from '../../src/chat-task-detail.ts';
 import type {AcceptanceRetryResult} from '../../src/goal-acceptance.ts';
 import type {ChatDelivery} from '../../src/chat-deliveries.ts';
+import type {OpenWorkspaceReference} from './inline-link.tsx';
+import type {WorkspaceReference} from './workspace-reference.ts';
 import {mergeTodoHistory} from './todo-model.ts';
 import {WorkflowProvider,WorkflowCards,FileReviewCard,PlanReviewCard,RouterDecision,PendingTray,groupWorkflow,type ThinkingItem} from './workflow-cards.tsx';
 import {useAppearanceMode} from './appearance-store.ts';
@@ -198,6 +200,7 @@ const Context = createContext({
   L: (en: string, zh: string) => en,
   workers: [] as Worker[],
   openFile: (_file:ChatDelivery)=>{},
+  openWorkspaceReference: (()=>{}) as OpenWorkspaceReference,
   previewFile: (_file:DeliveryFile)=>{},
   openAgent: (_id:string)=>{},
   inspectDiff: (_target:DiffTarget)=>{},
@@ -362,9 +365,9 @@ function UserQuote(){const quote=useAuiState(s=>s.message.metadata.custom?.quote
 function ComposerAttachment(){const {L}=useUI();return <DraftAttachment L={L}/>}
 function PlainText(){const {text}=useMessagePartText();return <span>{text}</span>}
 function Markdown(){
-  const { L } = useUI();
+  const { L, openWorkspaceReference } = useUI();
   const files = useAuiState(s => s.message.metadata.custom?.linkFiles) as ChatDelivery[] | undefined;
-  return <Suspense fallback={<PlainText/>}><RichMarkdown L={L} files={files}/></Suspense>
+  return <Suspense fallback={<PlainText/>}><RichMarkdown L={L} files={files} openReference={openWorkspaceReference}/></Suspense>
 }
 function AssistantMessage() {
   const { L, openFile,previewFile,openAgent,inspectDiff } = useUI(),
@@ -990,11 +993,11 @@ function Chat(p: ChatProps) {
   const submittedRun=useConversationRef<string|null>(id,()=>null);
   const benchSerial=useRef(0),benchOrigin=useConversationRef<HTMLElement|null>(id,() => null);
   const [teamTab,setTeamTab]=useConversationSetting<TeamTab>(id,'team-tab', () => initialPanel().tab),[file,setFile]=useConversationState<DeliveryFile|null>(id, () => null);
-  function openBench(kind:BenchRequest['kind']='resume',target?:DiffTarget,browser?:BrowserOpenRequest,opener?:HTMLElement|null){
+  function openBench(kind:BenchRequest['kind']='resume',target?:DiffTarget,browser?:BrowserOpenRequest,opener?:HTMLElement|null,source?:WorkspaceReference){
     if(opener||!bench)benchOrigin.current=opener??(document.activeElement instanceof HTMLElement?document.activeElement:null);
     setBranchTarget(undefined);
     setTeamPanelOpen(false);setContextCard('hidden');setBench(true);
-    setBenchRequest(kind==='resume' ? null : {serial:++benchSerial.current,kind,target,browser});
+    setBenchRequest(kind==='resume' ? null : {serial:++benchSerial.current,kind,target,browser,source});
     if(trayOpen)changeTray(false);if(commitTrailOpen)closeCommitTrail(false);
   }
   function closeBench(){
@@ -2060,7 +2063,8 @@ function Chat(p: ChatProps) {
         lang,
         L,
         workers,
-        openFile,previewFile:setFile,openAgent:readAgent,inspectDiff:target=>openBench('diff',target),
+        openFile,openWorkspaceReference:(source,opener)=>openBench('file',undefined,undefined,opener,source),
+        previewFile:setFile,openAgent:readAgent,inspectDiff:target=>openBench('diff',target),
         arrivals:arrivals.current,
       }}
     >

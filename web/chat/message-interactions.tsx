@@ -17,6 +17,7 @@ const emojis=[...quick,['✨','闪光 sparkles'],['🔥','火 fire'],['👏','�
 const row=(id:string)=>Array.from(document.querySelectorAll<HTMLElement>('.message[data-message-id]')).find(el=>el.dataset.messageId===id)
 function plainFragment(copy:HTMLElement|DocumentFragment){
   copy.querySelectorAll('.katex').forEach(el=>el.replaceWith(el.querySelector('annotation')?.textContent??el.textContent??''))
+  copy.querySelectorAll('button.chat-inline-link').forEach(el=>el.replaceWith(...el.childNodes))
   copy.querySelectorAll('button,.code-header,.katex-html,[aria-hidden="true"]').forEach(el=>el.remove())
   copy.querySelectorAll('img').forEach(el=>el.replaceWith(el.alt))
   // A detached fragment has no layout. Keep the rendered block boundaries explicitly.

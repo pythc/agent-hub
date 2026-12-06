@@ -88,6 +88,8 @@
 .bench-source{flex:1;min-height:0;overflow:auto;font:12px/1.7 var(--roppo-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace)}
 .bench-source{padding-block:8px}.bench-source>div{display:flex;min-width:max-content;padding-inline:7px;gap:10px}
 .bench-source>div>span{width:2.5ch;text-align:right;color:var(--c-muted);user-select:none}
+.bench-source>div[data-reference]{background:var(--rp-selected,var(--c-hover))}
+.bench-source>div[data-reference]>span{color:var(--c-text);font-weight:650}
 .bench-source code{font:inherit;white-space:pre}
 .bench-browser{display:flex;flex:1;flex-direction:column;min-height:0}
 .bench-browser .browser-panel{position:relative;inset:auto;z-index:auto;display:flex;flex:1;min-height:0;flex-direction:column;width:100%;max-width:none;border:0;padding:0;background:var(--c-bg)}
