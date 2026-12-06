@@ -43,6 +43,7 @@ import {ChatAttachments,chatUploadLimits,type ChatAttachment} from './chat-attac
 import {chatSendImagesInput,imagePreviewMime} from './chat-images.ts'
 import {evidenceBytes} from './goal-artifacts.ts'
 import {ChatDeliveries,routerFileInput,type ChatDelivery} from './chat-deliveries.ts'
+import { directTodoPlans } from './direct-todos.ts'
 import {decisionSchema,goalPlan,publicApproval,publicPlanSchema,type ChatDecision,type ChatPlan} from './chat-workflow.ts'
 import type {Approval} from './approvals.ts'
 import {githubRepository} from './github-read.ts'
@@ -2712,6 +2713,12 @@ export class ChatSessions {
     if (c.executionMode === 'direct' && !workerView) {
       for (const message of page) if (message.role === 'user') assistantRuns.add(message.runId)
       if (last) assistantRuns.add(last.id)
+      const liveRuns = new Set(conversationJobs.map(job => String(job.runId)))
+      for (const run of runs) if (run.cancelled || run.cancelRequested) liveRuns.delete(run.id)
+      const todoRuns = new Set(page.map(message => message.runId))
+      if (last) todoRuns.add(last.id)
+      for (const id of liveRuns) todoRuns.add(id)
+      publicPlans.push(...directTodoPlans(this.host.store, todoRuns, liveRuns))
     }
     const assistantsByRun = this.host.direct.assistantsByRun(assistantRuns)
     const wordPreviews=this.latestWordPreviews(runs).map(({edits:_edits,...preview})=>preview)

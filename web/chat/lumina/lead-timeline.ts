@@ -25,7 +25,8 @@ export function leadTimeline(
   }
   for (const call of calls) {
     if (call.runId === runId && call.kind === 'tool' && !call.agentId &&
-      call.name !== 'chat_status_update' && call.name !== 'task_progress_update') {
+      call.name !== 'chat_status_update' && call.name !== 'task_progress_update' &&
+      call.name !== 'todo_read' && call.name !== 'todo_write') {
       events.push({ kind: 'tool', at: call.startedAt, call })
     }
   }

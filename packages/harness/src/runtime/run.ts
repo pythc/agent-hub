@@ -1,3 +1,4 @@
+import { readTodos, todoGuidance, todoReceipt, todoTools, writeTodos, type TodoBoard } from './todos.js'
 import { SdkPeers, peerTools } from './sdk-peers.js'
 import { peerInstructions } from './peer-team.js'
 import {publishedConnectorEvidence,recheckCachedOutput} from './connector-evidence.js'
@@ -82,6 +83,8 @@ interface Task {
   tools: Map<string, Registered>
   allowDelegation: boolean
   peersAllowed?:boolean
+  checklist?: ToolDefinition[]
+  todos?: TodoBoard
   depth: number
   signal: AbortSignal
   publicTestGate?: PublicTestGate
@@ -380,6 +383,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
         if(peersAllowed)peers!.state(id,'running')
         const task: Task = {
           peersAllowed,
+          checklist: parent.checklist?.filter(t => !role?.tools || role.tools.includes(t.name)),
           fileReads: new FileReadCoverage(),
           canPageReports: compactReports && upstream.some(view => view.truncated === true),
           parentId: parent.id,
@@ -466,9 +470,10 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
     const program = options.codeMode === true && call.name === codeTool.name
     const recall = call.name === contextRecall.name ? task.recallContext : undefined
     const delegating = canDelegate(task) && call.name === 'delegate'
+    const todo = task.checklist?.find(t => t.name === call.name)
     const coordination = call.name === reportReader.name && task.canPageReports
       ? reportReader
-      : peerTools.find(t=>t.name===call.name && !!peers && (task.peersAllowed || !task.depth && t.name==='team_board' && canDelegate(task))) ??
+      : todo ?? peerTools.find(t=>t.name===call.name && !!peers && (task.peersAllowed || !task.depth && t.name==='team_board' && canDelegate(task))) ??
         (options.asyncTeam && canDelegate(task) ? teamTools.find((t) => t.name === call.name) : undefined)
     const spawn = () => {
       const raw = parseArgs(call)
@@ -507,6 +512,10 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
         const page = await task.surface.reader().execute(parseArgs(call), context)
         return { content: JSON.stringify(page), outcome: 'tool.completed' }
       }
+      // Rebuild only acknowledged edits, in transcript order. Selective retry can discard
+      // later steps, so a separate latest-board checkpoint would leak abandoned changes.
+      if (todo?.name === 'todo_write' && previous.outcome === 'tool.completed')
+        task.todos = writeTodos(task.todos, parseArgs(call))
       if (previous.outcome === 'tool.completed') trackEvidence()
       if (program && task.surface) {
         await checkProgramGrants(log, op, task.connectors, context)
@@ -661,7 +670,11 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
       let result: ReturnType<typeof boundedResult>
       try {
         let value: Json
-        if(coordination && peerTools.includes(coordination))value=peers!.call(call.name,task.id,op,args) as unknown as Json
+        if (todo?.name === 'todo_write') {
+          task.todos = writeTodos(task.todos, args)
+          value = todoReceipt(task.todos, !task.depth && canDelegate(task))
+        } else if (todo) value = readTodos(task.todos, args)
+        else if(coordination && peerTools.includes(coordination))value=peers!.call(call.name,task.id,op,args) as unknown as Json
         else if (recall) value = recall(args)
         else if (delegating) {
           const reports = await dispatchChildren(args, task, context)
@@ -825,7 +838,9 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
 
   async function loop(task: Task): Promise<string> {
     const messages: Message[] = []
-    if (task.instructions) messages.push({ role: 'system', content: task.instructions })
+    const guidance = task.checklist?.some(t => t.name === 'todo_write') && todoGuidance(!task.depth && canDelegate(task))
+    const system = [task.instructions, guidance].filter(Boolean).join('\n')
+    if (system) messages.push({ role: 'system', content: system })
     if (!task.depth) messages.push(...history)
     const exposed = new Map<string,EvidencePassage>()
     const pins = new Set<number>()
@@ -894,6 +909,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
     const coordinationTools: ToolDefinition[] = canDelegate(task)
       ? [delegate, ...(options.asyncTeam ? teamTools : [])]
       : []
+    if (task.checklist) coordinationTools.push(...task.checklist)
     if(peers)coordinationTools.push(...peerTools.filter(t=>task.peersAllowed || !task.depth && t.name==='team_board' && canDelegate(task)))
     const seen = new Set<string>(),
       consumed = new Set<string>()
@@ -1083,6 +1099,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
                 }),
               ]
             : []),
+          ...(options.todos ? ['todos/v1'] : []),
           ...(options.repositoryRepair ? ['repository-repair', options.repositoryRepair.id] : []),
           ...(options.publicTests ? [publicTestName, options.publicTests.id] : []),
           ...(options.approvals ? [canonical([...new Set(options.approvals.tools)].sort())] : []),
@@ -1107,6 +1124,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
       connectors: options.connectors,
       fileReads: new FileReadCoverage(),
       id: rootTaskId,
+      checklist: options.todos ? todoTools : undefined,
       allowDelegation,
       depth: 0,
       signal: rootSignal,

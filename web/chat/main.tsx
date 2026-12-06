@@ -64,6 +64,7 @@ import type {HeartbeatChange,HeartbeatStatus} from '../../src/heartbeat.ts';
 import type {TaskExecutionDetail} from '../../src/chat-task-detail.ts';
 import type {AcceptanceRetryResult} from '../../src/goal-acceptance.ts';
 import type {ChatDelivery} from '../../src/chat-deliveries.ts';
+import {mergeTodoHistory} from './todo-model.ts';
 import {WorkflowProvider,WorkflowCards,FileReviewCard,PlanReviewCard,RouterDecision,PendingTray,groupWorkflow,type ThinkingItem} from './workflow-cards.tsx';
 import {useAppearanceMode} from './appearance-store.ts';
 import './appearance-theme.css';
@@ -981,6 +982,7 @@ function Chat(p: ChatProps) {
   const [bench,setBench]=useConversationSetting(id,'workbench-open',() => !!id && sessionStorage.getItem('roppo.terminal-view.'+id)==='1');
   const [benchExpanded,setBenchExpanded]=useConversationSetting(id,'workbench-expanded',() => false);
   const [benchRequest,setBenchRequest]=useConversationState<BenchRequest|null>(id,() => null);
+  const [branchTarget,setBranchTarget]=useConversationState<{runId:string;id:string}|undefined>(id,()=>undefined);
   const [revealedAssistantRun,setRevealedAssistantRun]=useConversationSetting<string|null>(id,'workbench-assistant-run',()=>null);
   const assistantReveal=useConversationRef(id,()=>({initialized:false,run:revealedAssistantRun}));
   const submittedRun=useConversationRef<string|null>(id,()=>null);
@@ -988,6 +990,7 @@ function Chat(p: ChatProps) {
   const [teamTab,setTeamTab]=useConversationSetting<TeamTab>(id,'team-tab', () => initialPanel().tab),[file,setFile]=useConversationState<DeliveryFile|null>(id, () => null);
   function openBench(kind:BenchRequest['kind']='resume',target?:DiffTarget,browser?:BrowserOpenRequest,opener?:HTMLElement|null){
     if(opener||!bench)benchOrigin.current=opener??(document.activeElement instanceof HTMLElement?document.activeElement:null);
+    setBranchTarget(undefined);
     setTeamPanelOpen(false);setContextCard('hidden');setBench(true);
     setBenchRequest(kind==='resume' ? null : {serial:++benchSerial.current,kind,target,browser});
     if(trayOpen)changeTray(false);if(commitTrailOpen)closeCommitTrail(false);
@@ -1335,8 +1338,9 @@ function Chat(p: ChatProps) {
   const [usageRefresh, setUsageRefresh] = useState(0);
   const usage = useCurrentContext(configuring || readonly ? null : id, surface === 'direct' ? rootCall?.runId : run?.id, ready?.model, ready?.backend,
     rootCall?.id, rootCall?.usageRevision, surface !== 'direct' && (running || (panel && contextCard!=='hidden')), loadContext, usageRefresh, surface === 'direct');
-  const branchAssistants = snapshot?.assistants.length ? snapshot.assistants
-    : snapshot?.messages.findLast(message => message.role === 'user' && message.assistants?.length)?.assistants ?? [];
+  const selectedRun = branchTarget && snapshot?.messages.find(message => message.runId===branchTarget.runId && message.assistants?.length)?.assistants;
+  const branchAssistants = selectedRun ?? (snapshot?.assistants.length ? snapshot.assistants
+    : snapshot?.messages.findLast(message => message.role === 'user' && message.assistants?.length)?.assistants ?? []);
   const branchRunId = branchAssistants[0]?.runId;
   const branchCall = snapshot?.calls.findLast(call => call.kind === 'direct' && call.runId === branchRunId);
   const branchTiming = run?.id === branchRunId ? run : branchCall;
@@ -1391,7 +1395,9 @@ function Chat(p: ChatProps) {
       if(data.run)refreshedRuns.add(data.run.id);
       const calls=previous?.conversation.id===id && data.conversation.executionMode==='direct'
         ? mergeCalls(previous.calls.filter(call=>olderRuns.has(call.runId) && !refreshedRuns.has(call.runId)),data.calls) : data.calls;
-      return {...data, messages, calls, approvals, decisions:[...decisions.values()], hasMore:messages[0]?.sequence === 1 ? false : data.hasMore};
+      const publicPlans=previous?.conversation.id===id && data.conversation.executionMode==='direct'
+        ? mergeTodoHistory(previous.publicPlans,data.publicPlans,olderRuns,refreshedRuns) : data.publicPlans;
+      return {...data, messages, calls, publicPlans, approvals, decisions:[...decisions.values()], hasMore:messages[0]?.sequence === 1 ? false : data.hasMore};
     });
     setLoading(false);
     const received=new Set(messages.flatMap(m=>m.clientMessageId?[m.clientMessageId]:[]));
@@ -1641,7 +1647,16 @@ function Chat(p: ChatProps) {
         ...messagesRef.current,
       ];
       messagesRef.current = messages;
-      setSnapshot((s) => (s ? { ...s, messages, calls:s.conversation.executionMode==='direct'?mergeCalls(data.calls,s.calls):s.calls, approvals:[...new Map([...data.approvals,...s.approvals].map(a=>[a.id,a])).values()], decisions:[...new Map([...data.decisions,...s.decisions].map(q=>[q.id,q])).values()], hasMore: data.hasMore } : s));
+      setSnapshot(s => {
+        if (!s) return s;
+        const direct=s.conversation.executionMode==='direct';
+        const currentRuns=new Set(s.messages.map(message=>message.runId));
+        if (s.run) currentRuns.add(s.run.id);
+        const publicPlans=direct ? mergeTodoHistory(data.publicPlans,s.publicPlans,new Set(data.messages.map(message=>message.runId)),currentRuns) : s.publicPlans;
+        return { ...s, messages, publicPlans, calls:direct?mergeCalls(data.calls,s.calls):s.calls,
+          approvals:[...new Map([...data.approvals,...s.approvals].map(a=>[a.id,a])).values()],
+          decisions:[...new Map([...data.decisions,...s.decisions].map(q=>[q.id,q])).values()], hasMore: data.hasMore };
+      });
     },
   });
   const uploadsDisabled = configuring || readonly || !ready?.ready || !!snapshot?.conversation.archived ||
@@ -1997,6 +2012,10 @@ function Chat(p: ChatProps) {
     >
       <WorkflowProvider value={{L,blocks,readonly:readonly||!!snapshot?.conversation.archived,conversation:id??'',pendingIds:new Set(pendingCards.map(c=>c.id)),actor:id=>participants.find(p=>p.id===id)?.label??id,thinking:item=><ThinkingCalls item={item}/>,
         planning,changingRun,stopBackground:runId=>controlRun(runId,'cancel'),
+        revealAssistant:(runId,id,opener)=>{
+          openBench('branches',undefined,undefined,opener);
+          setBranchTarget({runId,id});
+        },
         confirmPlan:async messageId=>{try{await api('/conversations/'+id+'/planning',{action:'confirm',messageId});motion.latest()}finally{await refresh()}},
         revisePlan:()=>threadRef.current?.querySelector<HTMLTextAreaElement>('.composer-input')?.focus(),
         decide:async(messageId,answer)=>{try{await api('/conversations/'+id+'/decisions',{messageId,answer,locale:navigator.language||lang,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone});if(trayVisible&&matchMedia('(max-width:600px)').matches)closeTray()}finally{await refresh()}},
@@ -2363,6 +2382,7 @@ function Chat(p: ChatProps) {
                 sessionTools={isDirect ? {
                   branches:active=>active && <Suspense fallback={null}>
                     <AgentBranches key={branchRunId} assistants={branchAssistants} calls={snapshot?.calls}
+                      target={branchTarget?.runId===branchRunId ? branchTarget : undefined}
                       start={branchTiming?.startedAt ?? branchCall?.startedAt} end={branchTiming?.endedAt ?? branchCall?.endedAt}
                       running={!!branchRunId && run?.id===branchRunId && running}
                       primaryUsage={rootCall?.runId===branchRunId ? usage.data : undefined}

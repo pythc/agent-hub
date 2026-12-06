@@ -17,19 +17,20 @@ export const delegateInput = z
       .array(
         z
           .object({
-            task: z.string().trim().min(1).max(8000).describe('Assignment and desired result. A fork can refer to the inherited conversation.'),
+            task: z.string().trim().min(1).max(8000).describe('Assignment and desired result.'),
             title: z.string().trim().min(1).max(80).optional().describe('Short sidebar title in the user’s language.'),
             template: z.string().max(130).optional(),
             fork: z.literal(true).optional().describe('Inherit the parent conversation history.'),
+            todoId: z.string().trim().min(1).max(64).optional().describe('Optional checklist item ID.'),
             key: z.string().trim().min(1).max(64).optional(),
             after: z.array(z.string().trim().min(1).max(64)).max(maxSubagents - 1).optional(),
             connectorReads:z.array(directDelegatedRead).max(8).optional(),
             startingPaths: z.array(pathInput).max(24).optional().describe('Starting points for project discovery.'),
-            files: z.array(pathInput).max(24).optional().describe('Exact file snapshots. [] grants no files. Use files or startingPaths.'),
+            files: z.array(pathInput).max(24).optional().describe('Exact snapshots. Exclusive with startingPaths.'),
             sharedWord: absoluteFilePath.optional().describe('Exact absolute path returned by word_create_copy. Grants only Word reads and edits on that shared copy.'),
             localFileAccess: z.boolean().optional().describe('Allow reads outside the workspace.'),
-            workspaceTask: z.enum(['explore','execute']).optional().describe('Execute edits, builds or tests in a private writable copy. Host commands require an authorized writable project and network. Explore uses file tools.'),
-            commands: z.boolean().optional().describe("Legacy flag. Use workspaceTask=execute for a project build or test."),
+            workspaceTask: z.enum(['explore','execute']).optional().describe('Execute in a private writable copy. Commands require network and write access.'),
+            commands: z.boolean().optional().describe("Prefer workspaceTask=execute."),
             createFiles: z.array(pathInput).max(24).optional(),
             proposeEdits: z.boolean().default(false)
           })
@@ -68,7 +69,7 @@ export const delegateFilesHint = 'Use "files": [] if the task needs no workspace
 interface ParentGrant {project?:boolean;localFileAccess?:boolean;writable:boolean;proposals:boolean}
 export function delegateTool(templates: readonly { id: string }[], connectors=false, parent?:ParentGrant, planning=false, sharedWordAvailable=false, assistantReads=false) {
   const task=delegateInput.shape.tasks.element.shape
-  const {template:_template,connectorReads,commands,startingPaths,localFileAccess,createFiles,workspaceTask,proposeEdits,sharedWord,...common}=task
+  const {template:_template,todoId,connectorReads,commands,startingPaths,localFileAccess,createFiles,workspaceTask,proposeEdits,sharedWord,...common}=task
   const reads = assistantReads
     ? connectorReads.describe('Use a fixed arguments object or arguments="assistant" for a listed tool the child can call with its own arguments.')
     : z.array(delegatedRead).max(8).optional()
@@ -76,6 +77,7 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
     ...common,
     ...((!parent || parent.project) && {startingPaths}),
     ...(!planning && {
+      todoId,
       ...(!parent && {commands}),
       ...(!parent && sharedWordAvailable && {sharedWord}),
       ...((!parent || parent.localFileAccess) && {localFileAccess}),

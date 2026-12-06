@@ -14,7 +14,9 @@ const intervals = (periods: ReturnType<typeof leadTimeline>) =>
 describe('lead agent timeline', () => {
   it('shows planning, real lead actions, and post-collection work across delegation rounds', () => {
     expect(intervals(leadTimeline([assistant(7, 18), assistant(8, 18), assistant(41, 59)], [
+      call('todo_read', 1, 2),
       call('direct_read', 3, 4),
+      call('todo_write', 4, 5),
       call('direct_delegate', 6, 20),
       call('direct_read', 10, 15, { agentId: 'child' }),
       call('job_control', 30, 35, { action: 'integrate' }),

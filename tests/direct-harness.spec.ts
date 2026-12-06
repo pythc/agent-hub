@@ -125,6 +125,172 @@ async function use(r: ModelRequest, name: string, args: unknown) {
   return JSON.parse(result.contentItems[0]!.text!)
 }
 
+it.each([true, false])('keeps parallel Todos advisory when delegation is available=%s', async available => {
+  const f = fixture(async request => {
+    expect(request.role).not.toBe('subagent')
+    expect(request.tools?.some(t => t.name === 'direct_delegate')).toBe(available)
+    const plan = {items: [
+      {id:'prepare', title:'Prepare'},
+      {id:'a', title:'Check A'},
+      {id:'b', title:'Check B', after:['prepare']},
+      {id:'merge', title:'Merge checks', after:['a','b']},
+    ]}
+    const first = await request.onTool!('todo_write', plan, 'create-plan')
+    expect(first.success).toBe(true)
+    const initial = JSON.parse(first.contentItems[0]!.text!)
+    expect(initial.ready).toEqual(['prepare'])
+    expect(initial.hint).toBeUndefined()
+    const replay = await request.onTool!('todo_write', plan, 'create-plan')
+    expect(replay.success).toBe(true)
+    expect(JSON.parse(replay.contentItems[0]!.text!).revision).toBe(initial.revision)
+    expect((await request.onTool!('todo_write',{remove:['merge']},'create-plan')).success).toBe(false)
+    const ready = await use(request,'todo_write',{updates:[{id:'prepare',status:'completed'}]})
+    expect(ready.ready).toEqual(['a','b'])
+    if (available) expect(ready.hint).toMatch(/delegat|assistant/i)
+    else expect(ready.hint).toBeUndefined()
+    const pending = await use(request,'todo_read',{filter:'ready'})
+    expect(pending.items).toMatchObject([{id:'a',after:['prepare']},{id:'b',after:['prepare']}])
+    const invalid = await request.onTool!('todo_write',{updates:[
+      {id:'a',status:'completed'},{id:'merge',status:'running'},
+    ]},randomUUID())
+    expect(invalid.success).toBe(false)
+    expect(await use(request,'todo_read',{since:ready.revision})).toMatchObject({revision:ready.revision,items:[]})
+    await use(request,'todo_write',{updates:[{id:'a',status:'completed'}]})
+    expect((await use(request,'todo_read',{since:ready.revision})).items).toMatchObject([{id:'a',status:'completed'}])
+    expect((await use(request,'todo_write',{updates:[{id:'b',status:'completed'}]})).ready).toEqual(['merge'])
+    await use(request,'todo_write',{updates:[{id:'merge',status:'completed'}]})
+    return 'All checks done by the lead'
+  }, available ? {} : {execution:{workers:[],direct:{tools:['todo_write','todo_read']}}})
+  const run = f.send('Check A and B, then merge')
+  await f.settle(run)
+  expect(f.h.work.list('direct:'+run)).toHaveLength(0)
+  const plans = f.h.chat.view(f.c.id,'owner').publicPlans
+  expect(plans).toMatchObject([{runId:run,todo:true,live:false,steps:[
+    {id:'prepare',state:'completed',after:[]},
+    {id:'a',state:'completed',after:['prepare']},
+    {id:'b',state:'completed',after:['prepare']},
+    {id:'merge',state:'completed',after:['a','b']},
+  ]}])
+})
+
+it('links a delegated Todo to its real task, keeps child Todos private and requires lead confirmation', async () => {
+  const f = fixture(async request => {
+    if (request.role === 'subagent') {
+      const stub = request.tools?.find(tool => tool.name==='todo_write')
+      expect(stub?.description).toContain('tool_describe')
+      const schema = await use(request,'tool_describe',{name:'todo_write'})
+      expect(JSON.stringify(schema)).toContain('updates')
+      expect((await use(request,'todo_read',{})).items).toEqual([])
+      await use(request,'todo_write',{items:[{id:'a',title:'Private verification',status:'completed'}]})
+      expect((await use(request,'todo_read',{id:'a'})).items).toMatchObject([{title:'Private verification'}])
+      return 'Verified A'
+    }
+    await use(request,'todo_write',{items:[
+      {id:'a',title:'Check A',status:'running'},
+      {id:'b',title:'Check B',after:[],status:'running'},
+    ]})
+    const [job] = await use(request,'direct_delegate',{tasks:[{todoId:'a',task:'Independently verify A',files:[]}]})
+    expect(job).toMatchObject({state:'completed',result:{report:'Verified A'}})
+    expect((await use(request,'todo_read',{id:'a'})).items).toMatchObject([{title:'Check A',status:'running'}])
+    expect(f.h.chat.view(f.c.id,'owner').publicPlans).toMatchObject([{todo:true,live:true,steps:[
+      {id:'a',state:'running',assistantId:job.id},{id:'b',state:'running'},
+    ]}])
+    await use(request,'todo_write',{updates:[{id:'a',status:'completed'},{id:'b',status:'completed'}]})
+    return 'Lead reviewed A and checked B'
+  })
+  const run = f.send('Share the work')
+  await f.settle(run)
+  const jobs = f.h.work.list('direct:'+run)
+  expect(jobs).toHaveLength(1)
+  const plans = f.h.chat.view(f.c.id,'owner').publicPlans
+  expect(plans).toMatchObject([{live:false,steps:[
+    {id:'a',state:'completed',assistantId:jobs[0]!.id},{id:'b',state:'completed'},
+  ]}])
+  expect(plans[0]!.steps[1]!.assistantId).toBeUndefined()
+  const cleanup = planChatHistory(f.h.store,f.h.config.stateDir,'scope','op',Date.now(),[f.c.id])
+  expect(cleanup.records.filter(([kind]) => kind==='direct-todo')).toHaveLength(2)
+  expect(cleanup.records.some(([kind]) => kind==='direct-todo-write')).toBe(true)
+})
+
+it('keeps all assistants on a shared Todo and runs unlinked work even with a stale Todo ID', async () => {
+  const f = fixture(async request => {
+    if (request.role === 'subagent') return JSON.parse(request.input).task
+    await use(request,'todo_write',{items:[{id:'a',title:'Check A'},{id:'b',title:'Check B',after:[]}]})
+    const jobs = await use(request,'direct_delegate',{tasks:[
+      {todoId:'missing',task:'Another independent check',files:[]},
+      {todoId:'b',task:'Check B',files:[]},
+      {todoId:'b',task:'Verify B separately',files:[]},
+    ]})
+    expect(jobs).toMatchObject([
+      {state:'completed',result:{report:'Another independent check'}},
+      {state:'completed',result:{report:'Check B'}},
+      {state:'completed',result:{report:'Verify B separately'}},
+    ])
+    const [plan] = f.h.chat.view(f.c.id,'owner').publicPlans
+    expect(plan!.steps[0]!.assistantId).toBeUndefined()
+    expect(plan!.steps[1]).toMatchObject({id:'b',state:'pending',assistantIds:[jobs[1].id,jobs[2].id]})
+    return 'Reviewed all three reports'
+  })
+  const run = f.send('Check both items')
+  await f.settle(run)
+  expect(f.h.work.list('direct:'+run)).toHaveLength(3)
+})
+
+it('allows serial work and nested agents to delegate independently of checklist readiness', async () => {
+  const f = fixture(async request => {
+    const {task} = JSON.parse(request.input)
+    if (task === 'second opinion') return 'Checked independently'
+    await use(request,'todo_write',{items:[{id:'draft',title:'Draft'},{id:'review',title:'Review'}]})
+    const [job] = await use(request,'direct_delegate',{tasks:[{
+      task:task ? 'second opinion' : 'check assumptions',files:[],todoId:'draft',
+    }]})
+    expect(job.state).toBe('completed')
+    expect((await use(request,'todo_read',{filter:'ready'})).items.map((item:{id:string})=>item.id)).toEqual(['draft'])
+    return 'Reviewed'
+  })
+  const run = f.send('Check the assumptions')
+  await f.settle(run)
+  expect(f.h.work.list('direct:'+run).filter(job=>job.state==='completed')).toHaveLength(2)
+  expect(f.h.chat.view(f.c.id,'owner').publicPlans).toHaveLength(1)
+})
+
+it('retains interrupted Todo progress after restart without leaking it into the next turn', async () => {
+  const f = fixture(async request => {
+    await use(request,'todo_write',{items:[
+      {id:'first',title:'Collect',status:'completed'},
+      {id:'second',title:'Review',status:'running'},
+    ]})
+    if (!request.signal!.aborted)
+      await new Promise<void>(resolve => request.signal!.addEventListener('abort',() => resolve(),{once:true}))
+    return 'late reply'
+  })
+  const run = f.send('Start work')
+  await f.wait(() => f.h.chat.view(f.c.id,'owner').publicPlans.some(p => p.live))
+  await f.h.chat.cancel(f.c.id,'owner',run)
+  await f.close()
+  const next = new Runtime(f.h.config,{model:{async run(request: ModelRequest) {
+    expect((await use(request,'todo_read',{})).items).toEqual([])
+    await use(request,'todo_write',{items:[{id:'first',title:'Another task',status:'completed'}]})
+    return {threadId:request.threadId ?? randomUUID(),turnId:randomUUID(),text:'Done'}
+  }}})
+  try {
+    const before = next.chat.view(f.c.id,'owner').publicPlans
+    expect(before).toMatchObject([{runId:run,live:false,steps:[
+      {id:'first',state:'completed'},{id:'second',state:'running'},
+    ]}])
+    expect(() => next.chat.view(f.c.id,'another owner')).toThrow()
+    const followup = next.chat.send(f.c.id,'owner',{text:'New task',clientMessageId:randomUUID()}).runId
+    await vi.waitFor(async () => {
+      await next.tick()
+      expect(next.chat.view(f.c.id,'owner').messages.some(m => m.runId===followup && m.text==='Done')).toBe(true)
+    },{timeout:5000})
+    const plans = next.chat.view(f.c.id,'owner').publicPlans
+    expect(plans).toHaveLength(2)
+    expect(plans.find(p => p.runId===run)).toEqual(before[0])
+    expect(plans.find(p => p.runId===followup)).toMatchObject({steps:[{id:'first',title:'Another task'}]})
+  } finally { await next.close() }
+})
+
 it('exchanges a question at the depth limit and projects team progress without a parent relay',async()=>{
   const asked=gateForSibling(), calls:string[]=[], seen:string[]=[]
   let cursor=0
@@ -1593,6 +1759,10 @@ it('stops a selected assistant, enforces turn ownership and allows the parent to
 it('restricts a planning turn, paginates all search matches, and binds a new model in a separate conversation', async () => {
   const f = projectFixture(async (r) => {
     expect(r.tools?.map((t) => t.name)).not.toContain('direct_edit')
+    expect(r.tools?.filter(t => t.name.startsWith('todo_'))).toEqual([])
+    const args = {items:[{id:'task',title:'Execute this plan'}]}
+    expect((await r.onTool!('todo_write',args,randomUUID())).success).toBe(false)
+    expect((await r.onTool!('tool_write',{name:'todo_write',args},randomUUID())).success).toBe(false)
     expect((await r.onTool!('workspace_shell', { command: 'echo forbidden' }, randomUUID())).success).toBe(
       false
     )
@@ -1614,6 +1784,7 @@ it('restricts a planning turn, paginates all search matches, and binds a new mod
     clientMessageId: randomUUID()
   }).runId
   await f.settle(run)
+  expect(f.h.chat.view(f.c.id,'owner').publicPlans).toEqual([])
   const next = f.h.chat.chooseDirectModel(f.c.id, 'owner', { backendId: 'codex', model: 'a-different-model' })
   expect(next.id).not.toBe(f.c.id)
   expect(next.model).toBe('a-different-model')
@@ -1899,10 +2070,12 @@ it('holds pre-crash queued turns of the interrupted session once and accepts a n
   } finally { await again.close() }
 })
 
-it.each(['read', 'effect', 'new epoch', 'new tool grant', 'legacy', 'second crash'] as const)(
+it.each(['read', 'todo', 'effect', 'new epoch', 'new tool grant', 'legacy', 'second crash'] as const)(
   'recovers interrupted direct turns from persisted execution evidence (%s)', async scenario => {
     let started = false
     const first = fixture(async request => {
+      if (scenario === 'todo' || scenario === 'effect')
+        await use(request, 'todo_write', {items:[{id:'inspect',title:'Read note',status:'running'}]})
       if (scenario === 'effect') {
         await use(request, 'direct_deliver', { path: 'note.txt' })
       } else {
@@ -1917,6 +2090,9 @@ it.each(['read', 'effect', 'new epoch', 'new tool grant', 'legacy', 'second cras
     writeFileSync(join(first.cwd, 'note.txt'), 'evidence')
     const id = first.send('check the file')
     await first.wait(() => started)
+    if (scenario === 'effect' || scenario === 'todo')
+      expect(first.h.store.get<import('../src/chat.ts').ChatRun>('chat-run',id)?.directCheckpoint?.effect)
+        .toBe(scenario === 'effect' ? 'direct_deliver' : undefined)
     if (scenario === 'new epoch') first.h.chat.setApprovalMode('owner', 'full')
     if (scenario === 'new tool grant') {
       const settings = first.h.settings
@@ -1934,6 +2110,10 @@ it.each(['read', 'effect', 'new epoch', 'new tool grant', 'legacy', 'second cras
       attempts++
       expect(request.threadId).toBe(session.threadId)
       expect(request.input).toContain('interrupted request')
+      if (scenario === 'todo') {
+        expect(request.input).toContain('todo_read')
+        expect((await use(request,'todo_read',{})).items).toMatchObject([{id:'inspect',status:'running'}])
+      }
       return { threadId: request.threadId!, turnId: randomUUID(), text: 'recovered' }
     } } })
     try {

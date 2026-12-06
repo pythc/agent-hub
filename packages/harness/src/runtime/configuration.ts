@@ -1,3 +1,4 @@
+import { todoTools } from './todos.js'
 import { publicTestTool } from './public-tests.js'
 import { createHash } from 'node:crypto'
 import type { RunOptions, JsonObject } from '../contracts/index.js'
@@ -141,6 +142,10 @@ export function configure(options: RunOptions) {
     throw new Error('Unknown report delivery mode')
   if (allowDelegation && options.reportDelivery === 'inline') extra.reportDelivery = 'inline'
   if (options.asyncTeam) extra.asyncTeam = true
+  if (options.todos) {
+    if (todoTools.some(tool => rootTools.has(tool.name))) throw new Error('Todo tool name already in use')
+    extra.todos = true
+  }
   if (options.approvals)
     extra.approvals = {
       tools: [...new Set(options.approvals.tools)].sort(),

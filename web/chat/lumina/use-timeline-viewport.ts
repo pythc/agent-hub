@@ -47,6 +47,13 @@ export function useTimelineViewport({ canFollow, overview, running, width, earli
 
   const resume = useCallback(() => setPaused(false), [])
 
+  const reveal = useCallback((at: number) => {
+    pause()
+    // Leave the selected return marker visible even when it was the last event.
+    const end = Math.max(bounds.current.latest, bounds.current.running ? Date.now() : 0)
+    move(Math.min(end + timelineWindowMs * .2, at + timelineWindowMs / 2))
+  }, [pause, move])
+
   const panBy = useCallback((pixels: number) => {
     if (overview || !width) return false
     const range = bounds.current
@@ -95,7 +102,7 @@ export function useTimelineViewport({ canFollow, overview, running, width, earli
     }
   }, [running, canFollow, paused, overview, width, latest, move])
 
-  return { ruler, world, track, epoch, follow, pause, resume, panBy }
+  return { ruler, world, track, epoch, follow, pause, resume, panBy, reveal }
 }
 
 export function useTimelineMotion() {

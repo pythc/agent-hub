@@ -19,6 +19,7 @@ type Team = ReturnType<ChatSessions['teamContext']>
 type ContextReading = Pick<Team[number], 'inputTokens' | 'cachedInputTokens' | 'capacity'>
 type AgentBranchesProps = {
   assistants: DirectAssistant[]
+  target?: { id: string }
   calls?: readonly LeadCall[]
   start?: number
   end?: number
@@ -78,7 +79,7 @@ function status(assistant: DirectAssistant, L: Localize): { phase: CompanionPhas
   }
 }
 
-export default function AgentBranches({ assistants, calls, start, end, running, primaryUsage, loadTeam, teamRevision, onStop, L }: AgentBranchesProps) {
+export default function AgentBranches({ assistants, target, calls, start, end, running, primaryUsage, loadTeam, teamRevision, onStop, L }: AgentBranchesProps) {
   const [width, setWidth] = useState(0)
   const [overviewAt, setOverviewAt] = useState<number>()
   const overview = overviewAt !== undefined
@@ -99,7 +100,7 @@ export default function AgentBranches({ assistants, calls, start, end, running, 
     ...peerLinks.map(link => Math.max(link.sourceIndex === undefined ? 0 : link.sentAt ?? 0,
       link.targetIndex === undefined ? 0 : link.deliveredAt ?? 0)),
     ...leadPeriods.map(period => period.end ?? period.start))
-  const { track, ruler, world, epoch, follow, pause, resume, panBy } = useTimelineViewport({
+  const { track, ruler, world, epoch, follow, pause, resume, panBy, reveal } = useTimelineViewport({
     canFollow: running && motion && hasAssistants, overview, running, width, earliest, latest,
   })
   const entries = useRef(new Map<string, boolean>())
@@ -114,6 +115,21 @@ export default function AgentBranches({ assistants, calls, start, end, running, 
     observer.observe(element)
     return () => observer.disconnect()
   }, [hasAssistants, track])
+
+  const requestedDock = useRef<HTMLButtonElement>(null)
+  const revealed = useRef<typeof target>(undefined)
+  useLayoutEffect(() => {
+    if (!target || target === revealed.current || !width) return
+    const row = assistants.find(assistant => assistant.id === target.id)
+    if (!row) return
+    revealed.current = target
+    setSelectedId(row.id)
+    setOverviewAt(undefined)
+    if (running && !row.endedAt) resume()
+    else reveal(row.endedAt ?? row.startedAt ?? row.createdAt)
+    requestedDock.current?.focus({preventScroll:true})
+    requestedDock.current?.scrollIntoView({block:'nearest'})
+  }, [target, width, running, assistants, reveal, resume])
 
   if (!hasAssistants) return <div className="bench-reader-idle">
     <GitFork size={25} aria-hidden="true" />
@@ -202,6 +218,7 @@ export default function AgentBranches({ assistants, calls, start, end, running, 
             </span>
           </div>
           {rows.map(row => <button type="button" key={row.id} data-tone={row.tone} aria-expanded={selectedId === row.id}
+            ref={row.id === target?.id ? requestedDock : undefined}
             data-depth={row.depth} style={{'--rpb-depth': Math.min(3, Math.max(0, row.depth - 1))} as CSSProperties}
             data-enter={entries.current.get(row.id) ? '' : undefined}
             className={'rp-branch__dock-item' + (row.state === 'running' ? ' is-busy' : '') + (hoveredId === row.id || selectedId === row.id ? ' is-hot' : '')}

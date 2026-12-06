@@ -1,3 +1,5 @@
+import { directTodoCall, directTodoTools, linkDirectTodos } from './direct-todos.ts'
+import { todoGuidance } from '#roppo-harness'
 import { DirectPeers, assertPeerGrants } from './direct-peers.ts'
 import { PeerInbox, peerInput, peerInstructions, type PeerTeam, type PeerLetter } from '#roppo-harness'
 import { spec, pathInput, delegateInput, delegateTool, delegateFilesHint, messageTool, peerTool, boardTool, boardInput, messageInput, planReads } from './direct-assistant-tools.ts'
@@ -1341,6 +1343,10 @@ export class DirectHarness {
     const parentEvidence=active.connectors!.apps.thread.forDelegation()
     const reserved=this.host.store.atomic(()=>{
       const entries=this.reserve(owner,requests)
+      linkDirectTodos(this.host.store,owner,entries.flatMap(({item},index)=>{
+        const todoId=tasks[index]!.todoId
+        return todoId ? [{todoId,assistantId:item.id}] : []
+      }))
       const idsByKey = new Map(plans.map((plan,index) => [plan.key,entries[index]!.item.id]))
       for (const [index,{item,fresh}] of entries.entries()) {
         active.connectors!.apps.remember(owner.assignmentId,item.id,parentEvidence)
@@ -1501,7 +1507,7 @@ export class DirectHarness {
       const processOwner:WorkOwner={...owner,cwd:readRoot,sandbox:childSandbox}
       const nested=this.canSpawn(owner)
       const assistantReads = input.connectorReads?.some(read => read.arguments === 'assistant') ?? false
-      const tools=[assistantProgressTool,...workspaceReads,...officeTools,receiptTool,...(mount ? processTools : []),
+      const tools=[assistantProgressTool,...directTodoTools.filter(tool=>this.toolAllowed(owner,tool.name)),...workspaceReads,...officeTools,receiptTool,...(mount ? processTools : []),
         ...(input.connectorReads?.length?[assistantReads ? readWithAssistantArguments : readAssigned]:[]),
         ...(input.proposeEdits || writable ? [stagePatchTool,proposeTool] : []),
         ...(nested ? [delegateTool(this.sessions.roles(),!!input.connectorReads?.length,{
@@ -1558,6 +1564,7 @@ export class DirectHarness {
           (input.proposeEdits ? ' If a file includes text, patch that text at its supplied revision directly. Use file_patch to stage edits; the host returns IDs to the parent.' : '') +
           (tools.some(tool=>tool.name==='direct_read') ? ' If a displayed read is truncated, search for the requested fact or read narrower lines before answering.' : '') +
           (roster.length ? ' '+peerInstructions : '') +
+          (allowedTools.has('todo_write') ? ' Your optional todo_write checklist is private to this task.' : '') +
           (input.adaptive ? ' ' + reportGuidance : '') +
           (input.template?.loadedSkills?.map(skill=>'\n'+skill.name+'\n'+skill.instructions).join('') ?? ''),
         input: previous ? JSON.stringify({followup:input.task,...(roster.length && {peers:roster}),
@@ -1586,6 +1593,7 @@ export class DirectHarness {
             if(name==='direct_delegate') return await this.delegate(processOwner,args,callSignal,id)
             if(name==='assistant_message') return await this.messageAssistant(processOwner,args,callSignal,id)
             if (input.upstream?.length && (item.connectorReads?.length || item.appEvidence?.length)) await this.authorizeAssistantOutput(owner, item)
+            if (name==='todo_read' || name==='todo_write') return await this.call(processOwner,name,args,callSignal,id)
             if (name===assistantProgressTool.name) {
               const stage=assistantProgressInput.parse(args),title=shortAssistantTitle(stage.title)
               if(title)this.host.work.recordAssistantStage(owner,{id,at:Date.now(),title,...(stage.blocked && {blocked:true})})
@@ -2147,6 +2155,14 @@ export class DirectHarness {
           const facts = { path, revision, action, ...(to && { to }) }
           return await this.effect(owner, name, facts, facts, signal, id => this.runEdit(owner, fileChangeCommand(owner.cwd, change, 512 * 1024), id, signal))
         }
+        case 'todo_read':
+        case 'todo_write': {
+          if (!this.toolAllowed(owner,name)) throw new ToolNotExecutedError('Todo access ended')
+          const delegate = !owner.agentId && !!this.context(owner.assignmentId).run.allowSubagents && this.canSpawn(owner)
+          const result = directTodoCall(this.host.store,owner,name,args,callId,delegate)
+          if (name==='todo_write' && !owner.agentId) this.host.chat.assistantTimelineChanged(owner.assignmentId)
+          return response(result)
+        }
         case 'team_status': {
           if(owner.agentId || !this.toolAllowed(owner,name))throw Error('Team board access ended')
           const {since}=boardInput.parse(args)
@@ -2401,8 +2417,11 @@ export class DirectHarness {
         if(this.toolAllowed(owner,'latex_build'))tools.push(latexTool)
         if (run.allowSubagents) tools.push(applyArtifactTool)
       }
+      const canDelegate = !!run.allowSubagents && this.canSpawn(owner)
+      const todos = directTodoTools.filter(tool => this.toolAllowed(owner,tool.name))
+      tools.push(...todos)
       const templates=run.allowSubagents ? this.sessions.roles() : undefined
-      const assistantReads = run.allowSubagents && !run.startPlan && this.toolAllowed(owner, 'connector_tool_call')
+      const assistantReads = canDelegate && !run.startPlan && this.toolAllowed(owner, 'connector_tool_call')
         ? mcpConnections.flatMap(connection => {
             const config = sshWorkspaceConnection(this.host.config, conversation.owner, connection) ?? this.host.config.toolConnections[connection]
             return (config?.assistantReadTools ?? []).map(tool => ({ connection, tool, arguments: 'assistant' as const }))
@@ -2441,7 +2460,9 @@ export class DirectHarness {
         ...(pendingIntegration && {pendingIntegration:{id:pendingIntegration,action:'recover'}}),
         ...(suggestedRead && {suggestedRead}),
         checkpointContext: binding.threadId ? undefined : this.host.chat.forkContext(conversation),
-        ...(run.directCheckpoint?.retried ? { recovery: 'Resume the interrupted request. The previous attempt had only performed reads.' } : {}),
+        ...(run.directCheckpoint?.retried ? { recovery: todos.some(t => t.name==='todo_read') && store.get('direct-todo',id)
+          ? 'Resume the interrupted request. Use todo_read to continue the saved checklist. No external changes were made.'
+          : 'Resume the interrupted request. The previous attempt had only performed reads.' } : {}),
         ...(active.connectors.apps.size && !run.startPlan && this.toolAllowed(owner,'connector_tool_search')
           ? {connectedApps:active.connectors.apps.entries().slice(0,9).map(([id])=>id)} : {}),
         assistantTemplates: templates?.length ? templates : undefined,
@@ -2509,22 +2530,25 @@ export class DirectHarness {
         sandbox: 'read-only',
         privateState: this.host.config.stateDir,
         instructions: [
-          directInstructions(tools, run.startPlan === true, run.skill?.instructions,
+          directInstructions(canDelegate ? tools : tools.filter(t => t.name!=='direct_delegate'), run.startPlan === true, run.skill?.instructions,
             active.connectors.apps.entries().some(([id]) => isOfficeConnection(id))),
+          todos.some(tool => tool.name==='todo_write')
+            ? todoGuidance(canDelegate) + (canDelegate ? ' When assigning a listed item, pass todoId in direct_delegate and update its status yourself.' : '')
+            : undefined,
           mcpConnections.some(id => id.startsWith('ssh:'))
             ? 'For a task that names an SSH workspace, use the matching ssh: connection for its files and commands. Use workspace_info to confirm the remote directory. Local file and shell tools work on this host.'
             : undefined,
           'Use short public commentary in the user’s language for meaningful progress between tool groups. Deliver the complete answer or report in your final response.',
           suggestedRead ? 'For the referenced object, call connector_tool_call with suggestedRead and a requestId.'+
-            (run.allowSubagents ? ' To assign N independent app readers use direct_delegate({readers:N,tasks:[{task:"Read and verify the requested facts",files:[],connectorReads:[suggestedRead]}]}). Replace suggestedRead with its object from the input.' : '') : undefined,
+            (canDelegate ? ' To assign N independent app readers use direct_delegate({readers:N,tasks:[{task:"Read and verify the requested facts",files:[],connectorReads:[suggestedRead]}]}). Replace suggestedRead with its object from the input.' : '') : undefined,
           assistantReads.length
             ? 'For parallel research, assign each child a distinct question. Include the relevant grants from ' + JSON.stringify(assistantReads) +
               ' in each task’s connectorReads so the child can choose its own search terms and open relevant results. Ask each child to return evidence and source links.'
             : undefined,
-          active.adaptive ? dispatchGuidance : undefined,
-          run.allowSubagents ? 'Siblings can ask each other directly with assistant_message(scope=peer). Use team_status for progress.' : undefined,
+          canDelegate && active.adaptive ? dispatchGuidance : undefined,
+          canDelegate ? 'Siblings can ask each other directly with assistant_message(scope=peer). Use team_status for progress.' : undefined,
           run.delegationGrant?.scope==='files' ? 'The user granted only these files to assistants: '+JSON.stringify(run.delegationGrant.paths) : undefined,
-          run.startPlan ? 'Use direct_delegate for requested read-only research. Return the evidence and plan.' : run.allowSubagents
+          run.startPlan && canDelegate ? 'Use direct_delegate for requested read-only research. Return the evidence and plan.' : canDelegate
             ? 'For project changes use workspaceTask=execute and integrate the returned changeSetId with job_control and a verification command. For specific file proposals set proposeEdits, review IDs with read_artifact and apply accepted IDs with apply_artifact. For independent checks assign one task per requested assistant.'
             : 'Work on this turn yourself.'
         ].filter(Boolean).join('\n'),

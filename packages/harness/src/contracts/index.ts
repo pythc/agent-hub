@@ -230,6 +230,8 @@ export interface RunOptions {
   /** Take over a local journal only after its prior writer has exited. */
   resume?: boolean
   asyncTeam?: boolean
+  /** Offer each task its own journal-backed checklist. Never starts delegated work. */
+  todos?: boolean
   /** Default to short previews of large team reports, with authorized lossless paging. */
   reportDelivery?: 'compact' | 'inline'
   sessionId?: string

@@ -3,6 +3,7 @@ export { ToolNotExecutedError, ToolArgumentError, ToolOutcomeUnknownError } from
 export { EvidenceIndex, evidenceTerms, passages, type EvidencePassage, type SessionEvidence } from './context/evidence.js'
 export { PeerInbox } from './runtime/peer-inbox.js'
 export { PeerTeam, peerBoard, peerInput, peerInstructions, type PeerLetter, type PeerMember, type PeerState } from './runtime/peer-team.js'
+export { writeTodos, readTodos, todoTools, todoReceipt, todoGuidance, type TodoBoard, type TodoItem } from './runtime/todos.js'
 export { TaskTeam, type TeamStore } from './runtime/team.js'
 export { parseDelegation, schedule as scheduleDelegation, withDependencyProposals } from './runtime/delegate.js'
 export { runHarness } from './runtime/run.js'

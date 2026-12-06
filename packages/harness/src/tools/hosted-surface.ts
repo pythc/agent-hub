@@ -10,6 +10,8 @@ export interface HostedSurfaceOptions<R> {
   inline: readonly string[]
   /** Specialized tools remain searchable without switching existing callers to a compact catalog. */
   discoveryOnly?: readonly string[]
+  /** Keep these names callable, but provide their full parameter lists via tool_describe. */
+  lazySchemas?: readonly string[]
   threshold: number
   maxCalls: number
   codeMode: boolean
@@ -58,13 +60,14 @@ export function createHostedToolSurface<R>(options: HostedSurfaceOptions<R>) {
   const compact = byName.size - deferred.size > options.threshold
   const hiddenTool = (tool: ToolDefinition) => deferred.has(tool.name) || (compact && !inline.has(tool.name))
   const discover = compact || deferred.size > 0
-  const large = (tool: ToolDefinition) => Buffer.byteLength(JSON.stringify(tool)) > descriptionLimit
-  const describe = discover || options.tools.some(large)
+  const compactSchema = (tool: ToolDefinition) =>
+    options.lazySchemas?.includes(tool.name) || Buffer.byteLength(JSON.stringify(tool)) > descriptionLimit
+  const describe = discover || options.tools.some(compactSchema)
   const hidden = options.tools.filter(hiddenTool)
   const definitions = options.tools
     .filter(t => !hiddenTool(t))
     .map((tool) =>
-      large(tool)
+      compactSchema(tool)
         ? {
             name: tool.name,
             description: toolSummary(tool.description) + ' Use tool_describe for parameters.',

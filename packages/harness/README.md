@@ -148,6 +148,25 @@ try {
 
 `principal` 由宿主认证。`scopeKey` 必须绑定工作区、账号、授权和适配器配置版本。本地工作区提供自身的范围指纹，增加其他连接、回调或工具时，宿主应把它们的非机密绑定标识并入范围。用户身份、额度或权限不能由模型自行声明。
 
+## 串行与并行 Todo
+
+在 `runHarness` 中传入 `todos: true` 即可启用清单。默认保持原有工具列表。每个任务有独立清单，助手的角色工具范围仍然生效。宿主也可单独使用 `todoTools`、`writeTodos`、`readTodos`、`todoReceipt` 和 `todoGuidance` 接入自己的存储与界面。
+
+```js
+let board = writeTodos(undefined, { items: [
+  { id: 'source', title: '核对输入数据' },
+  { id: 'chart', title: '制作图表' },
+  { id: 'summary', title: '整理指标', after: ['source'] },
+  { id: 'check', title: '核对图表与指标', after: ['chart', 'summary'] },
+] })
+board = writeTodos(board, { updates: [{ id: 'source', status: 'completed' }] })
+const result = todoReceipt(board, true) // ready 为 ['chart', 'summary']
+```
+
+- `todo_write` 用 `items` 追加步骤，省略 `after` 时依赖上一个步骤，`after: []` 表示没有前置条件。用 `updates` 按 ID 更新字段，用 `remove` 删除 ID。三类操作在同一批次验证，删除被依赖的步骤时需同时调整关联项。可附带当前 `revision` 避免覆盖较新的修改。
+- 支持 `pending`、`running`、`completed`、`blocked`。前置任务完成后才能将后续步骤标为进行中或完成。并行只表示多项工作已就绪。启用委派时，主 Agent 会收到可选的分工建议。写清单不会调度任务，子任务返回也不会改变父清单状态。
+- `todo_read` 可按 `id`、`filter`（`all`、`ready`、`blocked`）或 `since` 版本号读取。增量结果中的 `removed` 列出删除的 ID，游标过期时 `reset: true` 表示需替换旧视图。恢复运行时，SDK 依次重放日志中已确认的清单变更。新运行从空清单开始。
+
 ## 多 Agent 协作
 
 - `delegate` 提交一组任务后等待全部报告。每项含 `prompt` 和 `files`，可指定 `key`、`after`、`role`、`writeFiles`。依赖图先验证未知节点和环。下游收到成功的直接上游报告。如果双方获准读取同一文件，上游提交的候选版本会进入下游的私有快照，供其用 `file_read` 或已授权的 `file_search` 核查。多名直接上游对同一路径提交不同版本时，该下游任务报告冲突。继续编辑候选版时，新提案以候选版为基线，根任务按版本顺序应用。上游失败会阻止依赖它的任务继续执行。

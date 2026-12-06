@@ -29,6 +29,8 @@ export function toolLabel(c: Pick<ExecutionCall, 'trace' | 'action' | 'name'>, L
     task_progress_update: ['Update progress', '更新进度'],
     chat_status_update: ['Update status', '更新状态'],
     chat_plan_update: ['Update plan', '更新计划'],
+    todo_read: ['Read to-do list', '查看任务清单'],
+    todo_write: ['Update to-do list', '更新任务清单'],
     connector_tool_search: ['Inspect tools', '查看工具'],
     job_control: ['Check job', '查看任务状态'],
     direct_list: ['List project files', '列出项目文件'],

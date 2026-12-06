@@ -837,8 +837,11 @@ export class Runtime {
         return dispatch.run(shared,()=>{
           signal?.throwIfAborted()
           if(request.directTurn)checkDirectProgram()
-          if(!shared&&name!==chatStatusTool.name&&!(role==='router'&&isRouterRead(name,args)))invokedEffect=true
-          if(request.beforeToolEffect&&name!==chatStatusTool.name&&!mcpRead&&!isReadOnlyOperation(name,args))request.beforeToolEffect(name)
+          // A checklist patch is serialized with other writes but only changes this turn's
+          // local progress. Keep the recovery fence available for the first actual effect.
+          const progress = name === chatStatusTool.name || (request.directTurn && name === 'todo_write')
+          if(!shared&&!progress&&!(role==='router'&&isRouterRead(name,args)))invokedEffect=true
+          if(request.beforeToolEffect&&!progress&&!mcpRead&&!isReadOnlyOperation(name,args))request.beforeToolEffect(name)
           const call=()=>name===codeTool.name?this.activity.tool(name,context,()=>invoke(name,args,id),activity):invoke(name,args,id)
           if(mcpRead)return withDirectMcpRead(call)
           return handoff?handoff.tool(call):call()

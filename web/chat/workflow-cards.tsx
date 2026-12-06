@@ -6,6 +6,8 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import type { ChatSessions, FileReview } from '../../src/chat.ts'
 import type { ChatDecision, PublicPlan } from '../../src/chat-workflow.ts'
 import { turnProcess, type ProcessEntry } from './turn-process.ts'
+import { TodoChecklist } from './todo-checklist.tsx'
+import type { TodoPlan } from './todo-model.ts'
 import { AgentPlan } from '../ui/agent-run.tsx'
 import { Button } from '../ui/controls.tsx'
 import {AnswerFields, ApprovalFrame, ApprovalStatus, editApprovalTitle, QuestionCard, type ApprovalResult} from './approval-card.tsx'
@@ -29,6 +31,7 @@ export type ThinkingItem = {kind:'thinking'; at:number; runId:string; conversati
 type FlowItem =
   | {kind:'background'; at:number; runId:string; jobs:number}
   | {kind:'plan'; at:number; plan:Plan}
+  | {kind:'todo'; at:number; plan:TodoPlan; assistants:Snapshot['assistants']}
   | ThinkingItem
   | {kind:'question'; at:number; question:Snapshot['decisions'][number]}
   | {kind:'approval'; at:number; approval:Request}
@@ -55,7 +58,7 @@ export function groupWorkflow(
     const turn=byRun.get(runId)??[]
     // Place the event after the preceding visible message, also when the Worker transcript is filtered.
     const before=turn.filter(m=>m.createdAt<=item.at)
-    const anchor=direct&&(item.kind==='thinking'||item.kind==='background')
+    const anchor=direct&&(item.kind==='thinking'||item.kind==='background'||item.kind==='todo')
       ? turn.find(m=>m.role==='user')?.id ?? (turn[0]?'before:'+turn[0].id:'pending')
       : (ticketId&&before.findLast(m=>m.ticketId===ticketId)?.id)||before.at(-1)?.id||turn[0]?.id||(active?'pending':undefined)
     if(!anchor)return false
@@ -74,6 +77,10 @@ export function groupWorkflow(
   if (snapshot.run && byRun.has(snapshot.run.id) && snapshot.assistants?.length) {
     assistantsByRun.set(snapshot.run.id,snapshot.assistants)
   }
+  if(direct && !workerId) for(const plan of snapshot.publicPlans) {
+    if(!plan.todo || !plan.steps.length || !byRun.has(plan.runId) && !plan.live)continue
+    add(plan.runId,undefined,{kind:'todo',at:plan.createdAt??0,plan,assistants:assistantsByRun.get(plan.runId)??[]},plan.live)
+  }
   if(showDetails){
     const graphs=new Set<string>()
     for(const goal of snapshot.plans){
@@ -82,6 +89,7 @@ export function groupWorkflow(
       add(goal.runId,undefined,{kind:'plan',at:goal.createdAt,plan:{...goal,live:goal.state==='active'}},goal.state==='active')
     }
     for(const p of snapshot.publicPlans){
+      if(p.todo)continue
       const visible = workerId ? p.workerId === workerId : display === 'group' || !p.workerId
       if(!visible || (!p.workerId && graphs.has(p.runId)))continue
       add(p.runId,p.ticketId,{kind:'plan',at:p.createdAt??0,plan:p},p.live)
@@ -149,6 +157,7 @@ type FlowProps = {
   reviewFile: (id: string, state: 'approved' | 'denied') => Promise<void>
   authorize: (id: string, value: unknown) => Promise<void>
   thinking: (item: ThinkingItem) => ReactNode
+  revealAssistant:(runId:string,id:string,opener:HTMLElement)=>void
   stopBackground:(runId:string)=>Promise<void>
   changingRun:boolean
 }
@@ -393,11 +402,15 @@ function NativeCard({request:a, archived = false}: {request:Request; archived?:b
 }
 
 export function WorkflowCards({ anchor }: { anchor: string }) {
-  const { L, blocks, thinking, readonly, answerWorker, refresh, actor, stopBackground, changingRun } = useContext(Flow)!,
+  const { L, blocks, thinking, readonly, answerWorker, refresh, actor, revealAssistant, stopBackground, changingRun } = useContext(Flow)!,
     b = blocks.get(anchor)
   if (!b) return null
   const rows:ReactNode[]=[]
   for(const item of b){
+    if(item.kind==='todo'){
+      rows.push(<TodoChecklist key={item.plan.id} plan={item.plan} assistants={item.assistants} reveal={revealAssistant} L={L}/>)
+      continue
+    }
     if(item.kind==='thinking'){
       rows.push(<div key={'thinking:'+item.runId}>{thinking(item)}</div>)
       continue

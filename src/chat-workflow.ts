@@ -20,6 +20,8 @@ const steps = z
 export const publicPlanSchema = z.object({ title: label, steps }).strict()
 export type PublicPlan = z.infer<typeof publicPlanSchema>
 export interface ChatPlan extends PublicPlan {
+  todo?: true
+  steps: (PublicPlan['steps'][number] & { after?: string[]; assistantId?: string; assistantIds?: string[] })[]
   createdAt?:number
   updatedAt?:number
   id: string
