@@ -1,4 +1,5 @@
-import {expect,it} from 'vitest'
+import {expect,it,vi} from 'vitest'
+import {runToolProgram} from '#roppo-harness'
 import {withCodeMode} from '../src/code-mode.ts'
 import type {ModelRequest} from '../src/model.ts'
 
@@ -64,6 +65,42 @@ it('interrupts an unbounded calculation and rejects unawaited tool work before e
   let effects=0
   expect(await execute('tools.write_marker({n:1}); return 42',{onTool:async()=>{effects++;return reply('effect')}})).toMatchObject({success:false})
   expect(effects).toBe(0)
+})
+
+it('continues beyond one minute and aborts a pending tool at ten minutes',async()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']})
+  const parent=new AbortController()
+  const slowReadMs=61_000,programLimitMs=10*60_000
+  let enteredFirst!:()=>void,enteredSecond!:(signal:AbortSignal)=>void
+  const first=new Promise<void>(resolve=>{enteredFirst=resolve})
+  const second=new Promise<AbortSignal>(resolve=>{enteredSecond=resolve})
+  const run=runToolProgram('await tools.read(); return await tools.read()',{
+    names:['read'],outputBytes:1024,signal:parent.signal,
+    invoke:async(_name,_args,index,signal)=>{
+      if(index===1){
+        enteredFirst()
+        return new Promise(resolve=>setTimeout(()=>resolve(1),slowReadMs))
+      }
+      enteredSecond(signal)
+      return new Promise(resolve=>signal.addEventListener('abort',()=>resolve(null),{once:true}))
+    },
+  })
+  const earlyExit=run.then(()=>{throw Error('Program finished before the deadline')})
+  try{
+    await Promise.race([first,earlyExit])
+    await vi.advanceTimersByTimeAsync(slowReadMs)
+    const childSignal=await Promise.race([second,earlyExit])
+    await vi.advanceTimersByTimeAsync(programLimitMs-slowReadMs-1)
+    expect(childSignal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(run).rejects.toThrow('Tool program timed out')
+    expect(childSignal.aborted).toBe(true)
+  }finally{
+    parent.abort()
+    await vi.runOnlyPendingTimersAsync()
+    await run.catch(()=>{})
+    vi.useRealTimers()
+  }
 })
 
 it('stops queued mutations when the request is cancelled and drains admitted reads',async()=>{

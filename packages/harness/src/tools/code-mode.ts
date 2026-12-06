@@ -1,6 +1,8 @@
 import type { QuickJSDeferredPromise } from 'quickjs-emscripten'
 import type { Json, JsonObject, ToolDefinition } from '../contracts/index.js'
 
+const programTimeoutMs = 10 * 60_000
+
 export const codeTool: ToolDefinition = {
   name: 'code_mode',
   description:
@@ -45,9 +47,9 @@ export async function runToolProgram(source: string, options: ProgramOptions): P
     controller.abort()
     wake?.()
   }
-  const deadline = performance.now() + 60000
+  const deadline = performance.now() + programTimeoutMs
   let until = Math.min(deadline, performance.now() + 1000)
-  const timer = setTimeout(stop, 60000)
+  const timer = setTimeout(stop, programTimeoutMs)
   options.signal?.addEventListener('abort', stop, { once: true })
   runtime.setInterruptHandler(() => !open || performance.now() >= until)
   try {
