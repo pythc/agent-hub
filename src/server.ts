@@ -1066,7 +1066,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           const input=z.object({ticketId:z.string().min(1).max(500),reviewId:z.string().min(1).max(500)}).strict().parse(await operatorBody(req))
           send(res,200,await runtime.chat.closeExpiredReview(id,owner,input.ticketId,input.reviewId));return
         }
-        if(action==='context'&&req.method==='GET'){send(res,200,runtime.chat.contextUsage(id,owner,query.get('activity')??undefined));return}
+        if(action==='context'&&req.method==='GET'){send(res,200,await runtime.chat.contextUsageWithCatalog(id,owner,query.get('activity')??undefined));return}
         if(action==='file-reviews'){
           const messageId=z.string().min(1).max(500)
           if(req.method==='GET'){send(res,200,runtime.chat.fileReviewText(id,owner,messageId.parse(query.get('message'))));return}

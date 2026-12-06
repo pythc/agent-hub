@@ -13,6 +13,13 @@ export function catalogModelWindow(rows:unknown[],model:string){
   if(parsed.success)return parsed.data
 }
 
+/** Subscription catalogs can report a default window without an output reserve. */
+export function subscriptionContextWindow(rows:unknown[],model:string) {
+  const row=catalogRecord(rows.find(item=>catalogIds(item).includes(model)))
+  const context=row?.context_window
+  if(typeof context==='number'&&Number.isSafeInteger(context)&&context>0)return context
+}
+
 export function catalogRecord(value:unknown):Record<string,unknown>|undefined {
   return value && typeof value==='object' && !Array.isArray(value) ? value as Record<string,unknown> : undefined
 }

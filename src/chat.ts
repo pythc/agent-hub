@@ -1241,6 +1241,21 @@ export class ChatSessions {
     }
     return fallback
   }
+  async contextUsageWithCatalog(id:string,owner:string,selected?:string){
+    const reading=this.contextUsage(id,owner,selected)
+    if(selected||reading.capacity!==null||!reading.activity||!reading.model||!(this.host.model instanceof BackendRegistry))return reading
+    const conversation=this.get(id,owner),session=conversation.directSession
+    const usage=this.host.store.get<UsageRecord>('model-usage',reading.activity)
+    if(conversation.executionMode!=='direct'||!session?.threadId||!session.backendId||
+      usage?.sessionKey!==stableDigest([session.backendId,session.threadId]))return reading
+    const capacity=await this.host.model.subscriptionWindow(session.threadId,reading.model,{source:conversation.sourceId,actor:conversation.actor})
+    // The catalog supplements the current reading without changing historical measurements.
+    const latest=this.contextUsage(id,owner)
+    const current=this.get(id,owner).directSession
+    if(capacity===undefined||latest.capacity!==null||latest.activity!==reading.activity||
+      latest.model!==reading.model||current?.threadId!==session.threadId)return latest
+    return {...latest,capacity}
+  }
   deliveredWorker(message:{id:string;ticketId?:string;text:string;taskResult?:number}){
     if(!message.ticketId||message.id.startsWith('failure:')||!message.text.trim()||this.host.store.get('chat-message','worker:'+message.id))return
     const dest=this.workerDestination(message.ticketId,{includeDelegated:true});if(!dest)return

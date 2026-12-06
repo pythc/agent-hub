@@ -1,4 +1,4 @@
-import {apiModelCatalog,catalogModelWindow} from './model-catalog.ts'
+import {apiModelCatalog,catalogModelWindow,subscriptionContextWindow} from './model-catalog.ts'
 import {stableDigest} from '../sources.ts'
 import {nativeToolFor} from '../cli-native-tools.ts'
 import {boundedBackendOptions} from '../backend-admission.ts'
@@ -20,11 +20,14 @@ interface Binding {
 export class BackendRegistry implements Model {
  private readonly writers=new Set<string>()
  private windowCatalog=new Map<string,{key:string;expires:number;rows:Promise<unknown[]>}>()
- private async modelWindow(id:string,d:ApiDefinition,model:string,subject?:string,credential?:()=>Promise<string>){
-  if(!d.compaction)return
-  const explicit=d.compaction.models
+ private async modelWindow(
+  id:string,d:ApiDefinition,model:string,subject?:string,credential?:()=>Promise<string>,
+ ):Promise<{context:number;output?:number}|undefined>{
+  const compaction=d.compaction||undefined
+  const explicit=compaction?.models
   if(explicit&&Object.hasOwn(explicit,model))return explicit[model]
-  if(!(d.compaction.discover??!explicit))return
+  const discover=compaction&&(compaction.discover??!explicit)
+  if(!discover&&!d.subscription)return
   const env=[d.apiKeyEnv,...Object.values(d.headerEnv??{})].map(ref=>ref&&process.env[ref])
   const key=stableDigest([d.kind,d.baseUrl,d.headers,d.headerEnv,d.apiKeyEnv,env,subject])
   let entry=this.windowCatalog.get(id)
@@ -32,7 +35,11 @@ export class BackendRegistry implements Model {
    const rows=(async()=>apiModelCatalog(d,await credential?.(),3000))().catch(()=>[])
    entry={key,rows,expires:Date.now()+120_000};this.windowCatalog.set(id,entry)
   }
-  return catalogModelWindow(await entry.rows,model)
+  const rows=await entry.rows
+  const window=discover?catalogModelWindow(rows,model):undefined
+  if(window||!d.subscription)return window
+  const context=subscriptionContextWindow(rows,model)
+  if(context!==undefined)return {context}
  }
  constructor(private config:Config,private store:ThreadStore){validateBackendSelection(config)}
  selected(role:'router'|'worker'|'subagent'='worker'){return (role==='router'?this.config.execution.router?.backend:undefined)??this.config.execution.roles[role]??this.config.execution.backend}
@@ -81,6 +88,7 @@ export class BackendRegistry implements Model {
     }
     return {
       account,
+      assertAuthorized,
       credential: async () => {
         assertAuthorized()
         const token = await accounts.credential(subscription.account)
@@ -89,6 +97,21 @@ export class BackendRegistry implements Model {
       },
     }
   }
+ async subscriptionWindow(threadId:string,model:string,principal:NonNullable<ModelRequest['principal']>){
+  try{
+   const id=this.forThread(threadId),definition=this.definition(id)
+   const binding=this.store.get<Binding>('backend-binding',threadId)
+   const thread=this.store.get<{model:string}>('backend-thread',threadId)
+   if(!isApiBackend(definition)||!definition.subscription||!binding?.harnessAccount||thread?.model!==model)return
+   const source=this.config.sources.find(item=>item.id===principal.source)
+   if(source?.kind!=='local'||!source.enabled||!source.allowedActors.includes(principal.actor))return
+   const auth=this.harnessSubscription(id,definition.subscription,principal,binding)
+   auth.assertAuthorized()
+   const window=await this.modelWindow(id,definition,model,auth.account,auth.credential)
+   auth.assertAuthorized()
+   return window?.context
+  }catch{return undefined}
+ }
  private model(id:string,options:AgentOptions={},credential?:()=>Promise<string>,defaultTimeoutMs=this.config.turnTimeoutMs):Model{
   const d=this.definition(id)
   if(d.kind==='plugin'){const pkg=backendPackages(this.config).get(d.plugin);if(!pkg)throw Error('Unknown execution backend plugin');return new ProcessBackend(id,d,pkg,this.config,this.store)}
@@ -194,10 +217,10 @@ export class BackendRegistry implements Model {
         binding.harnessMode = definition.kind === 'codex' ? 'native-codex' : 'model-api'
         if (authorization) binding.harnessAccount = authorization.account
       }
-      const modelName =
-        r.model ??
-        (!r.useConnectionDefault ? profile?.model : undefined) ??
-        (isApiBackend(definition) ? definition.model : undefined)
+      const selectedModel = r.model ?? (!r.threadId && !r.useConnectionDefault ? profile?.model : undefined)
+      const modelName = !isApiBackend(definition) ? undefined : r.threadId
+        ? this.store.get<{model:string}>('backend-thread', r.threadId)?.model
+        : selectedModel ?? definition.model
       const window =
         isApiBackend(definition) && modelName
           ? await this.modelWindow(
@@ -209,7 +232,7 @@ export class BackendRegistry implements Model {
             )
           : undefined
       const effective =
-        window && isApiBackend(definition)
+        window?.output !== undefined && isApiBackend(definition)
           ? {
               ...options,
               maxOutputTokens: Math.min(apiOptions(definition, options).maxOutputTokens, window.output),
@@ -220,7 +243,7 @@ export class BackendRegistry implements Model {
         r = {
           ...r,
           onConfiguration: (value) =>
-            report({
+            report(value.sent.model !== modelName ? value : {
               ...value,
               requested: options,
               sent: { ...value.sent, contextWindowTokens: window.context },
@@ -249,7 +272,7 @@ export class BackendRegistry implements Model {
           r.onContextReady?.()
         },
         instructions,
-        model: r.model ?? (!r.threadId && !r.useConnectionDefault ? profile?.model : undefined),
+        model: selectedModel,
         onThread: (threadId) => {
           nativeThread = threadId
           if (!locked) {

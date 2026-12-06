@@ -86,22 +86,45 @@ async function ordinarySubscriptionChat(){
  return host
 }
 
-it.each(['none', 'connect', 'stream'] as const)(
+function catalogFixture(){
+ return Response.json({models:[
+  {slug:'other',context_window:250000},
+  {slug:'sol',context_window:500000,max_context_window:872000},
+ ]})
+}
+
+function stubSubscriptionFetch(infer:(url:URL|string,init:RequestInit)=>Promise<Response>,models=catalogFixture){
+ vi.stubGlobal('fetch',async(url:URL|string,init:RequestInit)=>{
+  if(String(url)==='https://api.openai.com/v1/models'){
+   expect(new Headers(init.headers).get('authorization')).toBe('Bearer synthetic-access')
+   return models()
+  }
+  return infer(url,init)
+ })
+}
+
+it.each(['none', 'connect', 'stream', 'catalog unavailable'] as const)(
  'runs ordinary subscription Chat and preserves completed tool results (%s)',
  async fault=>{
  const host=await ordinarySubscriptionChat()
  const requests:{url:string;authorization:string|null;body:any;wire:string}[]=[]
+ const retry=fault==='connect'||fault==='stream'
+ let catalogRequests=0
  const call={type:'function_call',namespace:'roppo',call_id:'read-fixture',name:'direct_read',arguments:'{"path":"note.txt"}'}
- vi.stubGlobal('fetch',async(url:URL|string,init:RequestInit)=>{
+ stubSubscriptionFetch(async(url,init)=>{
   const wire=String(init.body)
   requests.push({url:String(url),authorization:new Headers(init.headers).get('authorization'),body:JSON.parse(wire),wire})
   if(requests.length===2 && fault==='connect')throw new TypeError('Simulated connection reset')
   if(requests.length===2 && fault==='stream')
    return new Response('data: {"type":"response.created"}\n\n',{headers:{'content-type':'text/event-stream'}})
   const output=requests.length===1?[call]:[{type:'message',role:'assistant',content:[{type:'output_text',text:'I read the subscription fixture.'}]}]
-  const frame=new TextEncoder().encode('data: '+JSON.stringify({type:'response.completed',response:{status:'completed',output}})+'\n\n')
+  const usage={input_tokens:requests.length*24,output_tokens:5}
+  const frame=new TextEncoder().encode('data: '+JSON.stringify({type:'response.completed',response:{status:'completed',output,usage}})+'\n\n')
   // Real subscription responses sometimes omit this header. A byte body preserves its absence.
   return new Response(frame,requests.length===1?undefined:{headers:{'content-type':'text/event-stream'}})
+ },()=>{
+  catalogRequests++
+  return fault==='catalog unavailable'?Response.json({}, {status:503}):catalogFixture()
  })
  try {
   const chat=host.chat.chooseDirectModel(undefined,'owner',{backendId:'plan'})
@@ -112,8 +135,8 @@ it.each(['none', 'connect', 'stream'] as const)(
    await host.tick()
    return host.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+runId)
   },{timeout:5000}).toMatchObject({state:'done'})
-  expect(requests).toHaveLength(fault==='none'?2:3)
-  if(fault!=='none'){
+  expect(requests).toHaveLength(retry?3:2)
+  if(retry){
    expect(requests[2]!.wire).toBe(requests[1]!.wire)
    expect(host.store.db.prepare("SELECT json_extract(body,'$.scope') AS scope FROM audit WHERE json_extract(body,'$.type')='model.retry'").all())
     .toEqual([{scope:'inference'}])
@@ -133,6 +156,21 @@ it.each(['none', 'connect', 'stream'] as const)(
   expect(host.store.list<{name:string;runId:string}>('chat-call').filter(item=>item.runId===runId&&item.name==='direct_read'))
    .toHaveLength(1)
   expect(host.chat.view(chat.id,'owner').messages.at(-1)?.text).toBe('I read the subscription fixture.')
+  const reading=host.chat.contextUsage(chat.id,'owner')
+  expect(reading).toMatchObject({inputTokens:requests.length*24,capacity:fault==='catalog unavailable'?null:500000})
+  expect(catalogRequests).toBe(1)
+  if(fault==='none'){
+   // Reopen a conversation with a reading saved before subscription capacity was recorded.
+   const receipt=host.store.get<Record<string,unknown>>('agent-configuration',reading.activity!)!
+   host.store.put('agent-configuration',reading.activity!,{...receipt,contextWindows:{}})
+   await expect(host.chat.contextUsageWithCatalog(chat.id,'owner')).resolves.toMatchObject({inputTokens:48,capacity:500000})
+   await expect(host.chat.contextUsageWithCatalog(chat.id,'owner',reading.activity!)).resolves.toMatchObject({inputTokens:48,capacity:null})
+   const account=join(host.config.stateDir,'subscription-accounts/personal.json')
+   const saved=JSON.parse(readFileSync(account,'utf8'))
+   writeFileSync(account,JSON.stringify({...saved,access_token:undefined}))
+   await expect(host.chat.contextUsageWithCatalog(chat.id,'owner')).resolves.toMatchObject({inputTokens:48,capacity:null})
+   expect(catalogRequests).toBe(1)
+  }
  } finally {
   vi.unstubAllGlobals()
   await host.close()
@@ -146,7 +184,7 @@ it.each([
 ])('does not replay an ordinary subscription chat after $name',async({event,attempts})=>{
  const host=await ordinarySubscriptionChat()
  const sent:string[]=[]
- vi.stubGlobal('fetch',async(_url:URL|string,init:RequestInit)=>{
+ stubSubscriptionFetch(async(_url,init)=>{
   sent.push(String(init.body))
   if(!event)throw new TypeError('Simulated connection reset')
   return new Response('data: '+JSON.stringify(event)+'\n\n',{headers:{'content-type':'text/event-stream'}})
@@ -171,7 +209,7 @@ it.each([
 it('cancels an ordinary subscription chat during inference backoff',async()=>{
  const host=await ordinarySubscriptionChat()
  const fetch=vi.fn(async()=>{throw new TypeError('Simulated connection reset')})
- vi.stubGlobal('fetch',fetch)
+ stubSubscriptionFetch(fetch)
  try {
   const chat=host.chat.chooseDirectModel(undefined,'owner',{backendId:'plan'})
   const {runId}=host.chat.send(chat.id,'owner',{text:'Stop during retry.',clientMessageId:'fixture-cancel-retry'})
@@ -195,7 +233,7 @@ it('retries a parent inference after a completed assistant without creating anot
  const toolCall={type:'function_call',namespace:'roppo',call_id:'delegate-once',name:'direct_delegate',
   arguments:JSON.stringify({tasks:[{title:'Verify marker',task:'Report the fixture marker.',files:[]}]})}
  const answer=(text:string)=>{return {type:'message',role:'assistant',content:[{type:'output_text',text}]}}
- vi.stubGlobal('fetch',async(_url:URL|string,init:RequestInit)=>{
+ stubSubscriptionFetch(async(_url,init)=>{
   sent.push(String(init.body))
   if(sent.length===3)throw new TypeError('Simulated parent connection reset')
   const output=sent.length===1?[toolCall]:[answer(sent.length===2?'Marker confirmed.':'Assistant confirmed the marker.')]
