@@ -13,11 +13,14 @@ export function catalogModelWindow(rows:unknown[],model:string){
   if(parsed.success)return parsed.data
 }
 
-/** Subscription catalogs can report a default window without an output reserve. */
-export function subscriptionContextWindow(rows:unknown[],model:string) {
+/** The account catalog describes the model exposed by this subscription. */
+export function subscriptionModelMetadata(rows:unknown[],model:string) {
   const row=catalogRecord(rows.find(item=>catalogIds(item).includes(model)))
-  const context=row?.context_window
-  if(typeof context==='number'&&Number.isSafeInteger(context)&&context>0)return context
+  const context=row?.context_window, modalities=row?.input_modalities
+  return {
+    context:typeof context==='number'&&Number.isSafeInteger(context)&&context>0?context:undefined,
+    images:Array.isArray(modalities)&&modalities.every(value=>typeof value==='string')?modalities.includes('image'):undefined,
+  }
 }
 
 export function catalogRecord(value:unknown):Record<string,unknown>|undefined {

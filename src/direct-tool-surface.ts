@@ -13,10 +13,13 @@ import { z } from 'zod'
 import { collectDirectAccess, receiptInput, withDirectSignal } from './direct-tool-results.ts'
 
 type Result = Awaited<ReturnType<NonNullable<ModelRequest['onTool']>>>
+export const defaultDirectToolBudget = 128 * 1024
 const inline = [
   'direct_list',
   'direct_read',
   'direct_search',
+  'direct_attachment',
+  'chat_send_images',
   'direct_delegate',
   'direct_connector_read',
   'connector_tool_call',
@@ -42,7 +45,7 @@ export function withDirectToolSurface(
 ): ModelRequest {
   const { onTool, retainToolResult, tools } = request
   if (!onTool || !tools?.length) return request
-  const budget = request.contextBudget?.toolReserveBytes ?? 128 * 1024
+  const budget = request.contextBudget?.toolReserveBytes ?? defaultDirectToolBudget
   const issued = new Set<string>()
   const scopedReader = !tools.some((t) => t.name === 'resource_read') && request.readDirectPage
   const reader = scopedReader ? 'tool_result' : 'resource_read'
@@ -64,11 +67,12 @@ export function withDirectToolSurface(
       }) as ToolDefinition['inputSchema'],
     })
   const programTools = definitions.map((t) => t.name).filter((name) => name !== 'chat_opening')
+  const hasImageSharing = definitions.some(tool => tool.name === 'chat_send_images')
   const surface = createHostedToolSurface<Result>({
     tools: definitions,
     inline: [...inline, reader],
     discoveryOnly: ['latex_build'],
-    threshold: 20,
+    threshold: hasImageSharing ? 21 : 20,
     maxCalls,
     programTools,
     aliases: Object.fromEntries(programTools.map((name) => ['roppo_' + name, name])),

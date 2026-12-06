@@ -1,4 +1,4 @@
-import {apiModelCatalog,catalogModelWindow,subscriptionContextWindow} from './model-catalog.ts'
+import {apiModelCatalog,catalogModelWindow,subscriptionModelMetadata} from './model-catalog.ts'
 import {stableDigest} from '../sources.ts'
 import {nativeToolFor} from '../cli-native-tools.ts'
 import {boundedBackendOptions} from '../backend-admission.ts'
@@ -19,27 +19,32 @@ interface Binding {
 /** New work follows role settings; existing conversations stay bound to their original backend. */
 export class BackendRegistry implements Model {
  private readonly writers=new Set<string>()
- private windowCatalog=new Map<string,{key:string;expires:number;rows:Promise<unknown[]>}>()
- private async modelWindow(
+ private catalogCache=new Map<string,{key:string;expires:number;rows:Promise<unknown[]>}>()
+ private async modelMetadata(
   id:string,d:ApiDefinition,model:string,subject?:string,credential?:()=>Promise<string>,
- ):Promise<{context:number;output?:number}|undefined>{
+ ):Promise<{window?:{context:number;output?:number};images?:boolean}>{
   const compaction=d.compaction||undefined
   const explicit=compaction?.models
-  if(explicit&&Object.hasOwn(explicit,model))return explicit[model]
+  const configured=explicit&&Object.hasOwn(explicit,model)?explicit[model]:undefined
   const discover=compaction&&(compaction.discover??!explicit)
-  if(!discover&&!d.subscription)return
+  if(!d.subscription&&(configured||!discover))return {window:configured}
   const env=[d.apiKeyEnv,...Object.values(d.headerEnv??{})].map(ref=>ref&&process.env[ref])
   const key=stableDigest([d.kind,d.baseUrl,d.headers,d.headerEnv,d.apiKeyEnv,env,subject])
-  let entry=this.windowCatalog.get(id)
+  let entry=this.catalogCache.get(id)
   if(!entry||entry.key!==key||entry.expires<=Date.now()){
-   const rows=(async()=>apiModelCatalog(d,await credential?.(),3000))().catch(()=>[])
-   entry={key,rows,expires:Date.now()+120_000};this.windowCatalog.set(id,entry)
+   const previous=entry?.key===key?entry.rows:undefined
+   const next={key,expires:Date.now()+120_000,rows:(async()=>apiModelCatalog(d,await credential?.(),3000))()}
+   next.rows=next.rows.catch(()=>{
+    next.expires=Date.now()+10_000
+    return previous??[]
+   })
+   entry=next;this.catalogCache.set(id,next)
   }
   const rows=await entry.rows
-  const window=discover?catalogModelWindow(rows,model):undefined
-  if(window||!d.subscription)return window
-  const context=subscriptionContextWindow(rows,model)
-  if(context!==undefined)return {context}
+  const subscription=d.subscription?subscriptionModelMetadata(rows,model):undefined
+  const window=configured??(discover?catalogModelWindow(rows,model):undefined)
+    ??(subscription?.context!==undefined?{context:subscription.context}:undefined)
+  return {window,images:subscription?.images}
  }
  constructor(private config:Config,private store:ThreadStore){validateBackendSelection(config)}
  selected(role:'router'|'worker'|'subagent'='worker'){return (role==='router'?this.config.execution.router?.backend:undefined)??this.config.execution.roles[role]??this.config.execution.backend}
@@ -107,17 +112,17 @@ export class BackendRegistry implements Model {
    if(source?.kind!=='local'||!source.enabled||!source.allowedActors.includes(principal.actor))return
    const auth=this.harnessSubscription(id,definition.subscription,principal,binding)
    auth.assertAuthorized()
-   const window=await this.modelWindow(id,definition,model,auth.account,auth.credential)
+   const {window}=await this.modelMetadata(id,definition,model,auth.account,auth.credential)
    auth.assertAuthorized()
    return window?.context
   }catch{return undefined}
  }
- private model(id:string,options:AgentOptions={},credential?:()=>Promise<string>,defaultTimeoutMs=this.config.turnTimeoutMs):Model{
+ private model(id:string,options:AgentOptions={},credential?:()=>Promise<string>,defaultTimeoutMs=this.config.turnTimeoutMs,images?:boolean):Model{
   const d=this.definition(id)
   if(d.kind==='plugin'){const pkg=backendPackages(this.config).get(d.plugin);if(!pkg)throw Error('Unknown execution backend plugin');return new ProcessBackend(id,d,pkg,this.config,this.store)}
   const turnTimeoutMs=options.timeoutMs??defaultTimeoutMs
   if(d.kind==='codex')return new CodexModel({...this.config,model:d.model??this.config.model,codex:d.command??this.config.codex,turnTimeoutMs},d.args??[],d.env)
-  const definition=apiOptions(d,options)
+  const definition=apiOptions(images===undefined?d:{...d,images},options)
   return new ApiModel(id,definition,this.store,turnTimeoutMs,credential??(d.subscription?()=>new SubscriptionAccounts(this.config.stateDir).credential(d.subscription!.account):undefined))
  }
  describe(threadId?:string,role:'router'|'worker'|'subagent'='worker'):BackendDescription{
@@ -221,16 +226,16 @@ export class BackendRegistry implements Model {
       const modelName = !isApiBackend(definition) ? undefined : r.threadId
         ? this.store.get<{model:string}>('backend-thread', r.threadId)?.model
         : selectedModel ?? definition.model
-      const window =
+      const {window,images} =
         isApiBackend(definition) && modelName
-          ? await this.modelWindow(
+          ? await this.modelMetadata(
               id,
               definition,
               modelName,
               authorization?.account,
               authorization?.credential,
             )
-          : undefined
+          : {}
       const effective =
         window?.output !== undefined && isApiBackend(definition)
           ? {
@@ -249,7 +254,7 @@ export class BackendRegistry implements Model {
               sent: { ...value.sent, contextWindowTokens: window.context },
             }),
         }
-      const executor = this.model(id, effective, authorization?.credential, defaultTimeoutMs)
+      const executor = this.model(id, effective, authorization?.credential, defaultTimeoutMs, r.directTurn ? images : undefined)
       const instructions = appendAgentPrompt(r.instructions, options.prompt, options.persona)
       const directPrompt = definition.kind === 'codex' && r.managed && r.directTurn ? stableDigest(instructions) : undefined
       const previousPrompt = r.threadId ? this.store.get<{directPrompt?: string}>('native-context', r.threadId)?.directPrompt : undefined

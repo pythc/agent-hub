@@ -394,9 +394,10 @@ export class BrowserManager {
   conversation(user: string, conversationId: string) {
     return [...this.sessions.values()]
       .filter(s => s.ready && !s.closing && s.user === user && s.conversationId === conversationId && (s.workspace || !s.personal))
-      .map(s => ({...this.view(s), runId: s.owner
-        ? isDirectWork(s.owner.ticketId) ? s.owner.assignmentId : this.host.taskAuthority(s.owner.ticketId)?.parentTrigger
-        : s.routerTurn}));
+      .map(s => ({...this.view(s), runId: s.owner ? this.chatRunId(s.owner) : s.routerTurn}));
+  }
+  private chatRunId(owner:WorkOwner) {
+    return isDirectWork(owner.ticketId) ? owner.assignmentId : this.host.taskAuthority(owner.ticketId)?.parentTrigger;
   }
   waiting(ticketId: string, assignmentId: string) {
     return [...this.sessions.values()].find(s => !s.ended && !s.closing && s.owner?.ticketId === ticketId && s.owner.assignmentId === assignmentId && s.control !== 'worker');
@@ -434,7 +435,7 @@ export class BrowserManager {
     const id = randomUUID(), name = image ? 'screenshot.png' : 'recording.mp4';
     const directory = join(this.host.config.stateDir, 'assets', id), path = join(directory, name);
     const assignment = this.host.store.get<{parentTrigger?:string}>('worker-assignment',owner.ticketId);
-    const runId = this.host.taskAuthority(owner.ticketId)?.parentTrigger ?? assignment?.parentTrigger;
+    const runId = this.chatRunId(owner) ?? assignment?.parentTrigger;
     const chat = runId ? this.host.store.get<{conversationId:string}>('chat-run',runId) : undefined;
     mkdirSync(directory,{recursive:true,mode:0o700});
     let workspacePath: string | undefined;
@@ -1452,7 +1453,7 @@ export class BrowserManager {
             const bytes=evidenceBytes(directory,"screenshot.png",32*1024*1024);
             if(!bytes||!bytes.subarray(0,8).equals(pngSignature))throw new BrowserError("browser_screenshot","Browser did not return a PNG screenshot.");
             chmodSync(path,0o400);
-            const screenshot:BrowserCapture={id,kind:'browser-screenshot',conversationId:s.conversationId,runId:this.host.taskAuthority(owner.ticketId)?.parentTrigger,path,name:"screenshot.png",bytes:bytes.length,ticketId:owner.ticketId,assignmentId:owner.assignmentId,resource:"asset/"+id,mime:"image/png",sha256:createHash("sha256").update(bytes).digest("hex"),explicitChat:true,url:s.url,title:s.title};
+            const screenshot:BrowserCapture={id,kind:'browser-screenshot',conversationId:s.conversationId,runId:this.chatRunId(owner),path,name:"screenshot.png",bytes:bytes.length,ticketId:owner.ticketId,assignmentId:owner.assignmentId,resource:"asset/"+id,mime:"image/png",sha256:createHash("sha256").update(bytes).digest("hex"),explicitChat:true,url:s.url,title:s.title};
             const page=await this.snapshot(s);
             guard();
             // The native model's filesystem policy excludes host state. Deliver
