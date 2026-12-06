@@ -37,7 +37,15 @@ function WebsiteMark({host}: {host:string}) {
   return <Globe size={14}/>
 }
 
-const mark=(content:ReactNode)=><span className="chat-link-mark" aria-hidden="true">{content}</span>
+function LinkContents({icon, children, lines}: {icon: ReactNode; children: ReactNode; lines?: string}) {
+  return <>
+    <span className="chat-link-mark" aria-hidden="true">{icon}</span>
+    <span className="chat-link-text">
+      <span className="chat-link-label">{children}</span>
+      {lines && <span className="chat-link-line"> {lines}</span>}
+    </span>
+  </>
+}
 
 export function InlineLink({href,children,files,openReference,L}: {
   href?:string;children:ReactNode;files?:ChatDelivery[];openReference:OpenWorkspaceReference;L:Localize
@@ -51,20 +59,19 @@ export function InlineLink({href,children,files,openReference,L}: {
       : L('line '+line,'第 '+line+' 行')
     const open=(event:MouseEvent<HTMLButtonElement>)=>openReference(reference,event.currentTarget)
     return <button type="button" className="chat-inline-link" title={path} onClick={open}>
-      {mark(<FileMark path={path}/>)}<span className="chat-link-label">{children}</span>
-      {lines && <span className="chat-link-line"> {lines}</span>}
+      <LinkContents icon={<FileMark path={path}/>} lines={lines}>{children}</LinkContents>
     </button>
   }
   const file=files?.find(file=>downloadUrl(file)===href)
   if(file)return <a className="chat-inline-link" href={href} title={file.name}>
-    {mark(<FileMark path={file.name}/>)}<span className="chat-link-label">{children}</span>
+    <LinkContents icon={<FileMark path={file.name}/>}>{children}</LinkContents>
   </a>
   if(/^(?:https?:\/\/|\/\/)/i.test(href)){
     let host: string
     try {host=new URL(href.startsWith('//')?'https:'+href:href).hostname}
     catch{return <span>{children}</span>}
     return <a className="chat-inline-link" href={href} target="_blank" rel="noopener noreferrer" title={host}>
-      {mark(<WebsiteMark host={host}/>)}<span className="chat-link-label">{children}</span>
+      <LinkContents icon={<WebsiteMark host={host}/>}>{children}</LinkContents>
     </a>
   }
   return <a href={href}>{children}</a>

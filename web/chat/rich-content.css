@@ -55,7 +55,9 @@
   .message .code-header:not([data-language]) + pre { margin-inline-end: 50px; }
 }
 .message .chat-inline-link {
-  display: inline-block;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
   max-inline-size: 100%;
   vertical-align: baseline;
   padding: 0;
@@ -71,14 +73,13 @@
 }
 .chat-inline-link:hover .chat-link-label { text-decoration: underline; text-underline-offset: .2em; }
 .chat-inline-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 2px; }
+.chat-link-text { min-inline-size: 0; }
 .chat-link-mark {
-  display: inline-flex;
-  inline-size: 14px;
-  block-size: 14px;
-  margin-inline-end: 4px;
-  align-items: center;
-  justify-content: center;
-  vertical-align: -.13em;
+  display: grid;
+  place-items: center;
+  flex: 0 0 14px;
+  align-self: flex-start;
+  block-size: 1lh;
   color: var(--c-muted);
 }
 .message .chat-link-mark img { inline-size: 14px; block-size: 14px; object-fit: contain; }

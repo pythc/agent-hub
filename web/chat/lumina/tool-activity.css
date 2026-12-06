@@ -18,7 +18,6 @@
 .turn-process .process-line > svg, .process-marks { flex: none; }
 .turn-process .process-chevron { margin-inline-start: auto; color: inherit; }
 .process-heading[aria-expanded=true] .process-chevron { transform: rotate(90deg); }
-.process-line[aria-expanded=true] .process-chevron { transform: rotate(180deg); }
 .process-list { display: grid; gap: 5px; list-style: none; margin: 0; padding: 6px 0 0; }
 .turn-process .process-list > li { min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; }
 .process-label, .process-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

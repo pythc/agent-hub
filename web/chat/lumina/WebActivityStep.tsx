@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { BookOpen, ChevronDown, Search } from 'lucide-react'
+import { BookOpen, Search } from 'lucide-react'
 import type { WebActivity, WebTraceSource } from '../../../src/tool-trace.ts'
 import type { Localize } from '../composer-commands.tsx'
 import { SiteMark } from '../process-marks.tsx'
@@ -38,7 +38,7 @@ export function WebActivityStep({ activity, call, visible, actor, open, toggle, 
   return <div className="process-web" data-operation={activity.kind}>
     {canExpand
       ? <button className="process-line" type="button" onClick={toggle} aria-expanded={open} aria-controls={id}>
-          {summary}<ChevronDown className="process-chevron" size={13} aria-hidden="true"/>
+          {summary}
         </button>
       : <div className="process-line">{summary}</div>}
     {searching && count > 0 && <div id={id} className="process-source-list">

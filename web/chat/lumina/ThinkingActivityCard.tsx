@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { BookOpen, ChevronDown, ChevronRight, Code2, FilePenLine, FolderOpen, GitFork, Globe, ListChecks, Plug, Search, TerminalSquare, Wrench } from 'lucide-react';
+import { BookOpen, ChevronRight, Code2, FilePenLine, FolderOpen, GitFork, Globe, ListChecks, Plug, Search, TerminalSquare, Wrench } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { ProcessEntry } from '../turn-process.ts';
@@ -68,7 +68,6 @@ function ToolStep({call,open,visible,toggle,actor,L}:StepProps & {call:ChatCall}
       onClick={()=>{if(!open)setVisited(true);toggle()}} title={label}>
       {sites?.length?<SiteMarks call={call} visible={visible}/>:<Icon size={15} aria-hidden="true"/>}
       <span className={'process-label'+(working?' process-sheen':'')}>{label}</span>
-      <ChevronDown className="process-chevron" size={13} aria-hidden="true"/>
     </button>
     <div id={id} className="process-fold" data-open={open} inert={!open} aria-hidden={!open}><div>
       {(visited || open) && <div className="process-detail"><dl>{details.map(([name,value])=><div key={name}>
