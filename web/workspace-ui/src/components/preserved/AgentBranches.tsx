@@ -23,7 +23,7 @@ const clock = (seconds: number) =>
   Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 const compact = (number: number) =>
   number >= 1000 ? (number / 1000).toFixed(number >= 100_000 ? 0 : 1) + 'K' : String(number);
-const rootName = 'Roppo 主控';
+const demoRootName = 'Roppo 主控';
 const STAGE_TITLES: Record<StageActivity, string> = {
   list: '查看目录',
   search: '搜索项目',
@@ -238,6 +238,7 @@ export function AgentBranches({
   end = DEMO_END,
   running = false,
   leadRunning = false,
+  rootName = demoRootName,
   primaryUsage = DEMO_LEAD_USAGE,
 }: {
   assistants?: TimelineAssistant[];
@@ -246,6 +247,7 @@ export function AgentBranches({
   end?: number;
   running?: boolean;
   leadRunning?: boolean;
+  rootName?: string;
   primaryUsage?: ContextReading;
 }) {
   const [width, setWidth] = useState(0);
@@ -308,7 +310,7 @@ export function AgentBranches({
   const rows = lanes.map((assistant) => ({
     ...assistant,
     tone: tones[assistant.ordinal % tones.length]!,
-    name: assistant.title || assistant.template || '助手 ' + (assistant.ordinal + 1),
+    name: assistant.name || assistant.title || assistant.template || '助手 ' + (assistant.ordinal + 1),
     shortTitle: assistant.shortTitle || assistant.title || '助手任务',
     ...status(assistant),
   }));

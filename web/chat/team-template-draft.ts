@@ -1,5 +1,19 @@
 export type TeamDraft = { name: string; source: string }
 
+export const teamDraftKey = (id: string | null) => 'roppo.chat.draft.team.' + (id ?? 'new')
+
+export function savedDraftTeam(id: string | null): TeamDraft | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(teamDraftKey(id)) ?? 'null')
+    return typeof value?.source === 'string' && typeof value.name === 'string' ? value : null
+  } catch { return null }
+}
+
+export function saveDraftTeam(id: string | null, team: TeamDraft | null) {
+  try { localStorage.setItem(teamDraftKey(id), JSON.stringify(team)) }
+  catch { /* The active workspace can hold the draft in memory. */ }
+}
+
 // Keep validation of the recursive definition in the host. No YAML parser is
 // needed in the Chat bundle and no template is uploaded until the user sends.
 export async function readTeamFile(file: File): Promise<TeamDraft> {

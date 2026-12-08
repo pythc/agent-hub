@@ -8,7 +8,7 @@ import { LeftSidebar } from './components/LeftSidebar';
 import { NewAssistantModal } from './components/NewAssistantModal';
 import { InspectorTabId, RightInspector } from './components/RightInspector';
 import { SidebarModalKind, WorkspaceModals } from './components/WorkspaceModals';
-import type { BotProfile, ChoiceOption } from './data/bots';
+import { agentDisplayName, type BotProfile, type ChoiceOption } from './data/bots';
 import type { AttachedFileItem, ChatSkillItem, CheckpointRecord, DirectProject, QuotedMessageRef, SendShortcutMode } from './data/harness';
 import type { GrokBotState } from './engine/grok-player.js';
 import { preferences } from './live/api';
@@ -19,7 +19,7 @@ const CHAT_MIN_WIDTH = 460;
 const LEFT_SIDEBAR_MIN_WIDTH = 196;
 const RIGHT_PANEL_MIN_WIDTH = 300;
 const draftBot: BotProfile = {
-  id: 'new', name: 'Roppo', variant: 'alex', isCoordinator: true, preview: '',
+  id: 'new', name: agentDisplayName, variant: 'alex', isCoordinator: true, preview: '',
   computerStatus: 'sleeping', computerTask: '空闲', routines: [], knowledge: [], messages: [], quickPrompts: [],
 };
 
@@ -64,6 +64,12 @@ export const App: React.FC = () => {
   }, []);
   const report = useCallback((error: unknown) => showToast(error instanceof Error ? error.message : String(error)), [showToast]);
   const workspace = useWorkspace(showToast);
+  const teamInput = useRef<HTMLInputElement>(null);
+  const openTeamPicker = () => {
+    if (planMode) { showToast('关闭先规划再执行后，可加载团队模板。'); return; }
+    if (!workspace.canLoadTeam) { showToast('请在新普通会话的第一条消息前加载团队模板。'); return; }
+    if (!workspace.readingTeam) teamInput.current?.click();
+  };
   const bots = workspace.bots.length ? workspace.bots : [draftBot];
   const activeBot = bots.find(bot => bot.id === workspace.selected) ?? bots[0];
   const computerModalBot = bots.find(bot => bot.id === computerModalBotId) ?? null;
@@ -185,6 +191,21 @@ export const App: React.FC = () => {
           position: 'relative',
         }}
       >
+        <input
+          ref={teamInput}
+          type="file"
+          hidden
+          accept=".yaml,.yml,.json"
+          aria-label="选择团队模板"
+          onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (!file) return;
+            void workspace.loadTeamFile(file).then(() => {
+              setOpenModal(value => value === 'skills' ? null : value);
+            }).catch(report);
+          }}
+        />
         {/* Left Sidebar: Pure Grok Resizable & Collapsible Rail */}
         <LeftSidebar
           open={leftSidebarOpen}
@@ -220,9 +241,12 @@ export const App: React.FC = () => {
             onToggleCompanion={() => setCompanionOpen((v) => !v)}
             onCloseCompanion={() => setCompanionOpen(false)}
             onToggleRoutine={(_botId, routineId) => void workspace.changeSchedule(routineId, 'toggle').catch(report)}
-          onChangeVariant={workspace.applyVariant}
-          onRenameBot={(id, name) => void workspace.rename(id, name).catch(report)}
-          onOpenComputer={() => setComputerModalBotId(activeBot.id)}
+            onChangeVariant={workspace.applyVariant}
+            onRequestRenameConversation={() => {
+              setCompanionOpen(false);
+              setRenameTarget({ id: activeBot.id, title: activeBot.conversationTitle || activeBot.name });
+            }}
+            onOpenComputer={() => setComputerModalBotId(activeBot.id)}
             draft={draft}
             onDraftChange={setDraft}
             onComposerListeningChange={setComposerListening}
@@ -240,9 +264,14 @@ export const App: React.FC = () => {
             }}
             planMode={planMode}
             onChangePlanMode={(val) => {
+              if (val && workspace.teamDraft) {
+                showToast('移除待发送的团队模板后，可开启先规划再执行。');
+                return;
+              }
               setPlanMode(val);
               showToast(val ? '已开启先规划再执行' : '已关闭规划模式');
             }}
+            onChooseTeamTemplate={openTeamPicker}
             quotedMessage={quotedMessage}
             onChangeQuotedMessage={setQuotedMessage}
             attachments={attachments}
@@ -296,6 +325,7 @@ export const App: React.FC = () => {
           onToggleSchedule={id => void workspace.changeSchedule(id, 'toggle').catch(report)}
           onRunScheduleNow={id => void workspace.changeSchedule(id, 'run').catch(report)}
           onAddSchedule={(title, timing) => handleSendMessage({ text: '请创建定时任务「' + title + '」，时间为' + timing + '。', attachments: [], skill: null, planMode: false, quote: null })}
+          onChooseTeamTemplate={openTeamPicker}
           activeSkill={activeSkill}
           onActivateSkill={(skill) => {
             setActiveSkill(skill);

@@ -1,3 +1,4 @@
+import { agentDisplayName } from '../data/bots';
 import { timelineAssistants, timelineCalls } from '../live/projection';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { snapshotDiffs, useFileIndex } from '../live/workbench';
@@ -661,6 +662,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 key={live?.current?.run?.id}
                 {...(live ? {
                   assistants: timelineAssistants(live.current?.assistants ?? []),
+                  rootName: agentDisplayName,
                   calls: timelineCalls(live.current),
                   start: live.current?.run?.startedAt ?? live.current?.run?.createdAt ?? 0,
                   end: live.current?.run?.foregroundEndedAt ?? live.current?.run?.endedAt ?? (live.isRunning ? undefined

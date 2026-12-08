@@ -79,9 +79,12 @@ export interface KnowledgeItem {
   tag: string;
 }
 
+export const agentDisplayName = 'roppo';
+
 export interface BotProfile {
   id: string;
   name: string;
+  conversationTitle?: string;
   variant: MascotVariant;
   isCoordinator?: boolean;
   forkedFrom?: { conversation: string; point: string };

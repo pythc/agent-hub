@@ -6,6 +6,7 @@ export interface Conversation {
   id: string;
   title: string;
   preview?: string;
+  team?: { id: string; name: string };
   executionMode: 'direct' | 'team';
   project?: string;
   workspace?: string;
@@ -80,7 +81,7 @@ export interface Message {
   createdAt: number;
   commentary?: boolean;
   opening?: boolean;
-  quote?: { messageId: string; text?: string; excerpt?: string; speaker?: string };
+  quote?: { messageId: string; text?: string; excerpt?: string; role?: 'user' | 'assistant'; label?: string; speaker?: string };
   speaker?: { id: string; label: string; kind: string };
   attachments?: Attachment[];
   deliveries?: Delivery[];

@@ -2,8 +2,10 @@ import {useCallback,useEffect,useRef,useState} from 'react'
 import type {CompleteAttachment} from '@assistant-ui/react'
 import type {ChatQuote} from '../../src/chat-interactions.ts'
 import type {ChatSkillRef} from '../../src/chat-skills.ts'
-import type {TeamDraft} from './team-template-draft.ts'
+import {savedDraftTeam,teamDraftKey,type TeamDraft} from './team-template-draft.ts'
 import type {DraftQuote} from './message-interactions.tsx'
+
+export {savedDraftTeam,teamDraftKey} from './team-template-draft.ts'
 
 export function read(key:string,fallback=''){
   try{return localStorage.getItem(key)??fallback}catch{return fallback}
@@ -13,13 +15,6 @@ export function write(key:string,value:string){
 }
 export const draftKey=(id:string|null)=>'roppo.chat.draft.'+(id??'new')
 export const skillDraftKey=(id:string|null)=>'roppo.chat.draft.skill.'+(id??'new')
-export const teamDraftKey=(id:string|null)=>'roppo.chat.draft.team.'+(id??'new')
-export function savedDraftTeam(id:string|null):TeamDraft|null {
-  try{
-    const value=JSON.parse(read(teamDraftKey(id),'null'))
-    return typeof value?.source==='string'&&typeof value.name==='string'?value:null
-  }catch{return null}
-}
 export const planDraftKey=(id:string|null)=>'roppo.chat.draft.plan.'+(id??'new')
 export const planBindingKey=(id:string|null)=>'roppo.chat.draft.plan-binding.'+(id??'new')
 export function savedDraftSkill(id:string|null):ChatSkillRef|null {

@@ -56,7 +56,7 @@ interface ChatStageProps {
   onCloseCompanion: () => void;
   onToggleRoutine: (botId: string, routineId: string) => void;
   onChangeVariant: (botId: string, variant: MascotVariant) => void;
-  onRenameBot: (botId: string, name: string) => void;
+  onRequestRenameConversation: () => void;
   onOpenComputer: () => void;
   // Composer state & actions
   draft: string;
@@ -77,6 +77,7 @@ interface ChatStageProps {
   onChangeSkill: (skill: ChatSkillItem | null) => void;
   planMode: boolean;
   onChangePlanMode: (enabled: boolean) => void;
+  onChooseTeamTemplate: () => void;
   quotedMessage: QuotedMessageRef | null;
   onChangeQuotedMessage: (ref: QuotedMessageRef | null) => void;
   attachments: AttachedFileItem[];
@@ -224,7 +225,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onCloseCompanion,
   onToggleRoutine,
   onChangeVariant,
-  onRenameBot,
+  onRequestRenameConversation,
   onOpenComputer,
   draft,
   onDraftChange,
@@ -240,6 +241,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onChangeSkill,
   planMode,
   onChangePlanMode,
+  onChooseTeamTemplate,
   quotedMessage,
   onChangeQuotedMessage,
   attachments,
@@ -322,8 +324,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       .map((m) => ({
         messageId: m.id,
         role: m.role,
-        speaker:
-          m.role === 'user' ? '你' : m.senderName || title || 'Roppo',
+        speaker: m.role === 'user' ? '你' : m.senderName || title,
         text: (m.paragraphs ?? [])
           .join(' ')
           .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'),
@@ -358,6 +359,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       onChangeSkill={onChangeSkill}
       planMode={planMode}
       onChangePlanMode={onChangePlanMode}
+      onChooseTeamTemplate={onChooseTeamTemplate}
       quotedMessage={quotedMessage}
       onChangeQuotedMessage={onChangeQuotedMessage}
       attachments={attachments}
@@ -424,7 +426,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
             whileHover={{ scale: 1.03 }}
             whileTap={{ scale: 0.96 }}
             onClick={onToggleCompanion}
-            title="查看小 Roppo 伴侣详情"
+            title={`查看 ${bot.name} 详情`}
             style={{
               pointerEvents: 'auto',
               display: 'inline-flex',
@@ -516,7 +518,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         botState={botState}
         onToggleRoutine={onToggleRoutine}
         onChangeVariant={onChangeVariant}
-        onRenameBot={onRenameBot}
+        onRequestRenameConversation={onRequestRenameConversation}
         onOpenComputer={onOpenComputer}
       />
 
@@ -1251,7 +1253,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         <div
           style={{
             flexShrink: 0,
-            padding: isEmpty ? '20px 24px 64px' : '4px 24px 16px',
+            padding: isEmpty ? '14px 24px 28px' : '2px 24px 8px',
             display: 'flex',
             justifyContent: 'center',
           }}

@@ -73,6 +73,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       !b.isCoordinator &&
       (searchQuery.trim() === '' ||
         b.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        b.conversationTitle?.toLowerCase().includes(searchQuery.toLowerCase()) ||
         b.preview.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
@@ -335,7 +336,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                     }}
-                    title={coordinator.name}
+                    title={coordinator.conversationTitle || coordinator.name}
                   >
                     {coordinator.name}
                   </span>
@@ -473,6 +474,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 const isActive = bot.id === activeBotId;
                 const isHovered = hoveredBotId === bot.id;
                 const isForked = !!bot.forkedFrom;
+                const conversationTitle = bot.conversationTitle || bot.name;
                 return (
                   <div
                     key={bot.id}
@@ -550,6 +552,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                             />
                           )}
                           <span
+                            title={conversationTitle}
                             style={{
                               whiteSpace: 'nowrap',
                               overflow: 'hidden',
@@ -593,10 +596,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       >
                         <button
                           type="button"
-                          title={`重命名 ${bot.name}`}
+                          title={`重命名会话 ${conversationTitle}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            onRequestRenameBot({ id: bot.id, title: bot.name });
+                            onRequestRenameBot({ id: bot.id, title: conversationTitle });
                           }}
                           style={{
                             width: 22,
@@ -612,10 +615,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         </button>
                         <button
                           type="button"
-                          title={`删除 ${bot.name}`}
+                          title={`删除会话 ${conversationTitle}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            onRequestDeleteBot({ id: bot.id, title: bot.name });
+                            onRequestDeleteBot({ id: bot.id, title: conversationTitle });
                           }}
                           style={{
                             width: 22,

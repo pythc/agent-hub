@@ -17,7 +17,7 @@ interface CompanionPopoverProps {
   botState: GrokBotState;
   onToggleRoutine: (botId: string, routineId: string) => void;
   onChangeVariant: (botId: string, variant: MascotVariant) => void;
-  onRenameBot: (botId: string, name: string) => void;
+  onRequestRenameConversation: () => void;
   onOpenComputer: () => void;
 }
 
@@ -28,7 +28,7 @@ export const CompanionPopover: React.FC<CompanionPopoverProps> = ({
   botState,
   onToggleRoutine,
   onChangeVariant,
-  onRenameBot,
+  onRequestRenameConversation,
   onOpenComputer,
 }) => {
   const [subTab, setSubTab] = useState<'activity' | 'knowledge'>('activity');
@@ -123,11 +123,12 @@ export const CompanionPopover: React.FC<CompanionPopoverProps> = ({
               state={botState}
               enableClickPoke
             />
-            <input
-              value={bot.name}
-              maxLength={24}
-              aria-label="助理名称"
-              onChange={(e) => onRenameBot(bot.id, e.target.value)}
+            <button
+              type="button"
+              title={bot.conversationTitle || '重命名会话'}
+              aria-label="重命名会话"
+              disabled={bot.id === 'new'}
+              onClick={onRequestRenameConversation}
               style={{
                 marginTop: 11,
                 width: '100%',
@@ -138,19 +139,10 @@ export const CompanionPopover: React.FC<CompanionPopoverProps> = ({
                 color: '#141416',
                 padding: '4px 10px',
                 borderRadius: 10,
-                border: '1px solid transparent',
-                background: 'transparent',
-                outline: 'none',
               }}
-              onFocus={(e) => {
-                e.currentTarget.style.border = '1px solid #E2E2E8';
-                e.currentTarget.style.background = '#FFFFFF';
-              }}
-              onBlur={(e) => {
-                e.currentTarget.style.border = '1px solid transparent';
-                e.currentTarget.style.background = 'transparent';
-              }}
-            />
+            >
+              {bot.name}
+            </button>
 
             <div
               style={{
@@ -353,7 +345,7 @@ export const CompanionPopover: React.FC<CompanionPopoverProps> = ({
                         color: '#1C1C20',
                       }}
                     >
-                      Roppo 的电脑
+                      {bot.name} 的电脑
                     </div>
                     <div
                       style={{

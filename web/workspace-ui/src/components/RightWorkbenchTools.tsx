@@ -2,6 +2,7 @@ import { threadPath } from '../live/api';
 import { useBrowserWorkbench } from '../live/browser';
 import { useTerminal } from '../live/terminal';
 import { type HistoryEntry, useCommitTrail, useFileIndex, useWorkspaceFile } from '../live/workbench';
+import { agentDisplayName } from '../data/bots';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
@@ -2089,14 +2090,14 @@ export const GrokContextUsageView: React.FC<{
 
   const actors = useMemo(
     () => [
-      { id: '', name: '主会话 · Roppo', role: '主智能体' },
+      { id: '', name: live ? agentDisplayName : '主会话 · Roppo', role: '主智能体' },
       ...(usage.teamActors ?? []).map((a) => ({
         id: a.id,
         name: a.name,
         role: a.role,
       })),
     ],
-    [usage.teamActors]
+    [usage.teamActors, !!live]
   );
   const activeActor = actors.find((a) => a.id === selectedActorId) ?? actors[0];
   const subActor = usage.teamActors?.find((a) => a.id === selectedActorId);

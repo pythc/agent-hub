@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from 'lucide-react';
+import { agentDisplayName } from '../data/bots';
 import { DirectProject } from '../data/harness';
 import {
   BlobMascot,
@@ -22,12 +23,12 @@ export const NewAssistantModal: React.FC<NewAssistantModalProps> = ({
   onClose,
   onCreate,
 }) => {
-  const [name, setName] = useState('新助理');
+  const [name, setName] = useState(agentDisplayName);
   const [variant, setVariant] = useState<MascotVariant>('slack-manager');
 
   useEffect(() => {
     if (!open) return;
-    setName(project ? `${project.label} · 新助理` : '新助理');
+    setName(agentDisplayName);
     setVariant('slack-manager');
   }, [open, project]);
 
@@ -41,7 +42,7 @@ export const NewAssistantModal: React.FC<NewAssistantModalProps> = ({
   }, [open, onClose]);
 
   const submit = () => {
-    onCreate({ name: name.trim() || '新助理', variant });
+    onCreate({ name: name.trim() || agentDisplayName, variant });
     onClose();
   };
 
@@ -125,7 +126,8 @@ export const NewAssistantModal: React.FC<NewAssistantModalProps> = ({
                 autoFocus
                 value={name}
                 maxLength={24}
-                aria-label="助理名称"
+                aria-label="会话名称"
+                title="会话名称"
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') submit();

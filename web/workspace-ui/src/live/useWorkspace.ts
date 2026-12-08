@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MascotVariant } from '../components/BlobMascot';
 import type { ApprovalMode, AttachedFileItem, ChatSkillItem, DirectProject, ModelConnection, QuotedMessageRef, ReasoningEffort } from '../data/harness';
 import type { ChoiceOption } from '../data/bots';
-import { chat, command, preferences, request, threadPath } from './api';
+import { readTeamFile, savedDraftTeam, saveDraftTeam, teamDraftError, type TeamDraft } from '../../../chat/team-template-draft';
+import { chat, command, preferences, request, threadPath, WorkspaceRequestError } from './api';
 import type { Attachment, Bootstrap, Checkpoints, Conversation, Effort, SkillEntry, Snapshot, TeamUsage, Usage } from './contracts';
 import { bot, checkpoints, contextUsage, modelDefaults, schedulesFor, title, working } from './projection';
 
@@ -13,6 +14,7 @@ interface Draft {
   quote: QuotedMessageRef | null;
   attachments: AttachedFileItem[];
 }
+const teamError = (code: string) => teamDraftError(code, (_en, zh) => zh);
 const locale = () => ({ locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 const validId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const fromLocation = () => {
@@ -28,6 +30,9 @@ export function useWorkspace(report: (message: string) => void) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selected, setSelected] = useState(fromLocation);
   const [primary, setPrimary] = useState('');
+  const [teamDraft, setTeamDraft] = useState(() => savedDraftTeam(selected || null));
+  const [readingTeam, setReadingTeam] = useState(false);
+  const teamDrafts = useRef(new Map<string, TeamDraft | null>());
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [usage, setUsage] = useState<Usage>();
   const [team, setTeam] = useState<TeamUsage[]>();
@@ -50,6 +55,31 @@ export function useWorkspace(report: (message: string) => void) {
   const current = snapshot?.conversation.id === selected ? snapshot : undefined;
   const selectedRow = current?.conversation ?? conversations.find(item => item.id === selected);
   selection.current = selected;
+  const isRunning = sending === selected && !!selected || working(current?.run?.state) || current?.reply?.state === 'running';
+  const canLoadTeam = !!startup && !isRunning && (!selected || (
+    selectedRow?.executionMode === 'direct' && !selectedRow.sequence &&
+    !selectedRow.archived && !selectedRow.forkedFrom && !selectedRow.team
+  ));
+  const restoreTeam = useCallback((id: string) => {
+    const saved = teamDrafts.current.get(id);
+    return saved === undefined ? savedDraftTeam(id || null) : saved;
+  }, []);
+  const saveTeam = useCallback((id: string, value: TeamDraft | null) => {
+    teamDrafts.current.set(id, value);
+    saveDraftTeam(id || null, value);
+    if (selection.current === id) setTeamDraft(value);
+  }, []);
+  const loadTeamFile = useCallback(async (file: File) => {
+    if (!canLoadTeam) throw new Error(teamError('team_template_requires_new_chat'));
+    if (readingTeam) return;
+    const id = selection.current;
+    setReadingTeam(true);
+    try { saveTeam(id, await readTeamFile(file)); }
+    catch (error) {
+      const reason = error instanceof Error ? teamError(error.message) : undefined;
+      throw new Error(reason ?? teamError('team_template_unreadable'));
+    } finally { setReadingTeam(false); }
+  }, [canLoadTeam, readingTeam, saveTeam]);
 
   const upsert = useCallback((row: Conversation) => {
     setConversations(list => {
@@ -62,6 +92,7 @@ export function useWorkspace(report: (message: string) => void) {
     if (selection.current === id) return;
     selection.current = id;
     setSelected(id);
+    setTeamDraft(restoreTeam(id));
     setEarlier([]);
     setHasEarlier(true);
     setAttachments([]);
@@ -69,7 +100,7 @@ export function useWorkspace(report: (message: string) => void) {
     setTeam(undefined);
     setPoints(undefined);
     if (hash) history.replaceState(null, '', id ? '/chat#conversation/' + id : '/chat');
-  }, []);
+  }, [restoreTeam]);
   const refresh = useCallback(async (id = selection.current, signal?: AbortSignal) => {
     if (!id) return;
     const view = await request<Snapshot>(threadPath(id) + '?withPending=1&workspacePreview=1', { signal });
@@ -243,9 +274,18 @@ export function useWorkspace(report: (message: string) => void) {
   const ensureThread = useCallback(async () => {
     if (selection.current) return selection.current;
     const running = pendingCreation.current ??= create();
-    try { return (await running).id; }
-    finally { if (pendingCreation.current === running) pendingCreation.current = undefined; }
-  }, [create]);
+    try {
+      const row = await running;
+      const template = restoreTeam('');
+      if (template) {
+        saveTeam(row.id, template);
+        saveTeam('', null);
+      }
+      return row.id;
+    } finally {
+      if (pendingCreation.current === running) pendingCreation.current = undefined;
+    }
+  }, [create, restoreTeam, saveTeam]);
   const rename = useCallback(async (id: string, heading: string) => {
     const row = await command<Conversation>(threadPath(id), { title: heading }, 'PATCH');
     upsert(row);
@@ -253,11 +293,12 @@ export function useWorkspace(report: (message: string) => void) {
   }, [upsert, refresh]);
   const remove = useCallback(async (id: string) => {
     await request(threadPath(id), { method: 'DELETE' });
+    if (restoreTeam(id)) saveTeam(id, null);
     const remaining = conversations.filter(item => item.id !== id);
     setConversations(list => list.filter(item => item.id !== id));
     setPrimary(prev => prev === id ? (remaining.find(item => !item.forkedFrom) ?? remaining[0])?.id ?? '' : prev);
     if (selection.current === id) select(remaining[0]?.id ?? '');
-  }, [conversations, select]);
+  }, [conversations, restoreTeam, saveTeam, select]);
   const chooseModel = useCallback(async (backendId: string, model: string, effort: ReasoningEffort | null) => {
     const id = selection.current;
     const path = id && selectedRow?.executionMode === 'direct' ? threadPath(id, '/model') : chat + '/direct-models';
@@ -297,6 +338,9 @@ export function useWorkspace(report: (message: string) => void) {
   }, []);
   const send = useCallback(async (draft: Draft) => {
     if (uploading) throw new Error('附件仍在上传。');
+    if (readingTeam) throw new Error('正在读取团队模板。');
+    if (teamDraft && draft.planMode) throw new Error(teamError('team_template_requires_direct'));
+    if (teamDraft && !canLoadTeam) throw new Error(teamError('team_template_requires_new_chat'));
     if (submitting.current) throw new Error('消息正在提交。');
     submitting.current = true;
     try {
@@ -305,26 +349,33 @@ export function useWorkspace(report: (message: string) => void) {
       activeSend.current = { id, clientMessageId };
       setSending(id);
       const freeQuestion = current?.harnessCards?.find(card => card.kind === 'question' && !card.request.options?.length && card.request.allowCustom !== false);
-      if (freeQuestion && !draft.attachments.length && !draft.skill) {
+      if (freeQuestion && !draft.attachments.length && !draft.skill && !teamDraft) {
         await command(threadPath(id, '/harness-cards'), { runId: freeQuestion.runId, id: freeQuestion.id, kind: 'question', answer: draft.text });
       } else {
         await command(threadPath(id, '/messages'), {
           text: draft.text, clientMessageId, ...locale(),
           ...(draft.skill ? { skillId: draft.skill.id } : {}),
+          ...(teamDraft ? { teamTemplate: teamDraft.source } : {}),
           ...(draft.quote ? { quote: { messageId: draft.quote.messageId } } : {}),
           ...(draft.planMode ? { startPlan: true } : {}),
           ...(current?.planning?.id && current.planning.state === 'question' ? { planningId: current.planning.id } : {}),
           attachments: draft.attachments.filter(file => file.conversationId === id).map(file => file.id),
         });
+        const savedTeam = restoreTeam(id);
+        if (teamDraft && savedTeam?.source === teamDraft.source && savedTeam.name === teamDraft.name) saveTeam(id, null);
         if (selection.current === id) setAttachments(list => list.filter(file => !draft.attachments.some(sent => sent.id === file.id)));
       }
       await refresh(id).catch(error => fail(report, error));
+    } catch (error) {
+      const reason = error instanceof WorkspaceRequestError ? teamError(error.code) : undefined;
+      if (reason) throw new Error(reason);
+      throw error;
     } finally {
       submitting.current = false;
       activeSend.current = undefined;
       setSending('');
     }
-  }, [current, ensureThread, refresh, report, uploading]);
+  }, [canLoadTeam, current, ensureThread, readingTeam, refresh, report, restoreTeam, saveTeam, teamDraft, uploading]);
   const stop = useCallback(async (target = selection.current) => {
     if (!target) return;
     const sending = activeSend.current;
@@ -412,7 +463,8 @@ export function useWorkspace(report: (message: string) => void) {
     connectors: (startup?.tools ?? []).map(item => ({ id: item.id, name: item.label, category: item.transport,
       connected: item.enabled, statusText: item.enabled ? '已启用' : '已停用', latencyMs: 0 })),
     title: title(selectedRow?.title), user: startup?.user?.displayName,
-    isRunning: sending === selected && !!selected || working(current?.run?.state) || current?.reply?.state === 'running',
+    isRunning, canLoadTeam, teamDraft, readingTeam, loadTeamFile,
+    removeTeamDraft: () => saveTeam(selection.current, null),
     attachments, upload, removeAttachment, uploading: uploading > 0,
     create, ensureThread, rename, remove, chooseModel, changeApproval, send, stop, answerApproval, answerChoice, confirmPlan, refresh,
     applyVariant, usage: contextUsage(usage, team, current), checkpoints: checkpoints(points, conversations), loadInspector, fork, loadOlder,

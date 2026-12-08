@@ -15,6 +15,7 @@ import {
   Settings,
   Sparkles,
   Trash2,
+  UsersRound,
   X,
 } from 'lucide-react';
 import {
@@ -44,6 +45,7 @@ interface WorkspaceModalsProps {
   onToggleSchedule: (id: string) => void;
   onRunScheduleNow: (id: string) => void;
   onAddSchedule: (title: string, cron: string, target: string) => void;
+  onChooseTeamTemplate: () => void;
   activeSkill: ChatSkillItem | null;
   onActivateSkill: (skill: ChatSkillItem) => void;
   connectors: ConnectorItem[];
@@ -68,6 +70,7 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
   onToggleSchedule,
   onRunScheduleNow,
   onAddSchedule,
+  onChooseTeamTemplate,
   activeSkill,
   onActivateSkill,
   connectors,
@@ -437,11 +440,25 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
             <ModalShell
               icon={<Sparkles size={16} />}
               title="技能与模板"
-              subtitle="可直接在输入框敲 / 呼出，或点击下方一键挂载到当前线程"
+              subtitle="团队模板用于新普通会话的第一条消息。技能可通过输入框斜杠菜单挂载。"
               onClose={onClose}
               width={520}
             >
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={onChooseTeamTemplate}
+                  disabled={live?.readingTeam}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left',
+                    padding: '11px 13px', background: '#F7F7F9', borderRadius: 14,
+                    border: '1px solid #EAEAEF', fontSize: 13, color: '#18181B' }}
+                >
+                  <UsersRound size={15} />
+                  <span>{live?.teamDraft ? '更换团队模板' : '加载团队模板'}</span>
+                  <span style={{ marginLeft: 'auto', color: '#71717A', fontSize: 11.5 }}>
+                    {live?.teamDraft?.name ?? 'YAML / JSON'}
+                  </span>
+                </button>
                 {(live?.skills ?? CHAT_SKILLS).map((skill) => {
                   const isActive = activeSkill?.id === skill.id;
                   return (
@@ -759,7 +776,7 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
           {/* 6. Rename Assistant Dialog */}
           {renameTarget && (
             <ModalShell
-              title="重命名助理"
+              title="重命名会话"
               onClose={onCloseRename}
               width={400}
             >
@@ -777,7 +794,7 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
                   value={renameDraft}
                   maxLength={100}
                   onChange={(e) => setRenameDraft(e.target.value)}
-                  placeholder="输入新的助理名称..."
+                  placeholder="输入新的会话名称..."
                   style={{
                     width: '100%',
                     padding: '9px 12px',

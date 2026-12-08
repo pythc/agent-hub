@@ -1,4 +1,4 @@
-import type { BotProfile, ChatMessageItem, ChoiceOption } from '../data/bots';
+import { agentDisplayName, type BotProfile, type ChatMessageItem, type ChoiceOption } from '../data/bots';
 import type { MascotVariant } from '../components/BlobMascot';
 import type { LeadCall, TimelineAssistant } from '../components/preserved/timeline-types';
 import type { PreservedProcessEntry } from '../components/preserved/ThinkingActivityCard';
@@ -13,7 +13,12 @@ export const sizeLabel = (n: number) => n < 1024 ? n + ' B' : n < 1048576 ? (n /
 const variants: MascotVariant[] = ['slack-manager', 'harness-audit', 'x-intel', 'x-ops'];
 
 export function timelineAssistants(items: readonly Assistant[]): TimelineAssistant[] {
-  return items.map((item, index) => ({ ...item, variant: variants[index % variants.length] }));
+  return items.map((item, index) => ({
+    ...item, name: agentDisplayName, variant: variants[index % variants.length],
+    peerEvents: item.peerEvents?.map(event => ({
+      ...event, senderName: agentDisplayName, recipientName: agentDisplayName,
+    })),
+  }));
 }
 
 export function timelineCalls(snapshot?: Snapshot): LeadCall[] {
@@ -24,11 +29,12 @@ export function timelineCalls(snapshot?: Snapshot): LeadCall[] {
 }
 
 function toolEntry(call: Call): PreservedProcessEntry {
+  const workerName = call.workerName ? agentDisplayName : undefined;
   return {
-    key: call.id, kind: 'tool', actorLabel: call.workerName, at: call.startedAt,
+    key: call.id, kind: 'tool', actorLabel: workerName, at: call.startedAt,
     call: { id: call.id, name: call.name, kind: call.kind === 'status' ? 'status' : 'tool',
       state: call.state === 'running' || call.state === 'completed' ? call.state : 'failed',
-      target: call.target || call.trace?.label || call.action || call.name, trace: call.trace, workerName: call.workerName },
+      target: call.target || call.trace?.label || call.action || call.name, trace: call.trace, workerName },
   };
 }
 
@@ -50,8 +56,11 @@ function message(value: Message, id: string): ChatMessageItem {
   return {
     id: value.id, role: value.role === 'user' ? 'user' : 'bot',
     paragraphs: value.text ? value.text.split(/\n\s*\n/) : [],
-    senderName: value.speaker?.kind === 'worker' ? value.speaker.label : undefined,
-    quote: value.quote && { speaker: value.quote.speaker ?? '', text: value.quote.excerpt ?? value.quote.text ?? '' },
+    senderName: value.speaker?.kind === 'worker' ? agentDisplayName : undefined,
+    quote: value.quote && {
+      speaker: value.quote.role === 'assistant' ? agentDisplayName : value.quote.label || value.quote.speaker || '',
+      text: value.quote.excerpt ?? value.quote.text ?? '',
+    },
     attachments: files.length ? files : undefined,
   };
 }
@@ -133,7 +142,7 @@ export function bot(row: Conversation, snapshot: Snapshot | undefined, variant: 
   const messages = view ? transcript(view) : [];
   const running = working(view?.run?.state);
   return {
-    id: row.id, name: row.id === primary && !row.title ? 'Roppo' : title(row.title),
+    id: row.id, name: agentDisplayName, conversationTitle: row.title,
     variant: variant ?? (row.id === primary ? 'alex' : variants[index % variants.length]),
     isCoordinator: row.id === primary, preview: view?.conversation.preview ?? row.preview ?? '', forkedFrom: row.forkedFrom,
     statusPopoverText: running ? '正在处理当前请求' : '暂无运行中的请求',
@@ -168,7 +177,7 @@ export function contextUsage(usage: Usage | undefined, team: TeamUsage[] | undef
     teamActors: team?.flatMap(row => {
       if (row.inputTokens === null) return [];
       const assistant = snapshot?.assistants?.find(a => a.id === row.agentId || a.assistantId === row.agentId);
-      return [{ id: row.activity, name: assistant?.title ?? row.workerId ?? (row.role === 'router' ? 'Roppo' : '助手'),
+      return [{ id: row.activity, name: agentDisplayName,
         role: row.role, model: row.model ?? '', inputTokens: row.inputTokens,
         cachedInputTokens: row.cachedInputTokens ?? 0, capacity: row.capacity ?? 0, taskLabel: assistant?.shortTitle ?? '' }];
     }),
@@ -186,7 +195,7 @@ export function checkpoints(page: Checkpoints | undefined, conversations: readon
     byPoint.set(branch.parent, siblings);
   }
   return (page?.records ?? []).map(point => ({
-    ...point, kind: point.kind === 'handoff' ? 'assistant' : point.kind,
+    ...point, kind: point.kind === 'handoff' ? 'assistant' : point.kind, speaker: point.speaker ? agentDisplayName : undefined,
     label: point.label || point.text.slice(0, 80), branches: byPoint.get(point.id),
   }));
 }

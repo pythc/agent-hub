@@ -48,6 +48,7 @@ export interface ContextReading {
 export interface TimelineAssistant extends ContextReading {
   id: string;
   assistantId?: string;
+  name?: string;
   runId: string;
   parentTaskId?: string;
   parentAssistantId?: string;

@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   ShieldOff,
   SlidersHorizontal,
+  UsersRound,
   Square,
   X,
   type LucideIcon,
@@ -47,6 +48,7 @@ import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
 export type SlashCommandId =
   | 'model'
   | 'attach'
+  | 'team-template'
   | 'permissions'
   | 'context'
   | 'commits'
@@ -71,6 +73,7 @@ const SLASH_COMMANDS: Array<{
 }> = [
   { id: 'model', title: '模型连接', Icon: SlidersHorizontal, hasChevron: true },
   { id: 'attach', title: '添加文件', Icon: Paperclip },
+  { id: 'team-template', title: '加载团队模板', Icon: UsersRound },
   { id: 'permissions', title: '审批策略', Icon: ShieldCheck, hasChevron: true },
   { id: 'context', title: '上下文用量', Icon: CircleGauge, hasChevron: true },
   { id: 'commits', title: '提交轨迹', Icon: GitCommitHorizontal },
@@ -167,6 +170,7 @@ interface HarnessComposerProps {
   onChangeSkill: (skill: ChatSkillItem | null) => void;
   planMode: boolean;
   onChangePlanMode: (enabled: boolean) => void;
+  onChooseTeamTemplate: () => void;
   quotedMessage: QuotedMessageRef | null;
   onChangeQuotedMessage: (ref: QuotedMessageRef | null) => void;
   attachments: AttachedFileItem[];
@@ -212,6 +216,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
   onChangeSkill,
   planMode,
   onChangePlanMode,
+  onChooseTeamTemplate,
   quotedMessage,
   onChangeQuotedMessage,
   attachments,
@@ -232,6 +237,9 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
   // Model picker sub-state
   const [browsingBackend, setBrowsingBackend] = useState(backendId);
   const live = useWorkspaceData();
+  const teamDraft = live?.teamDraft;
+  const teamName = teamDraft?.name ?? live?.selectedRow?.team?.name;
+  const loadingTeam = !!live?.readingTeam;
   const skills = live?.skills ?? CHAT_SKILLS;
   const connections = live?.modelCatalog ?? MODEL_CONNECTIONS;
   const loadCapabilities = live?.loadCapabilities;
@@ -308,7 +316,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
     const el = textareaRef.current;
     if (!el) return;
     if (!draft) {
-      el.style.height = '28px';
+      el.style.height = '24px';
       return;
     }
     el.style.height = 'auto';
@@ -319,13 +327,9 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
   const query = paletteSource === 'slash' ? (slashQuery ?? '') : '';
   const filteredCommands = useMemo(
     () =>
-      SLASH_COMMANDS.filter(
-        (c) =>
-          !query ||
-          c.id.startsWith(query) ||
-          c.title.toLowerCase().includes(query)
-      ),
-    [query]
+      SLASH_COMMANDS.map(c => c.id === 'team-template' && teamDraft ? { ...c, title: '更换团队模板' } : c)
+        .filter(c => !query || c.id.startsWith(query) || c.title.toLowerCase().includes(query)),
+    [query, teamDraft]
   );
   const filteredSkills = useMemo(
     () =>
@@ -429,6 +433,10 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
         setPaletteOpen(false);
         fileInputRef.current?.click();
         break;
+      case 'team-template':
+        setPaletteOpen(false);
+        onChooseTeamTemplate();
+        break;
       case 'commits':
         setPaletteOpen(false);
         onOpenCommits();
@@ -457,7 +465,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
   };
 
   const canSend =
-    !isStreaming && !live?.uploading &&
+    !isStreaming && !live?.uploading && !loadingTeam &&
     (draft.trim().length > 0 || attachments.length > 0 || activeSkill !== null);
 
   const attachFiles = (files: File[]) => onAddAttachments(files.map(file => ({
@@ -538,6 +546,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
       <input
         ref={fileInputRef}
         type="file"
+        aria-label="选择消息附件"
         multiple
         style={{ display: 'none' }}
         onChange={(e) => {
@@ -603,6 +612,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     <button
                       key={cmd.id}
                       type="button"
+                      disabled={cmd.id === 'team-template' && loadingTeam}
                       onMouseEnter={() => setActiveIndex(idx)}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => executeCommand(cmd.id)}
@@ -1401,26 +1411,48 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
           boxShadow: focused
             ? '0 8px 28px rgba(0,0,0,0.075), 0 0 0 3px rgba(24,24,27,0.035)'
             : '0 4px 20px rgba(0,0,0,0.045)',
-          padding: '8px 12px 7px 14px',
+          padding: '6px 10px 5px 12px',
           transition: 'border-color 160ms ease, box-shadow 180ms ease',
         }}
       >
         {/* Mounted Draft Modifiers: Quote, Plan, Skill, Attachments */}
         <AnimatePresence initial={false}>
-          {(quotedMessage || planMode || activeSkill || attachments.length > 0) && (
+          {(quotedMessage || planMode || activeSkill || teamName || attachments.length > 0) && (
             <motion.div
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
               style={{
                 overflow: 'hidden',
-                marginBottom: 8,
+                marginBottom: 5,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 6,
+                gap: 4,
               }}
             >
               <AnimatePresence initial={false}>
+                {teamName && (
+                  <motion.div
+                    key="team-template"
+                    initial={{ opacity: 0, y: -3 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -3 }}
+                    style={{ display: 'inline-flex', alignItems: 'center', alignSelf: 'flex-start',
+                      gap: 6, maxWidth: '100%', padding: '2px 8px', borderRadius: 9,
+                      background: '#F2F2F5', color: '#3F3F46', fontSize: 12 }}
+                  >
+                    <UsersRound size={13} style={{ flexShrink: 0 }} />
+                    <span title={teamName} style={{ whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>
+                      团队 · {teamName}
+                    </span>
+                    {teamDraft && (
+                      <button type="button" aria-label="移除团队模板" onClick={() => live?.removeTeamDraft()}
+                        style={{ display: 'inline-flex', alignItems: 'center', padding: '2px', flexShrink: 0 }}>
+                        <X size={12} />
+                      </button>
+                    )}
+                  </motion.div>
+                )}
                 {quotedMessage && (
                   <motion.div
                     key="quoted"
@@ -1622,15 +1654,16 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
           onKeyDown={handleKeyDown}
           style={{
             width: '100%',
+            display: 'block',
             resize: 'none',
             border: 'none',
             outline: 'none',
             background: 'transparent',
             fontSize: 13.8,
-            lineHeight: 1.5,
+            lineHeight: 1.4,
             color: '#18181B',
-            padding: '2px 2px 5px',
-            minHeight: 26,
+            padding: '1px 2px 2px',
+            minHeight: 23,
             maxHeight: 136,
           }}
         />
@@ -1642,7 +1675,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 8,
-            paddingTop: 2,
+            paddingTop: 1,
           }}
         >
           {/* Left Controls */}
@@ -1665,8 +1698,8 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               onClick={() => openTrigger('plus')}
               title="对话操作与 / 命令菜单"
               style={{
-                width: 30,
-                height: 30,
+                width: 27,
+                height: 27,
                 borderRadius: 999,
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -1699,7 +1732,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               onClick={() => openTrigger('model')}
               title={`模型连接 · ${modelId}（思考强度：${formatEffortLabel(effort)}）`}
               style={{
-                height: 29,
+                height: 26,
                 padding: '0 10px',
                 borderRadius: 999,
                 display: 'inline-flex',
@@ -1743,7 +1776,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                   : '审批策略：请求批准（点击切换）'
               }
               style={{
-                height: 29,
+                height: 26,
                 padding: '0 10px',
                 borderRadius: 999,
                 display: 'inline-flex',
@@ -1789,8 +1822,8 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               onClick={() => openTrigger('context')}
               title={['上下文用量', usagePercentLabel, usageTokensLabel].filter(Boolean).join(' · ')}
               style={{
-                width: 30,
-                height: 30,
+                width: 27,
+                height: 27,
                 borderRadius: 999,
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -1808,8 +1841,8 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                 onClick={onStopStreaming}
                 title="终止当前生成"
                 style={{
-                  width: 32,
-                  height: 32,
+                  width: 27,
+                  height: 27,
                   borderRadius: 999,
                   background: '#18181B',
                   color: '#FFFFFF',
@@ -1835,8 +1868,8 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     : '输入内容后可发送'
                 }
                 style={{
-                  width: 30,
-                  height: 30,
+                  width: 27,
+                  height: 27,
                   borderRadius: 999,
                   background: '#18181B',
                   color: '#FFFFFF',
