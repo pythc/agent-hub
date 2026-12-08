@@ -176,7 +176,7 @@ export function useWorkspace(report: (message: string) => void) {
     setModelCatalog(items => items.map(item => item.id !== backend ? item : {
       ...item,
       models: Array.from(new Set([model ?? item.defaultModel, ...data.models])).filter(Boolean).map(id => ({
-        id, contextWindow: selectedRow?.model === id ? usage?.capacity ?? 0 : 0,
+        id, contextWindow: selectedRow?.backend === backend && selectedRow.model === id ? usage?.capacity ?? 0 : 0,
         efforts: id === model ? (data.reasoning?.efforts ?? []).filter(effort => allowed.has(effort)) : [],
       })),
     }));

@@ -1,3 +1,4 @@
+import { timelineAssistants, timelineCalls } from '../live/projection';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { snapshotDiffs, useFileIndex } from '../live/workbench';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -684,12 +685,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               {activeTab === 'branches' && <GrokCollabTimelineView
                 key={live?.current?.run?.id}
                 {...(live ? {
-                  assistants: live.current?.assistants ?? [],
-                  calls: (live.current?.calls ?? []).filter(call => call.runId === live.current?.run?.id &&
-                    (call.kind === 'tool' || call.kind === 'status')).map(call => ({
-                      ...call, kind: call.kind === 'status' ? 'status' as const : 'tool' as const,
-                    })),
-                  start: live.current?.run?.createdAt ?? 0,
+                  assistants: timelineAssistants(live.current?.assistants ?? []),
+                  calls: timelineCalls(live.current),
+                  start: live.current?.run?.startedAt ?? live.current?.run?.createdAt ?? 0,
                   end: live.current?.run?.foregroundEndedAt ?? live.current?.run?.endedAt ?? (live.isRunning ? undefined
                     : Math.max(live.current?.run?.createdAt ?? 0,
                       ...(live.current?.messages ?? []).filter(message => message.runId === live.current?.run?.id).map(message => message.createdAt))),

@@ -67,6 +67,8 @@ export interface Approval {
   action?: string;
   createdAt?: number;
 }
+export type Assistant = Omit<TimelineAssistant, 'variant'>;
+
 export interface Message {
   id: string;
   runId: string;
@@ -81,7 +83,7 @@ export interface Message {
   speaker?: { id: string; label: string; kind: string };
   attachments?: Attachment[];
   deliveries?: Delivery[];
-  assistants?: TimelineAssistant[];
+  assistants?: Assistant[];
   fileChanges?: Array<{ id?: string; path: string; added?: number; removed?: number; binary?: boolean;
     hunks: Array<{ oldStart: number; newStart: number; lines: string[] }> }>;
 }
@@ -94,8 +96,9 @@ export interface Run {
   endedAt?: number;
   foregroundEndedAt?: number;
 }
-export interface Call extends Omit<LeadCall, 'kind' | 'trace'> {
+export interface Call extends Omit<LeadCall, 'kind' | 'trace' | 'action'> {
   kind: string;
+  action?: string;
   target?: string;
   workerName?: string;
   trace?: PreservedToolCall['trace'];
@@ -113,7 +116,7 @@ export interface Schedule {
   name: string;
   active: boolean;
   revision: number;
-  timing: { kind?: string; time?: string; hour?: number; minute?: number; at?: number; timeZone?: string; days?: string[] };
+  timing: { kind?: string; time?: string; startAt?: string; hour?: number; minute?: number; at?: number; timeZone?: string; days?: string[] };
   lastRun: { state: string; at: number } | null;
 }
 export interface Snapshot {
@@ -124,7 +127,7 @@ export interface Snapshot {
   contextActivity?: { id: string; usageRevision?: number };
   reply?: { runId: string; state: string } | null;
   calls: Call[];
-  assistants: TimelineAssistant[];
+  assistants: Assistant[];
   harnessCards: HarnessCard[];
   pendingCards?: Array<{ kind: string; question?: { id: string; question: string; options?: Choice[] }; approval?: Approval }>;
   approvals: Approval[];

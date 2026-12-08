@@ -1,8 +1,9 @@
 import type { BotProfile, ChatMessageItem, ChoiceOption } from '../data/bots';
 import type { MascotVariant } from '../components/BlobMascot';
+import type { LeadCall, TimelineAssistant } from '../components/preserved/timeline-types';
 import type { PreservedProcessEntry } from '../components/preserved/ThinkingActivityCard';
 import type { CheckpointRecord, ContextUsageSnapshot, ModelConnection, ScheduledTaskItem } from '../data/harness';
-import type { Bootstrap, Call, Checkpoints, Conversation, HarnessCard, Message, Schedule, Snapshot, TeamUsage, Usage } from './contracts';
+import type { Assistant, Bootstrap, Call, Checkpoints, Conversation, HarnessCard, Message, Schedule, Snapshot, TeamUsage, Usage } from './contracts';
 import { threadPath } from './api';
 
 export const emptyUsage: ContextUsageSnapshot = { model: '', inputTokens: null, cachedInputTokens: null, capacity: 0 };
@@ -11,12 +12,23 @@ export const title = (value?: string) => value?.trim() || '新助理';
 export const sizeLabel = (n: number) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 const variants: MascotVariant[] = ['slack-manager', 'harness-audit', 'x-intel', 'x-ops'];
 
+export function timelineAssistants(items: readonly Assistant[]): TimelineAssistant[] {
+  return items.map((item, index) => ({ ...item, variant: variants[index % variants.length] }));
+}
+
+export function timelineCalls(snapshot?: Snapshot): LeadCall[] {
+  return (snapshot?.calls ?? []).flatMap(call => {
+    if (!snapshot?.run || call.runId !== snapshot.run.id || (call.kind !== 'tool' && call.kind !== 'status')) return [];
+    return [{ ...call, kind: call.kind, action: call.action ?? call.target ?? call.trace?.label ?? call.name }];
+  });
+}
+
 function toolEntry(call: Call): PreservedProcessEntry {
   return {
     key: call.id, kind: 'tool', actorLabel: call.workerName, at: call.startedAt,
     call: { id: call.id, name: call.name, kind: call.kind === 'status' ? 'status' : 'tool',
       state: call.state === 'running' || call.state === 'completed' ? call.state : 'failed',
-      target: call.target || call.trace?.label || call.action, trace: call.trace, workerName: call.workerName },
+      target: call.target || call.trace?.label || call.action || call.name, trace: call.trace, workerName: call.workerName },
   };
 }
 
@@ -141,6 +153,9 @@ export function schedulesFor(snapshot?: Snapshot): ScheduledTaskItem[] {
 function scheduleTime(schedule: Schedule) {
   const timing = schedule.timing;
   if (timing.time) return timing.time;
+  if (timing.kind === 'once' && timing.startAt && Number.isFinite(Date.parse(timing.startAt))) {
+    return new Date(timing.startAt).toLocaleString('zh-CN');
+  }
   if (typeof timing.at === 'number') return new Date(timing.at).toLocaleString('zh-CN');
   if (typeof timing.hour === 'number') return [timing.hour, timing.minute ?? 0].map(n => String(n).padStart(2, '0')).join(':');
   return timing.kind ?? '';
