@@ -135,7 +135,7 @@ export function bot(row: Conversation, snapshot: Snapshot | undefined, variant: 
   return {
     id: row.id, name: row.id === primary && !row.title ? 'Roppo' : title(row.title),
     variant: variant ?? (row.id === primary ? 'alex' : variants[index % variants.length]),
-    isCoordinator: row.id === primary, preview: messages.at(-1)?.paragraphs?.join(' ') ?? '',
+    isCoordinator: row.id === primary, preview: view?.conversation.preview ?? row.preview ?? '', forkedFrom: row.forkedFrom,
     statusPopoverText: running ? '正在处理当前请求' : '暂无运行中的请求',
     computerStatus: running ? 'running' : 'sleeping', computerTask: running ? '正在执行' : '空闲',
     routines: (view?.schedules ?? []).map(s => ({ id: s.id, title: s.name, enabled: s.active, scheduleHint: scheduleTime(s) })),
@@ -175,13 +175,20 @@ export function contextUsage(usage: Usage | undefined, team: TeamUsage[] | undef
   };
 }
 
-export function checkpoints(page?: Checkpoints): CheckpointRecord[] {
-  return (page?.records ?? []).map(point => {
-    const branch = page?.branches.find(item => item.parent === point.id);
-    return { ...point, kind: point.kind === 'handoff' ? 'assistant' : point.kind,
-      label: point.label || point.text.slice(0, 80),
-      branchTitle: branch?.title, branchThreadId: branch?.id };
-  });
+export function checkpoints(page: Checkpoints | undefined, conversations: readonly Conversation[]): CheckpointRecord[] {
+  const byId = new Map(conversations.map(row => [row.id, row]));
+  const byPoint = new Map<string, NonNullable<CheckpointRecord['branches']>>();
+  for (const branch of page?.branches ?? []) {
+    const row = byId.get(branch.id);
+    if (!row) continue;
+    const siblings = byPoint.get(branch.parent) ?? [];
+    siblings.push({ threadId: row.id, title: title(row.title), at: branch.at });
+    byPoint.set(branch.parent, siblings);
+  }
+  return (page?.records ?? []).map(point => ({
+    ...point, kind: point.kind === 'handoff' ? 'assistant' : point.kind,
+    label: point.label || point.text.slice(0, 80), branches: byPoint.get(point.id),
+  }));
 }
 
 export function modelDefaults(entries: Bootstrap['models']): ModelConnection[] {

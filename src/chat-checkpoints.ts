@@ -160,6 +160,17 @@ export function inheritedCheckpoints(host: Runtime, c: ChatConversation) {
   return resolveRefs(host, c.owner, c.fork?.history ?? [])
 }
 
+export function inheritedCheckpointPreview(host: Runtime, c: ChatConversation) {
+  const ref = c.fork?.history?.findLast(item => item.point.startsWith('m:'))
+  if (!ref) return ''
+  try {
+    return resolveRefs(host, c.owner, [ref])[0]?.text ?? ''
+  } catch (error) {
+    if (error instanceof ChatError && error.code === 'checkpoint_unavailable') return ''
+    throw error
+  }
+}
+
 function resolveRefs(host: Runtime, owner: string, refs: CheckpointRef[]) {
   const sources = new Map<string, ChatConversation>()
   return refs.map(ref => {

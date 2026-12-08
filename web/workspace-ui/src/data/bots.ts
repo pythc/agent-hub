@@ -84,6 +84,7 @@ export interface BotProfile {
   name: string;
   variant: MascotVariant;
   isCoordinator?: boolean;
+  forkedFrom?: { conversation: string; point: string };
   statusPopoverText?: string;
   preview: string;
   computerStatus: 'running' | 'sleeping';

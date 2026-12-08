@@ -367,6 +367,7 @@ export interface CheckpointRecord {
   parentId?: string;
   branchTitle?: string;
   branchThreadId?: string;
+  branches?: Array<{ threadId: string; title: string; at: number }>;
 }
 
 export interface CommitRecord {

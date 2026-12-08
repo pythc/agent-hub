@@ -76,8 +76,6 @@ export const App: React.FC = () => {
   const botStates = useMemo(() => Object.fromEntries(bots.map(bot => [bot.id,
     bot.id === activeBot.id ? currentMascotState : bot.computerStatus === 'running' ? 'working' : 'idle',
   ])) as Record<string, GrokBotState>, [bots, activeBot.id, currentMascotState]);
-  const forkedLabels = useMemo(() => Object.fromEntries(workspace.current?.conversation.forkedFrom
-    ? [[workspace.current.conversation.id, '检查点分叉']] : []), [workspace.current?.conversation]);
   const selectBot = (id: string) => {
     if (id !== draftBot.id) workspace.select(id);
     setRightMaximized(false);
@@ -192,7 +190,7 @@ export const App: React.FC = () => {
           open={leftSidebarOpen}
           width={effectiveLeftWidth}
           onWidthChange={setLeftWidth}
-          onCollapse={() => setLeftSidebarOpen(false)}
+          onToggle={() => setLeftSidebarOpen(value => !value)}
           bots={bots}
           userName={workspace.user || 'Roppo'}
           activeBotId={activeBot.id}
@@ -203,7 +201,6 @@ export const App: React.FC = () => {
           onRequestDeleteBot={setDeleteTarget}
           onOpenModal={(m) => setOpenModal(m)}
           onOpenGallery={() => setGalleryOpen(true)}
-          forkedLabels={forkedLabels}
         />
 
         {/* Center Chat Stage (Hidden when Right Panel is maximized to take over Chat!) */}
@@ -216,8 +213,6 @@ export const App: React.FC = () => {
             messages={activeBot.messages}
             isTyping={isStreaming}
             onStopStreaming={() => void workspace.stop().catch(report)}
-          leftSidebarOpen={leftSidebarOpen}
-            onExpandLeftSidebar={() => setLeftSidebarOpen(true)}
             inspectorOpen={inspectorOpen}
             onToggleInspector={() => setInspectorOpen((v) => !v)}
             onOpenInspectorTab={openInspectorTab}
@@ -270,8 +265,7 @@ export const App: React.FC = () => {
           onWidthChange={setRightWidth}
           maximized={rightMaximized}
           onToggleMaximize={() => setRightMaximized((v) => !v)}
-          showExpandLeft={!leftSidebarOpen && rightMaximized}
-          onExpandLeftSidebar={() => setLeftSidebarOpen(true)}
+          reserveLeftToggle={!leftSidebarOpen && rightMaximized}
           tabs={inspectorTabs}
           activeTab={inspectorActiveTab}
           onSelectTab={setInspectorActiveTab}

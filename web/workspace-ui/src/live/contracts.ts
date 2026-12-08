@@ -5,6 +5,7 @@ import type { PreservedToolCall } from '../components/preserved/ThinkingActivity
 export interface Conversation {
   id: string;
   title: string;
+  preview?: string;
   executionMode: 'direct' | 'team';
   project?: string;
   workspace?: string;
@@ -149,6 +150,6 @@ export interface TeamUsage {
 }
 export interface Checkpoints {
   records: Array<Omit<CheckpointRecord, 'kind'> & { kind: CheckpointRecord['kind'] | 'handoff' }>;
-  branches: Array<{ id: string; title: string; parent: string }>;
+  branches: Array<{ id: string; title: string; parent: string; at: number }>;
   before?: string;
 }

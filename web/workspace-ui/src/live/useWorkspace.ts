@@ -54,8 +54,8 @@ export function useWorkspace(report: (message: string) => void) {
   const upsert = useCallback((row: Conversation) => {
     setConversations(list => {
       const previous = list.find(item => item.id === row.id);
-      if (previous && previous.updatedAt > row.updatedAt) return list;
-      return [row, ...list.filter(item => item.id !== row.id)].sort((a, b) => b.updatedAt - a.updatedAt);
+      if (previous && (previous.updatedAt > row.updatedAt || previous.sequence > row.sequence)) return list;
+      return [{ ...previous, ...row }, ...list.filter(item => item.id !== row.id)].sort((a, b) => b.updatedAt - a.updatedAt);
     });
   }, []);
   const select = useCallback((id: string, hash = true) => {
@@ -72,7 +72,7 @@ export function useWorkspace(report: (message: string) => void) {
   }, []);
   const refresh = useCallback(async (id = selection.current, signal?: AbortSignal) => {
     if (!id) return;
-    const view = await request<Snapshot>(threadPath(id) + '?withPending=1', { signal });
+    const view = await request<Snapshot>(threadPath(id) + '?withPending=1&workspacePreview=1', { signal });
     if (signal?.aborted || selection.current !== id) return;
     setSnapshot(view);
     upsert(view.conversation);
@@ -86,7 +86,8 @@ export function useWorkspace(report: (message: string) => void) {
       setConversations(data.conversations);
       setApproval(data.approvalMode);
       setModelCatalog(modelDefaults(data.models));
-      const first = data.conversations.find(item => item.id === data.preferredId) ?? data.conversations[0];
+      const first = data.conversations.find(item => item.id === data.preferredId && !item.forkedFrom)
+        ?? data.conversations.find(item => !item.forkedFrom) ?? data.conversations[0];
       setPrimary(first?.id ?? '');
       if (!data.conversations.some(item => item.id === selection.current)) select(first?.id ?? '');
     }).catch(error => fail(report, error));
@@ -94,6 +95,43 @@ export function useWorkspace(report: (message: string) => void) {
     window.addEventListener('hashchange', follow);
     return () => { controller.abort(); window.removeEventListener('hashchange', follow); };
   }, [report, select]);
+
+  const hasOtherConversations = conversations.length > 1;
+  useEffect(() => {
+    if (!hasOtherConversations) return;
+    const controller = new AbortController();
+    let inFlight = false;
+    const refreshPreviews = async () => {
+      if (inFlight || document.visibilityState !== 'visible') return;
+      inFlight = true;
+      try {
+        const data = await request<{ previews: Array<Required<Pick<Conversation, 'id' | 'sequence' | 'updatedAt' | 'preview'>>> }>(
+          chat + '/workspace-previews', { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        const byId = new Map(data.previews.map(item => [item.id, item]));
+        setConversations(rows => {
+          let changed = false;
+          const next = rows.map(row => {
+            const item = byId.get(row.id);
+            if (!item || item.sequence < row.sequence || item.updatedAt < row.updatedAt || item.preview === row.preview) return row;
+            changed = true;
+            return { ...row, preview: item.preview };
+          });
+          return changed ? next : rows;
+        });
+      } catch { /* A disconnected tab can retry the next time it is visible. */ }
+      finally { inFlight = false; }
+    };
+    window.addEventListener('focus', refreshPreviews);
+    document.addEventListener('visibilitychange', refreshPreviews);
+    const timer = window.setInterval(refreshPreviews, 12_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshPreviews);
+      document.removeEventListener('visibilitychange', refreshPreviews);
+    };
+  }, [hasOtherConversations]);
 
   // The event stream carries revision notices. Read one ownership-checked snapshot
   // at a time and coalesce notices received while the request is in flight.
@@ -217,7 +255,7 @@ export function useWorkspace(report: (message: string) => void) {
     await request(threadPath(id), { method: 'DELETE' });
     const remaining = conversations.filter(item => item.id !== id);
     setConversations(list => list.filter(item => item.id !== id));
-    setPrimary(prev => prev === id ? remaining[0]?.id ?? '' : prev);
+    setPrimary(prev => prev === id ? (remaining.find(item => !item.forkedFrom) ?? remaining[0])?.id ?? '' : prev);
     if (selection.current === id) select(remaining[0]?.id ?? '');
   }, [conversations, select]);
   const chooseModel = useCallback(async (backendId: string, model: string, effort: ReasoningEffort | null) => {
@@ -377,7 +415,7 @@ export function useWorkspace(report: (message: string) => void) {
     isRunning: sending === selected && !!selected || working(current?.run?.state) || current?.reply?.state === 'running',
     attachments, upload, removeAttachment, uploading: uploading > 0,
     create, ensureThread, rename, remove, chooseModel, changeApproval, send, stop, answerApproval, answerChoice, confirmPlan, refresh,
-    applyVariant, usage: contextUsage(usage, team, current), checkpoints: checkpoints(points), loadInspector, fork, loadOlder,
+    applyVariant, usage: contextUsage(usage, team, current), checkpoints: checkpoints(points, conversations), loadInspector, fork, loadOlder,
     canLoadOlder: hasEarlier && (!!earlier.length || !!current?.hasMore), loadingEarlier,
     schedules: schedulesFor(current), changeSchedule, report,
   };

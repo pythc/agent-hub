@@ -10,6 +10,7 @@ import {authorizedQuestion,type WorkerInquiry} from './worker-inquiry.ts'
 import type {InquiryTask,StatusQuestion} from './router-inquiry-context.ts'
 import {resourcePage} from './execution-limits.ts'
 import {chatScheduleCards,type ChatScheduleChange} from './chat-schedules.ts'
+import {workspaceSidebarPreviews} from './chat-sidebar.ts'
 import {teamContext,contextReading} from './chat-team-context.ts'
 import {realpathSync,statSync} from 'node:fs'
 import {z} from 'zod'
@@ -660,7 +661,21 @@ export class ChatSessions {
     const accountNamespace=h.scopes.bindings().find(b=>b.sourceId===c.sourceId)?.accountNamespace??'local'
     h.scopes.command({action:'entry.bind',operationId:'chat-entry:'+stableDigest([c.owner,c.sourceId,nativeId]),expectedRevision:0,scopeId,sourceId:c.sourceId,accountNamespace,nativeId,privateActor:actor,history:'group'})
   }
-  list(owner:string,archived=false){return this.rows<Conversation>('chat-conversation','owner',owner).filter(c=>c.deletedAt===undefined&&c.archived===archived&&!this.host.memory.cleanup.blocked('chat-conversation',c.id,c)).sort((a,b)=>b.updatedAt-a.updatedAt).map(c=>this.publicConversation(c))}
+  private listedConversations(owner:string,archived=false){
+    return this.rows<Conversation>('chat-conversation','owner',owner).filter(c=>c.deletedAt===undefined&&c.archived===archived&&!this.host.memory.cleanup.blocked('chat-conversation',c.id,c)).sort((a,b)=>b.updatedAt-a.updatedAt)
+  }
+  list(owner:string,archived=false){return this.listedConversations(owner,archived).map(c=>this.publicConversation(c))}
+  workspaceConversations(owner:string){
+    const rows=this.listedConversations(owner)
+    const previews=workspaceSidebarPreviews(this.host,rows)
+    return rows.map((c,index)=>({...this.publicConversation(c),preview:previews[index]!.preview}))
+  }
+  workspacePreviews(owner:string){
+    return workspaceSidebarPreviews(this.host,this.listedConversations(owner))
+  }
+  workspacePreview(id:string,owner:string){
+    return workspaceSidebarPreviews(this.host,[this.get(id,owner)])[0]!.preview
+  }
   space(owner:string,create=false,mode?:ChatExecutionMode){
     const key='chat-space:'+owner,saved=this.host.store.get<ChatSpaceSettings>('settings',key)
     const conversations=this.list(owner).filter(c=>!c.project&&!c.forkedFrom&&(!mode||c.executionMode===mode)),current=conversations.find(c=>c.id===saved?.conversationId)??conversations[0]??(create?this.create(owner,undefined,mode):null)

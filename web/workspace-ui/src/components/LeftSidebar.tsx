@@ -6,6 +6,7 @@ import {
   GitFork,
   LayoutGrid,
   PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plug,
   Search,
@@ -24,7 +25,7 @@ interface LeftSidebarProps {
   open: boolean;
   width: number;
   onWidthChange: (width: number) => void;
-  onCollapse: () => void;
+  onToggle: () => void;
   bots: BotProfile[];
   activeBotId: string;
   botStates: Record<string, GrokBotState>;
@@ -34,7 +35,6 @@ interface LeftSidebarProps {
   onRequestDeleteBot: (target: { id: string; title: string }) => void;
   onOpenModal: (modal: SidebarModalKind) => void;
   onOpenGallery: () => void;
-  forkedLabels?: Record<string, string>;
   userName?: string;
 }
 
@@ -46,7 +46,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   open,
   width,
   onWidthChange,
-  onCollapse,
+  onToggle,
   bots,
   activeBotId,
   botStates,
@@ -56,7 +56,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onRequestDeleteBot,
   onOpenModal,
   onOpenGallery,
-  forkedLabels = {},
   userName = '灿宇 周',
 }) => {
   const [alexHovered, setAlexHovered] = useState(false);
@@ -78,6 +77,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   );
 
   const isAlexActive = activeBotId === coordinator.id;
+  const ToggleIcon = open ? PanelLeftClose : PanelLeftOpen;
+  const toggleLabel = open ? '收起左侧栏' : '展开左侧栏';
   const alexTileBg =
     isAlexActive || alexHovered ? '#E9E9EB' : 'rgba(233, 233, 235, 0)';
 
@@ -130,13 +131,41 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   );
 
   return (
+    <>
+      <motion.button
+        type="button"
+        title={toggleLabel}
+        aria-label={toggleLabel}
+        aria-expanded={open}
+        aria-controls="workspace-left-sidebar"
+        whileHover={{ scale: 1.06, backgroundColor: '#EAEAEF' }}
+        whileTap={{ scale: 0.93 }}
+        onClick={onToggle}
+        style={{
+          position: 'absolute',
+          zIndex: 35,
+          left: 12,
+          top: 12,
+          width: 28,
+          height: 28,
+          borderRadius: 999,
+          background: '#EFEFF1',
+          color: '#48484D',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <ToggleIcon size={14.5} strokeWidth={1.9} />
+      </motion.button>
     <AnimatePresence initial={false}>
       {open && (
         <motion.aside
           key="grok-left-sidebar"
+          id="workspace-left-sidebar"
           initial={{ width: 0, opacity: 0 }}
           animate={{ width, opacity: 1 }}
-          exit={{ width: 0, opacity: 0 }}
+          exit={{ width: 0, opacity: 0, pointerEvents: 'none' }}
           transition={
             resizing
               ? { duration: 0 }
@@ -171,7 +200,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 alignItems: 'center',
                 justifyContent: 'flex-end',
                 gap: 6,
-                padding: '12px 12px 4px',
+                padding: searchOpen ? '12px 12px 4px 46px' : '12px 12px 4px',
                 minHeight: 44,
               }}
             >
@@ -230,30 +259,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'space-between',
+                      justifyContent: 'flex-end',
                       width: '100%',
                     }}
                   >
-                    <motion.button
-                      type="button"
-                      whileHover={{ scale: 1.06, backgroundColor: '#EAEAEF' }}
-                      whileTap={{ scale: 0.93 }}
-                      onClick={onCollapse}
-                      title="收起左侧栏"
-                      style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: 999,
-                        background: '#EFEFF1',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: '#48484D',
-                      }}
-                    >
-                      <PanelLeftClose size={14.5} strokeWidth={1.9} />
-                    </motion.button>
-
                     <motion.button
                       type="button"
                       whileHover={{ scale: 1.06, backgroundColor: '#EAEAEF' }}
@@ -321,10 +330,30 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       fontWeight: isAlexActive ? 600 : 500,
                       color: '#1C1C1E',
                       lineHeight: 1.2,
+                      maxWidth: '100%',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
                     }}
+                    title={coordinator.name}
                   >
                     {coordinator.name}
                   </span>
+                  {coordinator.preview && (
+                    <span
+                      title={coordinator.preview}
+                      style={{
+                        maxWidth: '100%',
+                        fontSize: 11.6,
+                        color: '#636368',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {coordinator.preview}
+                    </span>
+                  )}
                 </motion.button>
 
                 {/* Cross-Pane Floating Popover Bubble */}
@@ -443,7 +472,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               {assistantList.map((bot) => {
                 const isActive = bot.id === activeBotId;
                 const isHovered = hoveredBotId === bot.id;
-                const isForked = Boolean(forkedLabels[bot.id]);
+                const isForked = !!bot.forkedFrom;
                 return (
                   <div
                     key={bot.id}
@@ -514,6 +543,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         >
                           {isForked && (
                             <GitFork
+                              aria-label="检查点分叉"
                               size={11}
                               color="#71717A"
                               style={{ flexShrink: 0 }}
@@ -530,6 +560,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           </span>
                         </div>
                         <div
+                          title={bot.preview || undefined}
                           style={{
                             fontSize: 11.6,
                             color: isActive ? '#636368' : '#85858B',
@@ -759,5 +790,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         </motion.aside>
       )}
     </AnimatePresence>
+    </>
   );
 };

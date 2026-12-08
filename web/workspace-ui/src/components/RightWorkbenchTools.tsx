@@ -1820,26 +1820,17 @@ export const GrokCheckpointsView: React.FC<{
     branch?: { title: string; threadId: string; at: number };
   };
   const nodes: RailNode[] = [];
-  checkpoints.forEach((cp) => {
-    const prevMain = [...nodes]
-      .map((n, i) => ({ n, i }))
-      .reverse()
-      .find((x) => x.n.lane === 0)?.i;
-    const myIdx = nodes.length;
-    nodes.push({ id: cp.id, lane: 0, parentIdx: prevMain, cp });
-    if (cp.branchTitle && cp.branchThreadId) {
-      nodes.push({
-        id: `br-${cp.id}`,
-        lane: 1,
-        parentIdx: myIdx,
-        branch: {
-          title: cp.branchTitle,
-          threadId: cp.branchThreadId,
-          at: cp.at,
-        },
-      });
+  let previousCheckpoint: number | undefined;
+  for (const cp of checkpoints) {
+    const parentIdx = nodes.length;
+    nodes.push({ id: cp.id, lane: 0, parentIdx: previousCheckpoint, cp });
+    previousCheckpoint = parentIdx;
+    const branches = cp.branches ?? (cp.branchTitle && cp.branchThreadId
+      ? [{ threadId: cp.branchThreadId, title: cp.branchTitle, at: cp.at }] : []);
+    for (const branch of branches) {
+      nodes.push({ id: 'br-' + branch.threadId, lane: 1, parentIdx, branch });
     }
-  });
+  }
 
   const rowH = 40;
   const maxLane = Math.max(...nodes.map((n) => n.lane), 0);

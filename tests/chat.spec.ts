@@ -2602,6 +2602,13 @@ it('continues a personal assistant checkpoint in its own discussion and retains 
   expect(child.executionMode).toBe('team')
   expect(h.chat.space(owner,true,'team').conversation?.id).toBe(original.id)
   expect(h.chat.workbenchRoot(child.id,owner)).toBe(h.chat.workbenchRoot(original.id,owner))
+  const sidebar=h.chat.workspaceConversations(owner)
+  expect(sidebar.find(c=>c.id===original.id)?.preview).toBe('Router reply: later message belongs only to the original')
+  expect(sidebar.find(c=>c.id===child.id)).toMatchObject({
+    title:child.title,preview:'Router reply: before this checkpoint',forkedFrom:{conversation:original.id,point:point.id},
+  })
+  expect(h.chat.workspacePreviews('another owner')).toEqual([])
+  expect(()=>h.chat.workspacePreview(child.id,'another owner')).toThrow()
   const run=send(h,child.id,'a fresh instruction').runId
   await settle(h,()=>h.chat.view(child.id,owner).messages.some(m=>m.runId===run&&m.role==='assistant'&&m.status==='complete'))
   const request=calls.find(r=>JSON.parse(r.input).trigger?.id===run)!
@@ -2609,6 +2616,7 @@ it('continues a personal assistant checkpoint in its own discussion and retains 
   expect(request.threadId).toBeUndefined()
   expect(payload.chat.checkpointContext.records.map((p:{text:string})=>p.text)).toEqual(['before this checkpoint','Router reply: before this checkpoint'])
   expect(request.input).not.toContain('later message belongs only to the original')
+  expect(h.chat.workspacePreview(child.id,owner)).toBe('Router reply: a fresh instruction')
   h.chat.update(original.id,owner,{archived:true})
   expect(h.chat.space(owner).conversation).toBeNull()
   expect(h.chat.space(owner,true,'team').conversation?.id).not.toBe(child.id)
@@ -2639,12 +2647,15 @@ it('pages checkpoints with tied timestamps, filters internal events and preserve
   const secondChild=await h.chat.forkCheckpoint(source.id,owner,'m:point-109',randomUUID())
   expect(secondChild.title).toBe(child.title+' (2)')
   expect(h.chat.checkpoints(source.id,owner).branches.map(b=>b.id)).toEqual([child.id,secondChild.id])
+  expect(h.chat.workspacePreview(child.id,owner)).toBe('point-109')
+  expect(h.chat.workspacePreview(secondChild.id,owner)).toBe('point-109')
   const origin=h.chat.checkpointOrigin(child.id,owner)!
   expect(origin.truncated).toBe(true)
   expect(origin.records.map(p=>p.text)).toEqual(ids.slice(10,110))
   // Later source activity can never extend the frozen prefix, even with an old timestamp.
   put('new-source-message',141,{createdAt:at-2000})
   expect(h.chat.checkpointOrigin(child.id,owner)).toEqual(origin)
+  expect(h.chat.workspacePreview(child.id,owner)).toBe('point-109')
   put('point-98',98,{text:'changed since the fork'})
   expect(()=>h.chat.checkpointOrigin(child.id,owner)).toThrow('selected checkpoint')
 })

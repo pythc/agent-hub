@@ -10,7 +10,6 @@ import {
   FileDiff,
   FileText,
   FolderOpen,
-  PanelLeftOpen,
   PanelRightOpen,
   Quote,
   TerminalSquare,
@@ -49,8 +48,6 @@ interface ChatStageProps {
   messages: ChatMessageItem[];
   isTyping: boolean;
   onStopStreaming: () => void;
-  leftSidebarOpen: boolean;
-  onExpandLeftSidebar: () => void;
   inspectorOpen: boolean;
   onToggleInspector: () => void;
   onOpenInspectorTab: (tab: InspectorTabId) => void;
@@ -219,8 +216,6 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   messages,
   isTyping,
   onStopStreaming,
-  leftSidebarOpen,
-  onExpandLeftSidebar,
   inspectorOpen,
   onToggleInspector,
   onOpenInspectorTab,
@@ -400,31 +395,6 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           zIndex: 25,
         }}
       >
-        {!leftSidebarOpen && (
-          <motion.button
-            type="button"
-            whileHover={{ backgroundColor: '#ECECEF', color: '#18181B' }}
-            whileTap={{ scale: 0.92 }}
-            onClick={onExpandLeftSidebar}
-            title="展开左侧栏"
-            style={{
-              position: 'absolute',
-              left: 0,
-              pointerEvents: 'auto',
-              width: 30,
-              height: 30,
-              borderRadius: 999,
-              background: '#F4F4F6',
-              color: '#52525B',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <PanelLeftOpen size={14.5} />
-          </motion.button>
-        )}
-
         {isGroupChat ? (
           <div
             style={{

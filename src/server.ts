@@ -833,11 +833,15 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(path==='/api/chat/workspace-bootstrap'&&req.method==='GET'){
         const space=runtime.chat.space(owner)
         send(res,200,{
-          conversations:runtime.chat.list(owner),preferredId:space.conversation?.id,
+          conversations:runtime.chat.workspaceConversations(owner),preferredId:space.conversation?.id,
           approvalMode:space.approvalMode,projects:runtime.chat.directProjects(),
           models:runtime.chat.directModels(undefined,owner),user:account.status(req).user,
           tools:configuredConnections(runtime.config.toolConnections),
         });return
+      }
+      if(path==='/api/chat/workspace-previews'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        send(res,200,{previews:runtime.chat.workspacePreviews(owner)});return
       }
       if(path==='/api/chat/memory'&&req.method==='GET'){send(res,200,memoryWorkspace(runtime,owner));return}
       if(path==='/api/chat/memory'&&req.method==='POST'){send(res,200,await changeMemoryWorkspace(runtime,owner,await body(req)));return}
@@ -1129,7 +1133,11 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           const participant=query.has('participant')?z.string().min(1).max(300).parse(query.get('participant')):undefined
           const around=query.has('around')?z.string().min(1).max(500).parse(query.get('around')):undefined
           const decisionsFrom=query.has('decisionsFrom')?z.coerce.number().int().positive().parse(query.get('decisionsFrom')):undefined
-          send(res,200,runtime.chat.view(id,owner,before,participant,around,query.get('run')||undefined,decisionsFrom,query.get('withPending')==='1'));return
+          const view=runtime.chat.view(id,owner,before,participant,around,query.get('run')||undefined,decisionsFrom,query.get('withPending')==='1')
+          if(query.get('workspacePreview')==='1')
+            send(res,200,{...view,conversation:{...view.conversation,preview:runtime.chat.workspacePreview(id,owner)}})
+          else send(res,200,view)
+          return
         }
         if(action==='files'&&req.method==='GET'){
           const input=z.object({ticket:z.string().min(1).optional(),path:z.string().max(1800).optional(),kind:z.enum(['directory','files']).optional(),offset:z.coerce.number().int().nonnegative().optional(),cursor:z.string().uuid().optional()}).strict().parse(Object.fromEntries(query))

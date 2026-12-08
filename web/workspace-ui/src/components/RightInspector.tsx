@@ -14,7 +14,6 @@ import {
   Globe,
   Maximize2,
   Minimize2,
-  PanelLeftOpen,
   PanelRightClose,
   Plus,
   Search,
@@ -59,8 +58,7 @@ interface RightInspectorProps {
   onWidthChange: (w: number) => void;
   maximized: boolean;
   onToggleMaximize: () => void;
-  showExpandLeft?: boolean;
-  onExpandLeftSidebar?: () => void;
+  reserveLeftToggle?: boolean;
   tabs: InspectorTabId[];
   activeTab: InspectorTabId;
   onSelectTab: (tab: InspectorTabId) => void;
@@ -109,8 +107,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onWidthChange,
   maximized,
   onToggleMaximize,
-  showExpandLeft,
-  onExpandLeftSidebar,
+  reserveLeftToggle,
   tabs,
   activeTab,
   onSelectTab,
@@ -287,33 +284,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                padding: '10px 12px 8px',
+                padding: reserveLeftToggle ? '10px 12px 8px 46px' : '10px 12px 8px',
                 gap: 6,
                 borderBottom: '1px solid rgba(0, 0, 0, 0.045)',
               }}
             >
-              {showExpandLeft && onExpandLeftSidebar && (
-                <motion.button
-                  type="button"
-                  whileHover={{ backgroundColor: '#EFEFF1', color: '#18181B' }}
-                  whileTap={{ scale: 0.92 }}
-                  onClick={onExpandLeftSidebar}
-                  title="展开左侧栏"
-                  style={{
-                    width: 27,
-                    height: 27,
-                    borderRadius: 999,
-                    background: '#F4F4F6',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: '#52525B',
-                    flexShrink: 0,
-                  }}
-                >
-                  <PanelLeftOpen size={14} />
-                </motion.button>
-              )}
               <div
                 ref={tabStripRef}
                 className="clean-scroll"
