@@ -32,6 +32,67 @@ function output(kind:Kind,text:string,calls:{id:string;name:string;args:any}[]=[
 const definition=(kind:Kind,url:string,extra:any={}):ApiDefinition=>backendDefinition.parse({kind,baseUrl:url+'/v1',model:'fixture-model',requestTimeoutMs:3000,...extra}) as ApiDefinition
 const schema={type:'object',additionalProperties:false,properties:{answer:{type:'string'}},required:['answer']}
 const request=(extra:Partial<ModelRequest>={}):ModelRequest=>({cwd:tmpdir(),instructions:'Synthetic test',input:'read marker',schema,managed:true,tools:[{type:'function',name:'read_marker',description:'Read a synthetic marker',inputSchema:{type:'object',additionalProperties:false,properties:{path:{type:'string'}},required:['path']}}],...extra})
+it('retries a disconnected Direct inference using the same completed tool receipt',async()=>{
+ const requests:string[]=[]
+ const fixture=createServer(async(req,res)=>{
+  let body=''
+  for await(const chunk of req)body+=chunk.toString()
+  requests.push(body)
+  if(requests.length===2){req.socket.destroy();return}
+  const value=requests.length===1
+   ?output('openai-responses','',[{id:'read-once',name:'read_marker',args:{path:'a'}}])
+   :output('openai-responses','Restored from the same tool receipt')
+  res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(value))
+ })
+ servers.push(fixture)
+ await new Promise<void>(resolve=>fixture.listen(0,'127.0.0.1',resolve))
+ const {port}=fixture.address() as {port:number}
+ const model=new ApiModel('test',definition('openai-responses','http://127.0.0.1:'+port),memory(),5000)
+ let dispatched=0
+ const result=await model.run(request({
+  directTurn:true,role:'subagent',schema:{},
+  onTool:async()=>{dispatched++;return {success:true,contentItems:[{type:'inputText',text:'Saved source'}]}},
+ }))
+ expect(result.text).toBe('Restored from the same tool receipt')
+ expect(requests).toHaveLength(3)
+ expect(requests[1]).toBe(requests[2])
+ expect(dispatched).toBe(1)
+})
+
+it('bounds a long Direct Responses assignment while retaining older tool results for recall',async()=>{
+ let step=0
+ const first='FULL EARLIER EVIDENCE '+ 'readable passage '.repeat(1200)
+ const store=memory()
+ const fixture=await server(body=>{
+  expect(body.input.some((item:any)=>item.role==='user' && item.content==='read marker')).toBe(true)
+  const callIds=body.input.filter((item:any)=>item.type==='function_call').map((item:any)=>item.call_id)
+  const resultIds=body.input.filter((item:any)=>item.type==='function_call_output').map((item:any)=>item.call_id)
+  expect(resultIds).toEqual(callIds)
+  if(step===13){
+   expect(callIds).not.toContain('read-0')
+   expect(body.input.some((item:any)=>item.role==='developer' && item.content.includes('Earlier steps'))).toBe(true)
+   step++
+   return output('openai-responses','',[{id:'recall-first',name:'backend_recall',args:{callId:'read-0',limit:120}}])
+  }
+  if(step===14){
+   expect(JSON.stringify(body.input)).toContain('FULL EARLIER EVIDENCE')
+   return output('openai-responses','Preserved sources')
+  }
+  return output('openai-responses','',[{id:'read-'+step++,name:'read_marker',args:{path:'a'}}])
+ })
+ const model=new ApiModel('test',definition('openai-responses',fixture.url,{maxSteps:20}),store,12000)
+ let reads=0
+ const result=await model.run(request({
+  directTurn:true,role:'subagent',schema:{},
+  onTool:async()=>({success:true,contentItems:[{type:'inputText',text:reads++===0 ? first : 'later evidence '.repeat(1360)}]}),
+ }))
+ expect(result.text).toBe('Preserved sources')
+ expect(reads).toBe(13)
+ expect(Buffer.byteLength(JSON.stringify(fixture.requests[13].body.input))).toBeLessThan(192*1024)
+ const original=store.get<any>('backend-thread',result.threadId)
+ expect(original.effects['read-0'].result.contentItems[0].text).toBe(first)
+})
+
 it.each(kinds)('%s publishes an accepted unphased tool preamble once before dispatch',async kind=>{
  let count=0
  const f=await server(()=>++count===1?output(kind,'I will read the marker.',[{id:'read',name:'read_marker',args:{path:'marker.txt'}}]):output(kind,'Report with marker.'))

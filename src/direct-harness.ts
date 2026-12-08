@@ -21,8 +21,9 @@ import type { Runtime } from './runtime.ts'
 import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
 import type { ModelRequest, ModelResult, ToolSpec } from './model.ts'
 import type { SourceConfig } from './config.ts'
-import { directHostCommandsAllowed, jobInput, type WorkItem, type WorkOwner } from './work.ts'
-import { assistantReport, dispatchGuidance, needsParent, reportGuidance, type AssistantReport } from './direct-coordination.ts'
+import { AssistantPartialFailure, directHostCommandsAllowed, jobInput, type WorkItem, type WorkOwner } from './work.ts'
+import { assistantReport, dispatchGuidance, needsParent, reportGuidance, savedReportsText, type AssistantReport } from './direct-coordination.ts'
+import { ApiNetworkFailure } from './backends/api-failure.ts'
 import { assistantActivity, shortAssistantTitle, type AssistantPeerEvent, type AssistantStage } from './assistant-timeline.ts'
 import { ownedCommandReceipt, commandOutputMode, type CommandOutputMode } from './command-receipt.ts'
 import { DirectAssistantSessions, assistantIdentity, intersectTools, teamNode, type AssistantRole } from './direct-assistant-sessions.ts'
@@ -265,6 +266,7 @@ type ChildInput = {
   forkThread?: string
   forkInstructions?: string
   resumeOf?: string
+  peerWake?: true
   history?: 'focused' | 'full'
   binding?: string
 }
@@ -272,6 +274,11 @@ type ChildInput = {
 function isAssistantResult(result: unknown): result is AssistantReport & { proposedEdits: unknown[]; artifacts?: { id: string; path: string }[] } {
   return !!result && typeof result === 'object' && 'report' in result && typeof result.report === 'string'
     && 'proposedEdits' in result && Array.isArray(result.proposedEdits)
+}
+function retainedAssistantReport(job: Pick<WorkItem,'state'|'result'>) {
+  const result = job.result
+  return isAssistantResult(result) && (job.state==='completed' || job.state==='failed' && result.partialRecovery)
+    ? result : undefined
 }
 
 function assistantResultPage(result: unknown, id: string, full: boolean, offset: number, limit: number, reader?: 'job_control' | 'resource_read') {
@@ -293,6 +300,7 @@ function assistantResultPage(result: unknown, id: string, full: boolean, offset:
     proposedEditCount: result.proposedEdits.length,
     ...('workspace' in projected && {workspace:projected.workspace}),
     ...(result.attention && { attention: result.attention }),
+    ...(result.partialRecovery && { partialRecovery: true }),
     ...(result.evidence?.length && { evidence: result.evidence }),
     ...(result.artifacts?.length ? { artifacts: result.artifacts } : {}),
     ...(readResult && { readResult })
@@ -363,7 +371,7 @@ export class DirectHarness {
   readonly workspaces: DirectWorkspaces
   private readonly sessions: DirectAssistantSessions
   skillCatalog = new CapabilityLibrary()
-  private actors = new Map<string,{input:ChildInput; owner:WorkOwner; tools:string[]; instructions:string; threadId?:string; material:(path:string)=>Materials[number]; control?:Parameters<NonNullable<ModelRequest['onActive']>>[0]}>()
+  private actors = new Map<string,{input:ChildInput; owner:WorkOwner; tools:string[]; instructions:string; threadId?:string; material:(path:string)=>Materials[number]; progress:()=>void; control?:Parameters<NonNullable<ModelRequest['onActive']>>[0]}>()
   private readonly publishing=new Set<string>()
   private readonly approvalGate = new HostedApprovalGate()
   private preparing = new Map<string, { task: Promise<string>; controller: AbortController; users: number }>()
@@ -861,12 +869,13 @@ export class DirectHarness {
     const { resource, offset, limit } = directResourceInput.parse(args)
     if (!resource.startsWith('job/')) return this.readReceipt(owner, args)
     const job = this.host.work.agentItem(owner, resource.split('/')[1]!)
-    if (job.state !== 'completed' || !isAssistantResult(job.result) ||
+    const saved = retainedAssistantReport(job)
+    if (!saved ||
         this.host.memory.cleanup.blocked('work', job.id, job))
-      throw Error('No completed assistant report is available for this job')
+      throw Error('No saved assistant report is available for this job')
     await this.authorizeAssistantOutput(owner, job)
     this.assert(owner, signal)
-    return response({ resource, ...textPage(job.result.report, offset, limit) })
+    return response({ resource, ...textPage(saved.report, offset, limit) })
   }
   private async readReceipt(owner: WorkOwner, args: unknown) {
     const { resource, offset, limit } = receiptInput.parse(args),
@@ -920,7 +929,39 @@ export class DirectHarness {
       const item=this.host.store.get<WorkItem>('work',job.id)
       if(!continuation && item?.appEvidence?.length && item.assignmentId!==owner.assignmentId) throw new ToolNotExecutedError('Assistant receipt expired')
       for(const proof of item?.appEvidence??[])await connectors.assertAccess(proof)
+      const recovery=item && retainedAssistantReport(item)
+      if(item && recovery?.partialRecovery)for(const id of recovery.sourceReports ?? []){
+        const source=this.host.store.get<WorkItem>('work',id)
+        if(!source || id===item.id || source.ticketId!==item.ticketId || source.assignmentId!==item.assignmentId ||
+            !retainedAssistantReport(source) || this.host.memory.cleanup.blocked('work',id,source))
+          throw new ToolNotExecutedError('An original assistant report is unavailable')
+        await this.authorizeAssistantOutput(owner,source,continuation)
+      }
     }
+  }
+  private async savedAssistantReports(owner: WorkOwner, signal: AbortSignal) {
+    const items = new Map<string | undefined, WorkItem[]>()
+    for(const item of this.host.work.list(owner.ticketId)){
+      if(item.kind!=='agent' || item.assignmentId!==owner.assignmentId)continue
+      const siblings=items.get(item.agentId) ?? []
+      siblings.push(item)
+      items.set(item.agentId,siblings)
+    }
+    const reports: {id:string;title:string;report:string}[] = []
+    const visit = async (parent:string|undefined) => {
+      for(const item of items.get(parent) ?? []){
+        this.assert(owner,signal)
+        if(this.host.memory.cleanup.blocked('work',item.id,item))continue
+        try{await this.authorizeAssistantOutput(owner,item)}catch{continue}
+        const result=retainedAssistantReport(item)
+        if(result?.report.trim() && !result.partialRecovery){
+          reports.push({id:item.id,title:shortAssistantTitle(item.timelineTitle ?? '') || item.id,report:result.report})
+        }else await visit(item.id)
+      }
+    }
+    await visit(owner.agentId)
+    this.assert(owner,signal)
+    return reports
   }
   private receipt(owner: WorkOwner, job: ReturnType<Runtime['work']['read']>, mode?: CommandOutputMode, offset = 0, limit = 1200) {
     const identity=job.kind==='agent' ? this.host.store.get<WorkItem>('work',job.id)?.assistantId : undefined
@@ -1022,7 +1063,7 @@ export class DirectHarness {
     const agents=this.sessions.recent(session)
     return agents.length ? {assistants:agents} : undefined
   }
-  private async authorizePeer(owner:WorkOwner,room:PeerTeam,letter:Pick<PeerLetter,'from'|'to'|'sourceActivation'>,signal:AbortSignal) {
+  private async authorizePeer(owner:WorkOwner,room:PeerTeam,letter:Pick<PeerLetter,'from'|'to'|'sourceActivation'|'question'>,signal:AbortSignal) {
     this.assert(owner,signal)
     const a=room.member(letter.from), b=room.member(letter.to)
     const from=a && this.host.store.get<WorkItem>('work',letter.sourceActivation??a.activation)
@@ -1042,6 +1083,7 @@ export class DirectHarness {
       if(room.member(letter.to)?.activation!==to.id || !letter.sourceActivation && room.member(letter.from)?.activation!==from.id)
         throw Error('Peer activation changed during authorization')
       assertPeerGrants(sender,recipient)
+      if(letter.question)assertPeerGrants(recipient,sender)
     }
     verify()
     await this.authorizeAssistantOutput(owner,from,true)
@@ -1050,6 +1092,7 @@ export class DirectHarness {
     verify()
   }
   assistantChanged(item:WorkItem){
+    if(item.agentId)this.actors.get(item.agentId)?.progress()
     this.peers.changed(item)
     this.host.chat.assistantTimelineChanged(item.assignmentId)
     if(item.state!=='completed')return
@@ -1064,17 +1107,25 @@ export class DirectHarness {
     const active=this.active.get(runId)
     if(!active)return Promise.resolve()
     const work=Promise.resolve().then(async()=>{
-      const member=active.peers.member(id),first=active.peers.pending(id).find(l=>l.question||l.replyTo)
-      if(!first || member?.state!=='completed')return
+      const member=active.peers.member(id),pending=active.peers.pending(id).filter(l=>l.question||l.replyTo)
+      if(!pending.length || member?.state!=='completed')return
       const target=this.host.store.get<WorkItem>('work',member.activation)
       const parent=target?.agentId ? this.actors.get(target.agentId)?.owner : active.owner
+      if(!parent || this.sessions.latest(active.conversationId,id)?.id!==target?.id){
+        active.peers.transition(pending.map(l=>l.id),'queued','held')
+        return
+      }
+      for(const letter of pending){
+        try{await this.authorizePeer(parent,active.peers,letter,active.controller.signal)}
+        catch{active.peers.transition([letter.id],'queued','held')}
+      }
+      const first=active.peers.pending(id).find(l=>l.question||l.replyTo)
+      if(!first || active.peers.member(id)?.activation!==member.activation)return
       try{
-        if(!parent || this.sessions.latest(active.conversationId,id)?.id!==target?.id)throw Error('Peer activation is no longer current')
-        await this.authorizePeer(parent,active.peers,first,active.controller.signal)
-        await this.messageAssistant(parent,{id,message:'Continue your assigned task using the outstanding teammate message.'},
+        await this.messageAssistant(parent,{id,message:'Handle the delivered teammate message using evidence you already have.'},
           active.controller.signal,'peer-wake/'+first.id,true)
       }catch(cause){
-        active.peers.transition(active.peers.pending(id).map(l=>l.id),'queued','held')
+        active.peers.transition([first.id],'queued','held')
         throw cause
       }
     }).finally(()=>this.wakingPeers.delete(key))
@@ -1209,7 +1260,7 @@ export class DirectHarness {
     }
     if(!item.threadId || !['completed','failed','interrupted','cancelled'].includes(item.state))throw Error('Assistant has no available conversation to resume')
     const actor=owner.agentId ? this.actors.get(owner.agentId) : undefined
-    const next:ChildInput={...previous,task:message,resumeOf:item.id,history:input.history,binding:this.assistantBinding(owner),
+    const next:ChildInput={...previous,task:message,resumeOf:item.id,peerWake:peerWake?true:undefined,history:input.history,binding:this.assistantBinding(owner),
       toolLimit:intersectTools(actor?.tools,previous.toolLimit)}
     if(previous.workspaceTask && previous.project){
       const record=this.workspaces.manager.child(conversation.id,item.id)
@@ -1307,7 +1358,19 @@ export class DirectHarness {
     this.admitBackgroundWake(owner,background,wakeOnCompletion)
     const legacyFiles = actor && !actor.input.project ? actor.input.materials.map(file=>file.path) :
       run.delegationGrant?.scope === 'files' ? run.delegationGrant.paths : undefined
+    const parentReads = actor?.tools.includes(readAssigned.name) ? actor.input.connectorReads ?? [] : []
+    const inheritedWebReads=parentReads.filter(read=>
+      read.connection==='web-search' && (read.tool==='web_search' || read.tool==='web_read'))
     let tasks = input.tasks.map(task => {
+      // Omitted reads inherit the parent's pinned web grants. An explicit empty
+      // list remains a read-free assignment; private sources still require selection.
+      const reads = task.connectorReads ?? inheritedWebReads
+      const pinnedReads = actor ? reads.map(read => {
+        const grant = parentReads.find(candidate => candidate.connection === read.connection &&
+          candidate.tool === read.tool && stableDigest(candidate.arguments) === stableDigest(read.arguments))
+        if (!grant) throw Error('Connector read exceeds the parent grant')
+        return grant
+      }) : undefined
       if (task.startingPaths !== undefined && (task.files !== undefined || legacyFiles))
         throw new ToolNotExecutedError('Project startingPaths cannot be used with a file snapshot grant.')
       if (run.startPlan && (task.workspaceTask==='execute'||task.proposeEdits||task.commands||task.createFiles?.length||task.localFileAccess||task.connectorReads?.length||task.sharedWord))
@@ -1319,17 +1382,14 @@ export class DirectHarness {
       }
       if (actor && task.localFileAccess && !actor.input.localFileAccess) throw Error('Local file access exceeds the parent grant')
       if (actor && task.proposeEdits && !actor.input.proposeEdits && !actor.input.workspaceTask) throw Error('Parent cannot propose edits')
-      if (actor && task.connectorReads?.length && !task.connectorReads.every(read =>
-        actor.input.connectorReads?.some(grant=>grant.connection===read.connection && grant.tool===read.tool && stableDigest(grant.arguments)===stableDigest(read.arguments))))
-        throw Error('Connector read exceeds the parent grant')
       if (task.fork && (actor?.input.forkThread || task.template)) throw Error('Fork uses its parent role and cannot fork again')
       if(task.localFileAccess && (legacyFiles || task.files!==undefined))
         throw new ToolNotExecutedError('Local file access cannot be combined with a fixed file snapshot.')
-      const connectorOnly = (task.connectorReads?.length || task.sharedWord) && task.startingPaths === undefined &&
+      const connectorOnly = (reads.length || task.sharedWord) && task.startingPaths === undefined &&
         !task.workspaceTask && !task.commands && !task.proposeEdits
       const project = task.files === undefined && !legacyFiles && !connectorOnly
       const files = task.files ?? (connectorOnly ? [] : (legacyFiles ?? []).filter(path => !task.createFiles?.includes(path)))
-      return {...task, project, files}
+      return {...task, connectorReads: reads, explicitConnectorReads: !!task.connectorReads?.length, pinnedReads, project, files}
     })
     if(readers){
       const [task]=tasks
@@ -1389,8 +1449,10 @@ export class DirectHarness {
       const effort = template?.effort ?? actor?.input.effort ?? run.router?.options?.effort
       const forkThread = task.fork ? actor?.threadId ?? (!actor ? conversation.directSession?.threadId : undefined) : undefined
       if (task.fork && !forkThread) throw Error('No active parent conversation to fork')
-      const connectorReads: PinnedRead[] = []
-      for (const read of task.connectorReads ?? []) {
+      const canReadConnectors = !toolLimit || toolLimit.includes(readAssigned.name)
+      if (!canReadConnectors && task.explicitConnectorReads) throw Error('Connector reads are disabled for this assistant role')
+      const connectorReads: PinnedRead[] = canReadConnectors ? [...(task.pinnedReads ?? [])] : []
+      for (const read of !task.pinnedReads && canReadConnectors ? task.connectorReads : []) {
         if (!active.connectors) throw Error('No connector read granted')
         connectorReads.push(await active.connectors.pin(read, signal))
       }
@@ -1591,6 +1653,22 @@ export class DirectHarness {
     let result:ModelResult
     let peerBlocked=false
     let completed=false
+    const assignmentSignal=signal
+    const idle = !writable && !input.proposeEdits && !shared ? new AbortController() : undefined
+    const idleTimer:ReturnType<typeof setTimeout>|undefined=idle && setTimeout(()=>{
+      const waiting=this.active.get(item.assignmentId)?.team.pending(item.id).some(id=>{
+        const child=this.host.store.get<WorkItem>('work',id)
+        return child?.state==='starting' || child?.state==='running'
+      })
+      if(waiting)idleTimer?.refresh()
+      else idle.abort(Error('assistant_no_progress_timeout'))
+    },this.host.config.execution.direct?.assistantIdleTimeoutMs ?? 600_000).unref()
+    if(idle)signal=AbortSignal.any([signal,idle.signal])
+    const progress=()=>{
+      if(signal.aborted)return
+      idleTimer?.refresh()
+      if(item.agentId)this.actors.get(item.agentId)?.progress()
+    }
     try {
       if(writable || projectCopy){
         mkdirSync(join(this.host.config.stateDir,'assistant-workspaces'),{recursive:true,mode:0o700})
@@ -1633,7 +1711,7 @@ export class DirectHarness {
         (read.tool === 'web_search' || read.tool === 'web_read'))
       const codeMode=((input.connectorReads?.length ?? 0)>1 || !!officeTools.length || !!webBatch) &&
         (!input.toolLimit || input.toolLimit.includes('code_mode'))
-      const actor={input,owner:processOwner,tools:[...tools.map(tool=>tool.name),...(codeMode?['code_mode']:[])],instructions:'',threadId:undefined as string|undefined,
+      const actor={input,owner:processOwner,tools:[...tools.map(tool=>tool.name),...(codeMode?['code_mode']:[])],instructions:'',threadId:undefined as string|undefined,progress,
         material:(path:string)=>({...get(path),...patches.read(path)}),control:undefined as Parameters<NonNullable<ModelRequest['onActive']>>[0]|undefined}
       this.actors.set(item.id,actor)
       const room=this.active.get(run.id)!.peers, identity=assistantIdentity(item)
@@ -1660,6 +1738,7 @@ export class DirectHarness {
         schema: {},
         cwd: modelCwd,
         signal,
+        onProgress:progress,
         activity: { triggerId: run.id, sourceId: conversation.sourceId, agentId: item.id },
         threadId:previous?.threadId, resumeArchived:!!previous,
         directHistory:previous ? input.history : undefined,
@@ -1675,6 +1754,9 @@ export class DirectHarness {
           (shared ? ' Edit the exact sharedWord path yourself using app:office-word word_read and word_batch_edit. Read the target and its revision before editing. Your successful edits are saved to the shared file. On a revision or text conflict, re-read the target before deciding whether to retry.' : '') +
           (officeTools.length && (input.project || writable) ? ' Use connector_tool_search with app:office-word, app:office-excel, or app:office-powerpoint for Office files. Pass filePath. Edited copies go to your private workspace.' : '') +
           (assignedReads?.length ? ' Call direct_connector_read with the zero-based index in assignedReads.' : '') +
+          (nested && webBatch ? ' Omit connectorReads to pass your existing web grants to a child. Use [] for work without web access.' : '') +
+          (nested ? ' Use completed reports when a child fails and state any gaps. Reopen a child only for work that is still needed.' : '') +
+          (input.peerWake ? ' Respond to the delivered teammate messages using saved evidence. Keep the reply short and avoid reopening finished research.' : '') +
           (assistantReads && assignedReads?.length ? ' For a tool marked arguments="assistant", supply arguments matching its inputSchema. Follow its description for query batching and reading new sources. Return evidence and source links.' : '') +
           (input.proposeEdits ? ' If a file includes text, patch that text at its supplied revision directly. Use file_patch to stage edits; the host returns IDs to the parent.' : '') +
           (tools.some(tool=>tool.name==='direct_read') ? ' If a displayed read is truncated, search for the requested fact or read narrower lines before answering.' : '') +
@@ -1779,7 +1861,7 @@ export class DirectHarness {
             throw Error('Tool is outside this assistant snapshot')
           } catch (error) {
             return response(error instanceof ToolNotExecutedError && error.details ? { error: error.message, ...error.details } : report(error), false)
-          }
+          } finally { progress() }
         },
         onThread: (threadId) => {
           actor.threadId=threadId
@@ -1792,7 +1874,11 @@ export class DirectHarness {
         }
       }
       actor.instructions=request.instructions
-      result=await this.peerTurn(request,inbox,true)
+      if(input.peerWake && previous?.threadId){
+        const reply=await this.peerTurn(request,inbox,false)
+        if(!reply)return {threadId:previous.threadId,result:{report:'',proposedEdits:[]}}
+        result=reply
+      }else result=await this.peerTurn(request,inbox,true)
       const team=this.active.get(owner.assignmentId)!
       // A peer can finish its model turn while its question is still being answered.
       // Park the host waiter, freeing the model. A new letter resumes the original thread.
@@ -1839,7 +1925,18 @@ export class DirectHarness {
       this.assert(owner,signal)
       peerBlocked ||= room.needsAttention(identity)
       completed=true
+    } catch(error) {
+      if((error instanceof ApiNetworkFailure || idle?.signal.aborted) && !assignmentSignal.aborted){
+        const reports=await this.savedAssistantReports(owner,assignmentSignal)
+        if(reports.length)throw new AssistantPartialFailure(
+          error instanceof ApiNetworkFailure ? error : idle!.signal.reason,
+          {report:savedReportsText(reports,run.locale?.startsWith('zh') ?? run.openingLocale==='zh-CN'),
+            partialRecovery:true, sourceReports:reports.map(report=>report.id), attention:'blocked', proposedEdits:[]})
+        if(idle?.signal.aborted)throw idle.signal.reason
+      }
+      throw error
     } finally {
+      clearTimeout(idleTimer)
       await this.peerInboxes.get(item.id)?.finish()
       this.peerInboxes.delete(item.id)
       this.actors.delete(item.id)
@@ -2226,10 +2323,10 @@ export class DirectHarness {
             if (!this.context(owner.assignmentId).run.allowSubagents) throw Error('Temporary assistants are disabled on this turn')
             const { id, offset, limit } = assistantJobInput.parse(args)
             const job = this.host.work.read(owner, id)
-            if (job.kind !== 'agent' || job.state !== 'completed' || !isAssistantResult(job.result))
-              throw Error('No completed assistant report is available for this job')
+            const saved=job.kind==='agent' && retainedAssistantReport(job)
+            if (!saved) throw Error('No saved assistant report is available for this job')
             await this.authorizeAssistantOutput(owner, job)
-            const page = readReportText(job.result.report, offset, limit)
+            const page = readReportText(saved.report, offset, limit)
             this.observeAssistant(owner,id)
             return response({ id, state: job.state, result: page })
           }
@@ -2688,7 +2785,7 @@ export class DirectHarness {
               ' in each task’s connectorReads so the child can choose its own search terms and open relevant results. Ask each child to return evidence and source links.'
             : undefined,
           canDelegate && active.adaptive ? dispatchGuidance : undefined,
-          canDelegate ? 'Siblings can ask each other directly with assistant_message(scope=peer). Use team_status for progress.' : undefined,
+          canDelegate ? 'Siblings can ask each other directly with assistant_message(scope=peer). Use team_status for progress. If an assistant fails, report completed findings and mark the remaining gaps.' : undefined,
           run.delegationGrant?.scope==='files' ? 'The user granted only these files to assistants: '+JSON.stringify(run.delegationGrant.paths) : undefined,
           run.startPlan && canDelegate ? 'Use direct_delegate for requested read-only research. Return the evidence and plan.' : canDelegate
             ? 'For project changes use workspaceTask=execute and integrate the returned changeSetId with job_control and a verification command. For specific file proposals set proposeEdits, review IDs with read_artifact and apply accepted IDs with apply_artifact. For independent checks assign one task per requested assistant.'
@@ -2848,8 +2945,13 @@ export class DirectHarness {
       if (run?.recovery?.state === 'rebuilding' && !run.cancelRequested && !run.cancelled) this.hold(run)
       if (!run?.cancelRequested && !controller.signal.aborted) {
         try {
-          this.context(id)
-          this.host.chat.reply(outputJob, id, report(error).slice(0, 500))
+          const current=this.context(id)
+          const reports=error instanceof ApiNetworkFailure && active.owner
+            ? await this.savedAssistantReports(active.owner,controller.signal).catch(()=>[])
+            : []
+          this.host.chat.reply(outputJob, id, reports.length
+            ? savedReportsText(reports,current.run.locale?.startsWith('zh') ?? current.run.openingLocale==='zh-CN')
+            : report(error).slice(0, 500))
         } catch {
           /* The revoked Chat can no longer receive output. */
         }

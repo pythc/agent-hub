@@ -26,6 +26,9 @@ export const jobInput=z.object({
  offset:z.number().int().min(0).default(0),limit:z.number().int().min(1).max(resourcePage.maxCharacters).default(resourcePage.defaultCharacters),
 }).strict()
 export class WorkItemUnavailable extends Error {constructor(){super('Work item is outside this worker')}}
+export class AssistantPartialFailure extends Error {
+ constructor(cause:Error,readonly result:unknown){super(cause.message,{cause});this.name=cause.name}
+}
 
 export const isDirectWork=(ticketId:string)=>ticketId.startsWith('direct:')
 export interface WorkOwner {ticketId:string;assignmentId:string;cwd:string;sandbox:'read-only'|'workspace-write';agentId?:string;depth:number;network?:boolean;reviewBasis?:{attemptId:string;inputDigest:string}}
@@ -374,7 +377,8 @@ export class WorkManager {
     this.put({...latest,state:'completed',endedAt:Date.now(),threadId:result.threadId,result:result.result,...(result.fileProposals?.length?{fileProposals:result.fileProposals}:{})})
    }).catch(error=>{
     const latest=this.store.get<WorkItem>('work',item.id)!
-    if(!terminal(latest))this.put({...latest,state:controller.signal.aborted?'cancelled':'failed',endedAt:Date.now(),error:String(error).slice(0,1000)})
+    if(!terminal(latest))this.put({...latest,state:controller.signal.aborted?'cancelled':'failed',endedAt:Date.now(),error:String(error).slice(0,1000),
+      ...(!controller.signal.aborted && error instanceof AssistantPartialFailure && {result:error.result})})
    }).finally(async()=>{
     await this.cancelOwned(item.ticketId,item.assignmentId,item.id,'Subagent ended')
     this.agents.delete(item.id)

@@ -17,6 +17,7 @@ import {checkBudget,protocolBytes,receiptReference,ContextBudgetExceeded} from '
 import {protocolTombstone} from '../history-cleanup.ts'
 import {readResponsesStream,readChatStream,readAnthropicStream,finishResponsesCommentary} from './stream.ts'
 import {contextProjection,recall,recallSpec} from './context.ts'
+import {directResponsesHistoryBytes} from './responses-window.ts'
 import {providerUsage} from '../model-usage.ts'
 import {ApiOutputLimitError,apiResponseError} from './api-errors.ts'
 import {isParallelRead} from '../tool-dispatch.ts'
@@ -39,7 +40,8 @@ interface ApiThread {
 const ajv=new Ajv({strict:false,allErrors:true})
 const unboundedResponse=new Agent({headersTimeout:0,bodyTimeout:0})
 const subscriptionToolNamespace = 'roppo'
-const subscriptionRetryDelaysMs = [1000, 2000, 4000]
+const inferenceRetryDelaysMs = [1000, 2000, 4000]
+const checkpointRetryDelaysMs = [...inferenceRetryDelaysMs, 8000, 16000, 32000]
 // ChatGPT plan usage restricts Responses over HTTP and uses host tools only.
 const subscriptionExcludedParameters = new Set([
   'background', 'conversation', 'max_output_tokens', 'max_tool_calls', 'metadata', 'moderation',
@@ -145,7 +147,10 @@ export class ApiModel implements Model {
  }
  private body(t:ApiThread,instructions:string,r:ModelRequest,historyBytes=Infinity){
   const d=this.definition,tools=r.tools??[]
-  const context=tools.some(t=>t.name===recallSpec.name)?contextProjection(t,Math.min(historyBytes,Math.floor(Math.min(d.maxContextBytes,r.contextBudget?.maxBytes??d.maxContextBytes)/2)),r.input,r.directTurn ? r.directHistory ?? 'auto' : undefined):{messages:t.messages,notice:''}
+  const boundResponsesTurn=r.directTurn && r.role==='subagent' && d.kind==='openai-responses' && r.directHistory!=='full'
+  const historyLimit=Math.min(historyBytes,Math.floor(Math.min(d.maxContextBytes,r.contextBudget?.maxBytes??d.maxContextBytes)/2),
+    boundResponsesTurn ? directResponsesHistoryBytes : Infinity)
+  const context=tools.some(t=>t.name===recallSpec.name)?contextProjection(t,historyLimit,r.input,r.directTurn ? r.directHistory ?? 'auto' : undefined,boundResponsesTurn):{messages:t.messages,notice:''}
   t={...t,messages:context.messages}
   const freeText=(r.suppliedText||r.directTurn)&&r.schema.type!=='object'
   const format=freeText?{}:apiOutputFormat(d,r.schema)
@@ -219,19 +224,22 @@ export class ApiModel implements Model {
     if (tokens <= available) return {body: best, requestInputTokens: tokens}
     throw Error('The current request requires ' + tokens + ' input tokens after context compaction. The model has room for ' + available + '.')
   }
-  private async subscriptionInference(
+  private async retryInference(
+    path: string,
     threadId: string,
     stepId: string,
     signal: AbortSignal,
     body: string,
     onOutput: ModelRequest['onOutput'],
     onUsage: (value: any) => void,
+    hasToolReceipts: boolean,
   ) {
-    // A retry can reuse the admitted body until this request has published output or usage.
+    // Tools only run after an accepted response. Retry this body without replaying any receipt.
+    const delays = hasToolReceipts ? checkpointRetryDelaysMs : inferenceRetryDelaysMs
     let reported = false
     const publish: NonNullable<ModelRequest['onOutput']> = event => {
       if (event.text) reported = true
-      onOutput?.(event)
+      onOutput!(event)
     }
     const recordUsage = (value: any) => {
       reported = true
@@ -240,14 +248,16 @@ export class ApiModel implements Model {
     for (let attempt = 0; ; attempt++) {
       signal.throwIfAborted()
       try {
-        return await this.http('responses', signal, body, publish, recordUsage)
+        return await this.http(path, signal, body, onOutput && publish, recordUsage)
       } catch (error) {
         if (!(error instanceof ApiNetworkFailure)) throw error
+        if (error.retryScope === 'inference') throw error
         signal.throwIfAborted()
-        const backoff = subscriptionRetryDelaysMs[attempt]
+        const backoff = delays[attempt]
         if (reported || backoff === undefined) throw new ApiNetworkFailure(error.code, 'inference')
-        this.store.audit?.({ type:'model.retry', scope:'inference', threadId, stepId, attempt:attempt+1, error:String(error) })
-        await delay(backoff, undefined, { signal }).catch(reason => {
+        const delayMs = backoff + Math.floor(Math.random() * backoff / 4)
+        this.store.audit?.({ type:'model.retry', scope:'inference', threadId, stepId, attempt:attempt+1, delayMs, error:error.code })
+        await delay(delayMs, undefined, { signal }).catch(reason => {
           signal.throwIfAborted()
           throw reason
         })
@@ -341,8 +351,9 @@ export class ApiModel implements Model {
         }
     }
     const wire = JSON.stringify(body)
-    const response = path === 'responses' && d.subscription
-      ? await this.subscriptionInference(t.id, usageId, signal, wire, r.onOutput, onUsage)
+    const response = d.subscription || r.directTurn
+      ? await this.retryInference(path, t.id, usageId, signal, wire, r.onOutput, onUsage,
+          Object.values(t.effects).some(effect => effect.state === 'completed'))
       : await this.http(path, signal, wire, r.onOutput, onUsage)
     if (typeof response.model === 'string') r.onModel?.(response.model)
     return {
@@ -460,6 +471,7 @@ export class ApiModel implements Model {
         model: t.model,
         input: r.input,
         wireStart: 0,
+        responseStarts: [] as number[],
       },
       queue: { text: string; onRead?: () => void }[] = []
     let instructions = r.instructions,
@@ -732,6 +744,7 @@ export class ApiModel implements Model {
                 r.onOutput?.({ id: usageId + ':tools', type: 'start', phase: 'answer' })
               }
             }
+            if(r.directTurn && this.definition.kind==='openai-responses')turn.responseStarts.push(t.messages.length)
             t.messages.push(...accepted.wire)
             turn.items.push(
               ...accepted.calls.map((c) => ({

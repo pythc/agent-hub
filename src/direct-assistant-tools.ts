@@ -103,7 +103,8 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
   const available=connectors?delegateInput:delegateInput.omit({readers:true})
   return spec('direct_delegate',
     planning ? 'Delegate read-only research. Omit files to explore, or specify permitted snapshots.' :
-    parent ? 'Delegate within your grant. Pass a task and optionally files. Each child returns a report.' :
+    parent ? 'Delegate within your grant. Each child returns a report.' +
+      (connectors ? ' Omit connectorReads to inherit your web search and page-read grants. Pass [] to grant no connector reads.' : '') :
     `Start up to ${maxSubagents} assistants. Use "files": [] if none are needed. Omit files for discovery.` +
     ' Set background=true and wakeOnCompletion=true to report back later.' +
     ' Use workspaceTask=execute for private edits or localFileAccess=true for local reads.' +

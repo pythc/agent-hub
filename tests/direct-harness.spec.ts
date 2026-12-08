@@ -26,6 +26,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { Runtime } from '../src/runtime.ts'
 import { configSchema } from '../src/config.ts'
 import type { ModelRequest } from '../src/model.ts'
+import { ApiNetworkFailure } from '../src/backends/api-failure.ts'
 import { permissionCard } from '../src/chat-permissions.ts'
 import { planChatHistory } from '../src/history-cleanup.ts'
 import { fileDigest, listPage, listInput, searchFiles, searchInput } from '../src/direct-files.ts'
@@ -1733,6 +1734,55 @@ it.each([false, true])('pages a saved grandchild report without another activati
   })
   await f.settle(runId)
   expect(f.h.work.list('direct:' + runId)).toHaveLength(2)
+  expect(f.calls).toHaveLength(3)
+})
+
+it('returns completed sibling reports when an idle research child times out', async () => {
+  const f=fixture(async request=>{
+    const {task}=JSON.parse(request.input)
+    if(task==='stalled')return new Promise<string>((_,reject)=>{
+      request.signal!.addEventListener('abort',()=>reject(request.signal!.reason),{once:true})
+    })
+    if(task==='evidence')return 'verified source'
+    if(task==='coordinate'){
+      const jobs=await use(request,'direct_delegate',{tasks:[
+        {task:'stalled',files:[]},{task:'evidence',files:[]},
+      ]})
+      expect(jobs).toMatchObject([
+        {state:'failed',error:expect.stringContaining('assistant_no_progress_timeout')},
+        {state:'completed',result:{report:'verified source'}},
+      ])
+      return 'partial synthesis with verified source'
+    }
+    const [job]=await use(request,'direct_delegate',{tasks:[{task:'coordinate',files:[]}]})
+    return job.result.report
+  },{execution:{workers:[],direct:{assistantIdleTimeoutMs:150}}})
+  await f.settle(f.send('Use available evidence'))
+  expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('partial synthesis with verified source')
+  expect(f.calls).toHaveLength(4)
+})
+
+it('preserves completed reports when the coordinator and root both exhaust inference retries', async () => {
+  const original='Source-backed report\n'+'完整段落\n'.repeat(950)+'Verified citation at the end.'
+  const f=fixture(async request=>{
+    const {task}=JSON.parse(request.input)
+    if(task==='source')return original
+    if(task==='coordinate'){
+      await use(request,'direct_delegate',{tasks:[{task:'source',files:[]}]})
+      throw new ApiNetworkFailure('connection_timeout','inference')
+    }
+    const [job]=await use(request,'direct_delegate',{tasks:[{task:'coordinate',files:[]}]})
+    expect(job).toMatchObject({state:'failed',result:{partialRecovery:true,attention:'blocked',partial:true}})
+    const report=await use(request,'job_control',{id:job.id,action:'report',offset:-30})
+    expect(report.result.text).toContain('Verified citation at the end.')
+    throw new ApiNetworkFailure('connection_network_failed','inference')
+  })
+  const run=f.send('Review and summarize')
+  await f.wait(()=>f.state(run)?.state==='failed' && !!f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text.includes('Partial results'))
+  const message=f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text
+  expect(message).toContain('Partial results')
+  expect(message).toContain(original)
+  expect(f.h.work.list('direct:'+run).filter(job=>job.kind==='agent')).toHaveLength(2)
   expect(f.calls).toHaveLength(3)
 })
 
@@ -4769,6 +4819,65 @@ it.runIf(Boolean(process.env.ROPPO_TEST_WORD_BINARY))(
     const head=f.h.chat.wordPreview(f.c.id,'owner',summary!.attachmentId,summary!.sharedHead!)
     expect(Buffer.from(await f.h.chat.wordPreviewBytes(f.c.id,'owner',head,false))).toEqual(readFileSync(filePath))
   },45000)
+
+it('inherits pinned web reads for similar peers and honors explicit empty grants', async () => {
+  const ready=gateForSibling()
+  const grant={connection:'web-search',tool:'web_search',arguments:'assistant'}
+  const f=fixture(async request=>{
+    const body=JSON.parse(request.input)
+    if(body.source==='peer_agent' && !body.assignment){
+      expect(body.messages[0].text).toBe('Public source found')
+      return 'Received source'
+    }
+    const {task,assignedReads}=body.assignment ?? body
+    if(task==='reviewer'){
+      expect(assignedReads).toMatchObject([{connection:'web-search',tool:'web_search'}])
+      if(!body.messages)await ready.promise
+      return 'Reviewed source'
+    }
+    if(task==='offline'){
+      expect(request.tools?.some(tool=>tool.name==='direct_connector_read')).toBe(false)
+      const {peers}=await use(request,'assistant_message',{scope:'peer',list:true})
+      await expect(use(request,'assistant_message',{scope:'peer',id:peers.find((peer:any)=>peer.name==='Sender').id,
+        message:'Please send your evidence',question:true})).rejects.toThrow('required source grants')
+      return 'Read-free work'
+    }
+    if(task==='sender'){
+      try{
+        expect(assignedReads).toMatchObject([{connection:'web-search',tool:'web_search'}])
+        const {peers}=await use(request,'assistant_message',{scope:'peer',list:true})
+        await use(request,'assistant_message',{scope:'peer',id:peers.find((peer:any)=>peer.name==='Reviewer').id,message:'Public source found'})
+        await expect(use(request,'assistant_message',{scope:'peer',id:peers.find((peer:any)=>peer.name==='Offline').id,message:'Restricted evidence'}))
+          .rejects.toThrow('required source grants')
+        return 'Sent source'
+      }finally{ready.resolve()}
+    }
+    if(task==='coordinate'){
+      await use(request,'direct_delegate',{tasks:[
+        {title:'Reviewer',task:'reviewer',files:[]},
+        {title:'Offline',task:'offline',files:[],connectorReads:[]},
+        {title:'Sender',task:'sender',files:[]},
+      ]})
+      return 'Reviewed'
+    }
+    await use(request,'direct_delegate',{tasks:[{task:'coordinate',files:[],connectorReads:[grant]}]})
+    return 'Finished'
+  },cwd=>({
+    execution:{direct:{toolConnections:['web-search']},workers:[]},
+    toolConnections:{'web-search':{
+      transport:{kind:'stdio',command:process.execPath,args:[fileURLToPath(new URL('./fixtures/mcp-tool-server.mjs',import.meta.url)),join(cwd,'web-calls'),'web-plain']},
+      allowedTools:['web_search'],readOnlyTools:['web_search'],assistantReadTools:['web_search'],timeoutMs:5000,
+    }},
+  }))
+  const run=f.send('Coordinate research')
+  await f.settle(run)
+  const jobs=f.h.work.list('direct:'+run)
+  const coordinator=jobs.find(job=>job.depth===0)!
+  expect(jobs.filter(job=>job.agentId===coordinator.id && job.timelineTitle!=='Offline').map(job=>job.connectorReads))
+    .toEqual([coordinator.connectorReads,coordinator.connectorReads])
+  const team=f.h.store.get<any>('direct-team',run)
+  expect(team.team.letters).toMatchObject([{text:'Public source found',state:'entered'}])
+})
 
 it('keeps compact web originals scoped to the same resumed assistant and verifies the original on demand', async () => {
   const data = { queries:[{query:'annual report'}], candidates:[

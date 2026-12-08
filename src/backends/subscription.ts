@@ -3,6 +3,7 @@ import {createServer,type Server} from 'node:http'
 import {existsSync,mkdirSync,readFileSync,readdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {atomicPrivateFile} from '../managed-config.ts'
+import {ApiNetworkFailure} from './api-failure.ts'
 const issuer='https://auth.openai.com',resource='https://api.openai.com/v1'
 const scopes='openid profile email offline_access resource.invoke chatgpt.tokens.use.direct'
 const locks=new Map<string,Promise<string>>()
@@ -19,7 +20,20 @@ export class SubscriptionAccounts {
  private write(account:string,value:Account){mkdirSync(this.directory,{recursive:true,mode:0o700});atomicPrivateFile(this.file(account),JSON.stringify(value)+'\n')}
  signedInSubject(account:string){const a=this.read(account);return a?.access_token?a.subject:undefined}
  list(){return existsSync(this.directory)?readdirSync(this.directory).filter(f=>f.endsWith('.json')).map(f=>{const id=f.slice(0,-5),a=this.read(id)!;return {id,email:a.email,subject:a.subject,signedIn:!!a.access_token,expiresAt:a.expires_at,usage:'unknown'}}):[]}
- private async json(url:string,init:RequestInit={}){const r=await this.request(url,{...init,redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('Subscription authorization HTTP '+r.status);return r.json() as Promise<any>}
+ private async json(url:string,init:RequestInit={}){
+  const signal=AbortSignal.timeout(20000)
+  try{
+   const response=await this.request(url,{...init,redirect:'error',signal})
+   if(!response.ok)throw Error('Subscription authorization HTTP '+response.status)
+   return await response.json()
+  }catch(error){
+   // A token exchange may have rotated a credential before the connection failed.
+   const scope=init.method==='POST' ? 'inference' : 'turn'
+   if(signal.aborted || error instanceof Error && error.name==='TimeoutError')throw new ApiNetworkFailure('connection_timeout',scope)
+   if(error instanceof TypeError)throw new ApiNetworkFailure('connection_network_failed',scope)
+   throw error
+  }
+ }
  async begin(account:string){
   const accountPath=this.file(account),epoch=epochs.get(accountPath)??0
   if(signingOut.has(accountPath))throw Error('Sign-out is in progress')

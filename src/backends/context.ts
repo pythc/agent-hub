@@ -1,4 +1,5 @@
 import { webHistory, type EvidenceEffect, type WebHistoryMode } from './web-history.ts'
+import { responsesWorkingWindow } from './responses-window.ts'
 import {EvidenceIndex,passages,type EvidencePassage} from '#roppo-harness'
 import {resourcePage} from '../execution-limits.ts'
 import {textPage,fitResourcePage} from '../context-budget.ts'
@@ -7,7 +8,7 @@ import type {ToolSpec,ToolContent} from '../model.ts'
 export const recallSpec:ToolSpec={type:'function',name:'backend_recall',description:'Read retained history from this API conversation. Omit IDs to list/search prior turns; turnId pages a complete turn; callId pages an original tool result or returns its original images. Archived/pruned context remains here. This tool cannot execute work.',inputSchema:{type:'object',properties:{turnId:{type:'string'},callId:{type:'string'},query:{type:'string',maxLength:2000},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:resourcePage.maxCharacters}},additionalProperties:false}}
 interface History {messages:any[];turns:any[];effects:Record<string,EvidenceEffect>}
 /** A wire projection only: canonical messages, original results and tool receipts are never rewritten. */
-export function contextProjection(history:History,budgetBytes:number,query?:string,mode?:WebHistoryMode){
+export function contextProjection(history:History,budgetBytes:number,query?:string,mode?:WebHistoryMode,boundResponsesTurn=false){
  const indexes = webHistory(history, mode)
  const inlineBytes=Math.max(1024,Math.floor(budgetBytes/2))
  const clipped=(value:string,callId:string)=>{
@@ -31,6 +32,11 @@ export function contextProjection(history:History,budgetBytes:number,query?:stri
  const boundaries=history.turns.map(t=>t.wireStart).filter((n:unknown):n is number=>Number.isSafeInteger(n)&&Number(n)>0&&Number(n)<projected.length)
  let messages=projected
  for(const boundary of boundaries){if(Buffer.byteLength(JSON.stringify(messages))<=budgetBytes)break;start=boundary;messages=projected.slice(start)}
+ const current=history.turns.at(-1)
+ if(boundResponsesTurn && mode!=='full' && current){
+  const window=responsesWorkingWindow(projected,current,budgetBytes)
+  if(window){messages=window;start=current.wireStart}
+ }
  const archived=history.turns.filter(t=>Number.isSafeInteger(t.wireStart)&&t.wireStart<start).map(t=>t.id)
  if(start&&query){
   const entries:EvidencePassage[]=[]

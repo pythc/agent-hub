@@ -16,8 +16,19 @@ const envelope = z.object({
 export interface AssistantEvidence { path: string; revision: string; quote: string }
 export interface AssistantReport {
   report: string
+  partialRecovery?: true
+  sourceReports?: string[]
   attention?: 'blocked' | 'conflict' | 'dependency'
   evidence?: AssistantEvidence[]
+}
+
+export function savedReportsText(reports: readonly { title: string; report: string }[], chinese: boolean) {
+  const heading = chinese ? '部分结果' : 'Partial results'
+  const notice = chinese
+    ? '执行中断，以下是已交付的报告原文。最终汇总和其余核查尚未完成。'
+    : 'Execution was interrupted. The completed reports are below. Final synthesis and remaining checks are pending.'
+  return '## ' + heading + '\n\n' + notice + '\n\n' +
+    reports.map(({ title, report }) => '### ' + title + '\n\n' + report).join('\n\n')
 }
 
 /** Only the host supplies revisions. A quoted passage must occur in the assigned snapshot. */
