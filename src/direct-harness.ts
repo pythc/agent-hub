@@ -41,7 +41,7 @@ import { memoryToolSpecs } from './router-memory.ts'
 import { browserToolSchema, browserToolDefinition } from './browser-contract.ts'
 import { actionFacts, permissionActionId, workerRisk } from './chat-permissions.ts'
 import { connectorToolDefinitions, directConnectionCatalogInput, connectionCallInput } from './connector-tool-contract.ts'
-import { collectDirectAccess, directAccess, directCallSignal, requiresDirectMcpRead, receiptInput } from './direct-tool-results.ts'
+import { collectDirectAccess, directAccess, directCallSignal, directResourceInput, requiresDirectMcpRead, receiptInput } from './direct-tool-results.ts'
 import type { connectorJournal } from './connector-records.ts'
 import type { ConnectorAccess } from './direct-mcp.ts'
 import { visibleWorkbenchPath } from './chat-workbench-files.ts'
@@ -161,8 +161,8 @@ const shellTool = spec(
 )
 const receiptTool = spec(
   'resource_read',
-  'Page through the exact model-tool-receipt resource returned for a large result. Continue from nextOffset.',
-  receiptInput
+  'Read saved tool results or completed child reports. Follow readResult and nextOffset to open the original before requesting new work. For older receipts use job/<job id>/report.',
+  directResourceInput
 )
 const jobTool = spec(
   'job_control',
@@ -274,7 +274,7 @@ function isAssistantResult(result: unknown): result is AssistantReport & { propo
     && 'proposedEdits' in result && Array.isArray(result.proposedEdits)
 }
 
-function assistantResultPage(result: unknown, id: string, full: boolean, offset: number, limit: number) {
+function assistantResultPage(result: unknown, id: string, full: boolean, offset: number, limit: number, reader?: 'job_control' | 'resource_read') {
   if (!isAssistantResult(result)) return result
   const workspace='workspace' in result ? result.workspace as {changeSetId?:string}|undefined : undefined
   const projected=!full && workspace?.changeSetId===id ? {...result,workspace:{changeSetId:id}} : result
@@ -283,6 +283,11 @@ function assistantResultPage(result: unknown, id: string, full: boolean, offset:
   if (json.length <= 1200) return projected
   if (full) return { format: 'json', ...textPage(json, offset, limit) }
   const head = readReportText(result.report, 0, 400)
+  const readResult = reader === 'resource_read'
+    ? { tool: reader, arguments: { resource: 'job/' + id + '/report' } }
+    : reader === 'job_control'
+      ? { tool: reader, arguments: { action: 'read', id, offset: 0, limit: 1200 } }
+      : undefined
   return {
     report: head.text, partial: true, reportCharacters: head.characters, nextReportOffset: head.nextOffset,
     proposedEditCount: result.proposedEdits.length,
@@ -290,7 +295,7 @@ function assistantResultPage(result: unknown, id: string, full: boolean, offset:
     ...(result.attention && { attention: result.attention }),
     ...(result.evidence?.length && { evidence: result.evidence }),
     ...(result.artifacts?.length ? { artifacts: result.artifacts } : {}),
-    readResult: { tool: 'job_control', arguments: { action: 'read', id, offset: 0, limit: 1200 } }
+    ...(readResult && { readResult })
   }
 }
 type Active = {
@@ -852,6 +857,17 @@ export class DirectHarness {
       grant.tool === proof.tool && grant.revision === proof.revision) &&
       stableDigest(current.connectorReads) === stableDigest(origin.connectorReads ?? [])
   }
+  private async readResource(owner: WorkOwner, args: unknown, signal: AbortSignal) {
+    const { resource, offset, limit } = directResourceInput.parse(args)
+    if (!resource.startsWith('job/')) return this.readReceipt(owner, args)
+    const job = this.host.work.agentItem(owner, resource.split('/')[1]!)
+    if (job.state !== 'completed' || !isAssistantResult(job.result) ||
+        this.host.memory.cleanup.blocked('work', job.id, job))
+      throw Error('No completed assistant report is available for this job')
+    await this.authorizeAssistantOutput(owner, job)
+    this.assert(owner, signal)
+    return response({ resource, ...textPage(job.result.report, offset, limit) })
+  }
   private async readReceipt(owner: WorkOwner, args: unknown) {
     const { resource, offset, limit } = receiptInput.parse(args),
       id = resource.slice('model-tool-receipt/'.length)
@@ -909,6 +925,13 @@ export class DirectHarness {
   private receipt(owner: WorkOwner, job: ReturnType<Runtime['work']['read']>, mode?: CommandOutputMode, offset = 0, limit = 1200) {
     const identity=job.kind==='agent' ? this.host.store.get<WorkItem>('work',job.id)?.assistantId : undefined
     const view = job.kind === 'shell' ? ownedCommandReceipt(this.host.work, owner, job, mode) : job
+    let result = view.result
+    if (job.kind === 'agent') {
+      const tools = owner.agentId ? this.actors.get(owner.agentId)?.tools : undefined
+      const reader = (['job_control', 'resource_read'] as const)
+        .find(name => tools ? tools.includes(name) : this.toolAllowed(owner, name))
+      result = assistantResultPage(result, job.id, mode === 'full', offset, limit, reader)
+    }
     return {
       id: view.id,
       ...(identity && {assistantId:identity}),
@@ -921,7 +944,7 @@ export class DirectHarness {
       ...('outputTail' in view ? { outputTail: view.outputTail } : {}),
       ...('reportedTests' in view ? { reportedTests: view.reportedTests } : {}),
       ...('reportedFailures' in view ? { reportedFailures: view.reportedFailures } : {}),
-      result: job.kind === 'agent' ? assistantResultPage(view.result, job.id, mode === 'full', offset, limit) : view.result,
+      result,
       error: view.error
     }
   }
@@ -1704,7 +1727,7 @@ export class DirectHarness {
               return await this.active
                 .get(owner.assignmentId)!
                 .connectors!.read(input.connectorReads, args, owner, id, callSignal)
-            if (name === receiptTool.name) return await this.readReceipt(owner, args)
+            if (name === receiptTool.name) return await this.readResource(owner, args, callSignal)
             if ((input.project || writable) && [listTool,readTool,searchTool].some(tool=>tool.name===name))
               return await this.call(processOwner,name,args,callSignal,id)
             if(writable && name==='file_patch' && this.toolAllowed(owner,name)){
@@ -2188,7 +2211,7 @@ export class DirectHarness {
             : await perform(input.requestId)
         }
         case 'resource_read':
-          return await this.readReceipt(owner, args)
+          return await this.readResource(owner, args, signal)
         case 'job_control': {
           if(args && typeof args==='object' && 'action' in args && (args.action==='integrate'||args.action==='recover'))
             return await this.workspaceAction(owner,args,signal,callId)

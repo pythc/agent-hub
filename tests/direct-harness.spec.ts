@@ -1686,6 +1686,56 @@ it('searches only the assigned snapshot and pages a long assistant report throug
   expect(f.h.chat.view(f.c.id, 'owner').messages.at(-1)?.text).toBe('review complete')
   await f.settle(f.send('another turn', true))
 })
+
+it.each([false, true])('pages a saved grandchild report without another activation (planning=%s)', async startPlan => {
+  const report = 'Research findings\n' + '证据🍊"\n'.repeat(1600) + 'Original citation and conclusion'
+  let grandchildResource = ''
+  const f = fixture(async request => {
+    const { task } = JSON.parse(request.input)
+    if (task === 'read the evidence') return report
+    if (task === 'coordinate research') {
+      expect(request.tools?.find(tool => tool.name === 'resource_read')?.inputSchema.required).toContain('resource')
+      expect(request.tools?.some(tool => tool.name === 'job_control')).toBe(false)
+      const [job] = startPlan
+        ? await use(request, 'direct_delegate', { tasks: [{ task: 'read the evidence', files: [] }] })
+        : await use(request, 'assistant_message', { id: 'reader', message: 'read the evidence' })
+      expect(job.result).toMatchObject({ partial: true, report: Array.from(report).slice(0, 400).join('') })
+      expect(JSON.stringify(job)).not.toContain('Original citation and conclusion')
+      const { tool, arguments: args } = job.result.readResult
+      grandchildResource = 'job/' + job.id + '/report'
+      expect({ tool, arguments: args }).toEqual({ tool: 'resource_read', arguments: { resource: grandchildResource } })
+
+      let original = '', offset: number | null = 0
+      while (offset !== null) {
+        const page = await use(request, tool, { ...args, offset, limit: 10000 })
+        expect(page.offset).toBe(offset)
+        expect(page.nextOffset === null || page.nextOffset > offset).toBe(true)
+        original += page.text
+        offset = page.nextOffset
+      }
+      expect(original).toBe(report)
+      return startPlan ? report : 'Integrated the original report'
+    }
+    const [job] = await use(request, 'direct_delegate', { tasks: [{
+      task: 'coordinate research', files: [], ...(!startPlan && { template: 'researcher' })
+    }] })
+    if (startPlan) {
+      expect(job.result.readResult.tool).toBe('resource_read')
+      const lastPage = await use(request, 'resource_read', { ...job.result.readResult.arguments, offset: report.length - 30 })
+      expect(lastPage.text).toBe(report.slice(-30))
+    } else expect(job.result.report).toBe('Integrated the original report')
+    await expect(use(request, 'resource_read', { resource: grandchildResource })).rejects.toThrow('outside')
+    return 'Research complete'
+  })
+  const { runId } = f.h.chat.send(f.c.id, 'owner', {
+    text: 'Assess the research evidence', teamTemplate: startPlan ? undefined : researchTeam,
+    startPlan: startPlan || undefined, clientMessageId: randomUUID()
+  })
+  await f.settle(runId)
+  expect(f.h.work.list('direct:' + runId)).toHaveLength(2)
+  expect(f.calls).toHaveLength(3)
+})
+
 it('consumes a completed background report without an extra parent turn', async () => {
   const f = fixture(async r => {
     if (r.role === 'subagent') return 'BG-OK'

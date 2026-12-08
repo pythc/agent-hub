@@ -48,3 +48,7 @@ export const receiptInput = z
     limit: z.number().int().min(1).max(16000).default(4000),
   })
   .strict()
+
+export const directResourceInput = receiptInput.extend({
+  resource: z.union([receiptInput.shape.resource, z.templateLiteral(['job/', z.uuid(), '/report'])]),
+})
