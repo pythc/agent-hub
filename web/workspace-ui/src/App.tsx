@@ -1,0 +1,391 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import { MascotVariant } from './components/BlobMascot';
+import { ChatStage } from './components/ChatStage';
+import { ComputerPreviewModal } from './components/ComputerPreviewModal';
+import { ElementGallery } from './components/ElementGallery';
+import { LeftSidebar } from './components/LeftSidebar';
+import { NewAssistantModal } from './components/NewAssistantModal';
+import { InspectorTabId, RightInspector } from './components/RightInspector';
+import { SidebarModalKind, WorkspaceModals } from './components/WorkspaceModals';
+import type { BotProfile, ChoiceOption } from './data/bots';
+import type { AttachedFileItem, ChatSkillItem, CheckpointRecord, DirectProject, QuotedMessageRef, SendShortcutMode } from './data/harness';
+import type { GrokBotState } from './engine/grok-player.js';
+import { preferences } from './live/api';
+import { useWorkspace } from './live/useWorkspace';
+import { WorkspaceData } from './live/WorkspaceData';
+
+const CHAT_MIN_WIDTH = 460;
+const LEFT_SIDEBAR_MIN_WIDTH = 196;
+const RIGHT_PANEL_MIN_WIDTH = 300;
+const draftBot: BotProfile = {
+  id: 'new', name: 'Roppo', variant: 'alex', isCoordinator: true, preview: '',
+  computerStatus: 'sleeping', computerTask: '空闲', routines: [], knowledge: [], messages: [], quickPrompts: [],
+};
+
+export const App: React.FC = () => {
+  const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
+  const [leftWidth, setLeftWidth] = useState(224);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [rightWidth, setRightWidth] = useState(360);
+  const [rightMaximized, setRightMaximized] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const [inspectorTabs, setInspectorTabs] = useState<InspectorTabId[]>(['home']);
+  const [inspectorActiveTab, setInspectorActiveTab] = useState<InspectorTabId>('home');
+  const [companionOpen, setCompanionOpen] = useState(false);
+  const [sendShortcut, setSendShortcut] = useState<SendShortcutMode>(() => preferences.read('send-shortcut', 'enter'));
+  const [autoExpandDiff, setAutoExpandDiff] = useState(() => preferences.read('auto-expand-diff', true));
+  const [draft, setDraft] = useState('');
+  const [activeSkill, setActiveSkill] = useState<ChatSkillItem | null>(null);
+  const [planMode, setPlanMode] = useState(false);
+  const [quotedMessage, setQuotedMessage] = useState<QuotedMessageRef | null>(null);
+  const [openModal, setOpenModal] = useState<SidebarModalKind>(null);
+  const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [computerModalBotId, setComputerModalBotId] = useState<string | null>(null);
+  const [composerListening, setComposerListening] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [newAssistantDraft, setNewAssistantDraft] = useState<{ project: DirectProject | null } | null>(null);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const toastTimerRef = useRef<number | null>(null);
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => { setToast(null); toastTimerRef.current = null; }, 2400);
+  }, []);
+  useEffect(() => () => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+  }, []);
+  const report = useCallback((error: unknown) => showToast(error instanceof Error ? error.message : String(error)), [showToast]);
+  const workspace = useWorkspace(showToast);
+  const bots = workspace.bots.length ? workspace.bots : [draftBot];
+  const activeBot = bots.find(bot => bot.id === workspace.selected) ?? bots[0];
+  const computerModalBot = bots.find(bot => bot.id === computerModalBotId) ?? null;
+  const backendId = workspace.selectedRow?.backend ?? workspace.modelCatalog[0]?.id ?? '';
+  const modelId = workspace.selectedRow?.model ?? workspace.modelCatalog[0]?.defaultModel ?? '';
+  const effort = workspace.selectedRow?.effort ?? null;
+  const { approvalMode, attachments, checkpoints: currentCheckpoints, usage: currentUsage, schedules, connectors } = workspace;
+  const isStreaming = workspace.isRunning;
+  const currentMascotState: GrokBotState = isStreaming ? 'thinking' : composerListening ? 'listening' : 'idle';
+  const botStates = useMemo(() => Object.fromEntries(bots.map(bot => [bot.id,
+    bot.id === activeBot.id ? currentMascotState : bot.computerStatus === 'running' ? 'working' : 'idle',
+  ])) as Record<string, GrokBotState>, [bots, activeBot.id, currentMascotState]);
+  const forkedLabels = useMemo(() => Object.fromEntries(workspace.current?.conversation.forkedFrom
+    ? [[workspace.current.conversation.id, '检查点分叉']] : []), [workspace.current?.conversation]);
+  const selectBot = (id: string) => {
+    if (id !== draftBot.id) workspace.select(id);
+    setRightMaximized(false);
+    setCompanionOpen(false);
+    setQuotedMessage(null);
+    setDraft('');
+  };
+
+  const openInspectorTab = useCallback((tab: InspectorTabId) => {
+    setInspectorOpen(true);
+    setInspectorTabs(prev => prev.includes(tab) ? prev : [...prev, tab]);
+    setInspectorActiveTab(tab);
+  }, []);
+  const closeInspectorTab = useCallback((tab: InspectorTabId) => {
+    const remaining = inspectorTabs.filter(item => item !== tab);
+    const next = remaining.length ? remaining : ['home'] as InspectorTabId[];
+    setInspectorTabs(next);
+    setInspectorActiveTab(value => value === tab ? next[next.length - 1] : value);
+  }, [inspectorTabs]);
+  const loadInspector = workspace.loadInspector;
+  const selected = workspace.selected;
+  const runId = workspace.current?.run?.id;
+  const assistants = workspace.current?.assistants?.length ?? 0;
+  const lastAssistant = useRef<{ conversation: string; run?: string; count: number }>();
+  useEffect(() => {
+    if (inspectorOpen && (inspectorActiveTab === 'checkpoints' || inspectorActiveTab === 'context')) {
+      void loadInspector(inspectorActiveTab).catch(report);
+    }
+  }, [inspectorActiveTab, inspectorOpen, loadInspector, report, selected, runId]);
+  const snapshotReady = !!workspace.current;
+  useEffect(() => {
+    if (!snapshotReady) return;
+    const previous = lastAssistant.current;
+    if (assistants && (workspace.isRunning || previous?.conversation === selected) &&
+        (previous?.conversation !== selected || previous.run !== runId || previous.count < assistants)) {
+      openInspectorTab('branches');
+    }
+    lastAssistant.current = { conversation: selected, run: runId, count: assistants };
+  }, [runId, assistants, snapshotReady, selected, workspace.isRunning, openInspectorTab]);
+
+  const handleSendMessage = (payload: {
+    text: string;
+    skill: ChatSkillItem | null;
+    planMode: boolean;
+    quote: QuotedMessageRef | null;
+    attachments: AttachedFileItem[];
+  }) => {
+    void workspace.send(payload).then(() => {
+      setActiveSkill(null);
+      setQuotedMessage(null);
+      setPlanMode(false);
+    }).catch(error => {
+      setDraft(value => value || payload.text);
+      report(error);
+    });
+  };
+  const handleNewAssistant = (options: { project?: DirectProject; name?: string; variant?: MascotVariant }) => {
+    void workspace.create(options).then(() => {
+      setNewAssistantDraft(null);
+      setRightMaximized(false);
+      setCompanionOpen(false);
+      setDraft('');
+      setQuotedMessage(null);
+    }).catch(report);
+  };
+  const handleForkFromCheckpoint = (point: CheckpointRecord) => {
+    void workspace.fork(point.id).then(() => { setRightMaximized(false); setQuotedMessage(null); }).catch(report);
+  };
+  const handleCompactContext = () => {
+    void workspace.loadInspector('context').then(() => showToast('已刷新上下文用量。')).catch(report);
+  };
+  const handleResolveApproval = async (id: string, decision: 'approved' | 'rejected') => {
+    try { await workspace.answerApproval(id, decision === 'approved'); return true; }
+    catch (error) { report(error); return false; }
+  };
+  const handleConfirmPlan = (id: string) => void workspace.confirmPlan(id).catch(report);
+  const handleSelectChoiceOption = (id: string, option: ChoiceOption) =>
+    void workspace.answerChoice(id, option).catch(report);
+  const handleResetChoiceOption = () => showToast('已提交的回复可在当前会话继续补充。');
+
+  const chatHidden = inspectorOpen && rightMaximized;
+  const rightWidthLimit = Math.max(
+    RIGHT_PANEL_MIN_WIDTH,
+    viewportWidth - (leftSidebarOpen ? leftWidth : 0) - CHAT_MIN_WIDTH
+  );
+  const effectiveRightWidth = chatHidden
+    ? rightWidth
+    : Math.min(rightWidth, rightWidthLimit);
+  const leftWidthLimit = Math.max(
+    LEFT_SIDEBAR_MIN_WIDTH,
+    viewportWidth -
+      (inspectorOpen && !chatHidden ? effectiveRightWidth : 0) -
+      CHAT_MIN_WIDTH
+  );
+  const effectiveLeftWidth = Math.min(leftWidth, leftWidthLimit);
+
+  return (
+    <WorkspaceData.Provider value={workspace}>
+    <MotionConfig reducedMotion="user">
+      <div
+        style={{
+          width: '100vw',
+          height: '100vh',
+          display: 'flex',
+          overflow: 'hidden',
+          background: '#FFFFFF',
+          position: 'relative',
+        }}
+      >
+        {/* Left Sidebar: Pure Grok Resizable & Collapsible Rail */}
+        <LeftSidebar
+          open={leftSidebarOpen}
+          width={effectiveLeftWidth}
+          onWidthChange={setLeftWidth}
+          onCollapse={() => setLeftSidebarOpen(false)}
+          bots={bots}
+          userName={workspace.user || 'Roppo'}
+          activeBotId={activeBot.id}
+          botStates={botStates}
+          onSelectBot={selectBot}
+          onNewAssistant={() => setNewAssistantDraft({ project: null })}
+          onRequestRenameBot={setRenameTarget}
+          onRequestDeleteBot={setDeleteTarget}
+          onOpenModal={(m) => setOpenModal(m)}
+          onOpenGallery={() => setGalleryOpen(true)}
+          forkedLabels={forkedLabels}
+        />
+
+        {/* Center Chat Stage (Hidden when Right Panel is maximized to take over Chat!) */}
+        {!(inspectorOpen && rightMaximized) && (
+          <ChatStage
+            bot={activeBot}
+            title={activeBot.name}
+            mascotVariant={activeBot.variant}
+            botState={currentMascotState}
+            messages={activeBot.messages}
+            isTyping={isStreaming}
+            onStopStreaming={() => void workspace.stop().catch(report)}
+          leftSidebarOpen={leftSidebarOpen}
+            onExpandLeftSidebar={() => setLeftSidebarOpen(true)}
+            inspectorOpen={inspectorOpen}
+            onToggleInspector={() => setInspectorOpen((v) => !v)}
+            onOpenInspectorTab={openInspectorTab}
+            companionOpen={companionOpen}
+            onToggleCompanion={() => setCompanionOpen((v) => !v)}
+            onCloseCompanion={() => setCompanionOpen(false)}
+            onToggleRoutine={(_botId, routineId) => void workspace.changeSchedule(routineId, 'toggle').catch(report)}
+          onChangeVariant={workspace.applyVariant}
+          onRenameBot={(id, name) => void workspace.rename(id, name).catch(report)}
+          onOpenComputer={() => setComputerModalBotId(activeBot.id)}
+            draft={draft}
+            onDraftChange={setDraft}
+            onComposerListeningChange={setComposerListening}
+            backendId={backendId}
+            modelId={modelId}
+            effort={effort}
+            onChangeModel={(backend, model, effort) => void workspace.chooseModel(backend, model, effort).catch(report)}
+          approvalMode={approvalMode}
+            onChangeApprovalMode={mode => void workspace.changeApproval(mode).catch(report)}
+          usage={currentUsage}
+            activeSkill={activeSkill}
+            onChangeSkill={(sk) => {
+              setActiveSkill(sk);
+              if (sk) showToast(`已挂载技能 /${sk.name}`);
+            }}
+            planMode={planMode}
+            onChangePlanMode={(val) => {
+              setPlanMode(val);
+              showToast(val ? '已开启先规划再执行' : '已关闭规划模式');
+            }}
+            quotedMessage={quotedMessage}
+            onChangeQuotedMessage={setQuotedMessage}
+            attachments={attachments}
+            onAddAttachments={files => void workspace.upload(files).catch(report)}
+            onRemoveAttachment={id => void workspace.removeAttachment(id).catch(report)}
+            sendShortcut={sendShortcut}
+            autoExpandDiff={autoExpandDiff}
+            onSendMessage={handleSendMessage}
+            onSelectChoiceOption={handleSelectChoiceOption}
+            onResetChoiceOption={handleResetChoiceOption}
+            onResolveApproval={handleResolveApproval}
+            onConfirmPlan={handleConfirmPlan}
+          />
+        )}
+
+        {/* Right Workbench Panel (Resizable, Maximizable to Full Chat Area, NO 小 Roppo tab!) */}
+        <RightInspector
+          open={inspectorOpen}
+          width={effectiveRightWidth}
+          onWidthChange={setRightWidth}
+          maximized={rightMaximized}
+          onToggleMaximize={() => setRightMaximized((v) => !v)}
+          showExpandLeft={!leftSidebarOpen && rightMaximized}
+          onExpandLeftSidebar={() => setLeftSidebarOpen(true)}
+          tabs={inspectorTabs}
+          activeTab={inspectorActiveTab}
+          onSelectTab={setInspectorActiveTab}
+          onOpenTab={openInspectorTab}
+          onCloseTab={closeInspectorTab}
+          onClose={() => {
+            setRightMaximized(false);
+            setInspectorOpen(false);
+          }}
+          usage={currentUsage}
+          onCompactContext={handleCompactContext}
+          checkpoints={currentCheckpoints}
+          onForkFromCheckpoint={handleForkFromCheckpoint}
+          onSelectAssistant={selectBot}
+          onInsertReference={(text) => {
+            setDraft((prev) => (prev ? `${prev} ${text}` : text));
+            setRightMaximized(false);
+            showToast('已插入引用到输入框');
+          }}
+        />
+
+        {/* Workspace Feature Modals */}
+        <WorkspaceModals
+          openModal={openModal}
+          onClose={() => setOpenModal(null)}
+          onSelectProject={(project) => setNewAssistantDraft({ project })}
+          schedules={schedules}
+          onToggleSchedule={id => void workspace.changeSchedule(id, 'toggle').catch(report)}
+          onRunScheduleNow={id => void workspace.changeSchedule(id, 'run').catch(report)}
+          onAddSchedule={(title, timing) => handleSendMessage({ text: '请创建定时任务「' + title + '」，时间为' + timing + '。', attachments: [], skill: null, planMode: false, quote: null })}
+          activeSkill={activeSkill}
+          onActivateSkill={(skill) => {
+            setActiveSkill(skill);
+            showToast(`已挂载技能 /${skill.name}`);
+          }}
+          connectors={connectors}
+          onToggleConnector={() => { location.href = '/configure#connectors'; }}
+          sendShortcut={sendShortcut}
+          onChangeSendShortcut={value => { setSendShortcut(value); preferences.write('send-shortcut', value); }}
+          autoExpandDiff={autoExpandDiff}
+          onToggleAutoExpandDiff={() => { const next = !autoExpandDiff; setAutoExpandDiff(next); preferences.write('auto-expand-diff', next); }}
+          renameTarget={renameTarget}
+          onCloseRename={() => setRenameTarget(null)}
+          onConfirmRename={(id, name) => void workspace.rename(id, name).catch(report)}
+          deleteTarget={deleteTarget}
+          onCloseDelete={() => setDeleteTarget(null)}
+          onConfirmDelete={id => void workspace.remove(id).catch(report)}
+        />
+
+        {/* New Assistant — name + skin */}
+        <NewAssistantModal
+          open={newAssistantDraft !== null}
+          project={newAssistantDraft?.project ?? null}
+          onClose={() => setNewAssistantDraft(null)}
+          onCreate={({ name, variant }) =>
+            handleNewAssistant({
+              project: newAssistantDraft?.project ?? undefined,
+              name,
+              variant,
+            })
+          }
+        />
+
+        {/* Element gallery — every mascot + UI element on one screen */}
+        <ElementGallery
+          open={galleryOpen}
+          onClose={() => setGalleryOpen(false)}
+        />
+
+        {/* Bot Computer Preview Modal */}
+        <ComputerPreviewModal
+          bot={computerModalBot}
+          onClose={() => setComputerModalBotId(null)}
+          onTogglePower={botId => {
+            const target = bots.find(bot => bot.id === botId);
+            if (target?.computerStatus === 'running') void workspace.stop(botId).catch(report);
+            else {
+              selectBot(botId);
+              openInspectorTab('terminal');
+            }
+            setComputerModalBotId(null);
+          }}
+        />
+
+        {/* Floating Grok Monochrome Toast */}
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              key="global-toast"
+              initial={{ opacity: 0, y: 14, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.96 }}
+              style={{
+                position: 'fixed',
+                bottom: 24,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                padding: '8px 16px',
+                borderRadius: 999,
+                background: 'rgba(24, 24, 27, 0.92)',
+                color: '#FFFFFF',
+                fontSize: 12.5,
+                fontWeight: 500,
+                boxShadow: '0 10px 28px rgba(0,0,0,0.18)',
+                zIndex: 160,
+                pointerEvents: 'none',
+              }}
+            >
+              {toast}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </MotionConfig>
+    </WorkspaceData.Provider>
+  );
+};

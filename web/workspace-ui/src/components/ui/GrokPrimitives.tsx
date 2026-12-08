@@ -1,0 +1,1651 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, MotionStyle, motion } from 'framer-motion';
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  Eye,
+  EyeOff,
+  Minus,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
+
+// Shared Grok Bot spring presets
+export const GROK_SPRING_SNAPPY = {
+  type: 'spring' as const,
+  stiffness: 520,
+  damping: 30,
+  mass: 0.7,
+};
+
+export const GROK_SPRING_GLIDE = {
+  type: 'spring' as const,
+  stiffness: 460,
+  damping: 34,
+  mass: 0.8,
+};
+
+/* ============================================================================
+ * 1. GrokButton — Monochromatic Capsule & Squircle Buttons with Tactile Rebound
+ * ========================================================================== */
+export type GrokButtonVariant =
+  | 'primary'
+  | 'secondary'
+  | 'outline'
+  | 'ghost'
+  | 'danger';
+
+export type GrokButtonSize = 'sm' | 'md' | 'lg' | 'icon';
+
+interface GrokButtonProps {
+  variant?: GrokButtonVariant;
+  size?: GrokButtonSize;
+  disabled?: boolean;
+  icon?: React.ReactNode;
+  children?: React.ReactNode;
+  onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  title?: string;
+  type?: 'button' | 'submit';
+  style?: MotionStyle;
+}
+
+export const GrokButton: React.FC<GrokButtonProps> = ({
+  variant = 'primary',
+  size = 'md',
+  disabled = false,
+  icon,
+  children,
+  onClick,
+  title,
+  type = 'button',
+  style,
+}) => {
+  const palette: Record<
+    GrokButtonVariant,
+    { bg: string; hoverBg: string; color: string; border: string }
+  > = {
+    primary: {
+      bg: '#18181B',
+      hoverBg: '#27272C',
+      color: '#FFFFFF',
+      border: '1px solid transparent',
+    },
+    secondary: {
+      bg: '#F3F3F5',
+      hoverBg: '#E9E9EE',
+      color: '#18181B',
+      border: '1px solid transparent',
+    },
+    outline: {
+      bg: '#FFFFFF',
+      hoverBg: '#F7F7F9',
+      color: '#18181B',
+      border: '1px solid #E5E5EA',
+    },
+    ghost: {
+      bg: 'rgba(243, 243, 245, 0)',
+      hoverBg: 'rgba(243, 243, 245, 1)',
+      color: '#3A3A40',
+      border: '1px solid transparent',
+    },
+    danger: {
+      bg: '#FFF1F2',
+      hoverBg: '#FFE2E5',
+      color: '#E11D48',
+      border: '1px solid rgba(250, 51, 72, 0.14)',
+    },
+  };
+
+  const sizeMap: Record<
+    GrokButtonSize,
+    { height: number; padding: string; fontSize: number; width?: number }
+  > = {
+    sm: { height: 28, padding: '0 11px', fontSize: 12 },
+    md: { height: 34, padding: '0 15px', fontSize: 13 },
+    lg: { height: 40, padding: '0 19px', fontSize: 13.5 },
+    icon: { height: 32, width: 32, padding: '0', fontSize: 13 },
+  };
+
+  const p = palette[variant];
+  const sz = sizeMap[size];
+
+  return (
+    <motion.button
+      type={type}
+      disabled={disabled}
+      title={title}
+      onClick={onClick}
+      whileHover={
+        disabled
+          ? undefined
+          : {
+              backgroundColor: p.hoverBg,
+              y: -0.5,
+            }
+      }
+      whileTap={
+        disabled
+          ? undefined
+          : {
+              scale: size === 'icon' ? 0.91 : 0.96,
+              y: 0.5,
+            }
+      }
+      transition={GROK_SPRING_SNAPPY}
+      style={{
+        height: sz.height,
+        width: sz.width,
+        padding: sz.padding,
+        borderRadius: 999,
+        backgroundColor: p.bg,
+        color: p.color,
+        border: p.border,
+        fontSize: sz.fontSize,
+        fontWeight: 500,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        opacity: disabled ? 0.45 : 1,
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        whiteSpace: 'nowrap',
+        flexShrink: 0,
+        ...style,
+      }}
+    >
+      {icon && (
+        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+          {icon}
+        </span>
+      )}
+      {children}
+    </motion.button>
+  );
+};
+
+/* ============================================================================
+ * 2. MorphActionButton — Idle -> 3-Dot Wave Processing -> Success Check Morph
+ * ========================================================================== */
+export const MorphActionButton: React.FC<{
+  idleLabel?: string;
+  loadingLabel?: string;
+  doneLabel?: string;
+  onComplete?: () => void;
+}> = ({
+  idleLabel = '保存监听规则',
+  loadingLabel = '同步中',
+  doneLabel = '已生效',
+  onComplete,
+}) => {
+  const [phase, setPhase] = useState<'idle' | 'loading' | 'done'>('idle');
+
+  const trigger = () => {
+    if (phase !== 'idle') return;
+    setPhase('loading');
+    window.setTimeout(() => {
+      setPhase('done');
+      onComplete?.();
+      window.setTimeout(() => setPhase('idle'), 1700);
+    }, 950);
+  };
+
+  return (
+    <motion.button
+      layout
+      onClick={trigger}
+      whileHover={phase === 'idle' ? { scale: 1.02 } : undefined}
+      whileTap={phase === 'idle' ? { scale: 0.955 } : undefined}
+      transition={{ layout: GROK_SPRING_GLIDE, ...GROK_SPRING_SNAPPY }}
+      style={{
+        height: 34,
+        padding: '0 16px',
+        borderRadius: 999,
+        backgroundColor: phase === 'done' ? '#16A34A' : '#18181B',
+        color: '#FFFFFF',
+        fontSize: 13,
+        fontWeight: 500,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 7,
+        overflow: 'hidden',
+        transition: 'background-color 0.2s ease',
+      }}
+    >
+      <AnimatePresence mode="popLayout" initial={false}>
+        {phase === 'idle' && (
+          <motion.span
+            key="idle"
+            initial={{ opacity: 0, y: 8, filter: 'blur(3px)' }}
+            animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+            exit={{ opacity: 0, y: -8, filter: 'blur(3px)' }}
+            transition={{ duration: 0.18 }}
+          >
+            {idleLabel}
+          </motion.span>
+        )}
+
+        {phase === 'loading' && (
+          <motion.span
+            key="loading"
+            initial={{ opacity: 0, y: 8, filter: 'blur(3px)' }}
+            animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+            exit={{ opacity: 0, y: -8, filter: 'blur(3px)' }}
+            transition={{ duration: 0.18 }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <span style={{ display: 'inline-flex', gap: 3 }}>
+              {[0, 1, 2].map((i) => (
+                <motion.span
+                  key={i}
+                  animate={{ y: [0, -3.5, 0], opacity: [0.4, 1, 0.4] }}
+                  transition={{
+                    duration: 0.7,
+                    repeat: Infinity,
+                    delay: i * 0.12,
+                  }}
+                  style={{
+                    width: 4.5,
+                    height: 4.5,
+                    borderRadius: 99,
+                    background: '#FFFFFF',
+                    display: 'block',
+                  }}
+                />
+              ))}
+            </span>
+            <span>{loadingLabel}</span>
+          </motion.span>
+        )}
+
+        {phase === 'done' && (
+          <motion.span
+            key="done"
+            initial={{ opacity: 0, scale: 0.82, filter: 'blur(3px)' }}
+            animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+            exit={{ opacity: 0, scale: 0.85, filter: 'blur(3px)' }}
+            transition={GROK_SPRING_SNAPPY}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            <Check size={14} strokeWidth={2.5} />
+            <span>{doneLabel}</span>
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </motion.button>
+  );
+};
+
+/* ============================================================================
+ * 3. CopyPillButton — Icon & Label Blur-Morph Copy Feedback
+ * ========================================================================== */
+export const CopyPillButton: React.FC<{ textToCopy?: string; label?: string }> = ({
+  textToCopy = 'https://grok.bot/share/slack-manager',
+  label = '分享链接',
+}) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    navigator.clipboard?.writeText(textToCopy).catch(() => {});
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
+
+  return (
+    <motion.button
+      layout
+      onClick={handleCopy}
+      whileHover={{ backgroundColor: '#E9E9EE' }}
+      whileTap={{ scale: 0.94 }}
+      transition={GROK_SPRING_SNAPPY}
+      style={{
+        height: 34,
+        padding: '0 14px',
+        borderRadius: 999,
+        background: '#F3F3F5',
+        fontSize: 12.8,
+        fontWeight: 500,
+        color: copied ? '#16A34A' : '#1E1E22',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+      }}
+    >
+      <AnimatePresence mode="wait" initial={false}>
+        {copied ? (
+          <motion.span
+            key="chk"
+            initial={{ opacity: 0, scale: 0.5, rotate: -25 }}
+            animate={{ opacity: 1, scale: 1, rotate: 0 }}
+            exit={{ opacity: 0, scale: 0.5 }}
+            transition={GROK_SPRING_SNAPPY}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            <Check size={13.5} strokeWidth={2.4} />
+            <span>已复制</span>
+          </motion.span>
+        ) : (
+          <motion.span
+            key="cpy"
+            initial={{ opacity: 0, scale: 0.7 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.7 }}
+            transition={GROK_SPRING_SNAPPY}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <Copy size={13} />
+            <span>{label}</span>
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </motion.button>
+  );
+};
+
+/* ============================================================================
+ * 4. HoldConfirmButton — Tactile Press-and-Hold Safety Sweep Button
+ * ========================================================================== */
+export const HoldConfirmButton: React.FC<{
+  label?: string;
+  doneLabel?: string;
+  onConfirm?: () => void;
+}> = ({
+  label = '长按重置沙盒',
+  doneLabel = '沙盒已重置',
+  onConfirm,
+}) => {
+  const [holding, setHolding] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  const startHold = () => {
+    if (confirmed) return;
+    setHolding(true);
+    timerRef.current = window.setTimeout(() => {
+      setHolding(false);
+      setConfirmed(true);
+      onConfirm?.();
+      window.setTimeout(() => setConfirmed(false), 1800);
+    }, 950);
+  };
+
+  const cancelHold = () => {
+    setHolding(false);
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  return (
+    <motion.button
+      onPointerDown={startHold}
+      onPointerUp={cancelHold}
+      onPointerLeave={cancelHold}
+      animate={{ scale: holding ? 0.965 : confirmed ? [1.05, 1] : 1 }}
+      transition={GROK_SPRING_SNAPPY}
+      style={{
+        position: 'relative',
+        height: 34,
+        padding: '0 16px',
+        borderRadius: 999,
+        background: confirmed ? '#18181B' : '#FFF1F2',
+        border: confirmed
+          ? '1px solid #18181B'
+          : '1px solid rgba(250, 51, 72, 0.18)',
+        color: confirmed ? '#FFFFFF' : '#E11D48',
+        fontSize: 12.8,
+        fontWeight: 500,
+        overflow: 'hidden',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+      }}
+    >
+      {/* Smooth fill sweep while holding */}
+      <motion.span
+        initial={false}
+        animate={{
+          scaleX: holding ? 1 : 0,
+          opacity: holding ? 1 : 0,
+        }}
+        transition={{
+          scaleX: { duration: holding ? 0.95 : 0.22, ease: holding ? 'linear' : 'easeOut' },
+          opacity: { duration: 0.15 },
+        }}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          background: 'rgba(250, 51, 72, 0.18)',
+          transformOrigin: 'left center',
+          pointerEvents: 'none',
+        }}
+      />
+      <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+        {confirmed ? (
+          <>
+            <Check size={13.5} strokeWidth={2.4} />
+            <span>{doneLabel}</span>
+          </>
+        ) : (
+          <span>{holding ? '继续按住...' : label}</span>
+        )}
+      </span>
+    </motion.button>
+  );
+};
+
+/* ============================================================================
+ * 5. GrokInput & SearchInput — Crisp Hairline + Soft Focus Halo + Clear Morph
+ * ========================================================================== */
+interface GrokInputProps {
+  value: string;
+  onChange: (val: string) => void;
+  placeholder?: string;
+  prefixIcon?: React.ReactNode;
+  shortcutHint?: string;
+  type?: 'text' | 'password';
+  pill?: boolean;
+  clearable?: boolean;
+}
+
+export const GrokInput: React.FC<GrokInputProps> = ({
+  value,
+  onChange,
+  placeholder = '输入内容...',
+  prefixIcon,
+  shortcutHint,
+  type = 'text',
+  pill = false,
+  clearable = true,
+}) => {
+  const [focused, setFocused] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+
+  const actualType = type === 'password' ? (revealed ? 'text' : 'password') : 'text';
+
+  return (
+    <motion.div
+      animate={{
+        borderColor: focused ? '#18181B' : '#E5E5EA',
+        boxShadow: focused
+          ? '0 0 0 3.5px rgba(24, 24, 27, 0.065)'
+          : '0 1px 2px rgba(0, 0, 0, 0.015)',
+      }}
+      transition={{ duration: 0.16 }}
+      style={{
+        height: 38,
+        borderRadius: pill ? 999 : 13,
+        background: '#FFFFFF',
+        border: '1px solid #E5E5EA',
+        padding: '0 11px',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        width: '100%',
+      }}
+    >
+      {prefixIcon && (
+        <span
+          style={{
+            color: focused ? '#18181B' : '#8E8E96',
+            display: 'flex',
+            alignItems: 'center',
+            transition: 'color 0.15s',
+          }}
+        >
+          {prefixIcon}
+        </span>
+      )}
+
+      <input
+        type={actualType}
+        value={value}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontSize: 13,
+          color: '#18181B',
+        }}
+      />
+
+      {type === 'password' && (
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.88 }}
+          onClick={() => setRevealed((r) => !r)}
+          style={{
+            color: '#8E8E96',
+            display: 'flex',
+            alignItems: 'center',
+            padding: 3,
+          }}
+        >
+          {revealed ? <EyeOff size={14} /> : <Eye size={14} />}
+        </motion.button>
+      )}
+
+      <AnimatePresence>
+        {clearable && value.length > 0 && type !== 'password' && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, scale: 0.6 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.6 }}
+            whileHover={{ backgroundColor: '#E5E5EA' }}
+            whileTap={{ scale: 0.86 }}
+            transition={GROK_SPRING_SNAPPY}
+            onClick={() => onChange('')}
+            style={{
+              width: 18,
+              height: 18,
+              borderRadius: 999,
+              background: '#EFEFF2',
+              color: '#6E6E77',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <X size={11} strokeWidth={2.3} />
+          </motion.button>
+        )}
+      </AnimatePresence>
+
+      {shortcutHint && value.length === 0 && (
+        <kbd
+          style={{
+            padding: '2px 6px',
+            borderRadius: 6,
+            background: '#F3F3F5',
+            color: '#787880',
+            fontSize: 11,
+            fontFamily: 'SF Mono, ui-monospace, monospace',
+            fontWeight: 500,
+          }}
+        >
+          {shortcutHint}
+        </kbd>
+      )}
+    </motion.div>
+  );
+};
+
+/* ============================================================================
+ * 6. TagTokenInput — Inline Slack/Channel Token Pill Editor (`#频道` / `@成员`)
+ * ========================================================================== */
+export const TagTokenInput: React.FC<{
+  tags: string[];
+  onChange: (tags: string[]) => void;
+  placeholder?: string;
+}> = ({
+  tags,
+  onChange,
+  placeholder = '输入 #频道 或 @成员 回车添加...',
+}) => {
+  const [draft, setDraft] = useState('');
+  const [focused, setFocused] = useState(false);
+
+  const commitDraft = () => {
+    const clean = draft.trim();
+    if (!clean) return;
+    if (!tags.includes(clean)) {
+      onChange([...tags, clean]);
+    }
+    setDraft('');
+  };
+
+  return (
+    <motion.div
+      animate={{
+        borderColor: focused ? '#18181B' : '#E5E5EA',
+        boxShadow: focused
+          ? '0 0 0 3.5px rgba(24, 24, 27, 0.065)'
+          : 'none',
+      }}
+      style={{
+        minHeight: 40,
+        borderRadius: 14,
+        background: '#FFFFFF',
+        border: '1px solid #E5E5EA',
+        padding: '5px 9px',
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: 6,
+      }}
+    >
+      <AnimatePresence initial={false}>
+        {tags.map((tag) => (
+          <motion.span
+            layout
+            key={tag}
+            initial={{ opacity: 0, scale: 0.78 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.75 }}
+            transition={GROK_SPRING_SNAPPY}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '3px 8px',
+              borderRadius: 8,
+              background: '#F3F3F5',
+              color: '#1E1E22',
+              fontSize: 12.2,
+              fontFamily: 'SF Mono, ui-monospace, monospace',
+              fontWeight: 500,
+            }}
+          >
+            <span>{tag}</span>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.84 }}
+              onClick={() => onChange(tags.filter((t) => t !== tag))}
+              style={{
+                display: 'inline-flex',
+                color: '#8E8E96',
+                padding: 1,
+              }}
+            >
+              <X size={11.5} />
+            </motion.button>
+          </motion.span>
+        ))}
+      </AnimatePresence>
+
+      <input
+        value={draft}
+        onFocus={() => setFocused(true)}
+        onBlur={() => {
+          setFocused(false);
+          commitDraft();
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ',') {
+            e.preventDefault();
+            commitDraft();
+          } else if (e.key === 'Backspace' && draft === '' && tags.length > 0) {
+            onChange(tags.slice(0, -1));
+          }
+        }}
+        placeholder={tags.length === 0 ? placeholder : '继续添加...'}
+        style={{
+          flex: 1,
+          minWidth: 110,
+          fontSize: 12.8,
+          color: '#18181B',
+          padding: '3px 2px',
+        }}
+      />
+    </motion.div>
+  );
+};
+
+/* ============================================================================
+ * 7. RollingStepper — Tactile Numeric Counter with Vertical Spring Digit Flip
+ * ========================================================================== */
+export const RollingStepper: React.FC<{
+  value: number;
+  step?: number;
+  min?: number;
+  max?: number;
+  suffix?: string;
+  decimals?: number;
+  onChange: (next: number) => void;
+}> = ({
+  value,
+  step = 1,
+  min = 0,
+  max = 99,
+  suffix = '',
+  decimals = 0,
+  onChange,
+}) => {
+  const [dir, setDir] = useState<1 | -1>(1);
+
+  const adjust = (delta: number) => {
+    const next = Number(
+      Math.min(max, Math.max(min, value + delta)).toFixed(decimals)
+    );
+    if (next === value) return;
+    setDir(delta > 0 ? 1 : -1);
+    onChange(next);
+  };
+
+  return (
+    <div
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        height: 34,
+        padding: 3,
+        borderRadius: 999,
+        background: '#F3F3F5',
+        gap: 4,
+      }}
+    >
+      <motion.button
+        type="button"
+        disabled={value <= min}
+        whileHover={value > min ? { backgroundColor: '#FFFFFF' } : undefined}
+        whileTap={value > min ? { scale: 0.88 } : undefined}
+        transition={GROK_SPRING_SNAPPY}
+        onClick={() => adjust(-step)}
+        style={{
+          width: 28,
+          height: 28,
+          borderRadius: 999,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: value <= min ? '#C0C0C8' : '#18181B',
+        }}
+      >
+        <Minus size={13.5} strokeWidth={2.2} />
+      </motion.button>
+
+      <div
+        style={{
+          minWidth: 52,
+          height: 24,
+          position: 'relative',
+          overflow: 'hidden',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontVariantNumeric: 'tabular-nums',
+          fontSize: 13,
+          fontWeight: 600,
+          color: '#18181B',
+        }}
+      >
+        <AnimatePresence mode="popLayout" initial={false} custom={dir}>
+          <motion.span
+            key={value.toFixed(decimals)}
+            initial={{ opacity: 0, y: dir * 13, filter: 'blur(2px)' }}
+            animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+            exit={{ opacity: 0, y: -dir * 13, filter: 'blur(2px)' }}
+            transition={GROK_SPRING_SNAPPY}
+          >
+            {value.toFixed(decimals)}
+            {suffix}
+          </motion.span>
+        </AnimatePresence>
+      </div>
+
+      <motion.button
+        type="button"
+        disabled={value >= max}
+        whileHover={value < max ? { backgroundColor: '#FFFFFF' } : undefined}
+        whileTap={value < max ? { scale: 0.88 } : undefined}
+        transition={GROK_SPRING_SNAPPY}
+        onClick={() => adjust(step)}
+        style={{
+          width: 28,
+          height: 28,
+          borderRadius: 999,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: value >= max ? '#C0C0C8' : '#18181B',
+        }}
+      >
+        <Plus size={13.5} strokeWidth={2.2} />
+      </motion.button>
+    </div>
+  );
+};
+
+/* ============================================================================
+ * 8. GrokSwitch — Liquid Thumb Squash-Stretch Tactile Toggle Switch
+ * ========================================================================== */
+export const GrokSwitch: React.FC<{
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label?: string;
+  description?: string;
+  accent?: 'ink' | 'green';
+}> = ({ checked, onChange, label, description, accent = 'ink' }) => {
+  const [pressed, setPressed] = useState(false);
+  const activeBg = accent === 'green' ? '#22C55E' : '#18181B';
+
+  const switchEl = (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onPointerDown={() => setPressed(true)}
+      onPointerUp={() => setPressed(false)}
+      onPointerLeave={() => setPressed(false)}
+      onClick={() => onChange(!checked)}
+      style={{
+        width: 38,
+        height: 22,
+        borderRadius: 999,
+        padding: 2,
+        backgroundColor: checked ? activeBg : '#E5E5EA',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: checked ? 'flex-end' : 'flex-start',
+        flexShrink: 0,
+        transition: 'background-color 0.18s ease',
+      }}
+    >
+      <motion.span
+        layout
+        animate={{ width: pressed ? 21 : 18 }}
+        transition={{
+          layout: { type: 'spring', stiffness: 580, damping: 32 },
+          width: { type: 'spring', stiffness: 520, damping: 28 },
+        }}
+        style={{
+          height: 18,
+          borderRadius: 999,
+          background: '#FFFFFF',
+          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.18)',
+          display: 'block',
+        }}
+      />
+    </button>
+  );
+
+  if (!label) return switchEl;
+
+  return (
+    <div
+      onClick={() => onChange(!checked)}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        cursor: 'pointer',
+        userSelect: 'none',
+      }}
+    >
+      <div>
+        <div style={{ fontSize: 13, fontWeight: 500, color: '#18181B' }}>
+          {label}
+        </div>
+        {description && (
+          <div style={{ fontSize: 11.8, color: '#8E8E96', marginTop: 2 }}>
+            {description}
+          </div>
+        )}
+      </div>
+      <div onClick={(e) => e.stopPropagation()}>{switchEl}</div>
+    </div>
+  );
+};
+
+/* ============================================================================
+ * 9. GrokCheckbox — Animated SVG Stroke-Draw Squircle Checkbox
+ * ========================================================================== */
+export const GrokCheckbox: React.FC<{
+  checked: boolean;
+  indeterminate?: boolean;
+  onChange: (checked: boolean) => void;
+  label?: string;
+}> = ({ checked, indeterminate = false, onChange, label }) => {
+  const active = checked || indeterminate;
+
+  return (
+    <label
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 9,
+        cursor: 'pointer',
+        userSelect: 'none',
+      }}
+    >
+      <motion.button
+        type="button"
+        role="checkbox"
+        aria-checked={indeterminate ? 'mixed' : checked}
+        onClick={() => onChange(!checked)}
+        whileHover={{ scale: 1.06 }}
+        whileTap={{ scale: 0.88 }}
+        animate={{
+          backgroundColor: active ? '#18181B' : '#FFFFFF',
+          borderColor: active ? '#18181B' : '#D6D6DE',
+        }}
+        transition={GROK_SPRING_SNAPPY}
+        style={{
+          width: 19,
+          height: 19,
+          borderRadius: 6.5,
+          border: '1.5px solid #D6D6DE',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+        }}
+      >
+        <svg width="12" height="12" viewBox="0 0 14 14" fill="none">
+          {indeterminate ? (
+            <motion.path
+              d="M3 7H11"
+              pathLength={1}
+              strokeDasharray="1"
+              stroke="#FFFFFF"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              initial={{ strokeDashoffset: 1 }}
+              animate={{ strokeDashoffset: 0 }}
+              transition={{ duration: 0.18 }}
+            />
+          ) : (
+            <motion.path
+              d="M2.8 7.3L5.7 10.2L11.3 4.2"
+              pathLength={1}
+              strokeDasharray="1"
+              stroke="#FFFFFF"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              initial={false}
+              animate={{
+                strokeDashoffset: checked ? 0 : 1,
+                opacity: checked ? 1 : 0,
+              }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+            />
+          )}
+        </svg>
+      </motion.button>
+      {label && (
+        <span
+          style={{
+            fontSize: 13,
+            color: checked ? '#18181B' : '#3A3A42',
+            fontWeight: checked ? 500 : 400,
+          }}
+        >
+          {label}
+        </span>
+      )}
+    </label>
+  );
+};
+
+/* ============================================================================
+ * 10. GrokRadioCards — Signature [A] / [B] / [C] Keycap Radio Group
+ * ========================================================================== */
+export interface GrokRadioOption {
+  value: string;
+  keycap: string;
+  title: string;
+  desc?: string;
+}
+
+export const GrokRadioCards: React.FC<{
+  options: GrokRadioOption[];
+  value: string;
+  onChange: (val: string) => void;
+}> = ({ options, value, onChange }) => {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+      {options.map((opt) => {
+        const selected = opt.value === value;
+        return (
+          <motion.button
+            type="button"
+            key={opt.value}
+            onClick={() => onChange(opt.value)}
+            whileHover={{ y: -0.5 }}
+            whileTap={{ scale: 0.985 }}
+            animate={{
+              borderColor: selected ? '#18181B' : '#EAEAEF',
+              backgroundColor: selected ? '#FAFAFC' : '#FFFFFF',
+            }}
+            transition={GROK_SPRING_SNAPPY}
+            style={{
+              width: '100%',
+              padding: '10px 12px',
+              borderRadius: 14,
+              border: '1px solid #EAEAEF',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              textAlign: 'left',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <motion.span
+                animate={{
+                  backgroundColor: selected ? '#248BF5' : '#EFEFF2',
+                  color: selected ? '#FFFFFF' : '#55555D',
+                  scale: selected ? 1.04 : 1,
+                }}
+                transition={{ duration: 0.16 }}
+                style={{
+                  width: 21,
+                  height: 21,
+                  borderRadius: 6.5,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                {opt.keycap}
+              </motion.span>
+              <div>
+                <div
+                  style={{
+                    fontSize: 13,
+                    fontWeight: selected ? 600 : 500,
+                    color: '#18181B',
+                  }}
+                >
+                  {opt.title}
+                </div>
+                {opt.desc && (
+                  <div style={{ fontSize: 11.5, color: '#8E8E96', marginTop: 1.5 }}>
+                    {opt.desc}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div
+              style={{
+                width: 16,
+                height: 16,
+                borderRadius: 999,
+                border: selected ? '5px solid #18181B' : '1.5px solid #D4D4DC',
+                transition: 'all 0.16s ease',
+                flexShrink: 0,
+              }}
+            />
+          </motion.button>
+        );
+      })}
+    </div>
+  );
+};
+
+/* ============================================================================
+ * 11. GrokSlider — Elastic Thumb + Floating Value Capsule
+ * ========================================================================== */
+export const GrokSlider: React.FC<{
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  label?: string;
+  onChange: (val: number) => void;
+}> = ({
+  value,
+  min = 0,
+  max = 100,
+  step = 1,
+  unit = '',
+  label,
+  onChange,
+}) => {
+  const [dragging, setDragging] = useState(false);
+  const pct = Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
+
+  return (
+    <div style={{ width: '100%' }}>
+      {label && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 8,
+            fontSize: 12.5,
+          }}
+        >
+          <span style={{ color: '#48484F', fontWeight: 500 }}>{label}</span>
+          <span
+            style={{
+              fontFamily: 'SF Mono, ui-monospace, monospace',
+              fontSize: 12,
+              fontWeight: 600,
+              color: '#18181B',
+              background: '#F3F3F5',
+              padding: '1.5px 7px',
+              borderRadius: 999,
+            }}
+          >
+            {value}
+            {unit}
+          </span>
+        </div>
+      )}
+
+      <div
+        style={{
+          position: 'relative',
+          height: 24,
+          display: 'flex',
+          alignItems: 'center',
+        }}
+      >
+        {/* Track */}
+        <div
+          style={{
+            width: '100%',
+            height: dragging ? 7 : 5,
+            borderRadius: 999,
+            background: '#EAEAEF',
+            overflow: 'hidden',
+            transition: 'height 0.16s ease',
+          }}
+        >
+          <div
+            style={{
+              width: `${pct}%`,
+              height: '100%',
+              background: '#18181B',
+              borderRadius: 999,
+            }}
+          />
+        </div>
+
+        {/* Visual Spring Thumb */}
+        <motion.div
+          animate={{
+            scale: dragging ? 1.22 : 1,
+            boxShadow: dragging
+              ? '0 4px 14px rgba(0,0,0,0.22)'
+              : '0 1px 4px rgba(0,0,0,0.16)',
+          }}
+          transition={GROK_SPRING_SNAPPY}
+          style={{
+            position: 'absolute',
+            left: `calc(${pct}% - 9px)`,
+            width: 18,
+            height: 18,
+            borderRadius: 999,
+            background: '#FFFFFF',
+            border: '2px solid #18181B',
+            pointerEvents: 'none',
+          }}
+        />
+
+        {/* Native accessible range input overlay */}
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onPointerDown={() => setDragging(true)}
+          onPointerUp={() => setDragging(false)}
+          onBlur={() => setDragging(false)}
+          onChange={(e) => onChange(Number(e.target.value))}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            opacity: 0,
+            cursor: 'pointer',
+          }}
+        />
+      </div>
+    </div>
+  );
+};
+
+/* ============================================================================
+ * 12. GrokSegmented — Tracked OR Borderless Floating Pill Tabs (`layoutId`)
+ * ========================================================================== */
+export interface SegmentedItem {
+  value: string;
+  label: string;
+  badge?: string;
+}
+
+export const GrokSegmented: React.FC<{
+  id: string;
+  items: SegmentedItem[];
+  value: string;
+  onChange: (val: string) => void;
+  variant?: 'track' | 'floating' | 'underline';
+}> = ({ id, items, value, onChange, variant = 'track' }) => {
+  return (
+    <div
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        padding: variant === 'track' ? 3 : 0,
+        gap: variant === 'underline' ? 16 : 3,
+        borderRadius: variant === 'track' ? 999 : 0,
+        background: variant === 'track' ? '#F2F2F5' : 'transparent',
+        borderBottom:
+          variant === 'underline' ? '1px solid #ECECEF' : undefined,
+      }}
+    >
+      {items.map((item) => {
+        const active = item.value === value;
+        return (
+          <motion.button
+            type="button"
+            key={item.value}
+            onClick={() => onChange(item.value)}
+            whileTap={{ scale: 0.96 }}
+            style={{
+              position: 'relative',
+              padding:
+                variant === 'underline' ? '7px 2px 9px' : '5.5px 13px',
+              borderRadius: variant === 'underline' ? 0 : 999,
+              fontSize: 12.5,
+              fontWeight: active ? 600 : 500,
+              color: active ? '#161618' : '#7C7C85',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              transition: 'color 0.15s ease',
+            }}
+          >
+            {active && variant !== 'underline' && (
+              <motion.span
+                layoutId={`seg-pill-${id}`}
+                transition={GROK_SPRING_GLIDE}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  borderRadius: 999,
+                  background: variant === 'track' ? '#FFFFFF' : '#EFEFF2',
+                  boxShadow:
+                    variant === 'track'
+                      ? '0 1px 4px rgba(0, 0, 0, 0.07)'
+                      : 'none',
+                  zIndex: 0,
+                }}
+              />
+            )}
+
+            {active && variant === 'underline' && (
+              <motion.span
+                layoutId={`seg-line-${id}`}
+                transition={GROK_SPRING_GLIDE}
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  right: 0,
+                  bottom: -1,
+                  height: 2,
+                  borderRadius: 999,
+                  background: '#18181B',
+                }}
+              />
+            )}
+
+            <span style={{ position: 'relative', zIndex: 1 }}>
+              {item.label}
+            </span>
+            {item.badge && (
+              <span
+                style={{
+                  position: 'relative',
+                  zIndex: 1,
+                  fontSize: 10.5,
+                  padding: '0.5px 5.5px',
+                  borderRadius: 999,
+                  background: active ? '#18181B' : '#E5E5EA',
+                  color: active ? '#FFFFFF' : '#5E5E66',
+                }}
+              >
+                {item.badge}
+              </span>
+            )}
+          </motion.button>
+        );
+      })}
+    </div>
+  );
+};
+
+/* ============================================================================
+ * 13. GrokSelect — Elevated Floating Menu with Sliding Hover Highlight
+ * ========================================================================== */
+export interface GrokSelectOption {
+  value: string;
+  label: string;
+  hint?: string;
+}
+
+export const GrokSelect: React.FC<{
+  options: GrokSelectOption[];
+  value: string;
+  onChange: (val: string) => void;
+  prefixLabel?: string;
+}> = ({ options, value, onChange, prefixLabel }) => {
+  const [open, setOpen] = useState(false);
+  const [hoveredVal, setHoveredVal] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (!containerRef.current?.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDocClick);
+    return () => window.removeEventListener('mousedown', onDocClick);
+  }, [open]);
+
+  const current = options.find((o) => o.value === value) ?? options[0];
+
+  return (
+    <div ref={containerRef} style={{ position: 'relative', width: '100%' }}>
+      <motion.button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        whileHover={{ borderColor: '#D6D6DF' }}
+        whileTap={{ scale: 0.985 }}
+        transition={GROK_SPRING_SNAPPY}
+        style={{
+          width: '100%',
+          height: 38,
+          padding: '0 12px',
+          borderRadius: 13,
+          background: '#FFFFFF',
+          border: open ? '1px solid #18181B' : '1px solid #E5E5EA',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          fontSize: 13,
+        }}
+      >
+        <span style={{ color: '#18181B', fontWeight: 500 }}>
+          {prefixLabel ? `${prefixLabel}：` : ''}
+          {current?.label}
+        </span>
+        <motion.span
+          animate={{ rotate: open ? 180 : 0 }}
+          transition={GROK_SPRING_SNAPPY}
+          style={{ display: 'inline-flex', color: '#787880' }}
+        >
+          <ChevronDown size={14} />
+        </motion.span>
+      </motion.button>
+
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, y: -6, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.97 }}
+            transition={GROK_SPRING_SNAPPY}
+            onMouseLeave={() => setHoveredVal(null)}
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              top: 'calc(100% + 6px)',
+              background: '#FFFFFF',
+              border: '1px solid rgba(0, 0, 0, 0.085)',
+              borderRadius: 15,
+              padding: 5,
+              boxShadow: 'var(--shadow-popover)',
+              zIndex: 55,
+            }}
+          >
+            {options.map((opt) => {
+              const selected = opt.value === value;
+              const highlighted =
+                hoveredVal !== null ? hoveredVal === opt.value : selected;
+              return (
+                <button
+                  type="button"
+                  key={opt.value}
+                  onMouseEnter={() => setHoveredVal(opt.value)}
+                  onClick={() => {
+                    onChange(opt.value);
+                    setOpen(false);
+                  }}
+                  style={{
+                    position: 'relative',
+                    width: '100%',
+                    padding: '8px 10px',
+                    borderRadius: 10,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    fontSize: 12.8,
+                    color: '#18181B',
+                    textAlign: 'left',
+                  }}
+                >
+                  {highlighted && (
+                    <motion.span
+                      layoutId="select-hover-bg"
+                      transition={{
+                        type: 'spring',
+                        stiffness: 520,
+                        damping: 36,
+                      }}
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        borderRadius: 10,
+                        background: '#F3F3F6',
+                        zIndex: 0,
+                      }}
+                    />
+                  )}
+                  <span
+                    style={{
+                      position: 'relative',
+                      zIndex: 1,
+                      fontWeight: selected ? 600 : 450,
+                    }}
+                  >
+                    {opt.label}
+                    {opt.hint && (
+                      <span
+                        style={{
+                          marginLeft: 6,
+                          fontSize: 11.5,
+                          color: '#8E8E96',
+                          fontWeight: 400,
+                        }}
+                      >
+                        {opt.hint}
+                      </span>
+                    )}
+                  </span>
+                  {selected && (
+                    <span style={{ position: 'relative', zIndex: 1 }}>
+                      <Check size={13.5} strokeWidth={2.3} />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+/* ============================================================================
+ * 14. GrokAccordion — Smooth Progressive Disclosure Group
+ * ========================================================================== */
+export interface AccordionEntry {
+  id: string;
+  title: string;
+  meta?: string;
+  content: string;
+}
+
+export const GrokAccordion: React.FC<{ items: AccordionEntry[] }> = ({
+  items,
+}) => {
+  const [openId, setOpenId] = useState<string | null>(items[0]?.id ?? null);
+
+  return (
+    <div
+      style={{
+        border: '1px solid #ECECEF',
+        borderRadius: 16,
+        background: '#FFFFFF',
+        overflow: 'hidden',
+      }}
+    >
+      {items.map((item, idx) => {
+        const isOpen = openId === item.id;
+        return (
+          <div
+            key={item.id}
+            style={{
+              borderTop: idx > 0 ? '1px solid #F1F1F4' : undefined,
+            }}
+          >
+            <motion.button
+              type="button"
+              onClick={() => setOpenId(isOpen ? null : item.id)}
+              whileTap={{ backgroundColor: '#F7F7FA' }}
+              style={{
+                width: '100%',
+                padding: '12px 15px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                textAlign: 'left',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 550,
+                    color: '#18181B',
+                  }}
+                >
+                  {item.title}
+                </span>
+                {item.meta && (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      padding: '1px 6.5px',
+                      borderRadius: 999,
+                      background: '#F3F3F5',
+                      color: '#787880',
+                    }}
+                  >
+                    {item.meta}
+                  </span>
+                )}
+              </div>
+
+              <motion.span
+                animate={{ rotate: isOpen ? 180 : 0 }}
+                transition={GROK_SPRING_SNAPPY}
+                style={{ color: '#8E8E96', display: 'inline-flex' }}
+              >
+                <ChevronDown size={15} />
+              </motion.span>
+            </motion.button>
+
+            <AnimatePresence initial={false}>
+              {isOpen && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{
+                    height: { type: 'spring', stiffness: 440, damping: 35 },
+                    opacity: { duration: 0.16 },
+                  }}
+                  style={{ overflow: 'hidden' }}
+                >
+                  <div
+                    style={{
+                      padding: '0 15px 13px',
+                      fontSize: 12.8,
+                      lineHeight: 1.58,
+                      color: '#5E5E68',
+                    }}
+                  >
+                    {item.content}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+/* ============================================================================
+ * 15. GrokBadge — Status Pills with Optional Live Breathing Dot
+ * ========================================================================== */
+export const GrokBadge: React.FC<{
+  tone?: 'neutral' | 'running' | 'blue' | 'amber' | 'danger' | 'ink';
+  dot?: boolean;
+  children: React.ReactNode;
+}> = ({ tone = 'neutral', dot = false, children }) => {
+  const styles = {
+    neutral: { bg: '#F3F3F5', color: '#52525B', dotColor: '#8E8E96' },
+    running: { bg: '#ECFDF3', color: '#15803D', dotColor: '#22C55E' },
+    blue: { bg: '#EFF6FF', color: '#1D6FE2', dotColor: '#248BF5' },
+    amber: { bg: '#FFFBEB', color: '#B45309', dotColor: '#F59E0B' },
+    danger: { bg: '#FFF1F2', color: '#BE123C', dotColor: '#FA3348' },
+    ink: { bg: '#18181B', color: '#FFFFFF', dotColor: '#4ADE80' },
+  }[tone];
+
+  return (
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 5.5,
+        height: 24,
+        padding: '0 9.5px',
+        borderRadius: 999,
+        background: styles.bg,
+        color: styles.color,
+        fontSize: 11.8,
+        fontWeight: 500,
+      }}
+    >
+      {dot && (
+        <motion.span
+          animate={
+            tone === 'running' || tone === 'ink'
+              ? { scale: [1, 1.3, 1], opacity: [0.75, 1, 0.75] }
+              : undefined
+          }
+          transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+          style={{
+            width: 6,
+            height: 6,
+            borderRadius: 999,
+            background: styles.dotColor,
+            display: 'block',
+          }}
+        />
+      )}
+      {children}
+    </span>
+  );
+};

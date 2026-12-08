@@ -81,6 +81,7 @@ import {OperatorAttention} from './operator-attention.ts'
 import {PersonalAccount,AccountError,setupAccountSchema,loginAccountSchema,recoverAccountSchema,passwordSchema} from './personal-account.ts'
 import {accountPage} from './ui/account.ts'
 import {chatPage,chatAsset} from './ui/chat-page.ts'
+import {workspaceAssetsPath,workspaceUiAsset,workspaceUiPage} from './ui/workspace-ui-page.ts'
 import {ChatError} from './chat.ts'
 import {listWorkbenchFiles,readWorkbenchFile} from './chat-workbench-files.ts'
 import {chatTerminalRequest,terminalPath} from './chat-terminal-http.ts'
@@ -253,17 +254,24 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       const type=name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':name.endsWith('.png')?'image/png':name.endsWith('.svg')?'image/svg+xml':name.endsWith('.ico')?'image/x-icon':name.endsWith('.woff2')?'font/woff2':'application/octet-stream'
       res.writeHead(200,{'content-type':type});res.end(req.method==='HEAD'?undefined:asset);return
     }
+    if((req.method==='GET'||req.method==='HEAD')&&path.startsWith(workspaceAssetsPath)){
+      const asset=workspaceUiAsset(path.slice(workspaceAssetsPath.length))
+      if(!asset){send(res,404,{code:'not_found'});return}
+      res.writeHead(200,{'content-type':asset.type,'cache-control':'public, max-age=31536000, immutable'})
+      res.end(req.method==='HEAD'?undefined:asset.bytes);return
+    }
     if((req.method==='GET'||req.method==='HEAD')&&path==='/chat'){
       res.setHeader('content-security-policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'")
       res.setHeader('content-type','text/html; charset=utf-8')
-      const page=account.authorized(req)?chatPage():accountPage
+      const classic=new URL(req.url!,requestOrigin).searchParams.get('view')==='classic'
+      const page=account.authorized(req)?(!classic&&!options.configurationPreview?workspaceUiPage():undefined)??chatPage():accountPage
       res.end(req.method==='HEAD'?undefined:page);return
     }
     if ((req.method === 'GET' || req.method === 'HEAD') && ['/', '/configure', '/configure/', '/auth', '/account', '/usage', '/router-management', '/memory-workbench', '/webhook-workbench', '/router-proactive'].includes(path)) {
       if(path==='/memory-workbench'){res.writeHead(302,{location:'/configure#advanced/memory','cache-control':'no-store'});res.end();return}
       if(path==='/webhook-workbench'){res.writeHead(302,{location:'/configure'+new URL(req.url!,requestOrigin).search+'#automations','cache-control':'no-store'});res.end();return}
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'" })
-      const page=path==='/usage'?configurationPage:path==='/auth'||path==='/account'||!account.authorized(req)?accountPage:path==='/router-management'?routerManagementPage:path==='/router-proactive'?routerProactivePage:chatPage()
+      const page=path==='/usage'?configurationPage:path==='/auth'||path==='/account'||!account.authorized(req)?accountPage:path==='/router-management'?routerManagementPage:path==='/router-proactive'?routerProactivePage:path==='/'&&!options.configurationPreview?(workspaceUiPage()??chatPage()):chatPage()
       res.end(req.method==='HEAD'?undefined:page)
       return
     }
@@ -822,6 +830,15 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(options.configurationPreview&&req.method!=='GET'){send(res,403,{code:'preview_restricted'});return}
       const owner=account.status(req).user?.id??'local-operator'
       const query=new URL(req.url!,'http://localhost').searchParams
+      if(path==='/api/chat/workspace-bootstrap'&&req.method==='GET'){
+        const space=runtime.chat.space(owner)
+        send(res,200,{
+          conversations:runtime.chat.list(owner),preferredId:space.conversation?.id,
+          approvalMode:space.approvalMode,projects:runtime.chat.directProjects(),
+          models:runtime.chat.directModels(undefined,owner),user:account.status(req).user,
+          tools:configuredConnections(runtime.config.toolConnections),
+        });return
+      }
       if(path==='/api/chat/memory'&&req.method==='GET'){send(res,200,memoryWorkspace(runtime,owner));return}
       if(path==='/api/chat/memory'&&req.method==='POST'){send(res,200,await changeMemoryWorkspace(runtime,owner,await body(req)));return}
       if(path==='/api/chat/skills'&&req.method==='GET'){

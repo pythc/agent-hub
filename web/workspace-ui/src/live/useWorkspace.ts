@@ -1,0 +1,384 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MascotVariant } from '../components/BlobMascot';
+import type { ApprovalMode, AttachedFileItem, ChatSkillItem, DirectProject, ModelConnection, QuotedMessageRef, ReasoningEffort } from '../data/harness';
+import type { ChoiceOption } from '../data/bots';
+import { chat, command, preferences, request, threadPath } from './api';
+import type { Attachment, Bootstrap, Checkpoints, Conversation, Effort, SkillEntry, Snapshot, TeamUsage, Usage } from './contracts';
+import { bot, checkpoints, contextUsage, modelDefaults, schedulesFor, title, working } from './projection';
+
+interface Draft {
+  text: string;
+  skill: ChatSkillItem | null;
+  planMode: boolean;
+  quote: QuotedMessageRef | null;
+  attachments: AttachedFileItem[];
+}
+const locale = () => ({ locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+const validId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const fromLocation = () => {
+  const id = location.hash.match(/^#conversation\/([^/]+)(?:\/.*)?$/)?.[1] ?? '';
+  return validId.test(id) ? id : '';
+};
+const fail = (report: (message: string) => void, error: unknown) => {
+  if (!(error instanceof DOMException && error.name === 'AbortError')) report(error instanceof Error ? error.message : '操作未完成，请稍后重试。');
+};
+
+export function useWorkspace(report: (message: string) => void) {
+  const [startup, setStartup] = useState<Bootstrap>();
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [selected, setSelected] = useState(fromLocation);
+  const [primary, setPrimary] = useState('');
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [usage, setUsage] = useState<Usage>();
+  const [team, setTeam] = useState<TeamUsage[]>();
+  const [points, setPoints] = useState<Checkpoints>();
+  const [skills, setSkills] = useState<ChatSkillItem[]>([]);
+  const [modelCatalog, setModelCatalog] = useState<ModelConnection[]>([]);
+  const [approvalMode, setApproval] = useState<ApprovalMode>('ask');
+  const [variants, setVariants] = useState<Record<string, MascotVariant>>(() => preferences.read('variants', {}));
+  const capabilityCache = useRef(new Map<string, Promise<{ models: string[]; reasoning?: { efforts?: Effort[] } }>>());
+  const [attachments, setAttachments] = useState<AttachedFileItem[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const [sending, setSending] = useState('');
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [earlier, setEarlier] = useState<Snapshot['messages']>([]);
+  const [hasEarlier, setHasEarlier] = useState(true);
+  const selection = useRef(selected);
+  const pendingCreation = useRef<Promise<Conversation> | undefined>();
+  const activeSend = useRef<{ id: string; clientMessageId: string } | undefined>();
+  const submitting = useRef(false);
+  const current = snapshot?.conversation.id === selected ? snapshot : undefined;
+  const selectedRow = current?.conversation ?? conversations.find(item => item.id === selected);
+  selection.current = selected;
+
+  const upsert = useCallback((row: Conversation) => {
+    setConversations(list => {
+      const previous = list.find(item => item.id === row.id);
+      if (previous && previous.updatedAt > row.updatedAt) return list;
+      return [row, ...list.filter(item => item.id !== row.id)].sort((a, b) => b.updatedAt - a.updatedAt);
+    });
+  }, []);
+  const select = useCallback((id: string, hash = true) => {
+    if (selection.current === id) return;
+    selection.current = id;
+    setSelected(id);
+    setEarlier([]);
+    setHasEarlier(true);
+    setAttachments([]);
+    setUsage(undefined);
+    setTeam(undefined);
+    setPoints(undefined);
+    if (hash) history.replaceState(null, '', id ? '/chat#conversation/' + id : '/chat');
+  }, []);
+  const refresh = useCallback(async (id = selection.current, signal?: AbortSignal) => {
+    if (!id) return;
+    const view = await request<Snapshot>(threadPath(id) + '?withPending=1', { signal });
+    if (signal?.aborted || selection.current !== id) return;
+    setSnapshot(view);
+    upsert(view.conversation);
+  }, [upsert]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    request<Bootstrap>(chat + '/workspace-bootstrap', { signal: controller.signal }).then(data => {
+      if (controller.signal.aborted) return;
+      setStartup(data);
+      setConversations(data.conversations);
+      setApproval(data.approvalMode);
+      setModelCatalog(modelDefaults(data.models));
+      const first = data.conversations.find(item => item.id === data.preferredId) ?? data.conversations[0];
+      setPrimary(first?.id ?? '');
+      if (!data.conversations.some(item => item.id === selection.current)) select(first?.id ?? '');
+    }).catch(error => fail(report, error));
+    const follow = () => { const id = fromLocation(); if (id) select(id, false); };
+    window.addEventListener('hashchange', follow);
+    return () => { controller.abort(); window.removeEventListener('hashchange', follow); };
+  }, [report, select]);
+
+  // The event stream carries revision notices. Read one ownership-checked snapshot
+  // at a time and coalesce notices received while the request is in flight.
+  useEffect(() => {
+    if (!selected) return;
+    const controller = new AbortController();
+    const stream = new EventSource(threadPath(selected, '/events'));
+    let busy = false;
+    let dirty = false;
+    let timer = 0;
+    const read = async () => {
+      if (controller.signal.aborted) return;
+      if (busy) { dirty = true; return; }
+      busy = true;
+      try {
+        await refresh(selected, controller.signal);
+      } catch (error) {
+        fail(report, error);
+      } finally {
+        busy = false;
+        if (dirty && !controller.signal.aborted) { dirty = false; schedule(); }
+      }
+    };
+    const schedule = () => {
+      if (!timer) timer = window.setTimeout(() => { timer = 0; void read(); }, 80);
+    };
+    stream.addEventListener('change', schedule);
+    stream.addEventListener('reset', () => location.reload());
+    stream.addEventListener('open', schedule);
+    request<{ attachments: Attachment[] }>(threadPath(selected, '/attachments'), { signal: controller.signal }).then(value => {
+      if (!controller.signal.aborted) setAttachments(prev => {
+        const merged = new Map(prev.map(file => [file.id, file]));
+        for (const file of value.attachments) merged.set(file.id, { id: file.id, name: file.name, sizeBytes: file.bytes, conversationId: selected });
+        return [...merged.values()];
+      });
+    }).catch(() => {});
+    schedule();
+    return () => { controller.abort(); stream.close(); window.clearTimeout(timer); };
+  }, [selected, refresh, report]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void request<Usage>(threadPath(selected, '/context'), { signal: controller.signal })
+        .then(value => { if (!controller.signal.aborted) setUsage(value); })
+        .catch(() => {});
+    }, 180);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [selected, current?.contextActivity?.id, current?.contextActivity?.usageRevision, current?.run?.state]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = selected ? '?conversation=' + encodeURIComponent(selected) : '';
+    request<{ items: SkillEntry[] }>(chat + '/skills' + query, { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) setSkills(data.items.map(item => ({
+        id: item.id, name: item.name, description: item.description ?? '', source: item.source ?? '',
+        promptHint: '按技能 ' + item.name + ' 处理。',
+      })));
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [selected]);
+
+  const loadCapabilities = useCallback(async (backend?: string) => {
+    if (!backend) return;
+    const info = startup?.models.find(item => item.backend === backend);
+    if (!info) return;
+    const model = selectedRow?.backend === backend ? selectedRow.model : info.model;
+    const params = new URLSearchParams({ backend, ...(model ? { model } : {}) });
+    const allowed = new Set<Effort>(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+    const key = params.toString();
+    const cache = capabilityCache.current;
+    let pending = cache.get(key);
+    if (!pending) {
+      pending = request('/model-connections/capabilities?' + key);
+      cache.set(key, pending);
+      void pending.catch(() => cache.delete(key));
+    }
+    const data = await pending;
+    setModelCatalog(items => items.map(item => item.id !== backend ? item : {
+      ...item,
+      models: Array.from(new Set([model ?? item.defaultModel, ...data.models])).filter(Boolean).map(id => ({
+        id, contextWindow: selectedRow?.model === id ? usage?.capacity ?? 0 : 0,
+        efforts: id === model ? (data.reasoning?.efforts ?? []).filter(effort => allowed.has(effort)) : [],
+      })),
+    }));
+  }, [startup, selectedRow?.backend, selectedRow?.model, usage?.capacity]);
+
+  const applyVariant = useCallback((id: string, next: MascotVariant) => {
+    setVariants(prev => {
+      const value = { ...prev, [id]: next };
+      preferences.write('variants', value);
+      return value;
+    });
+  }, []);
+  const create = useCallback(async (options?: { project?: DirectProject; name?: string; variant?: MascotVariant }) => {
+    const row = options?.project
+      ? await command<Conversation>(chat + '/projects', { sourceId: options.project.id })
+      : await command<Conversation>(chat + '/conversations?mode=direct', {});
+    const renamed = options?.name?.trim()
+      ? await command<Conversation>(threadPath(row.id), { title: options.name.trim() }, 'PATCH')
+      : row;
+    upsert(renamed);
+    setPrimary(prev => prev || renamed.id);
+    if (options?.variant) applyVariant(renamed.id, options.variant);
+    select(renamed.id);
+    return renamed;
+  }, [select, upsert, applyVariant]);
+  const ensureThread = useCallback(async () => {
+    if (selection.current) return selection.current;
+    const running = pendingCreation.current ??= create();
+    try { return (await running).id; }
+    finally { if (pendingCreation.current === running) pendingCreation.current = undefined; }
+  }, [create]);
+  const rename = useCallback(async (id: string, heading: string) => {
+    const row = await command<Conversation>(threadPath(id), { title: heading }, 'PATCH');
+    upsert(row);
+    await refresh(id);
+  }, [upsert, refresh]);
+  const remove = useCallback(async (id: string) => {
+    await request(threadPath(id), { method: 'DELETE' });
+    const remaining = conversations.filter(item => item.id !== id);
+    setConversations(list => list.filter(item => item.id !== id));
+    setPrimary(prev => prev === id ? remaining[0]?.id ?? '' : prev);
+    if (selection.current === id) select(remaining[0]?.id ?? '');
+  }, [conversations, select]);
+  const chooseModel = useCallback(async (backendId: string, model: string, effort: ReasoningEffort | null) => {
+    const id = selection.current;
+    const path = id && selectedRow?.executionMode === 'direct' ? threadPath(id, '/model') : chat + '/direct-models';
+    const row = await command<Conversation>(path, { backendId, ...(model ? { model } : {}), effort });
+    upsert(row);
+    select(row.id);
+    if (row.id === id) await refresh(row.id);
+  }, [selectedRow?.executionMode, refresh, select, upsert]);
+  const changeApproval = useCallback(async (mode: ApprovalMode) => {
+    const value = await command<{ approvalMode: ApprovalMode }>(chat + '/space', { approvalMode: mode }, 'PATCH');
+    setApproval(value.approvalMode);
+  }, []);
+
+  const upload = useCallback(async (files: AttachedFileItem[]) => {
+    setUploading(count => count + 1);
+    try {
+      const id = await ensureThread();
+      const uploaded = await Promise.allSettled(files.map(async draft => {
+        if (!draft.file) throw new Error('附件没有可上传的文件内容。');
+        const file = draft.file;
+        return request<Attachment>(threadPath(id, '/attachments/' + draft.id) + '?name=' + encodeURIComponent(file.name),
+          { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+      }));
+      if (selection.current === id) {
+        setAttachments(list => [...list, ...uploaded.flatMap(item => item.status === 'fulfilled'
+          && !list.some(existing => existing.id === item.value.id)
+          ? [{ id: item.value.id, name: item.value.name, sizeBytes: item.value.bytes, conversationId: id }] : [])]);
+      }
+      const rejected = uploaded.find(item => item.status === 'rejected');
+      if (rejected?.status === 'rejected') throw rejected.reason;
+    } finally { setUploading(count => count - 1); }
+  }, [ensureThread]);
+  const removeAttachment = useCallback(async (id: string) => {
+    const target = selection.current;
+    await request(threadPath(target, '/attachments/' + encodeURIComponent(id)), { method: 'DELETE' });
+    if (selection.current === target) setAttachments(list => list.filter(file => file.id !== id));
+  }, []);
+  const send = useCallback(async (draft: Draft) => {
+    if (uploading) throw new Error('附件仍在上传。');
+    if (submitting.current) throw new Error('消息正在提交。');
+    submitting.current = true;
+    try {
+      const clientMessageId = crypto.randomUUID();
+      const id = await ensureThread();
+      activeSend.current = { id, clientMessageId };
+      setSending(id);
+      const freeQuestion = current?.harnessCards?.find(card => card.kind === 'question' && !card.request.options?.length && card.request.allowCustom !== false);
+      if (freeQuestion && !draft.attachments.length && !draft.skill) {
+        await command(threadPath(id, '/harness-cards'), { runId: freeQuestion.runId, id: freeQuestion.id, kind: 'question', answer: draft.text });
+      } else {
+        await command(threadPath(id, '/messages'), {
+          text: draft.text, clientMessageId, ...locale(),
+          ...(draft.skill ? { skillId: draft.skill.id } : {}),
+          ...(draft.quote ? { quote: { messageId: draft.quote.messageId } } : {}),
+          ...(draft.planMode ? { startPlan: true } : {}),
+          ...(current?.planning?.id && current.planning.state === 'question' ? { planningId: current.planning.id } : {}),
+          attachments: draft.attachments.filter(file => file.conversationId === id).map(file => file.id),
+        });
+        if (selection.current === id) setAttachments(list => list.filter(file => !draft.attachments.some(sent => sent.id === file.id)));
+      }
+      await refresh(id).catch(error => fail(report, error));
+    } finally {
+      submitting.current = false;
+      activeSend.current = undefined;
+      setSending('');
+    }
+  }, [current, ensureThread, refresh, report, uploading]);
+  const stop = useCallback(async (target = selection.current) => {
+    if (!target) return;
+    const sending = activeSend.current;
+    if (sending?.id === target) {
+      await command(threadPath(target, '/cancel'), { clientMessageId: sending.clientMessageId });
+    } else {
+      const view = current?.conversation.id === target ? current : await request<Snapshot>(threadPath(target));
+      if (view?.run) await command(threadPath(target, '/cancel'), { runId: view.run.id });
+    }
+    await refresh(target);
+  }, [current, refresh]);
+
+  const answerApproval = useCallback(async (cardId: string, approve: boolean) => {
+    const id = selection.current;
+    const card = current?.harnessCards?.find(item => item.id === cardId && item.kind === 'approval');
+    await (card
+      ? command(threadPath(id, '/harness-cards'), { runId: card.runId, id: cardId, kind: 'approval', decision: approve ? 'allow' : 'deny' })
+      : command(threadPath(id, '/approvals'), { id: cardId, value: approve ? 'accept' : 'decline' }));
+    await refresh(id);
+  }, [current?.harnessCards, refresh]);
+  const answerChoice = useCallback(async (cardId: string, choice: ChoiceOption) => {
+    const id = selection.current;
+    const card = current?.harnessCards?.find(item => item.id === cardId);
+    await (card
+      ? command(threadPath(id, '/harness-cards'), { runId: card.runId, id: cardId, kind: 'question', answer: choice.label })
+      : command(threadPath(id, '/decisions'), { messageId: cardId, answer: choice.label, ...locale() }));
+    await refresh(id);
+  }, [current?.harnessCards, refresh]);
+  const confirmPlan = useCallback(async (messageId: string) => {
+    const id = selection.current;
+    await command(threadPath(id, '/planning'), { messageId, action: 'confirm' });
+    await refresh(id);
+  }, [refresh]);
+  const loadInspector = useCallback(async (target: 'context' | 'checkpoints') => {
+    const id = selection.current;
+    if (!id) return;
+    if (target === 'context') {
+      const [reading, actors] = await Promise.all([
+        request<Usage>(threadPath(id, '/context')), request<TeamUsage[]>(threadPath(id, '/team-context')),
+      ]);
+      if (selection.current === id) { setUsage(reading); setTeam(actors); }
+    } else {
+      const data = await request<Checkpoints>(threadPath(id, '/checkpoints'));
+      if (selection.current === id) setPoints(data);
+    }
+  }, []);
+  const fork = useCallback(async (point: string) => {
+    const id = selection.current;
+    const branch = await command<Conversation>(threadPath(id, '/checkpoints'), { point, operationId: crypto.randomUUID() });
+    upsert(branch);
+    select(branch.id);
+  }, [select, upsert]);
+  const loadOlder = useCallback(async () => {
+    const oldest = earlier[0] ?? current?.messages[0];
+    if (!oldest || loadingEarlier || !hasEarlier || (earlier.length === 0 && !current?.hasMore)) return;
+    setLoadingEarlier(true);
+    try {
+      const data = await request<Snapshot>(threadPath(selected) + '?before=' + oldest.sequence);
+      if (selection.current === selected) {
+        setEarlier(prev => [...data.messages, ...prev.filter(item => !data.messages.some(value => value.id === item.id))]);
+        setHasEarlier(data.hasMore);
+      }
+    } finally { setLoadingEarlier(false); }
+  }, [current, earlier, hasEarlier, loadingEarlier, selected]);
+
+  const changeSchedule = useCallback(async (id: string, action: 'toggle' | 'run') => {
+    const target = selection.current;
+    const schedule = current?.schedules?.find(item => item.id === id);
+    if (!schedule) return;
+    await command(threadPath(target, '/schedules'), {
+      id, operationId: crypto.randomUUID(), expectedRevision: schedule.revision,
+      ...(action === 'run' ? { runNow: true } : { active: !schedule.active }),
+    }, 'PATCH');
+    await refresh(target);
+  }, [current?.schedules, refresh]);
+  const bots = useMemo(() => {
+    const view = current && earlier.length ? { ...current, messages: [...earlier.filter(item => !current.messages.some(last => last.id === item.id)), ...current.messages] } : current;
+    return conversations.map((value, index) => bot(value, view, variants[value.id], index, primary));
+  }, [conversations, current, earlier, variants, primary]);
+
+  return {
+    bots, selected, select, selectedRow, current, skills, modelCatalog, loadCapabilities, approvalMode,
+    projects: (startup?.projects ?? []).map(item => ({ id: item.id, label: item.label ?? item.cwd.split('/').at(-1) ?? item.id,
+      cwd: item.cwd, sandbox: item.sandbox ?? 'read-only', branch: '' } satisfies DirectProject)),
+    connectors: (startup?.tools ?? []).map(item => ({ id: item.id, name: item.label, category: item.transport,
+      connected: item.enabled, statusText: item.enabled ? '已启用' : '已停用', latencyMs: 0 })),
+    title: title(selectedRow?.title), user: startup?.user?.displayName,
+    isRunning: sending === selected && !!selected || working(current?.run?.state) || current?.reply?.state === 'running',
+    attachments, upload, removeAttachment, uploading: uploading > 0,
+    create, ensureThread, rename, remove, chooseModel, changeApproval, send, stop, answerApproval, answerChoice, confirmPlan, refresh,
+    applyVariant, usage: contextUsage(usage, team, current), checkpoints: checkpoints(points), loadInspector, fork, loadOlder,
+    canLoadOlder: hasEarlier && (!!earlier.length || !!current?.hasMore), loadingEarlier,
+    schedules: schedulesFor(current), changeSchedule, report,
+  };
+}

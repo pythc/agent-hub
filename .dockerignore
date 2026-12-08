@@ -24,6 +24,8 @@
 !bin/latex/**
 !web/
 !web/**
+web/workspace-ui/node_modules/
+web/workspace-ui/dist/
 !tests/
 !tests/**
 !plugins/

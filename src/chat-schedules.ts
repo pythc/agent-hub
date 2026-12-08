@@ -12,6 +12,7 @@ const command = z.object({
 export const chatScheduleChange = z.union([
   command.extend({ active: z.boolean() }).strict(),
   command.extend({ timing: timingInputSchema }).strict(),
+  command.extend({ runNow: z.literal(true) }).strict(),
 ])
 export type ChatScheduleChange = z.infer<typeof chatScheduleChange>
 export type ScheduleEdit = { active: boolean } | { timing: z.infer<typeof timingInputSchema> }

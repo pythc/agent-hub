@@ -1,0 +1,151 @@
+import type { ApprovalMode, CheckpointRecord, ContextUsageSnapshot, ModelConnection, ReasoningEffort } from '../data/harness';
+import type { LeadCall, TimelineAssistant } from '../components/preserved/timeline-types';
+import type { PreservedToolCall } from '../components/preserved/ThinkingActivityCard';
+
+export interface Conversation {
+  id: string;
+  title: string;
+  executionMode: 'direct' | 'team';
+  project?: string;
+  workspace?: string;
+  backend?: string;
+  model?: string;
+  effort?: ReasoningEffort | null;
+  sequence: number;
+  updatedAt: number;
+  createdAt: number;
+  archived?: boolean;
+  forkedFrom?: { conversation: string; point: string };
+}
+
+export interface ModelEntry {
+  backend: string;
+  label: string;
+  model?: string;
+  selected?: { model?: string; effort?: ReasoningEffort | null };
+}
+export type Effort = ModelConnection['models'][number]['efforts'][number];
+export interface ProjectEntry {
+  id: string;
+  label?: string;
+  cwd: string;
+  sandbox?: 'read-only' | 'workspace-write';
+}
+export interface Bootstrap {
+  conversations: Conversation[];
+  preferredId?: string;
+  approvalMode: ApprovalMode;
+  projects: ProjectEntry[];
+  models: ModelEntry[];
+  user?: { displayName: string };
+  tools: Array<{ id: string; label: string; enabled: boolean; transport: string }>;
+}
+export interface SkillEntry { id: string; name: string; description?: string; source?: string }
+export interface Attachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  bytes: number;
+  url: string;
+  previewUrl?: string;
+}
+export interface Delivery { id: string; name: string; size: number; preview?: string; mime?: string }
+export interface Choice { id?: string; label?: string; detail?: string; description?: string }
+export interface HarnessCard {
+  id: string;
+  runId: string;
+  kind: 'question' | 'approval';
+  request: { question?: string; options?: Choice[]; allowCustom?: boolean; name?: string; args?: Record<string, unknown> };
+}
+export interface Approval {
+  id: string;
+  state?: string;
+  status?: string;
+  title?: string;
+  facts?: Record<string, unknown>;
+  native?: { method?: string; params?: { command?: string } };
+  action?: string;
+  createdAt?: number;
+}
+export interface Message {
+  id: string;
+  runId: string;
+  role: 'user' | 'assistant' | 'bot';
+  text: string;
+  status?: string;
+  sequence: number;
+  createdAt: number;
+  commentary?: boolean;
+  opening?: boolean;
+  quote?: { messageId: string; text?: string; excerpt?: string; speaker?: string };
+  speaker?: { id: string; label: string; kind: string };
+  attachments?: Attachment[];
+  deliveries?: Delivery[];
+  assistants?: TimelineAssistant[];
+  fileChanges?: Array<{ id?: string; path: string; added?: number; removed?: number; binary?: boolean;
+    hunks: Array<{ oldStart: number; newStart: number; lines: string[] }> }>;
+}
+export interface Run {
+  id: string;
+  state: string;
+  createdAt: number;
+  recovery?: { reason?: string };
+  startedAt?: number;
+  endedAt?: number;
+  foregroundEndedAt?: number;
+}
+export interface Call extends Omit<LeadCall, 'kind' | 'trace'> {
+  kind: string;
+  target?: string;
+  workerName?: string;
+  trace?: PreservedToolCall['trace'];
+}
+export interface Planning {
+  id?: string;
+  messageId?: string;
+  state: string;
+  proposal?: { title?: string; objective?: string; steps?: Array<string | { title?: string; text?: string }> };
+  question?: string | { question: string; options?: string[] };
+  options?: string[];
+}
+export interface Schedule {
+  id: string;
+  name: string;
+  active: boolean;
+  revision: number;
+  timing: { kind?: string; time?: string; hour?: number; minute?: number; at?: number; timeZone?: string; days?: string[] };
+  lastRun: { state: string; at: number } | null;
+}
+export interface Snapshot {
+  conversation: Conversation;
+  messages: Message[];
+  hasMore: boolean;
+  run: Run | null;
+  contextActivity?: { id: string; usageRevision?: number };
+  reply?: { runId: string; state: string } | null;
+  calls: Call[];
+  assistants: TimelineAssistant[];
+  harnessCards: HarnessCard[];
+  pendingCards?: Array<{ kind: string; question?: { id: string; question: string; options?: Choice[] }; approval?: Approval }>;
+  approvals: Approval[];
+  planning?: Planning | null;
+  schedules: Schedule[];
+  deliveries: Delivery[];
+  browsers?: Array<{ id: string; url?: string; title?: string; control?: string }>;
+}
+export type Usage = Omit<ContextUsageSnapshot, 'capacity'> & { capacity: number | null };
+export interface TeamUsage {
+  agentId: string | null;
+  workerId: string | null;
+  role: string;
+  model: string | null;
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  capacity: number | null;
+  activity: string;
+}
+export interface Checkpoints {
+  records: Array<Omit<CheckpointRecord, 'kind'> & { kind: CheckpointRecord['kind'] | 'handoff' }>;
+  branches: Array<{ id: string; title: string; parent: string }>;
+  before?: string;
+}

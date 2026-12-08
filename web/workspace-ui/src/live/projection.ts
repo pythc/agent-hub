@@ -1,0 +1,178 @@
+import type { BotProfile, ChatMessageItem, ChoiceOption } from '../data/bots';
+import type { MascotVariant } from '../components/BlobMascot';
+import type { PreservedProcessEntry } from '../components/preserved/ThinkingActivityCard';
+import type { CheckpointRecord, ContextUsageSnapshot, ModelConnection, ScheduledTaskItem } from '../data/harness';
+import type { Bootstrap, Call, Checkpoints, Conversation, HarnessCard, Message, Schedule, Snapshot, TeamUsage, Usage } from './contracts';
+import { threadPath } from './api';
+
+export const emptyUsage: ContextUsageSnapshot = { model: '', inputTokens: null, cachedInputTokens: null, capacity: 0 };
+export const working = (state?: string) => state === 'running' || state === 'queued' || state === 'cancel_requested';
+export const title = (value?: string) => value?.trim() || '新助理';
+export const sizeLabel = (n: number) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+const variants: MascotVariant[] = ['slack-manager', 'harness-audit', 'x-intel', 'x-ops'];
+
+function toolEntry(call: Call): PreservedProcessEntry {
+  return {
+    key: call.id, kind: 'tool', actorLabel: call.workerName, at: call.startedAt,
+    call: { id: call.id, name: call.name, kind: call.kind === 'status' ? 'status' : 'tool',
+      state: call.state === 'running' || call.state === 'completed' ? call.state : 'failed',
+      target: call.target || call.trace?.label || call.action, trace: call.trace, workerName: call.workerName },
+  };
+}
+
+function attachmentUrl(url?: string) {
+  return url && /^\/(?:api\/chat\/conversations\/|api\/browser\/screenshots\/)/.test(url) ? url : undefined;
+}
+
+function message(value: Message, id: string): ChatMessageItem {
+  const files = (value.attachments ?? []).map(file => ({
+    id: file.id, name: file.name, sizeLabel: sizeLabel(file.bytes), url: attachmentUrl(file.url),
+    previewUrl: attachmentUrl(file.previewUrl),
+  }));
+  for (const file of value.deliveries ?? []) {
+    if (files.some(item => item.id === file.id)) continue;
+    const url = threadPath(id, '/deliveries/' + encodeURIComponent(file.id));
+    files.push({ id: file.id, name: file.name, sizeLabel: sizeLabel(file.size), url,
+      previewUrl: file.preview === 'image' ? url + '?preview=1' : undefined });
+  }
+  return {
+    id: value.id, role: value.role === 'user' ? 'user' : 'bot',
+    paragraphs: value.text ? value.text.split(/\n\s*\n/) : [],
+    senderName: value.speaker?.kind === 'worker' ? value.speaker.label : undefined,
+    quote: value.quote && { speaker: value.quote.speaker ?? '', text: value.quote.excerpt ?? value.quote.text ?? '' },
+    attachments: files.length ? files : undefined,
+  };
+}
+
+function cardMessage(card: HarnessCard): ChatMessageItem | undefined {
+  if (card.kind === 'approval') {
+    const args = card.request.args ?? {};
+    return { id: 'approval:' + card.id, role: 'bot',
+      approvalCard: { id: card.id, title: card.request.name ?? '审批请求', scope: '当前会话',
+        command: typeof args.command === 'string' ? args.command : JSON.stringify(args), status: 'pending' } };
+  }
+  const options: ChoiceOption[] = (card.request.options ?? []).slice(0, 26).flatMap((option, index) => option.label
+    ? [{ key: String.fromCharCode(65 + index), label: option.label, description: option.detail ?? option.description, followUpBubbles: [] }]
+    : []);
+  return { id: 'question:' + card.id, role: 'bot', paragraphs: options.length ? [] : [card.request.question ?? '等待答复'],
+    ...(options.length ? { choiceCard: { id: card.id, question: card.request.question ?? '', selectedKey: null, options } } : {}) };
+}
+
+export function transcript(snapshot: Snapshot) {
+  const calls = new Map<string, Call[]>();
+  for (const call of snapshot.calls ?? []) {
+    if (call.kind !== 'tool' && call.kind !== 'status') continue;
+    const items = calls.get(call.runId) ?? [];
+    items.push(call);
+    calls.set(call.runId, items);
+  }
+  const activity = new Map<string, PreservedProcessEntry[]>();
+  for (const value of snapshot.messages) {
+    if (value.commentary || value.opening) {
+      const entries = activity.get(value.runId) ?? [];
+      if (value.text) entries.push({ key: value.id, kind: 'commentary', at: value.createdAt, text: value.text });
+      activity.set(value.runId, entries);
+    }
+  }
+  const result: ChatMessageItem[] = [];
+  const emitted = new Set<string>();
+  const appendActivity = (id: string) => {
+    if (emitted.has(id)) return;
+    const entries = [...(activity.get(id) ?? []), ...(calls.get(id) ?? []).map(toolEntry)];
+    if (!entries.length) return;
+    emitted.add(id);
+    entries.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+    const active = snapshot.run?.id === id && working(snapshot.run.state);
+    const lastActivity = entries.at(-1)?.at ?? 0;
+    result.push({ id: 'activity:' + id, role: 'bot', processActivity: {
+      entries, running: active, elapsedSeconds: Math.max(0, Math.round(((active ? Date.now() : lastActivity) - (entries[0]?.at ?? lastActivity)) / 1000)),
+    } });
+  };
+  for (const value of snapshot.messages) {
+    if (value.commentary || value.opening) continue;
+    if (value.role !== 'user') appendActivity(value.runId);
+    result.push(message(value, snapshot.conversation.id));
+  }
+  if (snapshot.run) appendActivity(snapshot.run.id);
+  for (const card of snapshot.harnessCards ?? []) {
+    const item = cardMessage(card);
+    if (item) result.push(item);
+  }
+  const harnessIds = new Set(snapshot.harnessCards?.map(card => card.id));
+  for (const approval of snapshot.approvals ?? []) {
+    const state = approval.state ?? approval.status;
+    if (harnessIds.has(approval.id) || state && state !== 'pending') continue;
+    result.push({ id: 'approval:' + approval.id, role: 'bot', approvalCard: { id: approval.id,
+      title: approval.title ?? approval.action ?? '审批请求', scope: '当前会话', status: 'pending',
+      command: String(approval.facts?.command ?? approval.native?.params?.command ?? '') } });
+  }
+  const planning = snapshot.planning;
+  if (planning?.messageId && planning.proposal && ['review','proposed'].includes(planning.state)) {
+    result.push({ id: 'plan:' + planning.messageId, role: 'bot', planCard: {
+      id: planning.messageId, title: planning.proposal.title ?? planning.proposal.objective ?? '执行计划',
+      steps: (planning.proposal.steps ?? []).map(step => typeof step === 'string' ? step : step.title ?? step.text ?? ''),
+    } });
+  }
+  return result;
+}
+
+export function bot(row: Conversation, snapshot: Snapshot | undefined, variant: MascotVariant | undefined, index: number, primary?: string): BotProfile {
+  const view = snapshot?.conversation.id === row.id ? snapshot : undefined;
+  const messages = view ? transcript(view) : [];
+  const running = working(view?.run?.state);
+  return {
+    id: row.id, name: row.id === primary && !row.title ? 'Roppo' : title(row.title),
+    variant: variant ?? (row.id === primary ? 'alex' : variants[index % variants.length]),
+    isCoordinator: row.id === primary, preview: messages.at(-1)?.paragraphs?.join(' ') ?? '',
+    statusPopoverText: running ? '正在处理当前请求' : '暂无运行中的请求',
+    computerStatus: running ? 'running' : 'sleeping', computerTask: running ? '正在执行' : '空闲',
+    routines: (view?.schedules ?? []).map(s => ({ id: s.id, title: s.name, enabled: s.active, scheduleHint: scheduleTime(s) })),
+    knowledge: [], messages, quickPrompts: [],
+  };
+}
+
+export function schedulesFor(snapshot?: Snapshot): ScheduledTaskItem[] {
+  return (snapshot?.schedules ?? []).map(s => ({
+    id: s.id, title: s.name, cron: scheduleTime(s), target: title(snapshot?.conversation.title), enabled: s.active,
+    lastRun: s.lastRun ? new Date(s.lastRun.at).toLocaleString('zh-CN') + ' · ' + s.lastRun.state : '尚未运行',
+  }));
+}
+
+function scheduleTime(schedule: Schedule) {
+  const timing = schedule.timing;
+  if (timing.time) return timing.time;
+  if (typeof timing.at === 'number') return new Date(timing.at).toLocaleString('zh-CN');
+  if (typeof timing.hour === 'number') return [timing.hour, timing.minute ?? 0].map(n => String(n).padStart(2, '0')).join(':');
+  return timing.kind ?? '';
+}
+
+export function contextUsage(usage: Usage | undefined, team: TeamUsage[] | undefined, snapshot?: Snapshot): ContextUsageSnapshot {
+  return {
+    ...(usage ?? emptyUsage), capacity: usage?.capacity ?? 0,
+    composition: usage?.composition ? { ...usage.composition, toolOutput: usage.composition.toolOutput ?? 0, reasoning: usage.composition.reasoning ?? 0 } : undefined,
+    teamActors: team?.flatMap(row => {
+      if (row.inputTokens === null) return [];
+      const assistant = snapshot?.assistants?.find(a => a.id === row.agentId || a.assistantId === row.agentId);
+      return [{ id: row.activity, name: assistant?.title ?? row.workerId ?? (row.role === 'router' ? 'Roppo' : '助手'),
+        role: row.role, model: row.model ?? '', inputTokens: row.inputTokens,
+        cachedInputTokens: row.cachedInputTokens ?? 0, capacity: row.capacity ?? 0, taskLabel: assistant?.shortTitle ?? '' }];
+    }),
+  };
+}
+
+export function checkpoints(page?: Checkpoints): CheckpointRecord[] {
+  return (page?.records ?? []).map(point => {
+    const branch = page?.branches.find(item => item.parent === point.id);
+    return { ...point, kind: point.kind === 'handoff' ? 'assistant' : point.kind,
+      label: point.label || point.text.slice(0, 80),
+      branchTitle: branch?.title, branchThreadId: branch?.id };
+  });
+}
+
+export function modelDefaults(entries: Bootstrap['models']): ModelConnection[] {
+  return entries.map(entry => {
+    const model = entry.selected?.model ?? entry.model ?? '';
+    return { id: entry.backend, label: entry.label, defaultModel: model,
+      models: [{ id: model, contextWindow: 0, efforts: entry.selected?.effort ? [entry.selected.effort] : [] }] };
+  });
+}

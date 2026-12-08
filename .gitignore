@@ -19,6 +19,7 @@ deployment/*.plist
 .DS_Store
 
 /dist/chat/
+/dist/workspace-ui/
 /dist/engines/
 /dist/ssh-workspace/
 /dist/tectonic/
