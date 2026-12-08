@@ -95,6 +95,6 @@ it('hides expired cards and unregisters the live store when the turn finishes', 
   expect(() => store.decideQuestion('me', run.runId, { id, answer: 'x' })).toThrow(
     'no longer pending',
   )
-  store.finish('me', run.runId, 'complete', 'done')
+  store.finish('me', run.runId, 'completed', 'done')
   expect(liveHarnessTurnStore(run.runId)).toBeUndefined()
 })
