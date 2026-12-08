@@ -550,3 +550,43 @@ test('Gemini binds signed history to endpoint, model and credential scope indepe
   await assert.rejects(provider.step({ ...input, messages: legacy }), /Legacy Gemini signature history/)
   assert.equal(requests.length, 2)
 })
+
+test('Gemini surfaces the Google RPC reason so a bad key is not a generic invalid request', async (t) => {
+  const { createGeminiProvider } = await import('../dist/index.js')
+  const input = {
+    messages: [{ role: 'user', content: 'test' }],
+    tools: [],
+    signal: new AbortController().signal,
+  }
+  for (const [status, reason, category] of [
+    [400, 'API_KEY_INVALID', 'authentication'],
+    [404, 'MODEL_NOT_FOUND', 'invalid_request'],
+  ]) {
+    const { baseUrl } = await fixture(t, (res) =>
+      res
+        .writeHead(status, { 'content-type': 'application/json' })
+        .end(
+          JSON.stringify({
+            error: {
+              code: status,
+              message: 'synthetic provider failure',
+              status: 'INVALID_ARGUMENT',
+              details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason }],
+            },
+          }),
+        ),
+    )
+    const provider = createGeminiProvider({ baseUrl, model: 'fixture', apiKey: 'synthetic-key' })
+    let caught
+    try {
+      await provider.step(input)
+    } catch (error) {
+      caught = error
+    }
+    assert.ok(caught, 'expected a provider error for HTTP ' + status)
+    assert.equal(caught.category, category)
+    assert.equal(caught.details.status, status)
+    assert.equal(caught.details.providerCode, reason)
+    assert.match(caught.message, new RegExp('HTTP ' + status + ' · ' + reason))
+  }
+})

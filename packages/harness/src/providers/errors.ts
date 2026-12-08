@@ -12,6 +12,8 @@ export type ModelErrorCategory =
 
 export interface ModelErrorDetails {
   status?: number
+  /** Bounded provider error code, e.g. a Google RPC reason such as API_KEY_INVALID. */
+  providerCode?: string
   requestId?: string
   retryAfterMs?: number
   partialOutput?: boolean
@@ -65,7 +67,19 @@ export function responseDetails(headers: Headers): ModelErrorDetails {
 
 export function providerError(status?: number, body?: unknown, details: ModelErrorDetails = {}) {
   const error = body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
-  const codes = [error.code, error.type, error.status]
+  // Google-style error bodies carry the machine-readable reason in a nested
+  // details array (e.g. { "@type": ".../ErrorInfo", "reason": "API_KEY_INVALID" }),
+  // while the top-level code is numeric and the status is a generic RPC name.
+  // Without the reason, a bad Gemini key (HTTP 400, not 401) is indistinguishable
+  // from any other invalid request, and the host cannot classify it.
+  const reason = (Array.isArray(error.details) ? error.details : [])
+    .map((item) => (item && typeof item === 'object' ? (item as Record<string, unknown>).reason : undefined))
+    .find((value): value is string => typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,100}$/.test(value))
+  const providerCode =
+    reason ??
+    (typeof error.status === 'string' && /^[A-Z][A-Z0-9_]{1,100}$/.test(error.status) ? error.status : undefined) ??
+    (typeof error.code === 'string' && /^[A-Z][A-Z0-9_]{1,100}$/.test(error.code) ? error.code : undefined)
+  const codes = [error.code, error.type, error.status, reason]
     .filter((s) => typeof s === 'string')
     .join(' ')
     .toLowerCase()
@@ -74,7 +88,8 @@ export function providerError(status?: number, body?: unknown, details: ModelErr
   if (
     status === 401 ||
     status === 403 ||
-    /authentication_error|permission_denied|unauthenticated/.test(codes)
+    providerCode === 'API_KEY_INVALID' ||
+    /authentication_error|permission_denied|unauthenticated|api_key_invalid/.test(codes)
   )
     category = 'authentication'
   else if (
@@ -102,8 +117,10 @@ export function providerError(status?: number, body?: unknown, details: ModelErr
         : 'protocol'
   return new ModelProviderError(
     category,
-    status ? 'Model provider returned HTTP ' + status : 'Model provider reported ' + category,
-    { ...(status !== undefined && { status }), ...details },
+    status
+      ? 'Model provider returned HTTP ' + status + (providerCode ? ' · ' + providerCode : '')
+      : 'Model provider reported ' + category + (providerCode ? ' · ' + providerCode : ''),
+    { ...(status !== undefined && { status }), ...(providerCode && { providerCode }), ...details },
   )
 }
 

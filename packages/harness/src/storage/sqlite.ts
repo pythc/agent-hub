@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { originalSchema, sqliteOriginals } from './original-bodies.js'
 import { evidenceSchema, indexSession, openSessionEvidence } from './session-evidence.js'
 import { recordDecision } from './approvals.js'
-import type { ApprovalDecision } from '../contracts/index.js'
+import { recordQuestionDecision } from './answers.js'
+import type { ApprovalDecision, UserQuestionDecision } from '../contracts/index.js'
 import { planRetry } from './retry.js'
 import { journalSchema, sessionSchema, released, writerHasExited, writerIdentity } from './execution.js'
 import type {
@@ -352,6 +353,12 @@ export class SqliteRunStore implements RunStore {
   decideApproval(principal: string, runId: string, decision: ApprovalDecision): void {
     this.transaction(() =>
       recordDecision(this.db, principal, runId, decision, (event) => this.insertEvent(runId, event)),
+    )
+  }
+
+  decideQuestion(principal: string, runId: string, decision: UserQuestionDecision): void {
+    this.transaction(() =>
+      recordQuestionDecision(this.db, principal, runId, decision, (event) => this.insertEvent(runId, event)),
     )
   }
 

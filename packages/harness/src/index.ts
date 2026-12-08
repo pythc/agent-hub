@@ -4,6 +4,8 @@ export { EvidenceIndex, evidenceTerms, passages, type EvidencePassage, type Sess
 export { PeerInbox } from './runtime/peer-inbox.js'
 export { PeerTeam, peerBoard, peerInput, peerInstructions, type PeerLetter, type PeerMember, type PeerState } from './runtime/peer-team.js'
 export { writeTodos, readTodos, todoTools, todoReceipt, todoGuidance, type TodoBoard, type TodoItem } from './runtime/todos.js'
+export { questionTools, questionGuidance, parseAskUser, type UserQuestion, type QuestionOption, type AskUserArgs } from './runtime/questions.js'
+export { awaitQuestion } from './runtime/question.js'
 export { TaskTeam, type TeamStore } from './runtime/team.js'
 export { parseDelegation, schedule as scheduleDelegation, withDependencyProposals } from './runtime/delegate.js'
 export { runHarness } from './runtime/run.js'

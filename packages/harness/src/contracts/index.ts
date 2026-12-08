@@ -142,6 +142,12 @@ export interface ApprovalDecision {
   decision: 'allow' | 'deny'
 }
 
+/** The user's answer to one ask_user question, bound to its journal id. */
+export interface UserQuestionDecision {
+  id: string
+  answer: string
+}
+
 export type ResultDurability = 'invocation' | 'process' | 'durable' | 'unspecified'
 
 /** Payload access is host scoped. The run journal retains ownership and enforces grants on every read. */
@@ -165,6 +171,7 @@ export interface RunStore {
   /** Optional backing for retained original payloads (e.g. a SQLite file). */
   readonly originalBodies?: OriginalBodyStore
   decideApproval?(principal: string, runId: string, decision: ApprovalDecision): void
+  decideQuestion?(principal: string, runId: string, decision: UserQuestionDecision): void
   command?(principal: string, runId: string, command: RunCommand): void
   attachSession?(principal: string, runId: string, sessionId: string, binding: string, recentTurns?: number, historyBytes?: number): Message[]
   sessionEvidence?(principal: string, runId: string): SessionEvidence | undefined
@@ -238,6 +245,8 @@ export interface RunOptions {
   roles?: Readonly<Record<string, AgentRole>>
   /** Ask the principal to approve individual tool operations before admission. */
   approvals?: { tools: readonly string[]; timeoutMs: number }
+  /** Offer the ask_user tool so the model can ask the principal one question. */
+  questions?: { timeoutMs: number }
   /** Capture the exact starting versions. Null means a new file may be proposed. */
   captureFiles?: (files: readonly string[], context: ToolContext) => Promise<WorkspaceFiles>
   provider: ModelProvider

@@ -36,6 +36,8 @@ import { ToolDispatch } from '../tools/dispatch.js'
 import { configure } from './configuration.js'
 import { outputAcceptance } from './acceptance.js'
 import { awaitApproval } from './approval.js'
+import { awaitQuestion } from './question.js'
+import { parseAskUser, questionGuidance, questionTools } from './questions.js'
 import { budget } from './budget.js'
 import { handoffs, inlineDelegation, reportPage, reportReader } from './handoff.js'
 import { TaskTeam, teamDefinitions } from './team.js'
@@ -84,6 +86,7 @@ interface Task {
   allowDelegation: boolean
   peersAllowed?:boolean
   checklist?: ToolDefinition[]
+  questions?: ToolDefinition[]
   todos?: TodoBoard
   depth: number
   signal: AbortSignal
@@ -125,6 +128,9 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
     approvals: options.approvals && {
       tools: [...options.approvals.tools],
       timeoutMs: options.approvals.timeoutMs,
+    },
+    questions: options.questions && {
+      timeoutMs: options.questions.timeoutMs,
     },
     deliverables: options.deliverables?.map((item) => ({ ...item })),
     roles:
@@ -384,6 +390,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
         const task: Task = {
           peersAllowed,
           checklist: parent.checklist?.filter(t => !role?.tools || role.tools.includes(t.name)),
+          questions: parent.questions?.filter(t => !role?.tools || role.tools.includes(t.name)),
           fileReads: new FileReadCoverage(),
           canPageReports: compactReports && upstream.some(view => view.truncated === true),
           parentId: parent.id,
@@ -471,9 +478,10 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
     const recall = call.name === contextRecall.name ? task.recallContext : undefined
     const delegating = canDelegate(task) && call.name === 'delegate'
     const todo = task.checklist?.find(t => t.name === call.name)
+    const question = task.questions?.find(t => t.name === call.name)
     const coordination = call.name === reportReader.name && task.canPageReports
       ? reportReader
-      : todo ?? peerTools.find(t=>t.name===call.name && !!peers && (task.peersAllowed || !task.depth && t.name==='team_board' && canDelegate(task))) ??
+      : todo ?? question ?? peerTools.find(t=>t.name===call.name && !!peers && (task.peersAllowed || !task.depth && t.name==='team_board' && canDelegate(task))) ??
         (options.asyncTeam && canDelegate(task) ? teamTools.find((t) => t.name === call.name) : undefined)
     const spawn = () => {
       const raw = parseArgs(call)
@@ -674,6 +682,20 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
           task.todos = writeTodos(task.todos, args)
           value = todoReceipt(task.todos, !task.depth && canDelegate(task))
         } else if (todo) value = readTodos(task.todos, args)
+        else if (question) {
+          const asked = parseAskUser(args)
+          const waited = await awaitQuestion(
+            log,
+            options.questions!,
+            { ...details, runId, taskId: task.id, grantDigest: effectiveGrant, inputDigest: digest },
+            asked,
+            signal,
+          )
+          value =
+            waited.answer === null
+              ? { answered: false, error: 'No answer before the deadline. Continue without it or ask again later.' }
+              : { answered: true, answer: waited.answer, ...(waited.optionId && { optionId: waited.optionId }) }
+        }
         else if(coordination && peerTools.includes(coordination))value=peers!.call(call.name,task.id,op,args) as unknown as Json
         else if (recall) value = recall(args)
         else if (delegating) {
@@ -838,7 +860,10 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
 
   async function loop(task: Task): Promise<string> {
     const messages: Message[] = []
-    const guidance = task.checklist?.some(t => t.name === 'todo_write') && todoGuidance(!task.depth && canDelegate(task))
+    const guidance = [
+      task.checklist?.some(t => t.name === 'todo_write') && todoGuidance(!task.depth && canDelegate(task)),
+      task.questions?.some(t => t.name === 'ask_user') && questionGuidance(),
+    ].filter(Boolean).join('\n')
     const system = [task.instructions, guidance].filter(Boolean).join('\n')
     if (system) messages.push({ role: 'system', content: system })
     if (!task.depth) messages.push(...history)
@@ -910,6 +935,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
       ? [delegate, ...(options.asyncTeam ? teamTools : [])]
       : []
     if (task.checklist) coordinationTools.push(...task.checklist)
+    if (task.questions) coordinationTools.push(...task.questions)
     if(peers)coordinationTools.push(...peerTools.filter(t=>task.peersAllowed || !task.depth && t.name==='team_board' && canDelegate(task)))
     const seen = new Set<string>(),
       consumed = new Set<string>()
@@ -1103,6 +1129,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
           ...(options.repositoryRepair ? ['repository-repair', options.repositoryRepair.id] : []),
           ...(options.publicTests ? [publicTestName, options.publicTests.id] : []),
           ...(options.approvals ? [canonical([...new Set(options.approvals.tools)].sort())] : []),
+          ...(options.questions ? ['questions/v1', String(options.questions.timeoutMs)] : []),
         ),
         contextBytes && store.sessionEvidence ? 3 : undefined,
         contextBytes || undefined,
@@ -1125,6 +1152,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
       fileReads: new FileReadCoverage(),
       id: rootTaskId,
       checklist: options.todos ? todoTools : undefined,
+      questions: options.questions ? questionTools : undefined,
       allowDelegation,
       depth: 0,
       signal: rootSignal,

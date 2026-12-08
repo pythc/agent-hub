@@ -4,7 +4,7 @@ import { runHarness, type HarnessTool, type JsonObject, type ModelProvider } fro
 import { maxWireBytes, modelSteps, modelToolCalls, toolParallelism } from '../execution-limits.ts'
 import type { Model, ModelRequest, ModelResult } from '../model.ts'
 import { isParallelRead } from '../tool-dispatch.ts'
-import { HarnessTurnStore, hostArtifactBindings, type HarnessTurnAudit } from './harness-turn-store.ts'
+import { HarnessTurnStore, harnessQuestionTimeoutMs, hostArtifactBindings, type HarnessTurnAudit } from './harness-turn-store.ts'
 
 type ToolResult = Awaited<ReturnType<NonNullable<ModelRequest['onTool']>>>
 type Configuration = Parameters<NonNullable<ModelRequest['onConfiguration']>>[0]
@@ -93,6 +93,9 @@ export async function runCodexDirect(model: Model, request: ModelRequest, backen
       store, provider, tools, signal, requestId: randomUUID(), scopeKey: request.threadId ?? request.cwd,
       principal: JSON.stringify(request.principal ?? { role: request.role ?? 'worker' }),
       prompt: request.input, contextBytes: 0,
+      // User questions surface as cards in the chat; only turns bound to a chat run can show them.
+      // Tool approvals stay with the host permission system, which already gates write tools.
+      questions: request.harnessTask ? { timeoutMs: harnessQuestionTimeoutMs } : undefined,
       limits: { maxSteps: modelSteps.default, maxToolCalls: modelToolCalls.default, concurrency: toolParallelism, maxInputBytes: maxWireBytes },
     })
     if (outcome && 'error' in outcome) throw outcome.error

@@ -1,6 +1,6 @@
 import { responsesInstructions } from './direct-instructions.ts'
 import { webEvidenceKind } from '../direct-web-results.ts'
-import {HarnessTurnStore, hostArtifactBindings} from './harness-turn-store.ts'
+import {HarnessTurnStore, harnessQuestionTimeoutMs, hostArtifactBindings} from './harness-turn-store.ts'
 import {undispatchedToolResult,WorkerToolNotDispatched} from '../worker-tool-dispatch.ts'
 import {createGeminiProvider, runHarness, type ModelProvider, type HarnessTool, type JsonObject, type Message, type ModelUsage as HarnessUsage} from '#roppo-harness'
 import {maxToolArgumentBytes,maxWireBytes,toolParallelism} from '../execution-limits.ts'
@@ -783,6 +783,9 @@ export class ApiModel implements Model {
         contextBytes: 0,
         // This adapter publishes native stream events and owns retries over its mutable wire history.
         modelRetry: { maxAttempts: 1 },
+        // User questions surface as cards in the chat; only turns bound to a chat run can show them.
+        // Tool approvals stay with the host permission system, which already gates write tools.
+        questions: r.harnessTask ? { timeoutMs: harnessQuestionTimeoutMs } : undefined,
         provider,
         tools,
         store: ledger,

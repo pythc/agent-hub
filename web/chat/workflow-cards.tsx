@@ -9,6 +9,7 @@ import { turnProcess, type ProcessEntry } from './turn-process.ts'
 import { TodoChecklist } from './todo-checklist.tsx'
 import type { TodoPlan } from './todo-model.ts'
 import { AgentPlan } from '../ui/agent-run.tsx'
+import { ApprovalCard, DecisionCard } from '../ui/agent-decisions.tsx'
 import { Button } from '../ui/controls.tsx'
 import {AnswerFields, ApprovalFrame, ApprovalStatus, editApprovalTitle, QuestionCard, type ApprovalResult} from './approval-card.tsx'
 import { WorkerQuestion } from './worker-question-preview.tsx'
@@ -35,6 +36,8 @@ type FlowItem =
   | ThinkingItem
   | {kind:'question'; at:number; question:Snapshot['decisions'][number]}
   | {kind:'approval'; at:number; approval:Request}
+  | {kind:'harness-question'; at:number; card:Snapshot['harnessCards'][number]}
+  | {kind:'harness-approval'; at:number; card:Snapshot['harnessCards'][number]}
 type Block=FlowItem[]
 
 
@@ -139,6 +142,10 @@ export function groupWorkflow(
     if(workerId&&workerId!==question.workerId)continue
     add(question.runId,question.ticketId,{kind:'question',at:question.createdAt,question},false)
   }
+  for(const card of snapshot.harnessCards??[]){
+    const at=Number((card.request as {createdAt?:unknown}).createdAt ?? Date.now())
+    add(card.runId,undefined,card.kind==='question'?{kind:'harness-question',at,card}:{kind:'harness-approval',at,card},true)
+  }
   for(const block of blocks.values())block.sort((a,b)=>a.at-b.at)
   return blocks
 }
@@ -155,6 +162,7 @@ type FlowProps = {
   confirmPlan: (id: string) => Promise<void>
   revisePlan: () => void
   answerWorker:(body:DecisionAttempt)=>Promise<unknown>
+  answerHarnessCard:(body:{runId:string;id:string;kind:'question'|'approval';answer?:string;decision?:'allow'|'deny'})=>Promise<unknown>
   refresh:()=>Promise<void>
   readDraft: (id: string) => Promise<{ text: string }>
   reviewFile: (id: string, state: 'approved' | 'denied') => Promise<void>
@@ -404,6 +412,50 @@ function NativeCard({request:a, archived = false}: {request:Request; archived?:b
   </ApprovalFrame>
 }
 
+/** One ask_user question from the new harness, rendered with the component-library DecisionCard. */
+function HarnessQuestionCard({card}:{card:Snapshot['harnessCards'][number]}){
+  const {L, answerHarnessCard, refresh, readonly} = useContext(Flow)!
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const req=card.request as {question?:unknown;options?:{id?:unknown;label?:unknown;detail?:unknown}[];allowCustom?:unknown}
+  const options=Array.isArray(req.options)?req.options.map((o,i)=>({id:String(o.id??i),label:String(o.label??''),detail:typeof o.detail==='string'?o.detail:''})).filter(o=>o.label):[]
+  async function submit(answer:string){
+    if(busy||readonly)return
+    setBusy(true);setError('')
+    try{await answerHarnessCard({runId:card.runId,id:card.id,kind:'question',answer})}
+    catch{setError(L('Could not send the answer.','答复没能发出去。'))}
+    finally{setBusy(false);await refresh()}
+  }
+  return <div>
+    <DecisionCard question={String(req.question??'')} options={options} answer={null}
+      allowCustom={req.allowCustom!==false} disabled={busy||readonly} L={L} onAnswer={value=>{void submit(value)}}/>
+    {error&&<p role="alert" className="chat-approval-error">{error}</p>}
+  </div>
+}
+
+/** One harness tool approval, rendered with the component-library ApprovalCard. */
+function HarnessApprovalCard({card}:{card:Snapshot['harnessCards'][number]}){
+  const {L, answerHarnessCard, refresh, readonly} = useContext(Flow)!
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const req=card.request as {name?:unknown;args?:unknown}
+  const details=req.args&&typeof req.args==='object'
+    ? Object.entries(req.args as Record<string,unknown>).slice(0,8).map(([label,value])=>({label,value:String(value).slice(0,200)}))
+    : []
+  async function submit(decision:'allow'|'deny'){
+    if(busy||readonly)return
+    setBusy(true);setError('')
+    try{await answerHarnessCard({runId:card.runId,id:card.id,kind:'approval',decision})}
+    catch{setError(L('Could not send the decision.','决定没能发出去。'))}
+    finally{setBusy(false);await refresh()}
+  }
+  return <div>
+    <ApprovalCard title={String(req.name??'')} risk={L('The model asked to run this tool.','模型请求执行这个工具。')}
+      details={details} state="pending" disabled={busy||readonly} L={L} onDecision={value=>{void submit(value==='approved'?'allow':'deny')}}/>
+    {error&&<p role="alert" className="chat-approval-error">{error}</p>}
+  </div>
+}
+
 export function WorkflowCards({ anchor }: { anchor: string }) {
   const { L, blocks, thinking, readonly, answerWorker, refresh, actor, revealAssistant, stopBackground, changingRun } = useContext(Flow)!,
     b = blocks.get(anchor)
@@ -434,6 +486,10 @@ export function WorkflowCards({ anchor }: { anchor: string }) {
       const question=item.question
       rows.push(<WorkerQuestion key={question.version} item={question} L={L} readonly={readonly}
         send={answerWorker} refresh={refresh} footer={<RecordLink id={question.id}/>}/>)
+    }else if(item.kind==='harness-question'){
+      rows.push(<HarnessQuestionCard key={item.card.id} card={item.card}/>)
+    }else if(item.kind==='harness-approval'){
+      rows.push(<HarnessApprovalCard key={item.card.id} card={item.card}/>)
     }else if(item.kind==='approval'){
       const a=item.approval
       if(!('automatic' in a && a.automatic))rows.push(<NativeCard key={a.id} request={a}/>)

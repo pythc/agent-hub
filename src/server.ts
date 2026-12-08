@@ -1008,7 +1008,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           res.end(req.method==='HEAD'?undefined:readFileSync(file.path));return
         }
       }
-      const match=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/(checkpoints|checkpoint-origin|assistants|model|messages|events|cancel|pause|resume|files|memory|reactions|schedules|context|team-context|references|planning|task-detail|task-acceptance|close-expired-review|approval-history|approvals|decisions|file-reviews))?$/)
+      const match=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/(checkpoints|checkpoint-origin|assistants|model|messages|events|cancel|pause|resume|files|memory|reactions|schedules|context|team-context|references|planning|task-detail|task-acceptance|close-expired-review|approval-history|approvals|decisions|harness-cards|file-reviews))?$/)
       if(match){
         const id=match[1]!,action=match[2]
         if(action==='checkpoints'){
@@ -1086,6 +1086,10 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           ]).parse(await operatorBody(req))
           if('action' in input){send(res,200,runtime.chat.decide(id,owner,input));return}
           send(res,202,runtime.chat.answerDecision(id,owner,input.messageId,input.answer,input.locale,input.timeZone));return
+        }
+        if(action==='harness-cards'&&req.method==='POST'){
+          const input=z.object({runId:z.string().min(1).max(500),id:z.string().regex(/^[0-9a-f]{64}$/),kind:z.enum(['question','approval']),answer:z.string().trim().min(1).max(8000).optional(),decision:z.enum(['allow','deny']).optional()}).strict().parse(await operatorBody(req))
+          send(res,200,runtime.chat.answerHarnessCard(id,owner,input));return
         }
         if(action==='schedules'&&req.method==='PATCH'){
           const input=chatScheduleChange.parse(await body(req))

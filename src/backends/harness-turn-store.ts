@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { EventInput, HarnessTaskRef, JsonObject, RunEvent, RunRecord, RunStatus, RunStore } from '#roppo-harness'
+import type { ApprovalDecision, EventInput, ExecutionJournal, HarnessTaskRef, JsonObject, RunEvent, RunRecord, RunStatus, RunStore, UserQuestionDecision } from '#roppo-harness'
 
 /** The host and SDK have separate proposal stores. Only translate names inside the SDK. */
 export function hostArtifactBindings(tools: readonly { name: string }[] = []) {
@@ -14,6 +14,15 @@ export function hostArtifactBindings(tools: readonly { name: string }[] = []) {
   return bindings
 }
 
+/** How long one harness user question waits for an answer before the model continues without it. */
+export const harnessQuestionTimeoutMs = 300_000
+
+/** Live turn stores by harness run id, so the chat layer can surface pending cards and answers. */
+const liveStores = new Map<string, HarnessTurnStore>()
+export function liveHarnessTurnStore(runId: string): HarnessTurnStore | undefined {
+  return liveStores.get(runId)
+}
+
 export interface HarnessTurnAudit {
   /** For Direct, status and events describe this provider activation inside the named run. */
   scope?: 'model-turn'
@@ -24,6 +33,8 @@ export interface HarnessTurnAudit {
   runId: string
   status: RunStatus
   events: (RunEvent & { observedAt: number })[]
+  /** Durable journal checkpoints (approval/question requests and decisions) for this turn. */
+  journal?: Record<string, JsonObject>
   /** A host restart found an open turn before the core had recorded a terminal event. */
   interruptedAt?: number
 }
@@ -67,8 +78,96 @@ export class HarnessTurnStore implements RunStore {
   private record?: RunRecord
   private fingerprint?: string
   private audit?: HarnessTurnAudit
+  /** Journal checkpoints for this turn. Restored from a previous audit when a turn resumes. */
+  private readonly journalEntries = new Map<string, JsonObject>()
   constructor(private readonly save: (audit: HarnessTurnAudit) => void, private readonly task?: HarnessTaskRef,
-    private readonly lifecycle?: {mode: HarnessActivation['mode']; save?: (activation:HarnessActivation)=>void}) {}
+    private readonly lifecycle?: {mode: HarnessActivation['mode']; save?: (activation:HarnessActivation)=>void},
+    restoreJournal?: Record<string, JsonObject>) {
+    if (restoreJournal) for (const [key, value] of Object.entries(restoreJournal)) this.journalEntries.set(key, value)
+  }
+  private snapshotJournal() {
+    if (!this.audit) return
+    this.audit.journal = Object.fromEntries(this.journalEntries)
+  }
+  journal(principal: string, runId: string): ExecutionJournal {
+    if (!this.get(principal, runId)) throw Error('Harness turn is unavailable')
+    return {
+      read: (key) => this.journalEntries.get(key),
+      put: (key, value, event) => {
+        this.requireWriter(principal, runId)
+        if (event?.type.startsWith('run.')) throw Error('Run lifecycle events belong to the host store')
+        this.journalEntries.set(key, value)
+        this.snapshotJournal()
+        if (event) this.commit(event)
+      },
+      commands: () => [],
+      sealTask: () => true,
+    }
+  }
+  decideApproval(principal: string, runId: string, decision: ApprovalDecision): void {
+    this.requireWriter(principal, runId)
+    if (!/^[0-9a-f]{64}$/.test(decision.challenge) || !['allow', 'deny'].includes(decision.decision))
+      throw Error('Invalid approval decision')
+    const old = this.journalEntries.get('decision/' + decision.challenge)
+    if (old) {
+      if ((old as JsonObject).decision !== decision.decision) throw Error('Approval decision conflict')
+      return
+    }
+    const request = this.journalEntries.get('approval/' + decision.challenge) as JsonObject | undefined
+    if (!request) throw Error('No pending approval in this run')
+    if (Date.now() >= Number(request.expiresAt) || this.journalEntries.has('tool/' + String(request.operationId)))
+      throw Error('Approval is no longer pending')
+    this.journalEntries.set('decision/' + decision.challenge, { ...decision })
+    this.snapshotJournal()
+    this.commit({ taskId: String(request.taskId), type: 'approval.decided',
+      data: { ...decision, operationId: request.operationId ?? null, attemptId: request.attemptId ?? null } })
+  }
+  decideQuestion(principal: string, runId: string, decision: UserQuestionDecision): void {
+    this.requireWriter(principal, runId)
+    if (!/^[0-9a-f]{64}$/.test(decision.id) || typeof decision.answer !== 'string' || !decision.answer.trim() || decision.answer.length > 8000)
+      throw Error('Invalid question answer')
+    const old = this.journalEntries.get('answer/' + decision.id)
+    if (old) {
+      if ((old as JsonObject).answer !== decision.answer) throw Error('Question answer conflict')
+      return
+    }
+    const request = this.journalEntries.get('question/' + decision.id) as JsonObject | undefined
+    if (!request) throw Error('No pending question in this run')
+    if (Date.now() >= Number(request.expiresAt)) throw Error('Question is no longer pending')
+    if (
+      Array.isArray(request.options) && request.options.length && request.allowCustom === false &&
+      !(request.options as { label?: unknown }[]).some((o) => o.label === decision.answer)
+    )
+      throw Error('Answer is not one of the offered options')
+    this.journalEntries.set('answer/' + decision.id, { ...decision })
+    this.snapshotJournal()
+    this.commit({ taskId: String(request.taskId), type: 'question.answered',
+      data: { id: decision.id, answer: decision.answer, operationId: request.operationId ?? null, attemptId: request.attemptId ?? null } })
+  }
+  /** Pending harness approval/question requests for this turn, newest first. */
+  pendingCards(): { kind: 'approval' | 'question'; id: string; request: JsonObject; answered: boolean }[] {
+    const cards: { kind: 'approval' | 'question'; id: string; request: JsonObject; answered: boolean }[] = []
+    for (const [key, request] of this.journalEntries) {
+      if (key.startsWith('approval/')) {
+        const id = key.slice('approval/'.length)
+        cards.push({ kind: 'approval', id, request, answered: this.journalEntries.has('decision/' + id) })
+      } else if (key.startsWith('question/')) {
+        const id = key.slice('question/'.length)
+        cards.push({ kind: 'question', id, request, answered: this.journalEntries.has('answer/' + id) })
+      }
+    }
+    return cards.filter((c) => !c.answered && Date.now() < Number(c.request.expiresAt))
+  }
+  /** The chat session this turn belongs to, when the turn is bound to a chat run. */
+  get sessionId(): string | undefined {
+    return this.task?.sessionId
+  }
+  get runId(): string | undefined {
+    return this.record?.runId
+  }
+  get principal(): string | undefined {
+    return this.record?.principal
+  }
   private recordActivation(id: string, status: RunStatus) {
     if (this.task && this.lifecycle) this.lifecycle.save?.({id, status, mode: this.lifecycle.mode,
       taskId: this.task.taskId, ...(this.task.parentTaskId && {parentTaskId: this.task.parentTaskId})})
@@ -89,9 +188,11 @@ export class HarnessTurnStore implements RunStore {
     this.fingerprint = fingerprint
     this.audit = { runId, status: 'running', events: [],
       ...(this.task && {...this.task, scope: 'model-turn', activationId: requestId}) }
+    if (this.journalEntries.size) this.snapshotJournal()
     this.commit({ taskId: this.task?.taskId ?? runId, type: this.task ? 'turn.started' : 'run.started',
       data: this.task?.parentTaskId ? {parentId: this.task.parentTaskId} : {} })
     this.recordActivation(requestId, 'running')
+    liveStores.set(runId, this)
     return { fresh: true, run: { ...this.record } }
   }
   get(principal: string, runId: string) {
@@ -124,6 +225,7 @@ export class HarnessTurnStore implements RunStore {
     this.audit!.status = status
     this.commit({ taskId: this.task?.taskId ?? runId, type: (this.task ? 'turn.' : 'run.') + status, data: {} })
     this.recordActivation(this.record.requestId, status)
+    liveStores.delete(runId)
     return { ...this.record }
   }
   events(principal: string, runId: string, after = 0, limit = 100) {

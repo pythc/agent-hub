@@ -22,6 +22,7 @@ import type {SourceConfig} from './config.ts'
 import type {Runtime} from './runtime.ts'
 import {agentOptionsSchema, type AgentOptions} from './backend-config.ts'
 import {BackendRegistry} from './backends/registry.ts'
+import {liveHarnessTurnStore} from './backends/harness-turn-store.ts'
 import {configuredReasoningEffort, mergeOptions, reasoningOverride} from './agent-options.ts'
 import {canBootstrapPersonalChat} from './personal-chat-scope.ts'
 import {workerProfiles} from './worker-pool.ts'
@@ -2363,6 +2364,38 @@ export class ChatSessions {
       return {decision:businessDecision(h,input.id)!,duplicate:false}
     })
   }
+  /** Pending harness cards (ask_user questions and tool approvals) for this conversation. */
+  harnessCards(id:string,owner:string){
+    this.get(id,owner)
+    const runs=this.rows<ChatRun>('chat-run','conversationId',id)
+    return runs.flatMap(run=>{
+      const store=liveHarnessTurnStore(run.id)
+      if(!store)return []
+      return store.pendingCards().map(card=>({...card,runId:run.id}))
+    })
+  }
+  answerHarnessCard(id:string,owner:string,input:{runId:string;id:string;kind:'question'|'approval';answer?:string;decision?:'allow'|'deny'}){
+    this.get(id,owner)
+    const store=liveHarnessTurnStore(input.runId)
+    const principal=store?.principal
+    if(!store||!principal||store.sessionId!==id)
+      throw new ChatError('harness_card_missing','This harness card is no longer available.',404)
+    try{
+      if(input.kind==='question'){
+        const answer=input.answer?.trim()??''
+        if(!answer)throw new ChatError('harness_answer_empty','An answer is required.',400)
+        store.decideQuestion(principal,input.runId,{id:input.id,answer})
+      }else{
+        if(input.decision!=='allow'&&input.decision!=='deny')
+          throw new ChatError('harness_decision_invalid','A decision is required.',400)
+        store.decideApproval(principal,input.runId,{challenge:input.id,decision:input.decision})
+      }
+    }catch(error){
+      if(error instanceof ChatError)throw error
+      throw new ChatError('harness_card_unavailable',error instanceof Error?error.message:'This harness card is no longer available.',410)
+    }
+    return {ok:true}
+  }
   private tasks(c:Conversation,run?:ChatRun,routerPlanIds?:ReadonlySet<string>,goals=this.conversationGoals(c)):ChatTask[]{
     const nodes=new Map(goals.flatMap(g=>{
       const goalHeld=g.state==='held'||g.state==='paused'
@@ -2801,7 +2834,8 @@ export class ChatSessions {
       }
     }
     const decisions = this.businessDecisions(id,owner,{runIds,workerId:participant===router.id?undefined:participant})
-    return {...result,assistants:last ? assistantsByRun.get(last.id) ?? [] : [],planning,decisions,earlierCards,tasks:runId?currentTasks:tasks,schedulingAvailable:this.host.scopes.enabled()||canBootstrapPersonalChat(this.host),deliveries:this.deliveries.list(id),schedules:this.publicSchedules(c),replyRunIds,reply:replying?{id:String(replying.id),runId:String(replying.runId),state:replying.state==='running'?'running' as const:'queued' as const}:null,browsers:this.host.browser.conversation(owner,id)}
+    const harnessCards = this.harnessCards(id,owner)
+    return {...result,assistants:last ? assistantsByRun.get(last.id) ?? [] : [],planning,decisions,harnessCards,earlierCards,tasks:runId?currentTasks:tasks,schedulingAvailable:this.host.scopes.enabled()||canBootstrapPersonalChat(this.host),deliveries:this.deliveries.list(id),schedules:this.publicSchedules(c),replyRunIds,reply:replying?{id:String(replying.id),runId:String(replying.runId),state:replying.state==='running'?'running' as const:'queued' as const}:null,browsers:this.host.browser.conversation(owner,id)}
   }
   private handoffs(id:string){
     const rows=this.host.store.db.prepare(`SELECT body FROM records WHERE kind='chat-message'

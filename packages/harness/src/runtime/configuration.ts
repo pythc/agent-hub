@@ -89,6 +89,11 @@ export function configure(options: RunOptions) {
     )
       throw new Error('Approval policy names an unavailable tool')
   }
+  if (options.questions) {
+    integer('question timeout', options.questions.timeoutMs, 1, 2_147_483_647)
+    if (!options.store.decideQuestion || !options.store.journal)
+      throw new Error('This store does not support durable questions')
+  }
   const childProvider = allowDelegation ? (options.childProvider ?? provider) : provider
   if (allowDelegation) requiredText('child provider ID', childProvider.id, 8192)
   const maxContextBytes = options.contextBytes === 0 ? 64 * 1024 * 1024 : options.contextBytes ?? 64 * 1024
