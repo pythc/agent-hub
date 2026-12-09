@@ -35,6 +35,7 @@ export const delegateInput = z
             connectorReads:z.array(directDelegatedRead).max(8).optional(),
             requires: z.array(z.enum(webReadTools)).min(1).max(2).optional()
               .describe('Required web tools. The host binds them from the parent grant.'),
+            inputArtifacts: z.array(z.string().uuid()).min(1).max(8).optional().describe('Exact artifact version IDs from work order inspection or direct_deliver. Files are copied into this assistant’s private workspace.'),
             startingPaths: z.array(pathInput).max(24).optional().describe('Starting points for project discovery.'),
             files: z.array(pathInput).max(24).optional().describe('Exact snapshots. Exclusive with startingPaths.'),
             sharedWord: absoluteFilePath.optional().describe('Exact absolute path returned by word_create_copy. Grants only Word reads and edits on that shared copy.'),
@@ -89,7 +90,7 @@ export const delegateFilesHint = 'Use "files": [] if the task needs no workspace
 interface ParentGrant {project?:boolean;localFileAccess?:boolean;writable:boolean;proposals:boolean}
 export function delegateTool(templates: readonly { id: string }[], connectors=false, parent?:ParentGrant, planning=false, sharedWordAvailable=false, assistantReads=false, team=false) {
   const task=delegateInput.shape.tasks.element.shape
-  const {template:_template,todoId,parentTodoId,connectorReads,requires,commands,startingPaths,localFileAccess,createFiles,workspaceTask,proposeEdits,sharedWord,...common}=task
+  const {template:_template,todoId,parentTodoId,connectorReads,requires,commands,startingPaths,localFileAccess,createFiles,workspaceTask,proposeEdits,sharedWord,inputArtifacts,...common}=task
   const reads = assistantReads
     ? connectorReads.describe('Use a fixed arguments object or arguments="assistant" for a listed tool the child can call with its own arguments.')
     : z.array(delegatedRead).max(8).optional()
@@ -98,7 +99,7 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
     ...((!parent || parent.project) && {startingPaths}),
     ...(!planning && {
       todoId, ...(team && {parentTodoId}),
-      ...(!parent && {commands}),
+      ...(!parent && {commands,inputArtifacts}),
       ...(!parent && sharedWordAvailable && {sharedWord}),
       ...((!parent || parent.localFileAccess) && {localFileAccess}),
       ...((!parent || parent.writable) && {workspaceTask}),

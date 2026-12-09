@@ -45,6 +45,7 @@ import type {ContextManifest} from './router-memory.ts'
 import {ChatAttachments,chatUploadLimits,type ChatAttachment} from './chat-attachments.ts'
 import {chatScreenshotId,chatSendImagesInput,imagePreviewMime} from './chat-images.ts'
 import {evidenceBytes} from './goal-artifacts.ts'
+import { versionKind, type ArtifactVersion } from './direct-work-orders.ts'
 import {ChatDeliveries,routerFileInput,type ChatDelivery} from './chat-deliveries.ts'
 import { parseTeamTemplate, type TeamTemplate } from './direct-team-template.ts'
 import { directTodoPlans } from './direct-todos.ts'
@@ -1593,17 +1594,57 @@ export class ChatSessions {
     }
     return this.uploads.downloadVersion(id, owner, preview.attachmentId, preview.revision).content
   }
-  deliverDirect(runId:string,name:string,bytes:Buffer){
+  deliverDirect(runId:string,name:string,bytes:Buffer,tracking?:{
+    ticketId:string; assignmentId:string; previous?:ArtifactVersion; draft?:boolean; producerTaskId?:string
+  }){
     const run=this.host.store.get<ChatRun>('chat-run',runId)!
     const c=this.host.store.get<Conversation>('chat-conversation',run.conversationId)!
-    const digest=createHash('sha256').update(bytes).digest('hex'),key='direct-file:'+stableDigest([runId,name,digest])
+    const digest=createHash('sha256').update(bytes).digest('hex')
+    const key='direct-file:'+stableDigest(tracking
+      ? [runId,name,digest,tracking.ticketId,tracking.assignmentId,tracking.previous?.versionId,tracking.producerTaskId]
+      : [runId,name,digest])
     return this.host.store.atomic(()=>{
       const prior=this.host.store.get<Message>('chat-message',key)?.deliveries?.[0]
-      const file=prior??this.deliveries.workspaceFile(c.id,runId,name,bytes)
-      if(!prior)this.message(c,{id:key,runId,role:'assistant',text:name,status:'complete',deliveries:[file]})
-      this.changed(c.id)
-      return {name,size:file.size,sha256:digest,url:'/api/chat/conversations/'+c.id+'/deliveries/'+file.id}
+      const receipt=tracking && this.host.store.get<{versionId:string}>('direct-version-receipt',key)
+      let version=receipt ? this.host.store.get<ArtifactVersion>(versionKind,receipt.versionId) : undefined
+      if(receipt && !version?.sha256) throw Error('The original artifact version is unavailable')
+      let file:ChatDelivery
+      if(version) {
+        const stored=this.readDirectArtifact(version)
+        file=stored.item
+        if(!tracking?.draft && version.stage==='draft') {
+          file=this.deliveries.publish(c.id,{runId},[version.versionId])[0]!
+          version={...version,stage:'delivered'}
+          this.host.store.put(versionKind,version.versionId,version)
+        }
+      } else {
+        file=prior??this.deliveries.workspaceFile(c.id,runId,name,bytes,!tracking?.draft)
+        if(tracking) {
+          version={versionId:file.id,artifactId:tracking.previous?.artifactId??file.id,previousVersionId:tracking.previous?.versionId,
+            conversationId:c.id,ticketId:tracking.ticketId,assignmentId:tracking.assignmentId,runId,producerTaskId:tracking.producerTaskId,
+            name,size:file.size,sha256:digest,stage:tracking.draft?'draft':'delivered'}
+          this.host.store.put(versionKind,file.id,version)
+          this.host.store.put('direct-version-receipt',key,{conversationId:c.id,runId,versionId:file.id})
+        }
+      }
+      const published=version?.stage!=='draft'
+      if(published && !prior) {
+        this.message(c,{id:key,runId,role:'assistant',text:name,status:'complete',deliveries:[file]})
+        this.changed(c.id)
+      }
+      return {name,size:file.size,sha256:digest,...(version && {versionId:version.versionId,artifactId:version.artifactId,stage:version.stage}),
+        ...(published && {url:'/api/chat/conversations/'+c.id+'/deliveries/'+file.id})}
     })
+  }
+  assertDirectArtifact(version:ArtifactVersion){
+    const file=this.deliveries.assertFile(version.conversationId,version.versionId,version.stage==='draft'?{runId:version.runId}:undefined)
+    if(file.runId!==version.runId || file.name!==version.name || file.size!==version.size)throw Error('Artifact version is unavailable')
+  }
+  readDirectArtifact(version:ArtifactVersion){
+    const result=this.deliveries.read(version.conversationId,version.versionId,version.stage==='draft'?{runId:version.runId}:undefined)
+    if(result.item.runId!==version.runId || result.item.name!==version.name || result.bytes.byteLength!==version.size ||
+        createHash('sha256').update(result.bytes).digest('hex')!==version.sha256)throw Error('Artifact version no longer matches its receipt')
+    return result
   }
   deliverText(triggerId:string,value:unknown){
     const c=this.fileTarget(triggerId)

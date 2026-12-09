@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { visibleWorkbenchPath } from './chat-workbench-files.ts'
 
 /** Seed the private copy before any process or terminal can open it. */
-export async function writePrivateMaterial(root:string,file:{path:string;revision:string;text:string;executable?:number}){
+export async function writePrivateMaterial(root:string,file:{path:string;revision:string;text:string|Uint8Array;executable?:number;readOnly?:boolean}){
   if(!visibleWorkbenchPath(file.path))throw Error('Invalid delegated path')
   let parent=root
   for(const part of file.path.split('/').slice(0,-1)){
@@ -18,7 +18,7 @@ export async function writePrivateMaterial(root:string,file:{path:string;revisio
   try {
     const existing=await lstat(path).catch((e:NodeJS.ErrnoException)=>{if(e.code!=='ENOENT')throw e})
     const executable=file.executable ?? (existing?.isFile()?existing.mode & 0o111:0)
-    await writeFile(staging,file.text,{flag:'wx',mode:0o600 | executable})
+    await writeFile(staging,file.text,{flag:'wx',mode:file.readOnly ? 0o400 : 0o600 | executable})
     await rename(staging,path)
   } finally { await rm(staging,{force:true}) }
 }

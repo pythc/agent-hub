@@ -21,6 +21,7 @@ interface PeerGrant {
   forkThread?:string
   sharedWord?:string
   materials:{path:string;revision:string}[]
+  inputArtifacts?:{versionId:string;sha256:string}[]
   connectorReads?:PinnedRead[]
   upstream?:{taskId:string}[]
   toolLimit?:string[]
@@ -38,7 +39,7 @@ export function assertPeerGrants(sender:WorkItem,recipient:WorkItem,reader: 'ass
     a.localFileAccess && !b.localFileAccess || a.commands && !b.commands ||
     b.toolLimit && !b.toolLimit.includes(reader) ||
     a.materials.some(f=>!b.materials.some(g=>g.path===f.path && g.revision===f.revision)) ||
-    !contains(b.connectorReads,a.connectorReads) || !contains(b.upstream?.map(x=>x.taskId),a.upstream?.map(x=>x.taskId)) ||
+    !contains(b.inputArtifacts,a.inputArtifacts) || !contains(b.connectorReads,a.connectorReads) || !contains(b.upstream?.map(x=>x.taskId),a.upstream?.map(x=>x.taskId)) ||
     !contains(recipient.appEvidence,sender.appEvidence))
     throw Error('Peer does not share the required source grants')
 }

@@ -1,6 +1,7 @@
 import { withTeamPrompt, type TeamNode, type TeamTemplate } from './direct-team-template.ts'
 import { activateTeamTodos, currentTodos, directTodoCall, directTodoTools, linkDirectTodos, memberTodoPlans, type DirectTodoPlan } from './direct-todos.ts'
 import { todoGuidance } from '#roppo-harness'
+import { DirectWorkOrders, workOrderTool, workOrderInput, type ArtifactVersion } from './direct-work-orders.ts'
 import { DirectPeers, assertPeerGrants } from './direct-peers.ts'
 import { PeerInbox, peerInput, peerInstructions, type PeerTeam, type PeerLetter } from '#roppo-harness'
 import { spec, pathInput, delegateInput, delegateTool, delegateFilesHint, messageTool, peerTool, teamMessageTool, teamPeerTool, boardTool, boardInput, messageInput, planReads } from './direct-assistant-tools.ts'
@@ -181,10 +182,11 @@ const assistantJobTool = spec('job_control',
 const latexInput = z.object({entry:pathInput.refine(path=>/\.tex$/i.test(path),'Choose a workspace .tex entry file')}).strict()
 const latexTool = spec('latex_build',
   'Compile a LaTeX paper to PDF using managed Tectonic and BibTeX. For Chinese use ctexart with fontset=fandol. Assemble chapter proposals first, compile the root entry once, then direct_deliver the PDF.',latexInput)
-const deliverInput=oneFile.extend({path:localFilePath,taskId:z.string().uuid().optional()})
+const deliverInput=oneFile.extend({path:localFilePath,taskId:z.string().uuid().optional(),
+  slot:z.string().trim().min(1).max(64).optional(),previousVersionId:z.string().uuid().optional(),draft:z.boolean().optional()})
 const deliverTool = spec(
   'direct_deliver',
-  'Publish a file using a workspace-relative or absolute local path as a downloadable version. For an output from a completed private assistant workspace, supply its taskId.',
+  'Publish a file using a workspace-relative or absolute local path as a downloadable version. For a completed assistant workspace supply taskId. For tracked work use previousVersionId for a revision, and draft=true to retain an internal input. Use slot when the turn has multiple work orders.',
   deliverInput
 )
 const attachmentTool = spec(
@@ -246,7 +248,9 @@ function assistantFileManifest(files: Materials, inlineSmallFiles: boolean) {
 }
 
 type WorkerEffort = NonNullable<ModelRequest['options']>['effort']
+type ArtifactPin = Pick<ArtifactVersion,'versionId'|'sha256'|'name'|'size'> & {path:string}
 type ChildInput = {
+  inputArtifacts?: ArtifactPin[]
   teamPath?: string[]
   task: string
   materials: Materials
@@ -372,6 +376,7 @@ const replyJob = (id: string, index = 0) => index ? ticket(id) + ':reply:' + ind
 export class DirectHarness {
   private active = new Map<string, Active>()
   private childMounts = new Map<string, {owner:WorkOwner; mount:{cwd:string}; sandbox:WorkOwner['sandbox']; commands:boolean;localFileAccess:boolean}>()
+  private readonly workOrders: DirectWorkOrders
   readonly peers: DirectPeers
   private readonly peerInboxes=new Map<string,PeerInbox>()
   private readonly wakingPeers=new Map<string,Promise<void>>()
@@ -388,6 +393,11 @@ export class DirectHarness {
     private infer: (request: ModelRequest) => Promise<ModelResult>,
     private readonly connectorReceipts: ReturnType<typeof connectorJournal>,
   ) { this.peers=new DirectPeers(host.store,id=>host.chat.assistantTimelineChanged(id))
+    this.workOrders=new DirectWorkOrders(host.store,id=>{
+      const {run,conversation}=this.context(id)
+      if(run.roppoDelivery || run.startPlan || host.memory.cleanup.blocked('chat-run',id,run))throw Error('Personal work order access ended')
+      return {conversationId:conversation.id,mandate:host.routerIngress.directAuthority(id,conversation.discussion)}
+    },version=>host.chat.assertDirectArtifact(version))
     this.sessions=new DirectAssistantSessions(host.store)
     this.objectives=new DirectObjectives(host.store)
     this.workspaces=new DirectWorkspaces(host.config) }
@@ -525,7 +535,7 @@ export class DirectHarness {
     if(name==='direct_delegate'){
       const parsed=delegateInput.safeParse(args)
       return parsed.success && parsed.data.tasks.some(task=>task.files?.length || task.createFiles?.length ||
-        task.workspaceTask || task.commands || task.files===undefined && !task.connectorReads?.length && !task.sharedWord)
+        task.workspaceTask || task.commands || task.files===undefined && !task.inputArtifacts?.length && !task.connectorReads?.length && !task.sharedWord)
     }
     return ['direct_list','direct_read','direct_search','direct_edit','file_patch','file_change','workspace_shell',
       'workspace_terminal','latex_build','direct_deliver','apply_artifact'].includes(name) || name==='job_control' && !!args && typeof args==='object' && 'action' in args && ['integrate','recover','workspace'].includes(String(args.action))
@@ -834,6 +844,7 @@ export class DirectHarness {
     const active = this.active.get(id)
     active?.controller.abort(Error('Stopped by user'))
     if (active) await active.finished
+    this.workOrders.settle(id,'stopped')
     this.host.store.jobState(ticket(id), 'cancelled')
   }
   private async effect(
@@ -982,7 +993,30 @@ export class DirectHarness {
     for (const proof of row.connectorAccess ?? []) await this.active.get(owner.assignmentId)!.connectors!.assertAccess(proof)
     return response({ ...textPage(JSON.stringify(row.result), offset, limit), resource })
   }
-  private async authorizeAssistantOutput(owner: WorkOwner, job: Pick<WorkItem,'connectorReads'> & {id?:string}, continuation=false) {
+  private async authorizeArtifact(owner:WorkOwner,id:string,seen=new Set<string>()) {
+    const {run,conversation}=this.context(owner.assignmentId)
+    const primary=this.active.get(run.id)?.owner
+    if(!primary || !this.toolAllowed(primary,workOrderTool.name) || !this.toolAllowed(primary,'direct_read') ||
+        run.startPlan || run.roppoDelivery || run.delegationGrant?.scope==='files' || !run.allowSubagents)
+      throw Error('Artifact handoff is unavailable on this turn')
+    const version=this.workOrders.version(run.id,id)
+    if(version.producerTaskId) {
+      if(seen.has(id))throw Error('Artifact provenance contains a cycle')
+      const producer=this.host.store.get<WorkItem>('work',version.producerTaskId)
+      if(!producer || producer.kind!=='agent' || producer.userStopped || this.host.memory.cleanup.blocked('work',producer.id,producer) ||
+          this.context(producer.assignmentId).conversation.id!==conversation.id)throw Error('Artifact producer is unavailable')
+      await this.authorizeAssistantOutput(owner,producer,false,new Set([...seen,id]))
+    }
+    return version
+  }
+  private async validatePins(owner:WorkOwner,pins:ArtifactPin[]|undefined,seen?:Set<string>) {
+    for(const pin of pins??[]) {
+      const version=await this.authorizeArtifact(owner,pin.versionId,seen)
+      if(version.sha256!==pin.sha256 || version.size!==pin.size || version.name!==pin.name)
+        throw Error('Assigned artifact no longer matches its manifest')
+    }
+  }
+  private async authorizeAssistantOutput(owner: WorkOwner, job: Pick<WorkItem,'connectorReads'> & {id?:string}, continuation=false, seen?:Set<string>) {
     const connectors=this.active.get(owner.assignmentId)!.connectors!
     for (const read of job.connectorReads ?? []) {
       if (read.connection.startsWith('app:')) {
@@ -992,6 +1026,7 @@ export class DirectHarness {
     }
     if (job.id) {
       const item=this.host.store.get<WorkItem>('work',job.id)
+      if(item?.prompt)await this.validatePins(owner,(JSON.parse(item.executionPrompt??item.prompt) as ChildInput).inputArtifacts,seen)
       if(!continuation && item?.appEvidence?.length && item.assignmentId!==owner.assignmentId) throw new ToolNotExecutedError('Assistant receipt expired')
       for(const proof of item?.appEvidence??[])await connectors.assertAccess(proof)
       const recovery=item && retainedAssistantReport(item)
@@ -1000,7 +1035,7 @@ export class DirectHarness {
         if(!source || id===item.id || source.ticketId!==item.ticketId || source.assignmentId!==item.assignmentId ||
             !savedWorkReport(source) || this.host.memory.cleanup.blocked('work',id,source))
           throw new ToolNotExecutedError('An original assistant report is unavailable')
-        await this.authorizeAssistantOutput(owner,source,continuation)
+        await this.authorizeAssistantOutput(owner,source,continuation,seen)
       }
     }
   }
@@ -1473,6 +1508,7 @@ export class DirectHarness {
             !this.toolAllowed(owner,'connector_tool_call') || !sharedWord(this.host,conversation.id,task.sharedWord))
           throw new ToolNotExecutedError('Use a shared Word copy created in this conversation by the primary agent.')
       }
+      if (actor?.input.inputArtifacts?.length && task.fork) throw Error('Delegate an artifact snapshot explicitly from the main conversation')
       if (actor && task.localFileAccess && !actor.input.localFileAccess) throw Error('Local file access exceeds the parent grant')
       if (actor && task.proposeEdits && !actor.input.proposeEdits && !actor.input.workspaceTask) throw Error('Parent cannot propose edits')
       if (task.fork && (actor?.input.forkThread || task.template)) throw Error('Fork uses its parent role and cannot fork again')
@@ -1480,13 +1516,13 @@ export class DirectHarness {
         throw new ToolNotExecutedError('Local file access cannot be combined with a fixed file snapshot.')
       const connectorOnly = (reads.length || task.sharedWord) && task.startingPaths === undefined &&
         !task.workspaceTask && !task.commands && !task.proposeEdits
-      const project = task.files === undefined && !legacyFiles && !connectorOnly
+      const project = task.files === undefined && !task.inputArtifacts?.length && !legacyFiles && !connectorOnly
       const files = task.files ?? (connectorOnly ? [] : (legacyFiles ?? []).filter(path => !task.createFiles?.includes(path)))
       return {...task, connectorReads: reads, explicitConnectorReads: !!task.connectorReads?.length, pinnedReads, project, files}
     })
     if(readers){
       const [task]=tasks
-      if(tasks.length!==1 || !task?.connectorReads?.length || task.project || task.files.length || task.proposeEdits || task.commands || task.workspaceTask || task.localFileAccess || task.sharedWord || task.after?.length || task.createFiles?.length || task.key)
+      if(tasks.length!==1 || !task?.connectorReads?.length || task.project || task.files.length || task.proposeEdits || task.commands || task.workspaceTask || task.localFileAccess || task.sharedWord || task.inputArtifacts?.length || task.after?.length || task.createFiles?.length || task.key)
         throw new ToolNotExecutedError('For independent readers supply one connector-only read task.')
       tasks=Array.from({length:readers},()=>task)
     }
@@ -1550,7 +1586,30 @@ export class DirectHarness {
         if (!active.connectors) throw Error('No connector read granted')
         connectorReads.push(await active.connectors.pin(read, signal))
       }
+      let inputArtifacts:ArtifactPin[]|undefined
+      if(task.inputArtifacts?.length) {
+        if(actor || run.startPlan || run.roppoDelivery || legacyFiles || !this.toolAllowed(owner,workOrderTool.name) ||
+            task.startingPaths || task.localFileAccess || task.sharedWord || task.fork ||
+            toolLimit && !toolLimit.includes('direct_read'))
+          throw new ToolNotExecutedError('Artifact versions require a root-granted private file snapshot with read access')
+        if(!this.toolAllowed(owner,'direct_read'))throw Error('Artifact read access ended')
+        if(new Set(task.inputArtifacts).size!==task.inputArtifacts.length)throw Error('Duplicate artifact version')
+        inputArtifacts=[]
+        let total=0
+        for(const id of task.inputArtifacts) {
+          const version=await this.authorizeArtifact(owner,id)
+          const {versionId,sha256,name,size}=version
+          total+=size
+          if(total>chatDownloadMaxBytes)throw Error('Assigned artifacts exceed the file transfer limit')
+          const directory='assigned-artifacts/'+versionId+'/'
+          const path=visibleWorkbenchPath(directory+name) ? directory+name : directory+'artifact'
+          inputArtifacts.push({versionId,sha256,name,size,path})
+        }
+        if(materials.some(file=>file.path.split('/')[0]==='assigned-artifacts'))
+          throw Error('assigned-artifacts is reserved for immutable input versions')
+      }
       captured.push({
+        ...(inputArtifacts && {inputArtifacts}),
         ...(connectorReads.length && { connectorReads }),
         task: task.task, toolLimit, backendId, model, effort,
         ...(task.continueFrom && {handoffFrom:task.continueFrom}),
@@ -1589,6 +1648,7 @@ export class DirectHarness {
           child.task,
           ...(tasks[index]?.continueFrom || tasks[index]?.workKey || tasks[index]?.stepBudget || tasks[index]?.reserveForHandoff ? [tasks[index]?.continueFrom,tasks[index]?.workKey,tasks[index]?.stepBudget,...(tasks[index]?.reserveForHandoff ? [tasks[index]?.reserveForHandoff] : [])] : []),
           child.proposeEdits,
+          ...(child.inputArtifacts ? [child.inputArtifacts] : []),
           ...(child.project ? ['project',callId,child.startingPaths] : []),
           ...(child.workspaceTask ? [child.workspaceTask] : []),
           ...(child.commands ? ['snapshot-commands'] : []),
@@ -1695,6 +1755,9 @@ export class DirectHarness {
     for (const report of reports) {
       if (report.status !== 'completed') throw Error('Upstream assistant did not complete')
       const item = this.host.work.agentItem(owner, String(report.taskId))
+      const sourceInput=JSON.parse(item.executionPrompt??item.prompt!) as ChildInput
+      if(sourceInput.inputArtifacts?.some(pin=>!input.inputArtifacts?.some(grant=>grant.versionId===pin.versionId && grant.sha256===pin.sha256)))
+        throw Error('The dependent assistant is missing an upstream artifact version grant')
       // Reports and file proposals can both include material from the upstream reads.
       if (item.connectorReads?.some(read => !grants.has(stableDigest(read))))
         throw Error('The dependent assistant is missing an upstream connector read grant')
@@ -1759,9 +1822,12 @@ export class DirectHarness {
     if (input.sharedWord && !shared) throw new ToolNotExecutedError('The shared Word grant ended')
     const writable=input.workspaceTask==='execute'
     if(writable && workspace.sandbox!=='workspace-write')throw Error('The primary workspace does not allow writes')
-    const workspaceReads = [listTool, readTool, ...(input.materials.length || input.project || writable ? [searchTool] : [])]
+    const artifactMount=!!input.inputArtifacts?.length
+    if(artifactMount && (input.project || input.sharedWord || input.localFileAccess || run.delegationGrant?.scope==='files' ||
+        !this.toolAllowed(owner,'direct_read')))throw Error('Artifact snapshot grant ended')
+    const workspaceReads = [listTool, readTool, ...(input.materials.length || input.project || writable || artifactMount ? [searchTool] : [])]
       .filter(tool => this.toolAllowed(owner,tool.name))
-    const officeTools = this.host.config.officeCliPath && (input.project || writable || shared)
+    const officeTools = this.host.config.officeCliPath && (input.project || writable || shared || artifactMount)
       ? mcpSpecs.filter(tool=>this.toolAllowed(owner,tool.name)) : []
     const commands = !!input.project && writable &&
       directHostCommandsAllowed(this.host.config.work,workspace.sandbox)
@@ -1793,7 +1859,7 @@ export class DirectHarness {
       if(item.agentId)this.actors.get(item.agentId)?.progress()
     }
     try {
-      if(writable || projectCopy){
+      if(writable || projectCopy || artifactMount){
         mkdirSync(join(this.host.config.stateDir,'assistant-workspaces'),{recursive:true,mode:0o700})
         if(input.project){
           const base=input.checkpointId ?? (await this.workspaces.manager.checkpoint(conversation.id,signal)).id
@@ -1804,6 +1870,12 @@ export class DirectHarness {
           mkdirSync(taskRoot,{mode:0o700})
           mount={cwd:taskRoot}
           for(const file of input.materials) await writePrivateMaterial(taskRoot,file)
+          for(const pin of input.inputArtifacts??[]) {
+            const version=await this.authorizeArtifact(owner,pin.versionId)
+            if(version.sha256!==pin.sha256)throw Error('Assigned artifact digest changed')
+            const {bytes}=this.host.chat.readDirectArtifact(version)
+            await writePrivateMaterial(taskRoot,{path:pin.path,revision:pin.sha256,text:bytes,readOnly:true})
+          }
         }
         // Dependent tasks may inherit a staged version from an earlier assistant.
         if(input.project && input.upstream?.length)for(const file of input.materials)await writePrivateMaterial(taskRoot,file)
@@ -1904,6 +1976,7 @@ export class DirectHarness {
           (indexed ? ' Call direct_connector_read with the zero-based assignedReads index, or the explicit index when shown.' : '') +
           (nested && webBatch ? ' Set requires to the web tools a child must use. Omit connectorReads to inherit your grants or pass [] to withhold them.' : '') +
           (nested ? ' Use completed reports when a child fails and state any gaps. Reopen a child only for work that is still needed.' : '') +
+          (artifactMount ? ' Read the exact assigned files at inputArtifacts[].path in your private workspace. Use the supplied digest when identifying a version.' : '') +
           (input.peerWake ? ' Respond to the delivered teammate messages using saved evidence. Keep the reply short and avoid reopening finished research.' : '') +
           (indexedArgs ? ' For an indexed read marked arguments="assistant", follow its inputSchema.' : '') +
           (input.proposeEdits ? ' If a file includes text, patch that text at its supplied revision directly. Use file_patch to stage edits; the host returns IDs to the parent.' : '') +
@@ -1916,10 +1989,12 @@ export class DirectHarness {
         input: previous ? JSON.stringify({followup:input.task,priorReports,workBudget,...(roster.length && {peers:roster}),
           previousReport:isAssistantResult(previous.result)?readReportText(previous.result.report,0,240).text:undefined,
           files:input.project ? undefined : input.materials.map(f=>f.path),
+          ...(artifactMount && {inputArtifacts:input.inputArtifacts}),
           ...(readManifest.length && {assignedReads:readManifest}),
           ...(shared && {sharedWord:shared.path}),
           instruction:'Continue your investigation. Reuse verified findings and check unresolved points. Recover missing evidence before citing.'}) : JSON.stringify({
           task: input.task, priorReports, workBudget,
+          ...(artifactMount && {inputArtifacts:input.inputArtifacts}),
           ...(roster.length && {peers:roster}),
           ...(input.localFileAccess && {localFileAccess:true}),
           ...(input.project && {startingPaths:input.startingPaths,workspace:'project'}),
@@ -1938,6 +2013,7 @@ export class DirectHarness {
           this.assert(owner, callSignal)
           try {
             if (!allowedTools.has(name)) throw Error('Tool is outside this assistant snapshot')
+            if(artifactMount)await this.validatePins(owner,input.inputArtifacts)
             if(name===reportCheckpointTool.name) {
               const saved=this.objectives.checkpoint(item.id,{id,...reportCheckpointInput.parse(args)})
               this.assistantChanged(saved)
@@ -1966,7 +2042,7 @@ export class DirectHarness {
             if (name === readAssigned.name && indexed)
               return await connectors.read(reads,args,owner,id,callSignal)
             if (name === receiptTool.name) return await this.readResource(owner, args, callSignal)
-            if ((input.project || writable) && [listTool,readTool,searchTool].some(tool=>tool.name===name))
+            if ((input.project || writable || artifactMount) && [listTool,readTool,searchTool].some(tool=>tool.name===name))
               return await this.call(processOwner,name,args,callSignal,id)
             if(writable && name==='file_patch' && this.toolAllowed(owner,name)){
               const change=patchInput.parse(args)
@@ -2124,6 +2200,7 @@ export class DirectHarness {
       }
     }
     this.assert(owner, signal)
+    if(artifactMount)await this.validatePins(owner,input.inputArtifacts)
     const changeSet=input.project && writable ? await this.workspaces.manager.submit(conversation.id,item.id,signal) : undefined
     const { proposals, artifacts } = patches.finish(item.id)
     for(const [path,base] of projectPatches){
@@ -2578,14 +2655,25 @@ export class DirectHarness {
         case 'assistant_message': return await this.messageAssistant(owner,args,signal,callId)
         case 'direct_delegate':
           return await this.delegate(owner, args, signal, callId)
+        case 'direct_work_order': {
+          if(owner.agentId || !this.toolAllowed(owner,name))throw Error('Work order access ended')
+          return response(this.workOrders.act(owner.assignmentId,args))
+        }
         case 'direct_deliver': {
-          const {path,taskId}=deliverInput.parse(args),
+          if(owner.agentId || !this.toolAllowed(owner,name))throw Error('File delivery access ended')
+          const {path,taskId,slot,previousVersionId,draft}=deliverInput.parse(args),
             root=taskId?await this.resultWorkspace(owner,taskId):owner.cwd,
             bytes = isAbsolute(path) && !taskId
               ? await this.localAccess(owner).fileBytes('',path,chatDownloadMaxBytes)
               : await fileBytes(root, path, chatDownloadMaxBytes)
           this.assert(owner, signal)
-          return response(this.host.chat.deliverDirect(owner.assignmentId, basename(path), bytes))
+          const {run}=this.context(owner.assignmentId)
+          const route=!owner.agentId && !run.roppoDelivery && !run.startPlan && this.toolAllowed(owner,workOrderTool.name)
+            ? this.workOrders.deliveryRoute(run.id,slot) : undefined
+          if((slot || previousVersionId || draft) && !route)throw Error('Choose an active work order before retaining an artifact version')
+          const previous=previousVersionId ? this.workOrders.version(run.id,previousVersionId) : undefined
+          if(previous && previous.ticketId!==route?.ticketId)throw Error('The previous version belongs to a different work order')
+          return response(this.host.chat.deliverDirect(run.id,basename(path),bytes,route && {...route,previous,draft,producerTaskId:taskId}))
         }
         case chatSendImagesTool.name:
           if(owner.agentId || !this.toolAllowed(owner,name))throw new ToolNotExecutedError('Image sharing is unavailable for this turn')
@@ -2680,6 +2768,7 @@ export class DirectHarness {
       store.put('chat-run', id, settled)
       this.host.chat.reply(replyJob(id, settled.directReplyIndex), id, text)
       this.host.chat.roppos.complete(settled,text)
+      this.workOrders.settle(id,'completed')
       store.jobState(job, 'done')
     })
   }
@@ -2828,6 +2917,7 @@ export class DirectHarness {
       const trigger = store.triggers.get(id)!,
         scoped = roomTurn ? undefined : this.host.scopes.context(trigger, conversation.discussion)
       let tools = [listTool, searchTool, readTool, deliverTool, attachmentTool, receiptTool, run.allowSubagents ? assistantJobTool : jobTool]
+      if(!roomTurn && this.toolAllowed(owner,workOrderTool.name))tools.push(workOrderTool)
       if(this.toolAllowed(owner,roppoTool.name))tools.push(roppoTool)
       if(this.toolAllowed(owner,chatSendImagesTool.name))tools.push(chatSendImagesTool)
       if (scoped && this.host.agentMemory.enabled(scoped)) tools.push(...memoryToolSpecs)
@@ -2890,8 +2980,11 @@ export class DirectHarness {
       const suggestedRead=appSession?.size && this.toolAllowed(owner,'connector_tool_call')
         ? appSession.suggest(message.text) : undefined
       const pendingIntegration=this.workspaces.manager.get(conversation.id)?.publication?.target
+      const workOrderCandidates=tools.some(tool=>tool.name===workOrderTool.name)
+        ? this.workOrders.candidates(id,quote ? message.quote?.messageId : undefined) : []
       const payload = {
         message: message.text,
+        ...(workOrderCandidates.length && {workOrderCandidates}),
         ...(roomTurn && {roppoDelivery:{kind:roomTurn.kind,roomId:roomTurn.roomId,messageId:roomTurn.messageId,
           from:roomTurn.sender??{name:'User'},recipientId:roomTurn.recipientId}}),
         ...(pendingIntegration && {pendingIntegration:{id:pendingIntegration,action:'recover'}}),
@@ -3027,6 +3120,10 @@ export class DirectHarness {
           return result
         },
         isReadOnlyTool: (name, args) => {
+          if(name===workOrderTool.name) {
+            const input=workOrderInput.safeParse(args)
+            return this.toolAllowed(owner,name) && input.success && ['list','inspect'].includes(input.data.action)
+          }
           if(name===roppoTool.name)return this.toolAllowed(owner,name)&&roppoReadOnly(args)
           if (name !== 'connector_tool_call' || !this.toolAllowed(owner,name)) return false
           const input = connectionCallInput.safeParse(args)
@@ -3172,6 +3269,8 @@ export class DirectHarness {
         run?.cancelRequested ? 'cancelled' : controller.signal.aborted ? 'uncertain' : 'failed',
         report(error).slice(0, 500)
       )
+      if(run?.cancelRequested || run?.cancelled)this.workOrders.settle(id,'stopped')
+      else if(!controller.signal.aborted)this.workOrders.settle(id,'failed')
       if (run?.recovery?.state === 'rebuilding' && !run.cancelRequested && !run.cancelled) this.hold(run)
       if (!run?.cancelRequested && !controller.signal.aborted) {
         try {

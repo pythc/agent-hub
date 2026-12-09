@@ -123,8 +123,8 @@ export class ChatDeliveries {
   text(conversationId: string, runId: string, name: string, content: string, published = true) {
     return this.save(conversationId, name, Buffer.from(content), published, { runId })
   }
-  workspaceFile(conversationId:string,runId:string,name:string,bytes:Buffer){
-    return this.save(conversationId,name,bytes,true,{runId})
+  workspaceFile(conversationId:string,runId:string,name:string,bytes:Buffer,published=true){
+    return this.save(conversationId,name,bytes,published,{runId})
   }
   image(conversationId:string,origin:{runId:string;ticketId?:string;workerId?:string},name:string,bytes:Buffer,mime:string) {
     return this.save(conversationId,name,bytes,true,origin,undefined,mime)
@@ -229,6 +229,9 @@ export class ChatDeliveries {
     )
       throw new ChatError('delivery_missing', 'Delivery unavailable.', 404)
     return item
+  }
+  assertFile(conversationId:string,id:string,draft?:{runId:string}){
+    return this.allowed(conversationId,id,draft)
   }
   reference(conversationId:string,id:string){
     const {reference,originalPath,...item}=this.allowed(conversationId,id)

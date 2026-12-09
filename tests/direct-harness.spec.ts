@@ -139,6 +139,112 @@ async function use(r: ModelRequest, name: string, args: unknown) {
 }
 
 
+
+it('routes quoted revisions to a completed personal order and keeps reference, separate intent and explicit stop distinct', async () => {
+  let ticketId='', firstAssignment='', checked=false
+  const f=fixture(async r=>{
+    const {message,workOrderCandidates}=JSON.parse(r.input)
+    const act=(args:Record<string,unknown>)=>use(r,'direct_work_order',args)
+    if(message==='original') {
+      const opened=await act({action:'open',title:'Monthly report'})
+      ticketId=opened.ticketId
+      firstAssignment=opened.assignmentId
+      expect(await act({action:'open',title:'Monthly report'})).toEqual(opened)
+    } else if(message==='revise the quoted report') {
+      expect(workOrderCandidates[0]).toMatchObject({ticketId,quoted:true,state:'completed',canContinue:true})
+      const {revision}=await act({action:'inspect',ticketId})
+      await expect(act({action:'continue',ticketId,revision:revision+1})).rejects.toThrow(/changed/)
+      const continued=await act({action:'continue',ticketId,revision})
+      expect(continued.assignmentId).not.toBe(firstAssignment)
+      expect((await act({action:'continue',ticketId,revision})).assignmentId).toBe(continued.assignmentId)
+      await act({action:'wait',ticketId,question:'Which currency?'})
+    } else if(message==='status only') {
+      expect((await act({action:'reference',ticketId})).state).toBe('waiting')
+      expect((await act({action:'inspect',ticketId})).assignments).toHaveLength(2)
+    } else if(message==='prepare a separate database export') {
+      const separate=await act({action:'open',title:'Database export',relatedTo:ticketId})
+      expect(separate.ticketId).not.toBe(ticketId)
+    } else if(message==='stop the report') {
+      await act({action:'stop',ticketId})
+    } else if(message==='look it up') {
+      expect((await act({action:'list',query:'Monthly'}))[0]).toMatchObject({ticketId,state:'stopped',canContinue:false})
+      await expect(act({action:'continue',ticketId})).rejects.toThrow(/stopped/)
+      checked=true
+    }
+    return 'done'
+  })
+  await f.settle(f.send('plain question'))
+  expect(f.h.store.list('direct-work-order')).toHaveLength(0)
+  const first=f.send('original')
+  await f.settle(first)
+  const quote=f.h.chat.view(f.c.id,'owner').messages.find(m=>m.runId===first && m.role==='assistant')!
+  await f.settle(f.h.chat.send(f.c.id,'owner',{clientMessageId:randomUUID(),text:'revise the quoted report',quote:{messageId:quote.id}}).runId)
+  for(const message of ['status only','prepare a separate database export','stop the report','look it up'])await f.settle(f.send(message))
+  expect(checked).toBe(true)
+  expect(f.h.store.list('direct-work-order')).toHaveLength(2)
+  expect(f.h.store.tickets.list()).toHaveLength(0)
+})
+
+it('hands a later assistant the selected private artifact bytes after another version has been delivered',async()=>{
+  let order='',v1='',v2='',v3='',readVersion=''
+  const f=projectFixture(async r=>{
+    const input=JSON.parse(r.input)
+    if(input.task==='make version two') {
+      const original=await use(r,'direct_read',{path:'report.txt'})
+      await use(r,'file_patch',{path:'report.txt',revision:original.revision,edits:[{oldText:'first',newText:'second'}]})
+      return 'Version two is in my private workspace'
+    }
+    if(input.task==='read selected copy') {
+      const [pin]=input.inputArtifacts
+      expect(pin).toMatchObject({versionId:v2,sha256:fileDigest('second')})
+      const file=await use(r,'direct_read',{path:pin.path})
+      expect(file.text).toBe('second')
+      expect((await r.onTool!('direct_read',{path:'report.txt'},randomUUID())).success).toBe(false)
+      readVersion=pin.versionId
+      return 'Read the requested version'
+    }
+    if(input.message==='prepare the report') {
+      order=(await use(r,'direct_work_order',{action:'open',title:'Report'})).ticketId
+      v1=(await use(r,'direct_deliver',{path:'report.txt'})).versionId
+      const [writer]=await use(r,'direct_delegate',{tasks:[{task:'make version two',files:['report.txt'],workspaceTask:'execute'}]})
+      expect(writer.state,JSON.stringify(writer)).toBe('completed')
+      const args={taskId:writer.id,path:'report.txt',previousVersionId:v1,draft:true}
+      const draft=await use(r,'direct_deliver',args)
+      expect(draft).toMatchObject({stage:'draft',artifactId:v1,sha256:fileDigest('second')})
+      expect(draft.url).toBeUndefined()
+      v2=draft.versionId
+      expect((await use(r,'direct_deliver',args)).versionId).toBe(v2)
+    } else if(input.message==='release a newer copy') {
+      await use(r,'direct_work_order',{action:'continue',ticketId:order})
+      v3=(await use(r,'direct_deliver',{path:'report.txt',previousVersionId:v2})).versionId
+    } else if(input.message==='review the earlier draft') {
+      const inspect=await use(r,'direct_work_order',{action:'inspect',ticketId:order})
+      expect(inspect.versions.map((v:{versionId:string})=>v.versionId)).toEqual([v3,v2,v1])
+      const [reader]=await use(r,'direct_delegate',{tasks:[{task:'read selected copy',inputArtifacts:[v2]}]})
+      expect(reader.state,JSON.stringify(reader)).toBe('completed')
+    } else if(input.message==='foreign chat') {
+      await expect(use(r,'direct_work_order',{action:'inspect',ticketId:order})).rejects.toThrow(/unavailable/)
+      await expect(use(r,'direct_delegate',{tasks:[{task:'cannot read this',inputArtifacts:[v2]}]})).rejects.toThrow(/unavailable/)
+    } else if(input.message==='read after removal') {
+      await expect(use(r,'direct_delegate',{tasks:[{task:'no fallback',inputArtifacts:[v2]}]})).rejects.toThrow(/unavailable/i)
+    }
+    return 'done'
+  })
+  f.h.chat.setApprovalMode('owner','full')
+  writeFileSync(join(f.source,'report.txt'),'first')
+  await f.settle(f.send('prepare the report',true))
+  expect(()=>f.h.chat.delivery(f.c.id,'owner',v2)).toThrow()
+  writeFileSync(join(f.cwd,'report.txt'),'third')
+  await f.settle(f.send('release a newer copy',true))
+  await f.settle(f.send('review the earlier draft',true))
+  expect(readVersion).toBe(v2)
+  expect(Buffer.from(f.h.chat.delivery(f.c.id,'owner',v3).bytes).toString()).toBe('third')
+  const other=f.h.chat.create('owner',undefined,'direct')
+  await f.settle(f.h.chat.send(other.id,'owner',{clientMessageId:randomUUID(),text:'foreign chat',allowSubagents:true}).runId)
+  f.h.store.db.prepare("DELETE FROM records WHERE kind='chat-delivery' AND id=?").run(v2)
+  await f.settle(f.send('read after removal',true))
+},30000)
+
 it('hands an interrupted report and remaining budget to a replacement with matching grants only', async () => {
   let origin='', resource=''
   const f=fixture(async r=>{
