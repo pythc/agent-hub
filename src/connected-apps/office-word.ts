@@ -512,7 +512,8 @@ export function officeConnection(host: Runtime, owner: WorkOwner, principal: str
                   ...(file.sourceDeliveryId && {sourceDeliveryId:file.sourceDeliveryId}) }
               }
               const delivery = host.store.atomic(() => {
-                const result = host.chat.deliverDirect(owner.assignmentId, name, output)
+                const tracking = host.direct.officeDeliveryTracking(owner.assignmentId,file.sourceDeliveryId)
+                const result = host.chat.deliverDirect(owner.assignmentId, name, output, tracking)
                 const deliveryId = result.url.split('/').at(-1)!
                 host.chat.setWordPreview(owner.assignmentId, {
                   ...preview!, phase: 'applied', deliveryId,

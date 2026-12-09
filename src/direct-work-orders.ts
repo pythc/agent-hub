@@ -12,6 +12,7 @@ export const workOrderInput = z.strictObject({
   title: z.string().trim().min(1).max(160).optional(),
   slot: z.string().trim().min(1).max(64).default('primary'),
   relatedTo: z.string().min(1).max(128).optional(),
+  separateReason: z.string().trim().min(1).max(240).optional(),
   revision: z.number().int().positive().optional(),
   question: z.string().trim().min(1).max(500).optional(),
   query: z.string().trim().min(1).max(160).optional(),
@@ -24,6 +25,7 @@ interface Order extends Ticket {
   conversationId: string
   revision: number
   relatedTo?: string
+  separateReason?: string
 }
 interface Route {
   conversationId: string
@@ -55,7 +57,8 @@ export const versionKind = 'direct-artifact-version'
 const unavailable = () => Error('This work order or artifact is unavailable in this conversation')
 
 export class DirectWorkOrders {
-  constructor(private store: Store, private authority: Authority, private assertFile: (version:ArtifactVersion) => void) {
+  constructor(private store: Store, private authority: Authority, private assertFile: (version:ArtifactVersion) => void,
+    private blocked: (kind:string,id:string,body:unknown) => boolean) {
     store.db.exec(`CREATE INDEX IF NOT EXISTS direct_order_conversation ON records(json_extract(body,'$.conversationId'), json_extract(body,'$.updatedAt') DESC) WHERE kind='direct-work-order';
       CREATE INDEX IF NOT EXISTS direct_route_run ON records(json_extract(body,'$.runId')) WHERE kind='direct-work-route';
       CREATE INDEX IF NOT EXISTS direct_version_ticket ON records(json_extract(body,'$.ticketId')) WHERE kind='direct-artifact-version';`)
@@ -63,7 +66,7 @@ export class DirectWorkOrders {
 
   private order(principal: Principal, id: string) {
     const order = this.store.get<Order>(orderKind, id)
-    if (!order?.mandate || order.conversationId !== principal.conversationId ||
+    if (!order?.mandate || this.blocked(orderKind,id,order) || order.conversationId !== principal.conversationId ||
         order.mandate.actor.id !== principal.mandate.actor.id || order.mandate.actor.source !== principal.mandate.actor.source) throw unavailable()
     // A user stop can revoke the original turn. Only its scoped status is still discoverable.
     if (order.ended?.by !== 'human') {
@@ -88,7 +91,8 @@ export class DirectWorkOrders {
 
   candidates(runId: string, quotedMessageId?: string, query?: string) {
     const principal = this.authority(runId)
-    const quoted = quotedMessageId && this.store.get<ChatMessage>('chat-message', quotedMessageId)
+    const saved = quotedMessageId && this.store.get<ChatMessage>('chat-message', quotedMessageId)
+    const quoted = saved && !this.blocked('chat-message',saved.id,saved) ? saved : undefined
     const pinned = quoted && quoted.conversationId === principal.conversationId && quoted.runId ? this.routes(quoted.runId) : []
     const quotedFiles = quoted && quoted.conversationId === principal.conversationId ? quoted.deliveries ?? [] : []
     const files = quotedFiles.flatMap(file => {
@@ -110,7 +114,9 @@ export class DirectWorkOrders {
   act(runId: string, args: unknown) {
     const input = workOrderInput.parse(args)
     const principal = this.authority(runId)
-    if (input.action === 'list') return this.candidates(runId, undefined, input.query)
+    const message = this.store.get<ChatMessage>('chat-message','user:'+runId)
+    const quote = message?.quote?.messageId
+    if (input.action === 'list') return this.candidates(runId, quote, input.query)
     if (input.action === 'inspect') {
       const order = this.order(principal, input.ticketId ?? '')
       const rows = this.store.db.prepare("SELECT id FROM records WHERE kind='direct-artifact-version' AND json_extract(body,'$.ticketId')=? ORDER BY rowid DESC LIMIT 100").all(order.id)
@@ -149,7 +155,7 @@ export class DirectWorkOrders {
       if (previous) {
         const order = this.order(principal, previous.ticketId)
         if (previous.action !== action || (input.ticketId && previous.ticketId !== input.ticketId) ||
-            (action === 'open' && (order.title !== input.title || order.relatedTo !== input.relatedTo))) {
+            (action === 'open' && (order.title !== input.title || order.relatedTo !== input.relatedTo || order.separateReason !== input.separateReason))) {
           throw Error('This turn already routed the requested slot. Inspect its work order or use a separate slot for another intent.')
         }
         return { ...this.card(order), assignmentId: previous.assignmentId }
@@ -157,12 +163,17 @@ export class DirectWorkOrders {
       const at = new Date().toISOString()
       const id = action === 'open' ? key('direct-order', runId, input.slot) : input.ticketId ?? ''
       if (action === 'open' && (!input.title || input.ticketId)) throw Error('Opening a work order requires a title')
+      if (action === 'open' && !input.relatedTo && !input.separateReason) {
+        const prior = this.candidates(runId, quote, input.title)
+        if (prior.some(candidate => candidate.quoted || candidate.title === input.title))
+          throw Error('An existing order matches the quote or title. Continue it, or provide relatedTo or a separateReason for an independent deliverable.')
+      }
       if (input.relatedTo) {
         if (action !== 'open') throw Error('relatedTo applies to a new deliverable')
         this.order(principal, input.relatedTo)
       }
       const order: Order = action === 'open' ? {
-        id, title: input.title!, conversationId: principal.conversationId, revision: 0, relatedTo: input.relatedTo,
+        id, title: input.title!, conversationId: principal.conversationId, revision: 0, relatedTo: input.relatedTo, separateReason:input.separateReason,
         mandate: principal.mandate, decisionId: routeId, origin: { triggerId: runId, triggerIds: [runId] },
         channels: [], assignments: [], inputs: [], undelivered: [], createdAt: at, updatedAt: at,
       } : this.order(principal, id)
@@ -212,10 +223,17 @@ export class DirectWorkOrders {
     })
   }
 
-  deliveryRoute(runId: string, slot?: string) {
+  onlyStoppedAssignments(runId:string) {
+    const working=this.routes(runId).filter(route=>route.assignmentId)
+    return working.length>0 && working.every(route=>this.store.get<Order>(orderKind,route.ticketId)?.ended?.by==='human')
+  }
+
+  deliveryRoute(runId: string, slot?: string, implicit = false, preferredTicket?: string) {
     const principal = this.authority(runId)
     const routes = this.routes(runId).filter(r => r.assignmentId && (slot === undefined || r.slot === slot))
-    if (!routes.length && slot === undefined) return undefined
+    if (implicit && preferredTicket && routes.some(route=>route.ticketId===preferredTicket))
+      return this.deliveryRoute(runId,routes.find(route=>route.ticketId===preferredTicket)!.slot)
+    if ((!routes.length || implicit && routes.length !== 1) && slot === undefined) return undefined
     if (routes.length !== 1) throw Error('Choose the work order slot for this file')
     const route = routes[0]!
     const order = this.order(principal, route.ticketId)
@@ -227,7 +245,7 @@ export class DirectWorkOrders {
   version(runId: string, id: string): ArtifactVersion {
     const principal = this.authority(runId)
     const version = this.store.get<ArtifactVersion>(versionKind, id)
-    if (!version?.sha256 || version.conversationId !== principal.conversationId) throw unavailable()
+    if (!version?.sha256 || this.blocked(versionKind,id,version) || version.conversationId !== principal.conversationId) throw unavailable()
     const order = this.order(principal, version.ticketId)
     const origin = this.authority(version.runId)
     if (origin.conversationId !== principal.conversationId ||

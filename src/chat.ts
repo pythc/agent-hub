@@ -80,6 +80,12 @@ import type {ToolResult} from './chat-permissions.ts'
 import {activePlanning,planningProposal,planningQuestion,planningQuestionCount,proposalText,type ChatPlanning} from './chat-planning.ts'
 export {ChatError} from './chat-errors.ts'
 
+interface DirectFileTracking {
+  ticketId:string; assignmentId:string; previous?:ArtifactVersion; draft?:boolean; producerTaskId?:string
+}
+interface DirectFileReceipt {
+  name:string; size:number; sha256:string; url?:string; versionId?:string; artifactId?:string; stage?:ArtifactVersion['stage']
+}
 export type ChatExecutionMode = 'direct' | 'team'
 interface Conversation {
   roppoProfile?:RoppoProfile
@@ -1594,9 +1600,9 @@ export class ChatSessions {
     }
     return this.uploads.downloadVersion(id, owner, preview.attachmentId, preview.revision).content
   }
-  deliverDirect(runId:string,name:string,bytes:Buffer,tracking?:{
-    ticketId:string; assignmentId:string; previous?:ArtifactVersion; draft?:boolean; producerTaskId?:string
-  }){
+  deliverDirect(runId:string,name:string,bytes:Buffer,tracking?:DirectFileTracking & {draft?:false}):DirectFileReceipt & {url:string}
+  deliverDirect(runId:string,name:string,bytes:Buffer,tracking:DirectFileTracking|undefined):DirectFileReceipt
+  deliverDirect(runId:string,name:string,bytes:Buffer,tracking?:DirectFileTracking){
     const run=this.host.store.get<ChatRun>('chat-run',runId)!
     const c=this.host.store.get<Conversation>('chat-conversation',run.conversationId)!
     const digest=createHash('sha256').update(bytes).digest('hex')
@@ -1634,6 +1640,25 @@ export class ChatSessions {
       }
       return {name,size:file.size,sha256:digest,...(version && {versionId:version.versionId,artifactId:version.artifactId,stage:version.stage}),
         ...(published && {url:'/api/chat/conversations/'+c.id+'/deliveries/'+file.id})}
+    })
+  }
+  publishDirectArtifact(runId:string,version:ArtifactVersion){
+    return this.host.store.atomic(()=>{
+      const run=this.host.store.get<ChatRun>('chat-run',runId)
+      if(!run || run.conversationId!==version.conversationId)throw Error('Artifact conversation changed')
+      const c=this.host.store.get<Conversation>('chat-conversation',run.conversationId)!
+      const {item}=this.readDirectArtifact(version)
+      const file=version.stage==='draft' ? this.deliveries.publish(c.id,{runId:version.runId},[version.versionId])[0]! : item
+      if(version.stage==='draft')this.host.store.put(versionKind,version.versionId,{...version,stage:'delivered'})
+      const existing=this.host.store.db.prepare(`SELECT 1 FROM records m, json_each(m.body,'$.deliveries') f WHERE m.kind='chat-message'
+        AND json_extract(m.body,'$.runId')=? AND json_extract(f.value,'$.id')=? LIMIT 1`).get(runId,version.versionId)
+      if(!existing){
+        const id='direct-share:'+stableDigest([runId,version.versionId])
+        this.message(c,{id,runId,role:'assistant',text:file.name,status:'complete',deliveries:[file]})
+        this.changed(c.id)
+      }
+      return {versionId:version.versionId,artifactId:version.artifactId,stage:'delivered',name:file.name,size:file.size,
+        sha256:version.sha256,url:'/api/chat/conversations/'+c.id+'/deliveries/'+version.versionId}
     })
   }
   assertDirectArtifact(version:ArtifactVersion){

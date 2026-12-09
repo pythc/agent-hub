@@ -152,6 +152,7 @@ it('routes quoted revisions to a completed personal order and keeps reference, s
       expect(await act({action:'open',title:'Monthly report'})).toEqual(opened)
     } else if(message==='revise the quoted report') {
       expect(workOrderCandidates[0]).toMatchObject({ticketId,quoted:true,state:'completed',canContinue:true})
+      await expect(act({action:'open',title:'Another report'})).rejects.toThrow(/existing order/i)
       const {revision}=await act({action:'inspect',ticketId})
       await expect(act({action:'continue',ticketId,revision:revision+1})).rejects.toThrow(/changed/)
       const continued=await act({action:'continue',ticketId,revision})
@@ -222,6 +223,11 @@ it('hands a later assistant the selected private artifact bytes after another ve
       expect(inspect.versions.map((v:{versionId:string})=>v.versionId)).toEqual([v3,v2,v1])
       const [reader]=await use(r,'direct_delegate',{tasks:[{task:'read selected copy',inputArtifacts:[v2]}]})
       expect(reader.state,JSON.stringify(reader)).toBe('completed')
+    } else if(input.message==='publish the reviewed draft') {
+      await use(r,'direct_work_order',{action:'continue',ticketId:order})
+      const published=await use(r,'direct_deliver',{versionId:v2})
+      expect(published).toMatchObject({stage:'delivered',versionId:v2,sha256:fileDigest('second')})
+      expect(await use(r,'direct_deliver',{versionId:v2})).toEqual(published)
     } else if(input.message==='foreign chat') {
       await expect(use(r,'direct_work_order',{action:'inspect',ticketId:order})).rejects.toThrow(/unavailable/)
       await expect(use(r,'direct_delegate',{tasks:[{task:'cannot read this',inputArtifacts:[v2]}]})).rejects.toThrow(/unavailable/)
@@ -239,6 +245,8 @@ it('hands a later assistant the selected private artifact bytes after another ve
   await f.settle(f.send('review the earlier draft',true))
   expect(readVersion).toBe(v2)
   expect(Buffer.from(f.h.chat.delivery(f.c.id,'owner',v3).bytes).toString()).toBe('third')
+  await f.settle(f.send('publish the reviewed draft',true))
+  expect(Buffer.from(f.h.chat.delivery(f.c.id,'owner',v2).bytes).toString()).toBe('second')
   const other=f.h.chat.create('owner',undefined,'direct')
   await f.settle(f.h.chat.send(other.id,'owner',{clientMessageId:randomUUID(),text:'foreign chat',allowSubagents:true}).runId)
   f.h.store.db.prepare("DELETE FROM records WHERE kind='chat-delivery' AND id=?").run(v2)

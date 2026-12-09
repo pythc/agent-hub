@@ -1,7 +1,7 @@
 import { withTeamPrompt, type TeamNode, type TeamTemplate } from './direct-team-template.ts'
 import { activateTeamTodos, currentTodos, directTodoCall, directTodoTools, linkDirectTodos, memberTodoPlans, type DirectTodoPlan } from './direct-todos.ts'
 import { todoGuidance } from '#roppo-harness'
-import { DirectWorkOrders, workOrderTool, workOrderInput, type ArtifactVersion } from './direct-work-orders.ts'
+import { DirectWorkOrders, workOrderTool, workOrderInput, versionKind, type ArtifactVersion } from './direct-work-orders.ts'
 import { DirectPeers, assertPeerGrants } from './direct-peers.ts'
 import { PeerInbox, peerInput, peerInstructions, type PeerTeam, type PeerLetter } from '#roppo-harness'
 import { spec, pathInput, delegateInput, delegateTool, delegateFilesHint, messageTool, peerTool, teamMessageTool, teamPeerTool, boardTool, boardInput, messageInput, planReads } from './direct-assistant-tools.ts'
@@ -182,11 +182,13 @@ const assistantJobTool = spec('job_control',
 const latexInput = z.object({entry:pathInput.refine(path=>/\.tex$/i.test(path),'Choose a workspace .tex entry file')}).strict()
 const latexTool = spec('latex_build',
   'Compile a LaTeX paper to PDF using managed Tectonic and BibTeX. For Chinese use ctexart with fontset=fandol. Assemble chapter proposals first, compile the root entry once, then direct_deliver the PDF.',latexInput)
-const deliverInput=oneFile.extend({path:localFilePath,taskId:z.string().uuid().optional(),
+const deliverInput=oneFile.extend({path:localFilePath.optional(),versionId:z.string().uuid().optional(),taskId:z.string().uuid().optional(),
   slot:z.string().trim().min(1).max(64).optional(),previousVersionId:z.string().uuid().optional(),draft:z.boolean().optional()})
+  .refine(input=>input.versionId ? !input.path && !input.taskId && !input.previousVersionId && !input.draft : !!input.path,
+    'Provide either a file path to capture or the exact versionId to publish')
 const deliverTool = spec(
   'direct_deliver',
-  'Publish a file using a workspace-relative or absolute local path as a downloadable version. For a completed assistant workspace supply taskId. For tracked work use previousVersionId for a revision, and draft=true to retain an internal input. Use slot when the turn has multiple work orders.',
+  'Publish a file using a workspace-relative or absolute local path as a downloadable version. For a completed assistant workspace supply taskId. For tracked work use previousVersionId for a revision, and draft=true to retain an internal input. Use slot when the turn has multiple work orders. To publish an existing draft without recapturing its file, supply versionId.',
   deliverInput
 )
 const attachmentTool = spec(
@@ -397,7 +399,7 @@ export class DirectHarness {
       const {run,conversation}=this.context(id)
       if(run.roppoDelivery || run.startPlan || host.memory.cleanup.blocked('chat-run',id,run))throw Error('Personal work order access ended')
       return {conversationId:conversation.id,mandate:host.routerIngress.directAuthority(id,conversation.discussion)}
-    },version=>host.chat.assertDirectArtifact(version))
+    },version=>host.chat.assertDirectArtifact(version),(kind,id,body)=>host.memory.cleanup.blocked(kind,id,body))
     this.sessions=new DirectAssistantSessions(host.store)
     this.objectives=new DirectObjectives(host.store)
     this.workspaces=new DirectWorkspaces(host.config) }
@@ -537,6 +539,7 @@ export class DirectHarness {
       return parsed.success && parsed.data.tasks.some(task=>task.files?.length || task.createFiles?.length ||
         task.workspaceTask || task.commands || task.files===undefined && !task.inputArtifacts?.length && !task.connectorReads?.length && !task.sharedWord)
     }
+    if(name==='direct_deliver' && args && typeof args==='object' && 'versionId' in args)return false
     return ['direct_list','direct_read','direct_search','direct_edit','file_patch','file_change','workspace_shell',
       'workspace_terminal','latex_build','direct_deliver','apply_artifact'].includes(name) || name==='job_control' && !!args && typeof args==='object' && 'action' in args && ['integrate','recover','workspace'].includes(String(args.action))
   }
@@ -992,6 +995,16 @@ export class DirectHarness {
     }
     for (const proof of row.connectorAccess ?? []) await this.active.get(owner.assignmentId)!.connectors!.assertAccess(proof)
     return response({ ...textPage(JSON.stringify(row.result), offset, limit), resource })
+  }
+  officeDeliveryTracking(runId:string,sourceDeliveryId?:string) {
+    const owner=this.active.get(runId)?.owner
+    if(!owner || !this.toolAllowed(owner,workOrderTool.name))return
+    const {run}=this.context(runId)
+    if(run.roppoDelivery || run.startPlan)return
+    const known=sourceDeliveryId && this.host.store.get<ArtifactVersion>(versionKind,sourceDeliveryId)
+    const previous=known ? this.workOrders.version(runId,known.versionId) : undefined
+    const route=this.workOrders.deliveryRoute(runId,undefined,true,previous?.ticketId)
+    if(route)return {...route,...(previous?.ticketId===route.ticketId && {previous})}
   }
   private async authorizeArtifact(owner:WorkOwner,id:string,seen=new Set<string>()) {
     const {run,conversation}=this.context(owner.assignmentId)
@@ -2657,12 +2670,30 @@ export class DirectHarness {
           return await this.delegate(owner, args, signal, callId)
         case 'direct_work_order': {
           if(owner.agentId || !this.toolAllowed(owner,name))throw Error('Work order access ended')
-          return response(this.workOrders.act(owner.assignmentId,args))
+          const input=workOrderInput.parse(args)
+          const result=this.workOrders.act(owner.assignmentId,input)
+          if(input.action==='stop'){
+            const {conversation}=this.context(owner.assignmentId)
+            for(const [run,active] of this.active) {
+              if(run!==owner.assignmentId && active.conversationId===conversation.id && this.workOrders.onlyStoppedAssignments(run))
+                await this.host.chat.cancel(conversation.id,conversation.owner,run)
+            }
+          }
+          return response(result)
         }
         case 'direct_deliver': {
           if(owner.agentId || !this.toolAllowed(owner,name))throw Error('File delivery access ended')
-          const {path,taskId,slot,previousVersionId,draft}=deliverInput.parse(args),
-            root=taskId?await this.resultWorkspace(owner,taskId):owner.cwd,
+          const {path,taskId,slot,previousVersionId,draft,versionId}=deliverInput.parse(args)
+          if(versionId) {
+            await this.authorizeArtifact(owner,versionId)
+            this.assert(owner,signal)
+            const version=this.workOrders.version(owner.assignmentId,versionId)
+            const route=this.workOrders.deliveryRoute(owner.assignmentId,slot)
+            if(!route || route.ticketId!==version.ticketId)throw Error('Choose the work order that owns this artifact version')
+            return response(this.host.chat.publishDirectArtifact(owner.assignmentId,version))
+          }
+          if(!path)throw Error('A workspace path is required')
+          const root=taskId?await this.resultWorkspace(owner,taskId):owner.cwd,
             bytes = isAbsolute(path) && !taskId
               ? await this.localAccess(owner).fileBytes('',path,chatDownloadMaxBytes)
               : await fileBytes(root, path, chatDownloadMaxBytes)
