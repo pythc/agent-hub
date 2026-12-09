@@ -1028,6 +1028,7 @@ export class DirectHarness {
     const identity=stored?.assistantId
     const view = job.kind === 'shell' ? ownedCommandReceipt(this.host.work, owner, job, mode) : job
     let result = view.result
+    let handoff: {resource:string;remainingSteps?:number} | undefined
     if (job.kind === 'agent') {
       const tools = owner.agentId ? this.actors.get(owner.agentId)?.tools : undefined
       const reader = (['job_control', 'resource_read'] as const)
@@ -1036,10 +1037,13 @@ export class DirectHarness {
         result={report:checkpointReport(stored.reportCheckpoints),partialRecovery:true,proposedEdits:[]}
       }
       result = assistantResultPage(result, job.id, mode === 'full', offset, limit, reader)
+      if (reader && stored?.objectiveId && ['completed','failed','interrupted'].includes(stored.state) && savedWorkReport(stored))
+        handoff={resource:'job/'+stored.id+'/report',remainingSteps:this.objectives.state(stored)?.remaining}
     }
     return {
       id: view.id,
       ...(identity && {assistantId:identity}),
+      ...(handoff && {handoff}),
       state: view.state,
       exitCode: job.kind === 'shell' ? view.exitCode ?? null : view.exitCode,
       output: view.output,
@@ -1375,7 +1379,7 @@ export class DirectHarness {
       if(entry.fresh){
         entry.item={...entry.item,depth:item.depth,assistantId:identity,assistantParentId:this.sessions.parent(item),appEvidence:item.appEvidence}
         this.host.store.put('work',entry.item.id,entry.item)
-        this.objectives.attach(entry.item,parent || undefined,undefined,item)
+        this.objectives.attach(entry.item,parent || undefined,{previous:item,reserveForHandoff:peerWake ? item.reserveForHandoff : undefined})
       }
       return entries
     })
@@ -1562,7 +1566,7 @@ export class DirectHarness {
           index,
           ...(active.template ? ['team',callId] : []),
           child.task,
-          ...(tasks[index]?.continueFrom || tasks[index]?.workKey || tasks[index]?.stepBudget ? [tasks[index]?.continueFrom,tasks[index]?.workKey,tasks[index]?.stepBudget] : []),
+          ...(tasks[index]?.continueFrom || tasks[index]?.workKey || tasks[index]?.stepBudget || tasks[index]?.reserveForHandoff ? [tasks[index]?.continueFrom,tasks[index]?.workKey,tasks[index]?.stepBudget,...(tasks[index]?.reserveForHandoff ? [tasks[index]?.reserveForHandoff] : [])] : []),
           child.proposeEdits,
           ...(child.project ? ['project',callId,child.startingPaths] : []),
           ...(child.workspaceTask ? [child.workspaceTask] : []),
@@ -1609,8 +1613,10 @@ export class DirectHarness {
           const task=tasks[index]!
           const backend=captured[index]!.backendId && this.host.config.backends[captured[index]!.backendId!]
           const limit=backend && isApiBackend(backend) ? backend.maxSteps : undefined
-          this.objectives.attach(item,parent,task.workKey ?? task.parentTodoId ?? task.todoId,predecessors[index],
-            task.stepBudget ? Math.min(task.stepBudget,limit ?? task.stepBudget) : limit)
+          this.objectives.attach(item,parent,{
+            key:task.workKey,todo:task.parentTodoId ?? task.todoId,previous:predecessors[index],reserveForHandoff:task.reserveForHandoff,
+            limit:task.stepBudget ? Math.min(task.stepBudget,limit ?? task.stepBudget) : limit,
+          })
         }
       }
       return entries

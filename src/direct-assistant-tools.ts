@@ -26,6 +26,7 @@ export const delegateInput = z
             continueFrom: z.string().uuid().optional().describe('Replace your child on the same issue. Use its job ID to reuse evidence and remaining steps.'),
             workKey: z.string().trim().min(1).max(64).optional().describe('Stable issue key for related assignments. Reuse it when checking an unresolved question.'),
             stepBudget: z.number().int().min(2).max(256).optional().describe('Optional shared step ceiling for a new issue, including descendants and replacements.'),
+            reserveForHandoff: z.number().int().min(1).max(255).optional().describe('Steps to keep for a successor. The first executor and its descendants finish before using them.'),
             fork: z.literal(true).optional().describe('Inherit the parent conversation history.'),
             todoId: z.string().trim().min(1).max(64).optional().describe('Optional checklist item ID.'),
             parentTodoId: z.string().trim().min(1).max(64).optional(),

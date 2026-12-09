@@ -22,12 +22,15 @@ export interface ObjectiveAdmission {
 }
 
 /** Call within the storage transaction, immediately before dispatch. A replay keeps the original decision. */
-export function admitObjectiveStep(budget: ObjectiveBudget, stepId: string, canFinish: boolean): 'work' | 'report' {
+export function admitObjectiveStep(budget: ObjectiveBudget, stepId: string, canFinish: boolean, reserveForHandoff = 0): 'work' | 'report' {
   const previous = Object.hasOwn(budget.admitted, stepId) && budget.admitted[stepId]
   if (previous) return previous
-  const remaining = budget.limit - (budget.priorSteps ?? 0) - Object.keys(budget.admitted).length
+  if (!Number.isSafeInteger(reserveForHandoff) || reserveForHandoff < 0 || reserveForHandoff >= budget.limit)
+    throw Error('The handoff reserve must fit within the shared work budget')
+  const availableLimit = budget.limit - reserveForHandoff
+  const remaining = availableLimit - (budget.priorSteps ?? 0) - Object.keys(budget.admitted).length
   if (remaining <= (canFinish ? 0 : 1)) throw new ObjectiveBudgetExhausted()
-  const reserve = Math.min(8, Math.ceil(budget.limit / 8))
+  const reserve = Math.min(8, Math.ceil(availableLimit / 8))
   const phase = remaining <= reserve + Number(!canFinish) ? 'report' : 'work'
   budget.admitted[stepId] = phase
   return phase

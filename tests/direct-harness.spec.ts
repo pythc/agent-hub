@@ -176,6 +176,41 @@ it('hands an interrupted report and remaining budget to a replacement with match
   expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('Comparative report delivered')
 })
 
+it('holds a follow-up allowance and reuses a Todo even when its replacement chooses a narrower work key',async()=>{
+  let firstId=''
+  const f=fixture(async r=>{
+    const input=JSON.parse(r.input)
+    if(input.task==='first pass'){
+      expect(input.workBudget).toEqual({limit:7,remaining:7,availableNow:4,reservedForHandoff:3})
+      await use(r,'report_checkpoint',{report:'Original source at paragraph 7',unresolved:'Does it cover B?'})
+      await use(r,'assistant_progress',{title:'Final comparison'})
+      expect((await r.onTool!('assistant_progress',{title:'More searching'},randomUUID())).success).toBe(false)
+      return 'Original source at paragraph 7. B is unresolved.'
+    }
+    if(input.task==='second pass'){
+      expect(input.workBudget).toEqual({limit:7,remaining:3})
+      expect(input.priorReports[0].resource).toBe('job/'+firstId+'/report')
+      expect((await use(r,'resource_read',{resource:input.priorReports[0].resource})).text).toContain('paragraph 7')
+      expect((await r.onTool!('assistant_progress',{title:'Try more work'},randomUUID())).success).toBe(false)
+      return 'B checked against paragraph 7'
+    }
+    await use(r,'todo_write',{items:[{id:'comparison',title:'Compare evidence'}]})
+    const [first]=await use(r,'direct_delegate',{tasks:[{task:'first pass',files:[],todoId:'comparison',workKey:'research',stepBudget:7,reserveForHandoff:3}]})
+    firstId=first.id
+    expect(first.handoff).toEqual({resource:'job/'+first.id+'/report',remainingSteps:3})
+    const [second]=await use(r,'direct_delegate',{tasks:[{task:'second pass',files:[],todoId:'comparison',workKey:'research-narrower',stepBudget:32}]})
+    expect(second.result.report).toContain('B checked')
+    expect(second.handoff.remainingSteps).toBe(0)
+    const exhausted=await r.onTool!('direct_delegate',{tasks:[{task:'third pass',files:[],continueFrom:second.id}]},randomUUID())
+    expect(exhausted.success).toBe(false)
+    expect(exhausted.contentItems[0]?.text).toContain('job/'+second.id+'/report')
+    return 'Finished from existing evidence'
+  })
+  const run=f.send('Research and independent follow-up',true)
+  await f.settle(run)
+  expect(f.h.work.list('direct:'+run)).toHaveLength(2)
+})
+
 it('delivers a saved peer index once at the next existing tool call and keeps unrelated work private', async()=>{
   const firstReady=gateForSibling(),saved=gateForSibling()
   const f=fixture(async r=>{

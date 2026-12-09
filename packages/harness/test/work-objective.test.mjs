@@ -14,6 +14,15 @@ test('replayed reservations and concurrent heirs share one budget with a coordin
   assert.throws(()=>admitObjectiveStep(saved,'more',true),/exhausted/)
 })
 
+test('holds part of the original work budget for an explicit follow-up',()=>{
+  const budget={limit:7,admitted:{}}
+  assert.deepEqual(['a','b','c','d'].map(id=>admitObjectiveStep(budget,id,true,3)),['work','work','work','report'])
+  assert.throws(()=>admitObjectiveStep(budget,'first wants more',true,3),/exhausted/)
+  assert.equal(admitObjectiveStep(budget,'d',true,3),'report')
+  assert.deepEqual(['e','f','g'].map(id=>admitObjectiveStep(budget,id,true)),['work','work','report'])
+  assert.throws(()=>admitObjectiveStep(budget,'more',true),/exhausted/)
+})
+
 test('a replacement runner receives a tool-free final step and the original evidence is still readable', async t => {
   const budget = {limit:3, admitted:{}}, notes=[]
   const store = new SqliteRunStore(':memory:')
