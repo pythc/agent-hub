@@ -16,6 +16,8 @@ export const workOrderInput = z.strictObject({
   revision: z.number().int().positive().optional(),
   question: z.string().trim().min(1).max(500).optional(),
   query: z.string().trim().min(1).max(160).optional(),
+  offset: z.number().int().nonnegative().default(0),
+  limit: z.number().int().min(1).max(25).default(8),
 })
 export const workOrderTool = spec('direct_work_order',
   'Find or inspect a personal work order, continue it, reference it without starting work, open a distinct deliverable, wait for a user decision, or record an explicit user stop. Use separate slots for independent requests in one message.',
@@ -119,8 +121,9 @@ export class DirectWorkOrders {
     if (input.action === 'list') return this.candidates(runId, quote, input.query)
     if (input.action === 'inspect') {
       const order = this.order(principal, input.ticketId ?? '')
-      const rows = this.store.db.prepare("SELECT id FROM records WHERE kind='direct-artifact-version' AND json_extract(body,'$.ticketId')=? ORDER BY rowid DESC LIMIT 100").all(order.id)
-      const versions = rows.flatMap(row => {
+      const rows = this.store.db.prepare("SELECT id FROM records WHERE kind='direct-artifact-version' AND json_extract(body,'$.ticketId')=? ORDER BY rowid DESC LIMIT ? OFFSET ?")
+        .all(order.id,input.limit+1,input.offset)
+      const versions = rows.slice(0,input.limit).flatMap(row => {
         try { return [this.version(runId, String(row.id))] } catch { return [] }
       })
       const recentRequests = order.inputs.filter(input => input.kind === 'trigger').slice(-6).flatMap(input => {
@@ -130,7 +133,8 @@ export class DirectWorkOrders {
           return trigger ? [{ at: input.at, text: trigger.text.slice(0, 400) }] : []
         } catch { return [] }
       })
-      return { ...this.card(order), attention:order.attention, recentRequests, assignments: order.assignments.slice(-8), versions }
+      return { ...this.card(order), attention:order.attention, recentRequests, assignments: order.assignments.slice(-8), versions,
+        ...(rows.length>input.limit && { nextOffset:input.offset+input.limit }) }
     }
     if (input.action === 'wait') {
       return this.store.atomic(() => {
@@ -231,11 +235,12 @@ export class DirectWorkOrders {
   deliveryRoute(runId: string, slot?: string, implicit = false, preferredTicket?: string) {
     const principal = this.authority(runId)
     const routes = this.routes(runId).filter(r => r.assignmentId && (slot === undefined || r.slot === slot))
-    if (implicit && preferredTicket && routes.some(route=>route.ticketId===preferredTicket))
-      return this.deliveryRoute(runId,routes.find(route=>route.ticketId===preferredTicket)!.slot)
-    if ((!routes.length || implicit && routes.length !== 1) && slot === undefined) return undefined
-    if (routes.length !== 1) throw Error('Choose the work order slot for this file')
-    const route = routes[0]!
+    const preferred = preferredTicket ? routes.find(route=>route.ticketId===preferredTicket) : undefined
+    const route = preferred ?? (routes.length === 1 ? routes[0] : undefined)
+    if (!route) {
+      if (slot === undefined && (!routes.length || implicit)) return undefined
+      throw Error('Choose the work order slot for this file')
+    }
     const order = this.order(principal, route.ticketId)
     if (order.ended?.by === 'human' || order.assignments.find(a => a.id === route.assignmentId)?.state !== 'running')
       throw Error('This work order assignment is closed')

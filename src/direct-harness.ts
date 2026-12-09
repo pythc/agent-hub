@@ -396,9 +396,9 @@ export class DirectHarness {
     private readonly connectorReceipts: ReturnType<typeof connectorJournal>,
   ) { this.peers=new DirectPeers(host.store,id=>host.chat.assistantTimelineChanged(id))
     this.workOrders=new DirectWorkOrders(host.store,id=>{
-      const {run,conversation}=this.context(id)
+      const {run,conversation,mandate}=this.context(id)
       if(run.roppoDelivery || run.startPlan || host.memory.cleanup.blocked('chat-run',id,run))throw Error('Personal work order access ended')
-      return {conversationId:conversation.id,mandate:host.routerIngress.directAuthority(id,conversation.discussion)}
+      return {conversationId:conversation.id,mandate}
     },version=>host.chat.assertDirectArtifact(version),(kind,id,body)=>host.memory.cleanup.blocked(kind,id,body))
     this.sessions=new DirectAssistantSessions(host.store)
     this.objectives=new DirectObjectives(host.store)
@@ -477,7 +477,7 @@ export class DirectHarness {
     if (run.delegationRoot && workspace.root!==run.delegationRoot) throw Error('Delegated project binding changed')
     if (conversation.project && workspace.root !== conversation.project)
       throw Error('Project source changed')
-    return { run, conversation, source, workspace }
+    return { run, conversation, source, workspace, mandate }
   }
   workspace(conversation: ChatConversation, {root}: DirectWorkspaceBinding) {
     const binding = conversation.directSession ?? conversation.directPrepared
