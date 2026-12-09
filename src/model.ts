@@ -1,5 +1,6 @@
 import type {ExecutionContext} from './execution-activity.ts'
 import type {AgentOptions} from './backend-config.ts'
+import type {JsonObject} from '#roppo-harness'
 export interface NativeControl {
   /** Capability of the executor serving this specific turn, including any harness. */
   supportsSteering?:boolean
@@ -15,7 +16,14 @@ export class ModelOutputLimitError extends Error {
  constructor(){super('The model exhausted its output token budget before completing the reply')}
 }
 export interface NativeRequest { id:string; method:string; params:any }
-export interface ToolSpec {type:'function';name:string;description:string;inputSchema:Record<string,unknown>}
+export interface ToolSpec {
+  type: 'function'
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+  /** Optional provider-facing schema. The host validates against inputSchema. */
+  modelInputSchema?: JsonObject
+}
 export interface ToolContent {type:'inputText'|'inputImage';text?:string;imageUrl?:string}
 /** Public assistant output only. Provider reasoning and tool arguments never enter this channel. */
 export interface ModelOutput {id:string;type:'start'|'delta'|'end'|'commit';text?:string;phase:'answer'|'commentary'}

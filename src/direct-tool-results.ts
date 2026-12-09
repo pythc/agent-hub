@@ -27,6 +27,12 @@ export const withDirectSignal = <T>(signal: AbortSignal | undefined, call: () =>
 export const withDirectMcpRead = <T>(call: () => T) =>
   invocation.run({ ...invocation.getStore(), mcpRead: true }, call)
 export const requiresDirectMcpRead = () => invocation.getStore()?.mcpRead === true
+
+/** An admitted job owns its cancellation and evidence, independently of the dispatching tool. */
+export function runDetachedDirectWork<T>(run: () => Promise<T>) {
+  const mcpRead = invocation.getStore()?.mcpRead
+  return access.exit(() => invocation.run({ mcpRead }, run))
+}
 const interruptedPrograms = new WeakSet<AbortSignal>()
 export function checkDirectProgram(receipt?: ToolResult) {
   const signal = invocation.getStore()?.signal

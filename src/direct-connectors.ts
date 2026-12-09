@@ -18,7 +18,7 @@ import { observeDirectAccess } from './direct-tool-results.ts'
 import { stableDigest } from './sources.ts'
 import { recordWebActivity } from './web-activity.ts'
 
-import { readArguments, type AssignedRead, type DirectAssignedRead, type PinnedRead } from './connector-read-grants.ts'
+import { modelReadArguments, namedWebRead, readArguments, type AssignedRead, type DirectAssignedRead, type PinnedRead, type WebReadTool } from './connector-read-grants.ts'
 
 const readIndex = z.object({ index: z.number().int().nonnegative() }).strict()
 const assignedCall = readIndex.extend({ arguments: readArguments.optional() })
@@ -32,6 +32,25 @@ export const readWithAssistantArguments: ToolSpec = {
   ...readAssigned,
   description: 'Call an assigned read by index. For arguments="assistant", pass your own arguments using that read’s inputSchema. For fixed reads pass only the index.',
   inputSchema: z.toJSONSchema(assignedCall, { target: 'draft-7' }),
+  modelInputSchema: z.toJSONSchema(readIndex.extend({arguments: modelReadArguments.optional()}), {target:'draft-7',io:'input'}) as JsonObject,
+}
+
+const webDescriptions: Record<WebReadTool, string> = {
+  web_search: 'Search public sources. Batch distinct queries and return short candidates for reading. Limit applies per query.',
+  web_read: 'Read public sources by URL, DOI, arXiv ID or snapshot. Use query for matching passages or start for sequential paragraphs. Cite returned passage links.',
+}
+
+export function scopedWebTool(name: WebReadTool, inputSchema: Record<string, unknown>): ToolSpec {
+  const { $schema, title, ...parameters } = inputSchema
+  const encoded = JSON.stringify(parameters)
+  if (parameters.type !== 'object' || /"\$(?:ref|dynamicRef|recursiveRef)"\s*:/.test(encoded))
+    throw new ToolNotExecutedError('The web tool cannot be advertised with a compatible schema.', {
+      status:'tool_schema_unsupported', tool:name, retryable:false,
+    })
+  return {
+    type:'function', name, description:webDescriptions[name],
+    inputSchema:{...parameters,additionalProperties:false},
+  }
 }
 
 /** Host-owned for one activation. A child receives individual read grants. */
@@ -97,7 +116,9 @@ export class DirectConnectors {
     this.current()
     const args = read.arguments
     if (args === 'assistant') {
-      const { revision } = await this.assistantReadBinding(read, signal)
+      const { revision, session } = await this.assistantReadBinding(read, signal)
+      const name = namedWebRead(read)
+      if (name) scopedWebTool(name,session.actions.get(read.tool)!.definition.inputSchema)
       return { ...read, revision }
     }
     if (read.connection.startsWith('app:')) return this.apps.pin({ ...read, arguments: args })

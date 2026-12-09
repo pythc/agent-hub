@@ -11,6 +11,7 @@ import { isParallelRead } from './tool-dispatch.ts'
 import { modelToolCalls } from './execution-limits.ts'
 import { z } from 'zod'
 import { webPreview } from './direct-web-results.ts'
+import { webReadTools } from './connector-read-grants.ts'
 import { collectDirectAccess, receiptInput, withDirectSignal } from './direct-tool-results.ts'
 
 type Result = Awaited<ReturnType<NonNullable<ModelRequest['onTool']>>>
@@ -27,12 +28,14 @@ const inline = [
   'todo_write',
   'todo_read',
   'direct_connector_read',
+  ...webReadTools,
   'connector_tool_call',
   'connector_tool_search',
   'resource_read',
   'job_control',
   'chat_opening',
 ]
+const webViewTools = new Set(['direct_connector_read', 'connector_tool_call', ...webReadTools])
 const explicitPages = new Set([
   'resource_read',
   'direct_list',
@@ -61,10 +64,14 @@ export function withDirectToolSurface(
     return ref
   }
   const helps = 'Use tools.<name>(args) inside code_mode. Each action returns {success,contentItems}.' +
-    (tools.some(t => t.name === 'direct_connector_read' || t.name === 'connector_tool_call')
+    (tools.some(t => webViewTools.has(t.name))
       ? ' For known batches you can filter, deduplicate or sort there. Return evidence, exceptions and source links.'
       : '')
-  const definitions: ToolDefinition[] = [...tools] as ToolDefinition[]
+  const modelSchemas = new Map<string, ToolDefinition['inputSchema']>()
+  const definitions: ToolDefinition[] = tools.map(({modelInputSchema, ...tool}) => {
+    if (modelInputSchema) modelSchemas.set(tool.name, modelInputSchema)
+    return tool as ToolDefinition
+  })
   if (scopedReader)
     definitions.push({
       name: reader,
@@ -80,6 +87,7 @@ export function withDirectToolSurface(
     inline: [...inline, reader],
     discoveryOnly: ['latex_build'],
     inlineSchemaBytes: {direct_delegate: 3200},
+    modelSchemas,
     lazySchemas: request.role === 'subagent' ? ['todo_read'] : undefined,
     // Preserve the existing workspace catalog when these controls are added.
     threshold: 20 + definitions.filter(tool => ['todo_write', 'todo_read', 'chat_send_images', 'roppo_manage'].includes(tool.name)).length,
@@ -137,11 +145,10 @@ export function withDirectToolSurface(
     .join(' ')
   // A display preference on direct calls only. Programs always get the original
   // tool contract and input, and grants never see the presentation option.
-  const webTools = new Set(['direct_connector_read', 'connector_tool_call'])
   const offered = surface.tools.map((t) => {
     const spec = { type: 'function' as const, ...t }
     const fields = t.inputSchema.properties
-    if (!webTools.has(t.name) || !fields || typeof fields !== 'object' || Array.isArray(fields)) return spec
+    if (!webViewTools.has(t.name) || !fields || typeof fields !== 'object' || Array.isArray(fields)) return spec
     return { ...spec, inputSchema: { ...t.inputSchema, properties: { ...fields,
       webView: { type: 'string', enum: ['compact', 'full'], description: 'Optional for web calls. Compact shortens search snippets. Full pins details or returns a receipt.' },
     } } }
@@ -161,7 +168,7 @@ export function withDirectToolSurface(
     onTool: (name, args, id) =>
       collectDirectAccess(async () => {
         let view: 'compact' | 'full' | undefined
-        if (webTools.has(name) && args && typeof args === 'object' && 'webView' in args &&
+        if (webViewTools.has(name) && args && typeof args === 'object' && 'webView' in args &&
             (args.webView === 'compact' || args.webView === 'full')) {
           const { webView, ...input } = args
           view = webView
@@ -174,7 +181,7 @@ export function withDirectToolSurface(
           explicitPages.has(name) || result.contentItems.some((b) => b.type === 'inputImage')
             ? budget
             : Math.min(3072, budget)
-        const present = webTools.has(name) ? webPreview(result, budget, view) : undefined
+        const present = webViewTools.has(name) ? webPreview(result, budget, view) : undefined
         return projectHostedResult(result, limit, (r) => resource(id, r), reader,
           present ? { maxBytes: budget, present } : undefined)
       }),

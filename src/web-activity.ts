@@ -1,3 +1,4 @@
+import { isWebReadTool } from './connector-read-grants.ts'
 import type { ToolResult } from './chat-permissions.ts'
 import type { ProductConnectorReceipt } from './connector-records.ts'
 import type { ExecutionCall } from './execution-activity.ts'
@@ -49,7 +50,7 @@ export function restoreWebActivities(host: Runtime, rows: StoredCall[], target?:
   const actors = new Map<string, StoredCall[]>()
   for (const row of rows) {
     const {call} = row
-    if (call.name !== 'connector_tool_call' && call.name !== 'direct_connector_read') continue
+    if (call.name !== 'connector_tool_call' && call.name !== 'direct_connector_read' && !isWebReadTool(call.name)) continue
     const key = JSON.stringify([call.runId, call.agentId])
     const calls = actors.get(key) ?? []
     calls.push(row)

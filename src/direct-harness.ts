@@ -9,8 +9,8 @@ import { mkdirSync, realpathSync, rmSync, lstatSync, existsSync } from 'node:fs'
 import { directConnectionEnabled } from './connector-config.ts'
 import { sshWorkspaceConnection, sshWorkspaceIds, sshWorkspaceTarget } from './ssh-workspaces.ts'
 import { environmentRevision } from './connector-transport.ts'
-import { DirectConnectors, readAssigned, readWithAssistantArguments } from './direct-connectors.ts'
-import { type PinnedRead } from './connector-read-grants.ts'
+import { DirectConnectors, readAssigned, readWithAssistantArguments, scopedWebTool } from './direct-connectors.ts'
+import { allowedConnectorRead, isWebReadTool, namedWebRead, type PinnedRead, type WebReadTool } from './connector-read-grants.ts'
 import { directInstructions, directAssistantInstructions } from './direct-instructions.ts'
 import { stableDigest } from './sources.ts'
 import { basename, extname, isAbsolute, join } from 'node:path'
@@ -47,7 +47,7 @@ import { memoryToolSpecs } from './router-memory.ts'
 import { browserToolSchema, browserToolDefinition } from './browser-contract.ts'
 import { actionFacts, permissionActionId, workerRisk } from './chat-permissions.ts'
 import { connectorToolDefinitions, directConnectionCatalogInput, connectionCallInput } from './connector-tool-contract.ts'
-import { collectDirectAccess, directAccess, directCallSignal, directResourceInput, requiresDirectMcpRead, receiptInput } from './direct-tool-results.ts'
+import { collectDirectAccess, directAccess, directCallSignal, directResourceInput, requiresDirectMcpRead, receiptInput, runDetachedDirectWork } from './direct-tool-results.ts'
 import type { connectorJournal } from './connector-records.ts'
 import type { ConnectorAccess } from './direct-mcp.ts'
 import { visibleWorkbenchPath } from './chat-workbench-files.ts'
@@ -379,7 +379,7 @@ export class DirectHarness {
   private readonly sessions: DirectAssistantSessions
   private readonly objectives: DirectObjectives
   skillCatalog = new CapabilityLibrary()
-  private actors = new Map<string,{input:ChildInput; owner:WorkOwner; tools:string[]; instructions:string; threadId?:string; material:(path:string)=>Materials[number]; progress:()=>void; control?:Parameters<NonNullable<ModelRequest['onActive']>>[0]}>()
+  private actors = new Map<string,{input:ChildInput; owner:WorkOwner; tools:string[]; reads:PinnedRead[]; instructions:string; threadId?:string; material:(path:string)=>Materials[number]; progress:()=>void; control?:Parameters<NonNullable<ModelRequest['onActive']>>[0]}>()
   private readonly publishing=new Set<string>()
   private readonly approvalGate = new HostedApprovalGate()
   private preparing = new Map<string, { task: Promise<string>; controller: AbortController; users: number }>()
@@ -969,7 +969,7 @@ export class DirectHarness {
       this.host.memory.validate(manifest)
     }
     // Historical connector and program outputs have no verifiable binding after an upgrade.
-    if (!row.connectorAccess && (!row.tool || ['connector_tool_call', 'direct_connector_read', 'github__issue_get', 'code_mode', 'direct_delegate', 'job_control'].includes(currentToolName(row.tool))))
+    if (!row.connectorAccess && (!row.tool || ['connector_tool_call', 'direct_connector_read', 'web_search', 'web_read', 'github__issue_get', 'code_mode', 'direct_delegate', 'job_control'].includes(currentToolName(row.tool))))
       throw Error('Tool receipt has no verifiable connector binding')
     // Earlier projections could omit the binding for an assistant proposal, including inside Code Mode.
     if (!row.connectorAccessVersion && (row.agentId || !row.tool || ['read_artifact','code_mode','resource_read','tool_result'].includes(currentToolName(row.tool)))) {
@@ -1304,6 +1304,11 @@ export class DirectHarness {
     const identity=assistantIdentity(item)
     if((item.userStopped || origin.cancelled || origin.cancelRequested) && run.resumeAssistantId!==identity)throw Error('The user stopped this assistant; only the user can resume it.')
     const previous=JSON.parse(item.executionPrompt ?? item.prompt!) as ChildInput
+    const actor=owner.agentId ? this.actors.get(owner.agentId) : undefined
+    if(owner.agentId && previous.connectorReads?.some(read=>!actor?.reads.some(grant=>stableDigest(grant)===stableDigest(read))))
+      throw new ToolNotExecutedError('This child’s saved connector grants exceed the current parent grant.', {
+        status:'connector_grant_missing',retryable:false,
+      })
     if(previous.binding && previous.binding!==this.assistantBinding(owner))throw Error('The original assistant grant has changed')
     if(!previous.binding && (origin.permissionEpoch!==run.permissionEpoch ||
       stableDigest([origin.router?.options?.tools,origin.delegationGrant])!==stableDigest([run.router?.options?.tools,run.delegationGrant])))throw Error('The original assistant grant has changed')
@@ -1342,9 +1347,8 @@ export class DirectHarness {
       return response({id:identity,state:'running',delivered:true})
     }
     if(!item.threadId || !['completed','failed','interrupted','cancelled'].includes(item.state))throw Error('Assistant has no available conversation to resume')
-    const actor=owner.agentId ? this.actors.get(owner.agentId) : undefined
     const next:ChildInput={...previous,task:message,resumeOf:item.id,peerWake:peerWake?true:undefined,history:input.history,binding:this.assistantBinding(owner),
-      toolLimit:intersectTools(actor?.tools,previous.toolLimit)}
+      toolLimit:intersectTools(actor && [...actor.tools, ...(actor.reads.length ? [readAssigned.name] : [])],previous.toolLimit)}
     if(previous.workspaceTask && previous.project){
       const record=this.workspaces.manager.child(conversation.id,item.id)
       next.checkpointId=record.submitted ?? record.checkpoint
@@ -1442,13 +1446,18 @@ export class DirectHarness {
     this.admitBackgroundWake(owner,background,wakeOnCompletion)
     const legacyFiles = actor && !actor.input.project ? actor.input.materials.map(file=>file.path) :
       run.delegationGrant?.scope === 'files' ? run.delegationGrant.paths : undefined
-    const parentReads = actor?.tools.includes(readAssigned.name) ? actor.input.connectorReads ?? [] : []
-    const inheritedWebReads=parentReads.filter(read=>
-      read.connection==='web-search' && (read.tool==='web_search' || read.tool==='web_read'))
+    const parentReads = actor?.reads ?? []
+    const inheritedWebReads = parentReads.filter(read=>read.connection==='web-search' && isWebReadTool(read.tool))
     let tasks = input.tasks.map(task => {
-      // Omitted reads inherit the parent's pinned web grants. An explicit empty
-      // list remains a read-free assignment; private sources still require selection.
-      const reads = task.connectorReads ?? inheritedWebReads
+      if (run.startPlan && task.requires?.length)
+        throw new ToolNotExecutedError('Planning assistants can only investigate read-only project material.')
+      // Required capabilities select host grants; explicit grants, including [], stay authoritative.
+      const required = new Set(task.requires)
+      const reads = task.connectorReads ?? (actor
+        ? inheritedWebReads.filter(read=>!required.size || required.has(namedWebRead(read)!))
+        : [...required].map(tool=>({connection:'web-search',tool,arguments:'assistant' as const})))
+      if (task.requires?.some(tool => !reads.some(read=>namedWebRead(read)===tool)))
+        throw new ToolNotExecutedError('The parent did not grant the required web tools.',{status:'connector_grant_missing',retryable:false})
       const pinnedReads = actor ? reads.map(read => {
         const grant = parentReads.find(candidate => candidate.connection === read.connection &&
           candidate.tool === read.tool && stableDigest(candidate.arguments) === stableDigest(read.arguments))
@@ -1524,7 +1533,7 @@ export class DirectHarness {
       if (task.template && (!entry || 'removedAt' in entry && entry.removedAt))
         throw Error('unknown_template: Omit template for the default assistant, or use an installed ID from assistantTemplates.')
       const template = entry ? await this.role(conversation,task.template!,entry) : undefined
-      const toolLimit = intersectTools(actor?.tools,template?.tools)
+      const toolLimit = intersectTools(actor && [...actor.tools, ...(actor.reads.length ? [readAssigned.name] : [])],template?.tools)
       const parentBackend=actor?.input.backendId ?? conversation.directSession?.backendId ?? run.router?.backendId
       const backendId=template?.backendId ?? parentBackend
       const parentModel=actor?.input.model ?? conversation.directSession?.model ?? run.router?.model
@@ -1533,10 +1542,11 @@ export class DirectHarness {
       const effort = template?.effort ?? actor?.input.effort ?? run.router?.options?.effort
       const forkThread = task.fork ? actor?.threadId ?? (!actor ? conversation.directSession?.threadId : undefined) : undefined
       if (task.fork && !forkThread) throw Error('No active parent conversation to fork')
-      const canReadConnectors = !toolLimit || toolLimit.includes(readAssigned.name)
-      if (!canReadConnectors && task.explicitConnectorReads) throw Error('Connector reads are disabled for this assistant role')
-      const connectorReads: PinnedRead[] = canReadConnectors ? [...(task.pinnedReads ?? [])] : []
-      for (const read of !task.pinnedReads && canReadConnectors ? task.connectorReads : []) {
+      const allowedReads = task.connectorReads.filter(read=>allowedConnectorRead(toolLimit,read))
+      if (allowedReads.length !== task.connectorReads.length && (task.explicitConnectorReads || task.requires?.length))
+        throw new ToolNotExecutedError('Connector reads are disabled for this assistant role.',{status:'connector_grant_missing',retryable:false})
+      const connectorReads: PinnedRead[] = (task.pinnedReads ?? []).filter(read=>allowedConnectorRead(toolLimit,read))
+      for (const read of task.pinnedReads ? [] : allowedReads) {
         if (!active.connectors) throw Error('No connector read granted')
         connectorReads.push(await active.connectors.pin(read, signal))
       }
@@ -1608,6 +1618,7 @@ export class DirectHarness {
         throw new ToolNotExecutedError('Previous work is unavailable to this parent.')
       return source
     })
+    this.assert(owner,signal)
     const reserved=this.host.store.atomic(()=>{
       const entries=this.reserve(owner,requests)
       if(standbyId)this.sessions.bindStandby(standbyId,conversation.id,entries[0]!.item)
@@ -1639,14 +1650,16 @@ export class DirectHarness {
     const active=this.active.get(owner.assignmentId)!
     const ids=reserved.map(({item})=>item.id)
     const parent = owner.agentId ?? owner.assignmentId
-    active.team.start(JSON.stringify(ids), parent, ids, () =>
-      scheduleDelegation(plans, this.host.config.work.maxAgents, signal, async (_plan, index, upstream) => {
+    const detached = background && (wakeOnCompletion || !!owner.agentId || !active.joining)
+    const executionSignal = detached ? active.controller.signal : signal
+    const execute = () =>
+      scheduleDelegation(plans, this.host.config.work.maxAgents, executionSignal, async (_plan, index, upstream) => {
         const { item, fresh } = reserved[index]!
-        if (!fresh) return (await active.team.wait(parent, [item.id], false, signal))[0]!
+        if (!fresh) return (await active.team.wait(parent, [item.id], false, executionSignal))[0]!
         try {
-          this.assert(owner, signal)
+          this.assert(owner, executionSignal)
           const prompt = upstream.length ? await collectDirectAccess(async () => {
-            const text=await this.dependentInput(owner,captured[index]!,upstream,signal)
+            const text=await this.dependentInput(owner,captured[index]!,upstream,executionSignal)
             active.connectors!.apps.remember(owner.assignmentId,item.id,directAccess())
             return text
           }) : undefined
@@ -1657,9 +1670,10 @@ export class DirectHarness {
           active.team.changed()
         }
         return active.team.result(parent, item.id)
-      }))
+      })
+    active.team.start(JSON.stringify(ids), parent, ids, detached ? () => runDetachedDirectWork(execute) : execute)
     const jobs = ids.map(id => ({id, state: this.host.work.agentItem(owner,id).state}))
-    if (background && (wakeOnCompletion || owner.agentId || !active.joining)) return response(jobs)
+    if (detached) return response(jobs)
     const completed = await this.collectAssistants(owner, [ids], signal, active)
     if (!active.adaptive) return response(completed)
     const byId = new Map(completed.map(job => [job.id, job]))
@@ -1801,26 +1815,39 @@ export class DirectHarness {
       const template=this.active.get(run.id)?.template
       const member=teamNode(template,input.teamPath)
       const nested=this.canSpawn(owner)
-      const assistantReads = input.connectorReads?.some(read => read.arguments === 'assistant') ?? false
-      const tools=[assistantProgressTool,...(this.toolAllowed(owner,'report_checkpoint') ? [reportCheckpointTool] : []),...directTodoTools.filter(tool=>this.toolAllowed(owner,tool.name)),...workspaceReads,...officeTools,receiptTool,...(mount ? processTools : []),
-        ...(input.connectorReads?.length?[assistantReads ? readWithAssistantArguments : readAssigned]:[]),
+      const reads = run.startPlan ? [] : (input.connectorReads ?? []).filter(read=>allowedConnectorRead(input.toolLimit,read))
+      const connectors = this.active.get(owner.assignmentId)!.connectors!
+      const assignedReads = await Promise.all(reads.map(read=>connectors.describeRead(read,signal)))
+      const named = new Map<WebReadTool, {index:number;spec:ToolSpec}>()
+      const indexed = reads.some(read=>!namedWebRead(read))
+      for (const [index,read] of reads.entries()) {
+        const name = namedWebRead(read)
+        if (!name || named.has(name)) continue
+        named.set(name,{index,spec:scopedWebTool(name,assignedReads[index]!.inputSchema!)})
+      }
+      // Named tools carry their own schemas. Repeat only the old indexed contracts.
+      const readManifest = assignedReads.map((read,index)=> {
+        const name = namedWebRead(reads[index]!)
+        if (name) return {connection:read.connection,tool:name,arguments:'assistant'}
+        return named.size ? {...read,index} : read
+      })
+      const indexedArgs = reads.some(read=>!namedWebRead(read) && read.arguments==='assistant')
+      const assistantReads = reads.some(read=>read.arguments==='assistant')
+      const ordinaryTools=[assistantProgressTool,...(this.toolAllowed(owner,'report_checkpoint') ? [reportCheckpointTool] : []),
+        ...directTodoTools.filter(tool=>this.toolAllowed(owner,tool.name)),...workspaceReads,...officeTools,receiptTool,...(mount ? processTools : []),
         ...(input.proposeEdits || writable ? [stagePatchTool,proposeTool] : []),
-        ...(nested ? [delegateTool(this.sessions.roles(member),!!input.connectorReads?.length,{
+        ...(nested ? [delegateTool(this.sessions.roles(member),!!reads.length,{
           project:input.project,localFileAccess:input.localFileAccess,writable,proposals:writable || input.proposeEdits,
         },run.startPlan,false,assistantReads,!!template)] : []),
         ...(this.toolAllowed(owner,'assistant_message') ? [template ? teamPeerTool : peerTool] : [])]
         .filter(tool=>(!input.toolLimit || input.toolLimit.includes(tool.name)) && (!run.startPlan || planReads.has(tool.name)))
+      const tools=[...ordinaryTools, ...(indexed ? [indexedArgs ? readWithAssistantArguments : readAssigned] : []),
+        ...Array.from(named.values(),entry=>entry.spec)]
       const allowedTools=new Set(tools.map(tool=>tool.name))
-      const assignedReads = allowedTools.has(readAssigned.name) && input.connectorReads
-        ? await Promise.all(input.connectorReads.map(read => this.active.get(owner.assignmentId)!.connectors!.describeRead(read, signal)))
-        : undefined
-      // One parameterized web grant can serve a whole batch of queries or URLs.
-      const webBatch = allowedTools.has(readAssigned.name) && input.connectorReads?.some(read =>
-        read.connection === 'web-search' && read.arguments === 'assistant' &&
-        (read.tool === 'web_search' || read.tool === 'web_read'))
-      const codeMode=((input.connectorReads?.length ?? 0)>1 || !!officeTools.length || !!webBatch) &&
+      const webBatch=named.size>0
+      const codeMode=(reads.length>1 || !!officeTools.length || webBatch) &&
         (!input.toolLimit || input.toolLimit.includes('code_mode'))
-      const actor={input,owner:processOwner,tools:[...tools.map(tool=>tool.name),...(codeMode?['code_mode']:[])],instructions:'',threadId:undefined as string|undefined,progress,
+      const actor={input,owner:processOwner,reads,tools:[...tools.map(tool=>tool.name),...(codeMode?['code_mode']:[])],instructions:'',threadId:undefined as string|undefined,progress,
         material:(path:string)=>({...get(path),...patches.read(path)}),control:undefined as Parameters<NonNullable<ModelRequest['onActive']>>[0]|undefined}
       this.actors.set(item.id,actor)
       const room=this.active.get(run.id)!.peers, identity=assistantIdentity(item)
@@ -1874,11 +1901,11 @@ export class DirectHarness {
           (input.localFileAccess ? ' You may read local files by absolute path. Changes belong in your private workspace.' : '') +
           (shared ? ' Edit the exact sharedWord path yourself using app:office-word word_read and word_batch_edit. Read the target and its revision before editing. Your successful edits are saved to the shared file. On a revision or text conflict, re-read the target before deciding whether to retry.' : '') +
           (officeTools.length && (input.project || writable) ? ' Use connector_tool_search with app:office-word, app:office-excel, or app:office-powerpoint for Office files. Pass filePath. Edited copies go to your private workspace.' : '') +
-          (assignedReads?.length ? ' Call direct_connector_read with the zero-based index in assignedReads.' : '') +
-          (nested && webBatch ? ' Omit connectorReads to pass your existing web grants to a child. Use [] for work without web access.' : '') +
+          (indexed ? ' Call direct_connector_read with the zero-based assignedReads index, or the explicit index when shown.' : '') +
+          (nested && webBatch ? ' Set requires to the web tools a child must use. Omit connectorReads to inherit your grants or pass [] to withhold them.' : '') +
           (nested ? ' Use completed reports when a child fails and state any gaps. Reopen a child only for work that is still needed.' : '') +
           (input.peerWake ? ' Respond to the delivered teammate messages using saved evidence. Keep the reply short and avoid reopening finished research.' : '') +
-          (assistantReads && assignedReads?.length ? ' For a tool marked arguments="assistant", supply arguments matching its inputSchema. Follow its description for query batching and reading new sources. Return evidence and source links.' : '') +
+          (indexedArgs ? ' For an indexed read marked arguments="assistant", follow its inputSchema.' : '') +
           (input.proposeEdits ? ' If a file includes text, patch that text at its supplied revision directly. Use file_patch to stage edits; the host returns IDs to the parent.' : '') +
           (tools.some(tool=>tool.name==='direct_read') ? ' If a displayed read is truncated, search for the requested fact or read narrower lines before answering.' : '') +
           (roster.length ? ' '+peerInstructions : '') +
@@ -1889,7 +1916,7 @@ export class DirectHarness {
         input: previous ? JSON.stringify({followup:input.task,priorReports,workBudget,...(roster.length && {peers:roster}),
           previousReport:isAssistantResult(previous.result)?readReportText(previous.result.report,0,240).text:undefined,
           files:input.project ? undefined : input.materials.map(f=>f.path),
-          ...(assignedReads && {assignedReads}),
+          ...(readManifest.length && {assignedReads:readManifest}),
           ...(shared && {sharedWord:shared.path}),
           instruction:'Continue your investigation. Reuse verified findings and check unresolved points. Recover missing evidence before citing.'}) : JSON.stringify({
           task: input.task, priorReports, workBudget,
@@ -1900,12 +1927,14 @@ export class DirectHarness {
           ...(shared && {sharedWord:shared.path}),
           roleGuidance: member ? undefined : input.template?.instructions,
           ...(input.upstream && {upstream: input.upstream}),
-          ...(assignedReads && {assignedReads}),
+          ...(readManifest.length && {assignedReads:readManifest}),
           files: assistantFileManifest(input.materials, input.proposeEdits || !!input.adaptive)
         }),
         tools,
         onTool: async (name, args,id) => {
           const callSignal=directCallSignal(signal)
+          if (callSignal.aborted && !signal.aborted)
+            return response({status:'cancelled_before_dispatch',retryable:false},false)
           this.assert(owner, callSignal)
           try {
             if (!allowedTools.has(name)) throw Error('Tool is outside this assistant snapshot')
@@ -1932,10 +1961,10 @@ export class DirectHarness {
               if (!this.toolAllowed(owner,name)) throw Error('Workspace tool grant expired')
               return await this.call(processOwner,name,args,callSignal,id)
             }
-            if (name === readAssigned.name && input.connectorReads?.length)
-              return await this.active
-                .get(owner.assignmentId)!
-                .connectors!.read(input.connectorReads, args, owner, id, callSignal)
+            const webRead = isWebReadTool(name) ? named.get(name) : undefined
+            if (webRead) return await connectors.read(reads,{index:webRead.index,arguments:args},owner,id,callSignal)
+            if (name === readAssigned.name && indexed)
+              return await connectors.read(reads,args,owner,id,callSignal)
             if (name === receiptTool.name) return await this.readResource(owner, args, callSignal)
             if ((input.project || writable) && [listTool,readTool,searchTool].some(tool=>tool.name===name))
               return await this.call(processOwner,name,args,callSignal,id)
@@ -2384,7 +2413,10 @@ export class DirectHarness {
           const child = owner.agentId ? this.actors.get(owner.agentId)?.input : undefined
           if(child?.sharedWord && !child.project && !child.workspaceTask && selection.connection!=='app:office-word')
             throw new ToolNotExecutedError('Specify app:office-word for your shared copy.')
-          if(owner.agentId && !isOfficeConnection(selection.connection)) throw new ToolNotExecutedError('Specify an Office connection for this assistant')
+          if(owner.agentId && !isOfficeConnection(selection.connection))
+            throw new ToolNotExecutedError('Specify an Office connection for this assistant. Web tools require a grant from your parent.',{
+              status:'connector_grant_missing',retryable:false,
+            })
           const connectors=this.active.get(owner.assignmentId)!.connectors!
           if (!this.connections(owner).length && !connectors.apps.size) throw Error('No connections were granted')
           return response(await connectors.mcp.catalog(selection,connectors.apps))
@@ -2828,6 +2860,7 @@ export class DirectHarness {
             return (config?.assistantReadTools ?? []).map(tool => ({ connection, tool, arguments: 'assistant' as const }))
           })
         : []
+      const webRequirements = assistantReads.flatMap(grant=>namedWebRead(grant) ?? [])
       if (run.allowSubagents)
         tools.push(
           delegateTool([...(active.template?.root.children ?? []),...templates], !run.startPlan && (!!active.connectors?.github || !!appSession?.size || mcpConnections.length > 0),undefined,run.startPlan,!!this.host.config.officeCliPath && run.delegationGrant?.scope!=='files',assistantReads.length > 0,!!active.template),
@@ -2956,9 +2989,11 @@ export class DirectHarness {
           'Use short public commentary in the user’s language for meaningful progress between tool groups. Deliver the complete answer or report in your final response.',
           suggestedRead ? 'For the referenced object, call connector_tool_call with suggestedRead and a requestId.'+
             (canDelegate ? ' To assign N independent app readers use direct_delegate({readers:N,tasks:[{task:"Read and verify the requested facts",files:[],connectorReads:[suggestedRead]}]}). Replace suggestedRead with its object from the input.' : '') : undefined,
-          assistantReads.length
-            ? 'For parallel research, assign each child a distinct question. Include the relevant grants from ' + JSON.stringify(assistantReads) +
-              ' in each task’s connectorReads so the child can choose its own search terms and open relevant results. Ask each child to return evidence and source links.'
+          webRequirements.length
+            ? 'For each web research task, set requires to the tools it needs from '+JSON.stringify(webRequirements)+'. Assign a distinct question and ask for source links. Use direct_delegate to start jobs and job_control to wait for a needed result.'
+            : undefined,
+          assistantReads.some(grant=>!namedWebRead(grant))
+            ? 'Use connectorReads for these other source grants: '+JSON.stringify(assistantReads.filter(grant=>!namedWebRead(grant)))
             : undefined,
           canDelegate && active.adaptive ? dispatchGuidance : undefined,
           canDelegate ? 'Siblings can ask each other directly with assistant_message(scope=peer). Use team_status for progress. If an assistant fails, report completed findings and mark the remaining gaps.' : undefined,

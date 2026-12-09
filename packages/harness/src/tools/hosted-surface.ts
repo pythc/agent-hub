@@ -14,6 +14,8 @@ export interface HostedSurfaceOptions<R> {
   lazySchemas?: readonly string[]
   /** Per-tool inline limits for frequently used, structured dispatch controls. */
   inlineSchemaBytes?: Readonly<Record<string, number>>
+  /** Advertise a simpler contract while keeping discovery and execution on the canonical definition. */
+  modelSchemas?: ReadonlyMap<string, JsonObject>
   threshold: number
   maxCalls: number
   codeMode: boolean
@@ -64,10 +66,14 @@ export function createHostedToolSurface<R>(options: HostedSurfaceOptions<R>) {
   const discover = compact || deferred.size > 0
   const compactSchema = (tool: ToolDefinition) =>
     options.lazySchemas?.includes(tool.name) || Buffer.byteLength(JSON.stringify(tool)) > (options.inlineSchemaBytes?.[tool.name] ?? descriptionLimit)
-  const describe = discover || options.tools.some(compactSchema)
+  const describe = discover || !!options.modelSchemas?.size || options.tools.some(compactSchema)
   const hidden = options.tools.filter(hiddenTool)
   const definitions = options.tools
     .filter(t => !hiddenTool(t))
+    .map(tool => {
+      const inputSchema = options.modelSchemas?.get(tool.name)
+      return inputSchema ? { ...tool, inputSchema } : tool
+    })
     .map((tool) =>
       compactSchema(tool)
         ? {

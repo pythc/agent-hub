@@ -1332,6 +1332,68 @@ function gateForSibling() {
   return { promise, resolve }
 }
 
+it('keeps Code Mode background jobs and their dependents alive after the program returns', async () => {
+  const returned = gateForSibling()
+  const completed: string[] = []
+  const f = fixture(async request => {
+    if (request.role === 'subagent') {
+      const {task} = JSON.parse(request.input)
+      await returned.promise
+      await use(request,'todo_write',{items:[{id:'check',title:'Check persistence after launch'}]})
+      await use(request,'report_checkpoint',{report:task+' saved evidence'})
+      completed.push(task)
+      return task+' complete'
+    }
+    const pending = await use(request,'code_mode',{source:`return await tools.direct_delegate({
+      background:true,tasks:[{key:"first",task:"first",files:[]},{after:["first"],task:"second",files:[]}]
+    });`})
+    const jobs = JSON.parse(pending.contentItems[0].text)
+    expect(jobs).toHaveLength(2)
+    returned.resolve()
+    for (const job of jobs) {
+      expect((await use(request,'job_control',{action:'wait',id:job.id})).state).toBe('completed')
+    }
+    return 'Background jobs completed'
+  })
+  await f.settle(f.send('Verify Code Mode delegate lifecycle',true))
+  expect(completed).toEqual(['first','second'])
+})
+
+it('can stop an admitted Code Mode assistant explicitly while retaining its saved evidence', async () => {
+  const returned=gateForSibling(), checkpointed=gateForSibling()
+  let agentId=''
+  const f=fixture(async request=>{
+    if(request.role==='subagent'){
+      await returned.promise
+      await use(request,'report_checkpoint',{report:'Evidence located before cancellation',sources:['paper section 4']})
+      checkpointed.resolve()
+      await new Promise<void>((_,reject)=>{
+        const signal=request.signal!
+        if(signal.aborted)reject(signal.reason)
+        else signal.addEventListener('abort',()=>reject(signal.reason),{once:true})
+      })
+      return 'Should stop'
+    }
+    const result=await use(request,'code_mode',{source:`return await tools.direct_delegate({
+      background:true,tasks:[{task:"save evidence and wait",files:[]}]
+    });`})
+    const [job]=JSON.parse(result.contentItems[0].text)
+    agentId=job.id
+    returned.resolve()
+    const stopped=await use(request,'job_control',{id:agentId,action:'wait'})
+    expect(stopped.state).toBe('cancelled')
+    return 'Assistant stopped'
+  })
+  const run=f.send('Verify explicit stop after background admission',true)
+  await f.wait(()=>!!agentId)
+  await checkpointed.promise
+  await f.h.chat.stopAssistant(f.c.id,'owner',run,agentId)
+  await f.settle(run)
+  expect(f.h.store.get<any>('work',agentId)).toMatchObject({state:'cancelled',userStopped:true,
+    reportCheckpoints:[{report:'Evidence located before cancellation',sources:['paper section 4']}],
+  })
+})
+
 it('offers assistants by default and permits a single answer on adaptive turns', async () => {
   const f = fixture(async request => {
     const {allowSubagents} = JSON.parse(request.input)
@@ -3360,6 +3422,56 @@ it('lets parallel Direct assistants choose arguments only for host-approved read
     .toEqual(['identity follow-up','identity query','publications follow-up','publications query'])
 })
 
+it('advertises typed web tools within each grant and rejects an ungranted requirement before creating work', async () => {
+  const grantedSources: string[] = []
+  const f = fixture(async request => {
+    if (request.role !== 'subagent') {
+      const tool = request.tools!.find(tool=>tool.name==='direct_delegate')!
+      expect(tool.inputSchema).toMatchObject({properties:{tasks:{type:'array',maxItems:8}}})
+      expect(JSON.stringify(tool.inputSchema)).not.toContain('$ref')
+      const bad = await request.onTool!('direct_delegate',{tasks:'[]'},randomUUID())
+      expect(bad.contentItems[0]?.text).toMatch(/tasks.*array/)
+      await expect(use(request,'direct_delegate',{tasks:[{task:'missing',files:[],requires:['web_read'],connectorReads:[]}]}))
+        .rejects.toThrow(/connector_grant_missing/)
+      const [job] = await use(request,'direct_delegate',{tasks:[{task:'coordinate',requires:['web_search','web_read']}]})
+      expect(job.result.report).toBe('Search and read complete')
+      return job.result.report
+    }
+    const {task,assignedReads}=JSON.parse(request.input)
+    expect(request.tools?.some(tool=>tool.name==='direct_connector_read')).toBe(false)
+    const search=request.tools!.find(tool=>tool.name==='web_search')!
+    expect(search.inputSchema).toMatchObject({additionalProperties:false,required:['queries'],properties:{queries:{type:'array'}}})
+    expect(assignedReads.every((read:Record<string,unknown>)=>!read.inputSchema)).toBe(true)
+    if (task==='coordinate') {
+      const [job]=await use(request,'direct_delegate',{tasks:[{task:'verify',requires:['web_search']}]})
+      expect(job.result.report).toBe('Search complete')
+      const pages=await use(request,'web_read',{sources:grantedSources})
+      expect(pages.pages[0].paragraphs[0].text).toBe('Verified passage')
+      return 'Search and read complete'
+    }
+    expect(request.tools?.some(tool=>tool.name==='web_read')).toBe(false)
+    expect((await request.onTool!('web_read',{sources:['https://papers.example/research']},randomUUID())).success).toBe(false)
+    const bad=await request.onTool!('web_search',{queries:['example'],limit:0},randomUUID())
+    expect(bad.success).toBe(false)
+    const result=await use(request,'web_search',{queries:['primary source'],limit:1})
+    grantedSources.push(result.candidates[0].url)
+    return 'Search complete'
+  },cwd=>({
+    execution:{direct:{toolConnections:['web-search']},workers:[]},
+    toolConnections:{'web-search':{
+      transport:{kind:'stdio',command:process.execPath,args:[fileURLToPath(new URL('./fixtures/mcp-tool-server.mjs',import.meta.url)),join(cwd,'web-calls'),'web-typed']},
+      allowedTools:['web_search','web_read'],readOnlyTools:['web_search','web_read'],assistantReadTools:['web_search','web_read'],timeoutMs:5000,
+    }},
+  }))
+  const run=f.send('Verify permitted primary sources',true)
+  await f.settle(run)
+  expect(f.h.work.list('direct:'+run)).toHaveLength(2)
+  const calls=readFileSync(join(f.source,'web-calls'),'utf8').trim().split('\n').map(line=>JSON.parse(line).name)
+  expect(calls).toEqual(['web_search','web_read'])
+  const live = f.h.chat.view(f.c.id,'owner').calls.filter(call=>call.trace?.webActivity)
+  expect(live.map(call=>call.trace?.webActivity?.kind).sort()).toEqual(['read','search'])
+})
+
 it('projects website domains from main and delegated connector calls, including existing receipts', async () => {
   const candidates = Array.from({length: 9}, (_, index) => ({url: 'https://docs' + index + '.example.com/private?token=hidden'}))
   candidates.push({url:'https://www.docs0.example.com/duplicate'},{url:'http://127.0.0.1/local'})
@@ -3368,7 +3480,7 @@ it('projects website domains from main and delegated connector calls, including 
     if (request.role === 'subagent') {
       const {task} = JSON.parse(request.input)
       const pages = [{source:'https://' + task + '.example.net/path',error:'Upstream HTTP 403'}]
-      await use(request, 'direct_connector_read', {index:0,arguments:{text:JSON.stringify({pages})}})
+      await use(request, 'web_read', {text:JSON.stringify({pages})})
       return task + ' checked'
     }
     await use(request, 'connector_tool_call', {connection:'web-search',tool:'web_search',requestId:randomUUID(),arguments:{text:JSON.stringify(search)}})
@@ -5242,7 +5354,7 @@ it('keeps compact web originals scoped to the same resumed assistant and verifie
     const input=JSON.parse(request.input)
     if(input.task==='check') {
       expect(request.tools?.some(t=>t.name==='code_mode')).toBe(true)
-      const result=await use(request,'direct_connector_read',{index:0,arguments:{text:JSON.stringify(data)}})
+      const result=await use(request,'web_search',{text:JSON.stringify(data)})
       expect(result.candidates[0].snippet.length).toBeLessThan(130)
       resource=result.roppoOriginal.resource
     } else if(input.task==='sibling') {

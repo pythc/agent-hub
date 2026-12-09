@@ -19,7 +19,7 @@ export type AssistantStage = { id: string; at: number } & ({ title: string; bloc
 const activities = {
   direct_list: 'list', direct_search: 'search', direct_read: 'read',
   file_patch: 'edit', direct_propose: 'edit', workspace_shell: 'command',
-  direct_connector_read: 'connector', connector_tool_call: 'connector',
+  direct_connector_read: 'connector', connector_tool_call: 'connector', web_search: 'search', web_read: 'read',
 } as const
 export type AssistantActivity = typeof activities[keyof typeof activities]
 

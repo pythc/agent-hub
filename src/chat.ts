@@ -1,3 +1,4 @@
+import { isWebReadTool } from './connector-read-grants.ts'
 import { localFiles } from './local-files.ts'
 import { restoreWebActivities } from './web-activity.ts'
 import { siteHostname } from './tool-sites.ts'
@@ -324,11 +325,11 @@ export class ChatSessions {
     if(call?.conversationId!==conversation||call.permission||!['completed','running'].includes(call.state)||
        this.host.memory.cleanup.blocked('chat-call',callId,call))return
     if(web && !call.trace?.webActivity && call.state==='completed' && chat.executionMode==='direct' &&
-       (call.name==='connector_tool_call' || call.name==='direct_connector_read')){
+       (call.name==='connector_tool_call' || call.name==='direct_connector_read' || isWebReadTool(call.name))){
       const rows=this.host.store.db.prepare(`SELECT rowid AS position,body FROM records WHERE kind='chat-call'
         AND json_extract(body,'$.conversationId')=? AND json_extract(body,'$.runId')=?
         AND coalesce(json_extract(body,'$.agentId'),'')=?
-        AND json_extract(body,'$.name') IN ('connector_tool_call','direct_connector_read')`)
+        AND json_extract(body,'$.name') IN ('connector_tool_call','direct_connector_read','web_search','web_read')`)
         .all(conversation,call.runId,call.agentId??'')
         .map(row=>({position:Number(row.position),call:JSON.parse(String(row.body)) as ChatCall}))
       restoreWebActivities(this.host,rows,callId)

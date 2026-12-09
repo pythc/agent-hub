@@ -2,9 +2,9 @@ import { z } from 'zod'
 import type { ToolSpec } from './model.ts'
 import { validRetainedPath } from './chat-file-handoff.ts'
 import { absoluteFilePath } from './local-files.ts'
-import { delegatedRead, directDelegatedRead } from './connector-read-grants.ts'
+import { delegatedRead, directDelegatedRead, modelReadArguments, webReadTools } from './connector-read-grants.ts'
 import { maxSubagents } from './execution-limits.ts'
-import { checkpointDescription, reportCheckpointInput } from '#roppo-harness'
+import { checkpointDescription, reportCheckpointInput, type JsonObject } from '#roppo-harness'
 export { reportCheckpointInput } from '#roppo-harness'
 
 export const pathInput = z.string().refine(validRetainedPath)
@@ -33,6 +33,8 @@ export const delegateInput = z
             key: z.string().trim().min(1).max(64).optional(),
             after: z.array(z.string().trim().min(1).max(64)).max(maxSubagents - 1).optional(),
             connectorReads:z.array(directDelegatedRead).max(8).optional(),
+            requires: z.array(z.enum(webReadTools)).min(1).max(2).optional()
+              .describe('Required web tools. The host binds them from the parent grant.'),
             startingPaths: z.array(pathInput).max(24).optional().describe('Starting points for project discovery.'),
             files: z.array(pathInput).max(24).optional().describe('Exact snapshots. Exclusive with startingPaths.'),
             sharedWord: absoluteFilePath.optional().describe('Exact absolute path returned by word_create_copy. Grants only Word reads and edits on that shared copy.'),
@@ -87,7 +89,7 @@ export const delegateFilesHint = 'Use "files": [] if the task needs no workspace
 interface ParentGrant {project?:boolean;localFileAccess?:boolean;writable:boolean;proposals:boolean}
 export function delegateTool(templates: readonly { id: string }[], connectors=false, parent?:ParentGrant, planning=false, sharedWordAvailable=false, assistantReads=false, team=false) {
   const task=delegateInput.shape.tasks.element.shape
-  const {template:_template,todoId,parentTodoId,connectorReads,commands,startingPaths,localFileAccess,createFiles,workspaceTask,proposeEdits,sharedWord,...common}=task
+  const {template:_template,todoId,parentTodoId,connectorReads,requires,commands,startingPaths,localFileAccess,createFiles,workspaceTask,proposeEdits,sharedWord,...common}=task
   const reads = assistantReads
     ? connectorReads.describe('Use a fixed arguments object or arguments="assistant" for a listed tool the child can call with its own arguments.')
     : z.array(delegatedRead).max(8).optional()
@@ -101,7 +103,7 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
       ...((!parent || parent.localFileAccess) && {localFileAccess}),
       ...((!parent || parent.writable) && {workspaceTask}),
       ...((!parent || parent.proposals) && {createFiles,proposeEdits}),
-      ...(connectors && {connectorReads:reads}),
+      ...(connectors && { connectorReads:reads, ...(assistantReads && {requires}) }),
     }),
   }
   const selected = z.strictObject({
@@ -109,16 +111,30 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
     ...(templates.length && { template: z.enum(templates.map(role => role.id)).optional() }),
   })
   const available=connectors?delegateInput:delegateInput.omit({readers:true})
-  return spec('direct_delegate',
-    planning ? 'Delegate read-only research. Omit files to explore, or specify permitted snapshots.' :
-    parent ? 'Delegate within your grant. Each child returns a report.' +
-      (connectors ? ' Omit connectorReads to inherit your web search and page-read grants. Pass [] to grant no connector reads.' : '') :
-    `Start up to ${maxSubagents} assistants. Use "files": [] if none are needed. Omit files for discovery.` +
-    ' Set background=true and wakeOnCompletion=true to report back later.' +
-    ' Use workspaceTask=execute for private edits or localFileAccess=true for local reads.' +
-    (connectors ? ' Use connectorReads for fixed app reads and readers for parallel checks.' : '') +
-    (sharedWordAvailable ? ' For concurrent Word edits, first use word_create_copy, then pass the same absolute sharedWord path to each assistant and ask each to call word_batch_edit directly.' : '') +
-    ' Use continueFrom with the previous job ID when a replacement checks an open question. Use job_control to integrate changeSetId.',
-    (parent || planning ? available.omit({wakeOnCompletion:true}) : available)
-      .extend({ tasks: z.array(selected).min(1).max(maxSubagents) }))
+  const envelope = parent || planning ? available.omit({wakeOnCompletion:true}) : available
+  const description = planning
+    ? 'Delegate read-only research. Omit files to explore, or specify permitted snapshots.'
+    : 'Start up to '+maxSubagents+' assistants from the tasks array. Use "files": [] for work without files. '
+      + (parent ? 'A child inherits permitted web reads when connectorReads is omitted. ' : 'Set background and wakeOnCompletion for later delivery. ')
+      + (assistantReads ? 'Set requires to the web tools the task needs. ' : '')
+      + 'Use continueFrom to reuse a previous job’s report and budget. Use workspaceTask=execute for isolated edits.'
+  const roleIds = templates.map(role=>role.id)
+  const modelRead = delegatedRead.extend({
+    arguments: assistantReads ? z.union([modelReadArguments,z.literal('assistant')]) : modelReadArguments,
+  })
+  const modelTask = z.strictObject({
+    ...fields,
+    ...(connectors && {connectorReads:z.array(modelRead).max(8).optional()}),
+    ...(roleIds.length > 0 && {
+      template: Buffer.byteLength(JSON.stringify(roleIds)) <= 256 ? z.enum(roleIds).optional() : task.template,
+    }),
+  })
+  const { $schema, ...modelInputSchema } = z.toJSONSchema(envelope.extend({tasks:z.array(modelTask).min(1).max(maxSubagents)}), {
+    target:'draft-7',io:'input',
+    override({jsonSchema}) { delete jsonSchema.description },
+  })
+  return {
+    ...spec('direct_delegate',description,envelope.extend({tasks:z.array(selected).min(1).max(maxSubagents)})),
+    modelInputSchema: modelInputSchema as JsonObject,
+  }
 }
