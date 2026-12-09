@@ -5,6 +5,7 @@ import type { TodoPlan } from '../../../chat/todo-model';
 
 export interface Conversation {
   id: string;
+  agentName?: string;
   title: string;
   preview?: string;
   team?: { id: string; name: string };
@@ -36,12 +37,36 @@ export interface ProjectEntry {
 }
 export interface Bootstrap {
   conversations: Conversation[];
+  roppoRooms?: boolean;
   preferredId?: string;
   approvalMode: ApprovalMode;
   projects: ProjectEntry[];
   models: ModelEntry[];
   user?: { displayName: string };
   tools: Array<{ id: string; label: string; enabled: boolean; transport: string }>;
+}
+
+export interface RoppoRoom {
+  id: string;
+  kind: 'group' | 'private';
+  title: string;
+  members: Array<{ id: string; name: string; title?: string; unavailable: boolean }>;
+  updatedAt: number;
+}
+
+export interface RoppoRoomView {
+  room: RoppoRoom;
+  before?: number;
+  messages: Array<{
+    id: string;
+    text: string;
+    sequence: number;
+    createdAt: number;
+    sender?: { id: string; name: string };
+    mentions: string[];
+    replyTo?: string;
+    deliveries: Array<{ recipientId: string; state: string }>;
+  }>;
 }
 export interface SkillEntry { id: string; name: string; description?: string; source?: string }
 export interface Attachment {

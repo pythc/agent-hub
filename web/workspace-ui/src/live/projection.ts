@@ -144,7 +144,7 @@ export function bot(row: Conversation, snapshot: Snapshot | undefined, variant: 
   const messages = view ? transcript(view) : [];
   const running = working(view?.run?.state);
   return {
-    id: row.id, name: agentDisplayName, conversationTitle: row.title,
+    id: row.id, name: row.agentName ?? agentDisplayName, conversationTitle: row.title,
     variant: variant ?? (row.id === primary ? 'alex' : variants[index % variants.length]),
     isCoordinator: row.id === primary, preview: view?.conversation.preview ?? row.preview ?? '', forkedFrom: row.forkedFrom,
     statusPopoverText: running ? '正在处理当前请求' : '暂无运行中的请求',

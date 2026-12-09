@@ -29,6 +29,7 @@ import type { ModelRequest } from '../src/model.ts'
 import { ApiNetworkFailure } from '../src/backends/api-failure.ts'
 import { permissionCard } from '../src/chat-permissions.ts'
 import { planChatHistory } from '../src/history-cleanup.ts'
+import { historyReferences } from '../src/history-backup.ts'
 import { fileDigest, listPage, listInput, searchFiles, searchInput } from '../src/direct-files.ts'
 import { readWorkbenchFile } from '../src/chat-workbench-files.ts'
 import { parseArgs } from '../src/terminal/main.ts'
@@ -2114,32 +2115,41 @@ it('keeps a completed Markdown report in the transcript while a background follo
     if(!cancel)expect(body()[1]).toMatchObject({id:'reply:direct:'+run+':reply:1',status:'complete',text:update})
   }
 },25000)
-it('frees the conversation during background delegation and resumes it once with the actual result',async()=>{
+it.each([false,true])('frees the conversation during background delegation and resumes it once, model switch=%s',async(switchModel)=>{
   const child=gateForSibling(), other=gateForSibling()
   const calls:string[]=[]
+  let originalThread:string|undefined
   const f=fixture(async request=>{
     const {message,completed}=JSON.parse(request.input)
     if(request.role==='subagent'){await child.promise;return 'verified zero files'}
     if(completed){
       calls.push('wake')
+      expect(request.threadId).toBe(originalThread)
       expect(completed[0].result.report).toBe('verified zero files')
       return 'background result'
     }
-    if(message==='another user question'){calls.push('new user turn');await other.promise;return 'other result'}
+    if(message==='another user question'){
+      if(switchModel)expect(request.model).toBe('new-model')
+      calls.push('new user turn');await other.promise;return 'other result'
+    }
+    if(switchModel)expect(request.model).toBe('original-model')
     calls.push('dispatch')
     await use(request,'direct_delegate',{tasks:[{task:'check project',files:[]}],background:true,wakeOnCompletion:true})
     return '| Target | Status |\n|---|---|\n| Project | Started |'
   })
+  if(switchModel)f.h.chat.chooseDirectModel(f.c.id,'owner',{backendId:'codex',model:'original-model'})
   const run=f.send('Start a subagent in the background and report back when done',true)
   const snap=()=>f.h.chat.view(f.c.id,'owner')
   try{
     await f.wait(()=>f.state(run)?.state==='background')
+    originalThread=f.h.store.get<any>('chat-conversation',f.c.id).directSession.threadId
     expect(snap().run?.state).toBe('completed')
     expect(snap().reply).toBeNull()
     expect(snap().messages.filter(m=>m.runId===run&&m.role==='assistant')).toHaveLength(1)
     const cutoff=snap().calls.find(call=>call.runId===run&&call.kind==='direct')?.foregroundEndedAt
     expect(cutoff).toEqual(expect.any(Number))
     expect(snap().backgroundRuns).toMatchObject([{id:run,jobs:1,assistants:[{state:'running'}]}])
+    if(switchModel)f.h.chat.chooseDirectModel(f.c.id,'owner',{backendId:'codex',model:'new-model'})
     const next=f.send('another user question')
     await f.wait(()=>calls.includes('new user turn'))
     expect(snap().backgroundRuns).toMatchObject([{id:run,jobs:1,assistants:[{state:'running'}]}])
@@ -2149,7 +2159,9 @@ it('frees the conversation during background delegation and resumes it once with
     expect(calls).toEqual(['dispatch','new user turn'])
     other.resolve()
     await f.settle(next)
+    const newerSession=f.h.store.get<any>('chat-conversation',f.c.id).directSession
     await f.settle(run)
+    expect(f.h.store.get<any>('chat-conversation',f.c.id).directSession).toEqual(newerSession)
     const original=snap().calls.filter(call=>call.runId===run&&call.kind==='direct')
     expect(original.map(call=>call.foregroundEndedAt)).toEqual([cutoff,cutoff])
     expect(snap().backgroundRuns).toEqual([])
@@ -2326,9 +2338,11 @@ it('stops a selected assistant, enforces turn ownership and allows the parent to
   await f.settle(run)
   expect(f.h.chat.view(f.c.id, 'owner').assistants[0]?.state).toBe('cancelled')
 })
-it('restricts a planning turn, paginates all search matches, and binds a new model in a separate conversation', async () => {
+it('restricts planning and a model switch keeps the same chat and public context', async () => {
   const f = projectFixture(async (r) => {
+    if(JSON.parse(r.input).message==='follow-up')return 'follow-up answer'
     expect(r.tools?.map((t) => t.name)).not.toContain('direct_edit')
+    expect(r.tools?.map((t) => t.name)).not.toContain('roppo_manage')
     expect(r.tools?.filter(t => t.name.startsWith('todo_'))).toEqual([])
     const args = {items:[{id:'task',title:'Execute this plan'}]}
     expect((await r.onTool!('todo_write',args,randomUUID())).success).toBe(false)
@@ -2355,12 +2369,202 @@ it('restricts a planning turn, paginates all search matches, and binds a new mod
   }).runId
   await f.settle(run)
   expect(f.h.chat.view(f.c.id,'owner').publicPlans).toEqual([])
+  const previous=f.h.store.get<any>('chat-conversation',f.c.id).directSession
   const next = f.h.chat.chooseDirectModel(f.c.id, 'owner', { backendId: 'codex', model: 'a-different-model' })
-  expect(next.id).not.toBe(f.c.id)
+  expect(next.id).toBe(f.c.id)
   expect(next.model).toBe('a-different-model')
-  expect(f.h.chat.view(f.c.id, 'owner').messages.at(-1)?.text).toBe('plan')
-  expect(f.h.chat.view(next.id, 'owner').messages).toHaveLength(0)
+  await f.settle(f.send('follow-up'))
+  expect(f.calls.at(-1)).toMatchObject({model:'a-different-model',threadId:undefined})
+  expect(JSON.parse(f.calls.at(-1)!.input).previousConversation.messages).toEqual([
+    {role:'user',text:'review'},{role:'assistant',text:'plan'},
+  ])
+  expect(f.h.chat.view(f.c.id,'owner').messages.map(message=>message.text)).toEqual(['review','plan','follow-up','follow-up answer'])
+  expect(historyReferences(f.h.store.db).map(ref=>ref.threadId)).toContain(previous.threadId)
+  expect(planChatHistory(f.h.store,f.h.config.stateDir,'chat','delete',Date.now(),[f.c.id]).sessions.map(ref=>ref.threadId)).toContain(previous.threadId)
 })
+
+it('remembers the first accepted model in each new ordinary assistant and upgrades existing chats',async()=>{
+  const f=fixture(async()=> 'received')
+  const chat=f.h.chat
+  chat.chooseDirectModel(f.c.id,'owner',{backendId:'codex',model:'initial',effort:'high'})
+  const first=f.send('first assistant')
+  chat.chooseDirectModel(f.c.id,'owner',{backendId:'codex',model:'later'})
+  const later=f.send('later request in the same assistant')
+  await f.settle(later)
+  expect(f.state(first)?.state).toBe('done')
+  expect(f.calls.map(call=>call.model)).toEqual(['initial','later'])
+  f.h.store.db.prepare("DELETE FROM records WHERE kind='settings' AND id=?").run('chat-first-direct-model:owner')
+  expect(chat.directModels(undefined,'owner').find(item=>item.selected)?.selected).toMatchObject({model:'initial',effort:'high'})
+  const second=chat.create('owner',undefined,'direct')
+  expect(second.model).toBe('initial')
+  chat.chooseDirectModel(second.id,'owner',{backendId:'codex',model:'next-initial'})
+  expect(chat.create('owner',undefined,'direct').model).toBe('initial')
+  const accepted=chat.send(second.id,'owner',{text:'first for second',clientMessageId:randomUUID()})
+  expect(chat.create('owner',undefined,'direct').model).toBe('next-initial')
+  expect(chat.create('different-owner',undefined,'direct').model).toBe(chat.readiness('direct').model)
+  await f.settle(accepted.runId)
+})
+
+it('switches connections across four wire protocols without transferring native continuation state',async()=>{
+  const calls:Record<string,any[]>={}
+  const server=createServer(async (req,res)=>{
+    const name=req.url!.split('/')[1]!
+    let raw=''
+    for await(const chunk of req)raw+=chunk
+    const list=calls[name]??=[]
+    list.push(JSON.parse(raw))
+    const first=list.length===1
+    const id='wire-secret-'+name
+    const args={action:'list'}
+    const answer='Public answer from '+name
+    let reply:unknown
+    if(name==='chat'||name==='chat-copy')reply={choices:[{
+      finish_reason:first?'tool_calls':'stop',message:first?{role:'assistant',content:null,
+        tool_calls:[{id,type:'function',function:{name:'roppo_manage',arguments:JSON.stringify(args)}}]}:{role:'assistant',content:answer},
+    }]}
+    else if(name==='responses')reply={status:'completed',output:[first
+      ?{type:'function_call',call_id:id,name:'roppo_manage',arguments:JSON.stringify(args)}
+      :{type:'message',role:'assistant',content:[{type:'output_text',text:answer}]}]}
+    else if(name==='anthropic')reply={stop_reason:first?'tool_use':'end_turn',content:[first
+      ?{type:'tool_use',id,name:'roppo_manage',input:args}:{type:'text',text:answer}]}
+    else reply={candidates:[{content:{role:'model',parts:[first
+      ?{thoughtSignature:id,functionCall:{name:'roppo_manage',args}}:{text:answer}]},finishReason:'STOP'}]}
+    const streaming=name==='gemini'&&req.url?.includes('streamGenerateContent')
+    res.setHeader('content-type',streaming?'text/event-stream':'application/json')
+    res.end(streaming?'data: '+JSON.stringify(reply)+'\n\n':JSON.stringify(reply))
+  })
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
+  cleanup.push(()=>new Promise<void>(resolve=>{server.closeAllConnections();server.close(()=>resolve())}))
+  const origin='http://127.0.0.1:'+(server.address() as {port:number}).port
+  const kinds={chat:'openai-chat','chat-copy':'openai-chat',responses:'openai-responses',anthropic:'anthropic',gemini:'gemini'}
+  const f=fixture(undefined,{
+    backends:Object.fromEntries(Object.entries(kinds).map(([id,kind])=>[id,{
+      kind,baseUrl:origin+'/'+id+'/v1',model:'model-fixture',
+    }])),
+    execution:{backend:'chat',direct:{backend:'chat'},workers:[]},
+  })
+  const threadIds=[]
+  for(const [index,id] of Object.keys(kinds).entries()){
+    expect(f.h.chat.chooseDirectModel(f.c.id,'owner',{backendId:id,model:'model-fixture'}).id).toBe(f.c.id)
+    await f.settle(f.send('question-'+index))
+    expect(calls[id]).toHaveLength(2)
+    const wire=JSON.stringify(calls[id]![0])
+    expect(wire).toContain('roppo_manage')
+    expect(wire).toContain('question-'+index)
+    expect(wire).not.toContain('wire-secret-')
+    if(index)expect(wire).toContain('Public answer from '+Object.keys(kinds)[index-1])
+    threadIds.push(f.h.store.get<any>('chat-conversation',f.c.id).directSession.threadId)
+  }
+  expect(new Set(threadIds).size).toBe(5)
+  expect(f.h.chat.list('owner')).toHaveLength(1)
+  expect(f.h.chat.view(f.c.id,'owner').messages.map(message=>message.text).lastIndexOf('Public answer from gemini')).toBe(9)
+  const before=threadIds.at(-1)
+  await f.settle(f.send('same model follow-up'))
+  expect(f.h.store.get<any>('chat-conversation',f.c.id).directSession.threadId).toBe(before)
+  expect(JSON.stringify(calls.gemini!.at(-1))).toContain('wire-secret-gemini')
+})
+
+it('delivers main Roppo group broadcasts, explicit mentions and private messages in isolated durable queues',async()=>{
+  let ada='', lin='', outsider='', group='', dm=''
+  const received:Array<{recipientId:string;roomId:string;message:string}>=[]
+  const f=fixture(async request=>{
+    const payload=JSON.parse(request.input)
+    const call=async (input:unknown,callId=randomUUID())=>{
+      const result=await request.onTool!('roppo_manage',input,callId)
+      return {ok:result.success,data:()=>JSON.parse(result.contentItems[0]!.text!)}
+    }
+    if(payload.roppoDelivery){
+      const delivery=payload.roppoDelivery
+      received.push({recipientId:delivery.recipientId,roomId:delivery.roomId,message:payload.message})
+      expect(request.tools?.map(tool=>tool.name)).toEqual(['roppo_manage','tool_result'])
+      if(delivery.recipientId===ada)expect(request.instructions).toContain('ROLE_ADA_FIXTURE')
+      if(delivery.recipientId===lin)expect(request.instructions).toContain('ROLE_LIN_FIXTURE')
+      if(payload.message==='dm-only'){
+        expect(delivery.from.id).toBe(f.c.id)
+        expect(delivery.kind).toBe('private')
+        const history=(await call({action:'history',roomId:delivery.roomId})).data()
+        expect(history.messages.map((message:any)=>message.text)).toEqual(['dm-only'])
+        expect((await call({action:'create',name:'Another',systemPrompt:'do not inherit owner authority'})).ok).toBe(false)
+      }
+      if(payload.message==='mentioned-only'){
+        expect(delivery.recipientId).toBe(ada)
+      }
+      return 'answer to '+payload.message+' from '+delivery.recipientId
+    }
+    if(payload.message==='assemble'){
+      const create={action:'create',name:'Ada',systemPrompt:'ROLE_ADA_FIXTURE'}
+      const id=randomUUID()
+      ada=(await call(create,id)).data().id
+      expect((await call(create,id)).data()).toEqual({id:ada,name:'Ada'})
+      expect((await call({...create,name:'Duplicate'},id)).ok).toBe(false)
+      lin=(await call({action:'create',name:'Lin',systemPrompt:'ROLE_LIN_FIXTURE'})).data().id
+      expect((await call({action:'create_group',name:'Cross owner',members:[outsider]})).ok).toBe(false)
+      group=(await call({action:'create_group',name:'工程小组',members:[ada,lin]})).data().id
+      return 'assembled'
+    }
+    if(payload.message==='address Ada'){
+      const post={action:'send_group',roomId:group,text:'mentioned-only',mentions:[ada,ada]}
+      const id=randomUUID()
+      expect((await call(post,id)).data().recipients).toEqual([ada])
+      expect((await call(post,id)).data().recipients).toEqual([ada])
+      expect((await call({action:'send_group',roomId:group,text:'unaddressed'})).data().recipients).toEqual([])
+      dm=(await call({action:'send_private',recipientId:lin,text:'dm-only'})).data().roomId
+      expect((await call({action:'send_private',recipientId:outsider,text:'do not send'})).ok).toBe(false)
+      return 'sent'
+    }
+    if(payload.message==='read as Lin'){
+      const history=await call({action:'history',roomId:group})
+      expect(history.ok).toBe(true)
+      const messages=history.data().messages.map((message:any)=>message.text)
+      expect(messages).toContain('/plan just group text')
+      expect(messages).not.toContain('mentioned-only')
+      expect(messages).not.toContain('unaddressed')
+      expect(messages).not.toContain('dm-only')
+      const privateHistory=await call({action:'history',roomId:dm})
+      expect(privateHistory.data().messages.map((message:any)=>message.text)).toEqual([
+        'dm-only','answer to dm-only from '+lin,
+      ])
+      return 'read my inbox'
+    }
+    if(payload.message==='unrelated private history'){
+      expect((await call({action:'history',roomId:dm})).ok).toBe(false)
+      return 'private room denied'
+    }
+    throw Error('Unexpected fixture input')
+  })
+  outsider=f.h.chat.create('another-owner',undefined,'direct').id
+  await f.settle(f.send('assemble'))
+  expect(received).toEqual([])
+  expect(f.h.chat.list('owner').map(row=>row.agentName).sort()).toEqual(['Ada','Lin',undefined])
+  expect(JSON.stringify(f.h.chat.roppos.directory('owner'))).not.toContain('ROLE_ADA_FIXTURE')
+  expect(f.h.chat.roppos.directory('another-owner').rooms).toEqual([])
+  expect(()=>f.h.chat.roppos.view('another-owner',group)).toThrow('not found')
+  const payload={clientMessageId:randomUUID(),text:'/plan just group text'}
+  f.h.chat.update(lin,'owner',{archived:true})
+  expect(()=>f.h.chat.roppos.post('owner',group,payload)).toThrow('unavailable')
+  expect(f.h.chat.roppos.view('owner',group).messages).toEqual([])
+  expect(f.h.store.list<any>('chat-conversation').some(c=>c.roppoDelivery)).toBe(false)
+  f.h.chat.update(lin,'owner',{archived:false})
+  const post=f.h.chat.roppos.post('owner',group,payload)
+  expect(new Set(post.recipients)).toEqual(new Set([f.c.id,ada,lin]))
+  expect(f.h.chat.roppos.post('owner',group,payload)).toEqual(post)
+  expect(()=>f.h.chat.roppos.post('owner',group,{...payload,text:'reuse a client ID'})).toThrow('different content')
+  await f.wait(()=>received.length===3&&f.h.chat.roppos.view('owner',group).messages.length===4)
+  await f.settle(f.send('address Ada'))
+  await f.wait(()=>received.length===5&&f.h.chat.roppos.view('owner',dm).messages.length===2)
+  expect(received.filter(item=>item.message==='mentioned-only').map(item=>item.recipientId)).toEqual([ada])
+  expect(received.filter(item=>item.message==='dm-only').map(item=>item.recipientId)).toEqual([lin])
+  expect(f.h.chat.roppos.view('owner',group).messages.map(message=>message.text)).not.toContain('dm-only')
+  expect(f.h.chat.list('owner')).toHaveLength(3)
+  const delivery=f.h.store.list<any>('chat-conversation').find(c=>c.roppoDelivery?.roomId===dm)
+  expect(()=>f.h.chat.assertVisibleConversation(delivery.id,'owner')).toThrow('not found')
+  const inbox=f.h.chat.send(lin,'owner',{clientMessageId:randomUUID(),text:'read as Lin'})
+  await f.settle(inbox.runId)
+  await f.settle(f.h.chat.send(ada,'owner',{clientMessageId:randomUUID(),text:'unrelated private history'}).runId)
+  expect(f.h.store.db.prepare('PRAGMA user_version').get()?.user_version).toBe(27)
+  expect(f.h.chat.view(lin,'owner').messages.map(message=>message.text)).toEqual(['read as Lin','read my inbox'])
+})
+
 it('uses a granted stdio MCP tool and records its real result once', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'direct-mcp-'))),
     log = join(root, 'calls.jsonl')

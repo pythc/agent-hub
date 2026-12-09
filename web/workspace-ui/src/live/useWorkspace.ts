@@ -158,7 +158,8 @@ export function useWorkspace(report: (message: string) => void) {
       const first = data.conversations.find(item => item.id === data.preferredId && !item.forkedFrom)
         ?? data.conversations.find(item => !item.forkedFrom) ?? data.conversations[0];
       setPrimary(first?.id ?? '');
-      if (!data.conversations.some(item => item.id === selection.current)) select(first?.id ?? '');
+      if (!data.conversations.some(item => item.id === selection.current))
+        select(first?.id ?? '', !location.hash.startsWith('#roppo-room/'));
     }).catch(error => fail(report, error));
     const follow = () => { const id = fromLocation(); if (id) select(id, false); };
     window.addEventListener('hashchange', follow);
@@ -359,12 +360,13 @@ export function useWorkspace(report: (message: string) => void) {
   }, [conversations, restoreTeam, saveTeam, select]);
   const chooseModel = useCallback(async (backendId: string, model: string, effort: ReasoningEffort | null) => {
     const id = selection.current;
-    const path = id && selectedRow?.executionMode === 'direct' ? threadPath(id, '/model') : chat + '/direct-models';
+    const path = id ? threadPath(id, '/model') : chat + '/direct-models';
     const row = await command<Conversation>(path, { backendId, ...(model ? { model } : {}), effort });
     upsert(row);
-    select(row.id);
+    if (selection.current !== id) return;
     if (row.id === id) await refresh(row.id);
-  }, [selectedRow?.executionMode, refresh, select, upsert]);
+    else select(row.id);
+  }, [refresh, select, upsert]);
   const changeApproval = useCallback(async (mode: ApprovalMode) => {
     const value = await command<{ approvalMode: ApprovalMode }>(chat + '/space', { approvalMode: mode }, 'PATCH');
     setApproval(value.approvalMode);
@@ -516,6 +518,7 @@ export function useWorkspace(report: (message: string) => void) {
   }, [conversations, current, earlier, variants, primary]);
 
   return {
+    roppoRoomsEnabled: startup?.roppoRooms === true, upsert,
     bots, selected, select, selectedRow, current, skills, modelCatalog, loadCapabilities, refreshModelsAfterSettings, approvalMode,
     projects: (startup?.projects ?? []).map(item => ({ id: item.id, label: item.label ?? item.cwd.split('/').at(-1) ?? item.id,
       cwd: item.cwd, sandbox: item.sandbox ?? 'read-only', branch: '' } satisfies DirectProject)),

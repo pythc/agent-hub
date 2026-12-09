@@ -8,8 +8,11 @@ export interface HistoryReference {threadId:string;cwd:string;backendId:string}
 export type HistoryReader=(ref:HistoryReference)=>Promise<unknown>
 export function historyReferences(db:DatabaseSync){
  const rows=db.prepare('SELECT kind,id,body FROM records').all().map(r=>({kind:String(r.kind),id:String(r.id),body:JSON.parse(String(r.body))})),refs=new Map<string,HistoryReference>(),required=new Set<string>()
- for(const r of rows)if((r.kind==='chat-conversation'&&r.body.directSession||['run','work','model-session','router-session','context-handoff','worker-migration'].includes(r.kind))&&!r.body.ephemeral){
-  const v=r.kind==='chat-conversation'?r.body.directSession:r.body,run=rows.find(x=>x.kind==='run'&&x.id===v.ticketId)?.body
+ const sessions=rows.filter(r=>!r.body.ephemeral).flatMap(r=>r.kind==='chat-conversation'
+  ? [r.body.directSession,...(r.body.previousDirectSessions??[])].filter(Boolean)
+  : ['run','work','model-session','router-session','context-handoff','worker-migration'].includes(r.kind)?[r.body]:[])
+ for(const v of sessions){
+  const run=rows.find(x=>x.kind==='run'&&x.id===v.ticketId)?.body
   for(const threadId of [v.threadId,v.previousThread,v.from?.threadId])if(typeof threadId==='string'){
    if(rows.some(x=>['backend-deleted','backend-delete-pending','context-session-fence'].includes(x.kind)&&x.id===threadId))continue
    required.add(threadId)

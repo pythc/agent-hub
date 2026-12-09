@@ -5,6 +5,7 @@ import { ChatStage } from './components/ChatStage';
 import { ComputerPreviewModal } from './components/ComputerPreviewModal';
 import { ElementGallery } from './components/ElementGallery';
 import { LeftSidebar } from './components/LeftSidebar';
+import { RoppoRoomStage } from './components/RoppoRoomStage';
 import { NewAssistantModal } from './components/NewAssistantModal';
 import { InspectorTabId, RightInspector } from './components/RightInspector';
 import { SidebarModalKind, WorkspaceModals } from './components/WorkspaceModals';
@@ -15,6 +16,7 @@ import { parseSendShortcut, sendShortcutStorageKey } from '../../chat/send-short
 import type { GrokBotState } from './engine/grok-player.js';
 import { preferences } from './live/api';
 import { useWorkspace } from './live/useWorkspace';
+import { useRoppoRooms } from './live/useRoppoRooms';
 import { WorkspaceData } from './live/WorkspaceData';
 
 const CHAT_MIN_WIDTH = 460;
@@ -76,6 +78,7 @@ export const App: React.FC = () => {
   }, []);
   const report = useCallback((error: unknown) => showToast(error instanceof Error ? error.message : String(error)), [showToast]);
   const workspace = useWorkspace(showToast);
+  const rooms = useRoppoRooms(workspace.roppoRoomsEnabled, workspace.upsert, report);
   const teamInput = useRef<HTMLInputElement>(null);
   const openTeamPicker = () => {
     if (planMode) { showToast('关闭先规划再执行后，可加载团队模板。'); return; }
@@ -95,6 +98,7 @@ export const App: React.FC = () => {
     bot.id === activeBot.id ? currentMascotState : bot.computerStatus === 'running' ? 'working' : 'idle',
   ])) as Record<string, GrokBotState>, [bots, activeBot.id, currentMascotState]);
   const selectBot = (id: string) => {
+    rooms.close(id === draftBot.id ? undefined : id);
     if (id !== draftBot.id) workspace.select(id);
     setRightMaximized(false);
     setCompanionOpen(false);
@@ -151,7 +155,8 @@ export const App: React.FC = () => {
     });
   };
   const handleNewAssistant = (options: { project?: DirectProject; name?: string; variant?: MascotVariant }) => {
-    void workspace.create(options).then(() => {
+    void workspace.create(options).then(row => {
+      rooms.close(row.id);
       setNewAssistantDraft(null);
       setRightMaximized(false);
       setCompanionOpen(false);
@@ -226,7 +231,10 @@ export const App: React.FC = () => {
           onToggle={() => setLeftSidebarOpen(value => !value)}
           bots={bots}
           userName={workspace.user || 'Roppo'}
-          activeBotId={activeBot.id}
+          activeBotId={rooms.roomId ? '' : activeBot.id}
+          rooms={rooms.rooms}
+          activeRoomId={rooms.roomId}
+          onSelectRoom={id => { rooms.open(id); setRightMaximized(false); setCompanionOpen(false); }}
           botStates={botStates}
           requestingConversations={workspace.requestingConversations}
           onSelectBot={selectBot}
@@ -239,7 +247,9 @@ export const App: React.FC = () => {
         />
 
         {/* Center Chat Stage (Hidden when Right Panel is maximized to take over Chat!) */}
-        {!(inspectorOpen && rightMaximized) && (
+        {rooms.roomId ? <RoppoRoomStage key={rooms.roomId} view={rooms.current} error={rooms.error}
+          loadingEarlier={rooms.loadingEarlier} sendShortcut={sendShortcut} onEarlier={rooms.loadEarlier} onSend={rooms.send} onError={report} /> :
+        !(inspectorOpen && rightMaximized) && (
           <ChatStage
             bot={activeBot}
             title={activeBot.name}
@@ -301,7 +311,7 @@ export const App: React.FC = () => {
         )}
 
         {/* Right Workbench Panel (Resizable, Maximizable to Full Chat Area, NO 小 Roppo tab!) */}
-        <RightInspector
+        {!rooms.roomId && <RightInspector
           open={inspectorOpen}
           width={effectiveRightWidth}
           onWidthChange={setRightWidth}
@@ -327,7 +337,7 @@ export const App: React.FC = () => {
             setRightMaximized(false);
             showToast('已插入引用到输入框');
           }}
-        />
+        />}
 
         {/* Workspace Feature Modals */}
         <WorkspaceModals

@@ -9,7 +9,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import {readRevocations} from './router-memory.ts'
 import {configSchema,type Config} from './config.ts'
 import {managedFiles,recoverManagedFiles,prepareManagedFiles,validateManagedSnapshot,atomicPrivateFile} from './managed-config.ts'
-import {DIRECT_CHAT_DB_SCHEMA,MAX_DB_SCHEMA,GOAL_UPDATE_SOURCES_DB_SCHEMA,WORKFLOW_COMMITMENTS_DB_SCHEMA,WEBHOOK_REHEARSAL_DB_SCHEMA,GOAL_REPLACEMENT_DB_SCHEMA,ASYNC_WORKER_DB_SCHEMA,WORKER_INQUIRY_DB_SCHEMA,CHAT_RESULT_REVIEW_DB_SCHEMA,CHAT_INTERJECTION_DB_SCHEMA} from './store.ts'
+import {DIRECT_CHAT_DB_SCHEMA,ROPPO_CHAT_DB_SCHEMA,MAX_DB_SCHEMA,GOAL_UPDATE_SOURCES_DB_SCHEMA,WORKFLOW_COMMITMENTS_DB_SCHEMA,WEBHOOK_REHEARSAL_DB_SCHEMA,GOAL_REPLACEMENT_DB_SCHEMA,ASYNC_WORKER_DB_SCHEMA,WORKER_INQUIRY_DB_SCHEMA,CHAT_RESULT_REVIEW_DB_SCHEMA,CHAT_INTERJECTION_DB_SCHEMA} from './store.ts'
 const hash=(path:string)=>createHash('sha256').update(readFileSync(path)).digest('hex')
 const digest=(text:string)=>createHash('sha256').update(text).digest('hex')
 function captureManaged(state:string){const files=managedFiles(state);if(existsSync(files.journal))throw Error('Setup is changing; retry backup after configuration recovery');return {connections:existsSync(files.connections)?readFileSync(files.connections,'utf8'):undefined,secrets:existsSync(files.secrets)?readFileSync(files.secrets,'utf8'):undefined}}
@@ -99,6 +99,11 @@ export async function restoreState(config:Config,directory:string){
    const live=new DatabaseSync(currentPath,{readOnly:true}),old=new DatabaseSync(join(directory,'state.sqlite'),{readOnly:true})
    try{
     const liveSchema=Number(live.prepare('PRAGMA user_version').get()!.user_version)
+    if(liveSchema>=ROPPO_CHAT_DB_SCHEMA){
+     const roppoState=(db:DatabaseSync)=>db.prepare("SELECT kind,id,body FROM records WHERE kind LIKE 'chat-roppo-%' ORDER BY kind,id").all()
+     if(verified.schema<ROPPO_CHAT_DB_SCHEMA||JSON.stringify(roppoState(live))!==JSON.stringify(roppoState(old)))
+      throw Error('Roppo rooms, delivery receipts or model sessions advanced after backup; reconcile before restore')
+    }
     if(liveSchema>=DIRECT_CHAT_DB_SCHEMA){
      if(verified.schema<DIRECT_CHAT_DB_SCHEMA)throw Error('Downgrade cannot preserve direct Chat sessions and grants')
      const directState=(db:DatabaseSync)=>db.prepare(`WITH directRuns AS

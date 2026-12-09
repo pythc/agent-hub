@@ -83,6 +83,7 @@ import {accountPage} from './ui/account.ts'
 import {chatPage,chatAsset} from './ui/chat-page.ts'
 import {workspaceAssetsPath,workspaceUiAsset,workspaceUiPage} from './ui/workspace-ui-page.ts'
 import {ChatError} from './chat.ts'
+import {roppoUserPost} from './chat-roppos.ts'
 import {listWorkbenchFiles,readWorkbenchFile} from './chat-workbench-files.ts'
 import {chatTerminalRequest,terminalPath} from './chat-terminal-http.ts'
 import {openWorkerPatch,sendWorkerPatch,revealLocalFile,revealRetainedDelivery,sendRetainedDelivery} from './chat-file-http.ts'
@@ -830,18 +831,52 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(options.configurationPreview&&req.method!=='GET'){send(res,403,{code:'preview_restricted'});return}
       const owner=account.status(req).user?.id??'local-operator'
       const query=new URL(req.url!,'http://localhost').searchParams
+      const chatId=/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/|$)/.exec(path)?.[1]
+      if(chatId)runtime.chat.assertVisibleConversation(chatId,owner)
       if(path==='/api/chat/workspace-bootstrap'&&req.method==='GET'){
         const space=runtime.chat.space(owner)
         send(res,200,{
           conversations:runtime.chat.workspaceConversations(owner),preferredId:space.conversation?.id,
           approvalMode:space.approvalMode,projects:runtime.chat.directProjects(),
           models:runtime.chat.directModels(undefined,owner),user:account.status(req).user,
+          roppoRooms:true,
           tools:configuredConnections(runtime.config.toolConnections),
         });return
       }
       if(path==='/api/chat/workspace-previews'&&req.method==='GET'){
         res.setHeader('cache-control','private, no-store')
         send(res,200,{previews:runtime.chat.workspacePreviews(owner)});return
+      }
+      if(path==='/api/chat/roppos'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        send(res,200,runtime.chat.roppos.directory(owner));return
+      }
+      if(path==='/api/chat/roppos/events'&&req.method==='GET'){
+        if(!httpDrain.trackStream(res))return
+        res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','connection':'keep-alive','x-accel-buffering':'no'})
+        res.flushHeaders()
+        const write=(event:string)=>{
+          if(res.writableEnded||res.destroyed)return
+          if(res.writableLength>131072||changing||unavailable||stopping||
+             !authorized(req)&&!(account.configured?account.authorized(req):sessions.authorized(req))){res.end();return}
+          res.write(event)
+        }
+        const unsubscribe=runtime.chat.roppos.subscribe(owner,notice=>write('event: change\ndata: '+JSON.stringify(notice)+'\n\n'))
+        const timer=setInterval(()=>write(': keepalive\n\n'),15_000)
+        timer.unref()
+        res.on('close',()=>{clearInterval(timer);unsubscribe()})
+        return
+      }
+      const roomId=/^\/api\/chat\/roppos\/([a-f0-9-]{36})$/.exec(path)?.[1]
+      if(roomId){
+        if(req.method==='GET'){
+          const before=query.has('before')?z.coerce.number().int().positive().safe().parse(query.get('before')):undefined
+          res.setHeader('cache-control','private, no-store')
+          send(res,200,runtime.chat.roppos.view(owner,roomId,before));return
+        }
+        if(req.method==='POST'){
+          send(res,202,runtime.chat.roppos.post(owner,roomId,roppoUserPost.parse(await operatorBody(req))));return
+        }
       }
       if(path==='/api/chat/memory'&&req.method==='GET'){send(res,200,memoryWorkspace(runtime,owner));return}
       if(path==='/api/chat/memory'&&req.method==='POST'){send(res,200,await changeMemoryWorkspace(runtime,owner,await body(req)));return}

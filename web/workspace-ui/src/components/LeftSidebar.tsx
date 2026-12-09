@@ -5,6 +5,7 @@ import {
   FolderOpen,
   GitFork,
   LayoutGrid,
+  Lock,
   Pencil,
   Plug,
   Search,
@@ -12,6 +13,7 @@ import {
   Sparkles,
   SquarePen,
   Trash2,
+  UsersRound,
   X,
 } from 'lucide-react';
 import { BotProfile } from '../data/bots';
@@ -20,6 +22,7 @@ import { BlobMascot } from './BlobMascot';
 import { RoppoRequestAvatar } from './RoppoRequestAvatar';
 import { SidebarToggle } from './SidebarToggle';
 import { SidebarModalKind } from './WorkspaceModals';
+import type { RoppoRoom } from '../live/contracts';
 
 interface LeftSidebarProps {
   open: boolean;
@@ -28,6 +31,9 @@ interface LeftSidebarProps {
   onToggle: () => void;
   bots: BotProfile[];
   activeBotId: string;
+  rooms: RoppoRoom[];
+  activeRoomId: string;
+  onSelectRoom: (id: string) => void;
   botStates: Record<string, GrokBotState>;
   requestingConversations: ReadonlySet<string>;
   onSelectBot: (id: string) => void;
@@ -51,6 +57,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onToggle,
   bots,
   activeBotId,
+  rooms,
+  activeRoomId,
+  onSelectRoom,
   botStates,
   requestingConversations,
   onSelectBot,
@@ -550,6 +559,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   </div>
                 );
               })}
+              {!!rooms.length && <nav className="roppo-room-links" aria-label="Roppo 群聊与私信">
+                {rooms.filter(room => room.title.toLowerCase().includes(searchQuery.trim().toLowerCase())).map(room => {
+                  const Icon = room.kind === 'group' ? UsersRound : Lock;
+                  return <button key={room.id} type="button" className="roppo-room-link"
+                    aria-current={activeRoomId === room.id ? 'page' : undefined}
+                    aria-label={(room.kind === 'group' ? '群聊 ' : '私信 ') + room.title} onClick={() => onSelectRoom(room.id)}>
+                    <Icon size={14} aria-hidden="true" /><span>{room.title}</span>
+                  </button>;
+                })}
+              </nav>}
 
               {assistantList.length === 0 && (
                 <div

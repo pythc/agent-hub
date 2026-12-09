@@ -10,6 +10,7 @@ const maxProofs = 32
 /** Backend threads retain model-visible tool results even when the next turn has fewer grants. */
 export class AppThreadEvidence {
   private row?: Evidence
+  private detached = false
   constructor(private readonly store: Store) {}
   async resume(
     conversationId: string,
@@ -21,17 +22,24 @@ export class AppThreadEvidence {
     this.row = { conversationId, threadId, proofs: [] }
     if (!threadId) return true
     if (!old) return !legacyGitHub
-    if (old.threadId === threadId && !old.overflow) {
-      try {
-        for (let offset = 0; offset < old.proofs.length; offset += 4)
-          await Promise.all(old.proofs.slice(offset, offset + 4).map(verify))
-        this.row = old
-        return true
-      } catch {
-        /* A fresh backend thread can still operate with the remaining grants. */
-      }
+    if (!await this.check(old, threadId, verify)) return false
+    this.row = old
+    return true
+  }
+  async resumeDetached(threadId: string, verify: (proof: ConnectorAccess) => Promise<void>) {
+    if (!this.row || !await this.check(this.row, threadId, verify)) return false
+    this.detached = true
+    return true
+  }
+  private async check(row: Evidence, threadId: string, verify: (proof: ConnectorAccess) => Promise<void>) {
+    if (row.threadId !== threadId || row.overflow) return false
+    try {
+      for (let offset = 0; offset < row.proofs.length; offset += 4)
+        await Promise.all(row.proofs.slice(offset, offset + 4).map(verify))
+      return true
+    } catch {
+      return false
     }
-    return false
   }
   /** A generated task or file proposal may carry any connector text the parent has seen. */
   forDelegation(): readonly ConnectorAccess[] {
@@ -52,6 +60,6 @@ export class AppThreadEvidence {
     this.persist()
   }
   private persist() {
-    this.store.put(kind, this.row!.conversationId, this.row!)
+    if(!this.detached)this.store.put(kind, this.row!.conversationId, this.row!)
   }
 }

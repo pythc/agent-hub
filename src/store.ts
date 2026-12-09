@@ -23,7 +23,8 @@ export const HISTORY_SCOPE_REPAIR_SCHEMA=22
 export const WORKFLOW_COMMITMENTS_DB_SCHEMA=24
 export const GOAL_UPDATE_SOURCES_DB_SCHEMA=25
 export const DIRECT_CHAT_DB_SCHEMA=26
-export const MAX_DB_SCHEMA=DIRECT_CHAT_DB_SCHEMA
+export const ROPPO_CHAT_DB_SCHEMA=27
+export const MAX_DB_SCHEMA=ROPPO_CHAT_DB_SCHEMA
 
 export interface Job { id: string; kind: string; payload: unknown; state: string; attempts: number; nextAt: number }
 export interface Delivery extends OutboundMessage { inquiryId?:string; inquiryReadback?:boolean; taskResult?:number; status: string; attempts: number; nextAt: number; error?: string }
@@ -139,6 +140,8 @@ export class Store implements Repositories {
     return row ? JSON.parse(String(row.body)) as T : undefined
   }
   requireDirectChatSchema(){retainWebhookProtocol(this.db);this.db.exec('PRAGMA user_version='+Math.max(DIRECT_CHAT_DB_SCHEMA,Number(this.db.prepare('PRAGMA user_version').get()!.user_version)))}
+  /** Older hosts would expose private delivery sessions as ordinary chats and replay them with wider grants. */
+  requireRoppoChatSchema(){retainWebhookProtocol(this.db);this.db.exec('PRAGMA user_version='+Math.max(ROPPO_CHAT_DB_SCHEMA,Number(this.db.prepare('PRAGMA user_version').get()!.user_version)))}
   /** Older hosts cannot reconcile an input already claimed by the active Chat task. */
   requireChatInterjectionSchema(){this.db.exec('PRAGMA user_version='+Math.max(CHAT_INTERJECTION_DB_SCHEMA,Number(this.db.prepare('PRAGMA user_version').get()!.user_version)))}
   requireHistoryScopeRepairSchema(){this.db.exec('PRAGMA user_version='+Math.max(HISTORY_SCOPE_REPAIR_SCHEMA,Number(this.db.prepare('PRAGMA user_version').get()!.user_version)))}
