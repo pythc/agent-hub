@@ -35,6 +35,7 @@ export const delegateInput = z
             connectorReads:z.array(directDelegatedRead).max(8).optional(),
             requires: z.array(z.enum(webReadTools)).min(1).max(2).optional()
               .describe('Required web tools. The host binds them from the parent grant.'),
+            browser: z.literal(true).optional().describe('Grant a separate Ego Lite Space for this task.'),
             startingPaths: z.array(pathInput).max(24).optional().describe('Starting points for project discovery.'),
             files: z.array(pathInput).max(24).optional().describe('Exact snapshots. Exclusive with startingPaths.'),
             sharedWord: absoluteFilePath.optional().describe('Exact absolute path returned by word_create_copy. Grants only Word reads and edits on that shared copy.'),
@@ -87,9 +88,9 @@ export const planReads=new Set(['direct_list','direct_read','direct_search','dir
 export const reportCheckpointTool=spec('report_checkpoint',checkpointDescription,reportCheckpointInput)
 export const delegateFilesHint = 'Use "files": [] if the task needs no workspace files.'
 interface ParentGrant {project?:boolean;localFileAccess?:boolean;writable:boolean;proposals:boolean}
-export function delegateTool(templates: readonly { id: string }[], connectors=false, parent?:ParentGrant, planning=false, sharedWordAvailable=false, assistantReads=false, team=false) {
+export function delegateTool(templates: readonly { id: string }[], connectors=false, parent?:ParentGrant, planning=false, sharedWordAvailable=false, assistantReads=false, team=false, egoBrowser=false) {
   const task=delegateInput.shape.tasks.element.shape
-  const {template:_template,todoId,parentTodoId,connectorReads,requires,commands,startingPaths,localFileAccess,createFiles,workspaceTask,proposeEdits,sharedWord,...common}=task
+  const {template:_template,todoId,parentTodoId,connectorReads,requires,browser,commands,startingPaths,localFileAccess,createFiles,workspaceTask,proposeEdits,sharedWord,...common}=task
   const reads = assistantReads
     ? connectorReads.describe('Use a fixed arguments object or arguments="assistant" for a listed tool the child can call with its own arguments.')
     : z.array(delegatedRead).max(8).optional()
@@ -98,6 +99,7 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
     ...((!parent || parent.project) && {startingPaths}),
     ...(!planning && {
       todoId, ...(team && {parentTodoId}),
+      ...(egoBrowser && {browser}),
       ...(!parent && {commands}),
       ...(!parent && sharedWordAvailable && {sharedWord}),
       ...((!parent || parent.localFileAccess) && {localFileAccess}),
@@ -117,6 +119,7 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
     : 'Start up to '+maxSubagents+' assistants from the tasks array. Use "files": [] for work without files. '
       + (parent ? 'A child inherits permitted web reads when connectorReads is omitted. ' : 'Set background and wakeOnCompletion for later delivery. ')
       + (assistantReads ? 'Set requires to the web tools the task needs. ' : '')
+      + (egoBrowser ? 'Set browser=true for a separate Ego Lite Space. ' : '')
       + 'Use continueFrom to reuse a previous job’s report and budget. Use workspaceTask=execute for isolated edits.'
   const roleIds = templates.map(role=>role.id)
   const modelRead = delegatedRead.extend({

@@ -22,6 +22,8 @@ const inline = [
   'direct_search',
   'direct_attachment',
   'chat_send_images',
+  'browser_control',
+  'desktop_control',
   'roppo_manage',
   'direct_delegate',
   'report_checkpoint',
@@ -90,7 +92,7 @@ export function withDirectToolSurface(
     modelSchemas,
     lazySchemas: request.role === 'subagent' ? ['todo_read'] : undefined,
     // Preserve the existing workspace catalog when these controls are added.
-    threshold: 20 + definitions.filter(tool => ['todo_write', 'todo_read', 'chat_send_images', 'roppo_manage'].includes(tool.name)).length,
+    threshold: 20 + definitions.filter(tool => ['todo_write', 'todo_read', 'chat_send_images', 'roppo_manage', 'desktop_control'].includes(tool.name)).length,
     maxCalls,
     programTools,
     aliases: Object.fromEntries(programTools.map((name) => ['roppo_' + name, name])),

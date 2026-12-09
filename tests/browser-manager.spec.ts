@@ -122,6 +122,7 @@ afterEach(async () => {
   for (const h of hosts.splice(0)) await h.close();
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true });
+  vi.restoreAllMocks();
 });
 const model: Model = {
   async run(r) {
@@ -1131,7 +1132,28 @@ it('returns browser screenshots visually to the Worker and includes noninteracti
  await expect(host.resources.read({resource:asset.resource},{...owner,ticketId:'foreign'})).rejects.toThrow();
 });
 
+function taskEgoFixture(){
+  vi.mocked(EgoWorkspaceBrowser.prototype.available).mockReturnValue(true);
+  const spaces=new Map<string,{id:number;url:string}>();
+  const prepare=vi.spyOn(EgoWorkspaceBrowser.prototype,'prepare').mockImplementation(async(ego,human)=>{
+    const entry=spaces.get(ego.name)??{id:100+spaces.size,url:'about:blank'};
+    spaces.set(ego.name,entry);
+    return {ego:{...ego,spaceId:entry.id},paused:!!human};
+  });
+  const run=vi.spyOn(EgoWorkspaceBrowser.prototype,'run').mockImplementation(async(s,args)=>{
+    const entry=spaces.get(s.ego!.name)!;
+    if(args[0]==='open')entry.url=args[1]!;
+    if(args[0]==='tab')return {tabs:[{tabId:'t1',index:0,url:entry.url,title:'Ego test',active:true}]};
+    if(args[0]==='snapshot')return {snapshot:'- button "Continue" [ref=e1]'};
+    if(args[0]==='screenshot')writeFileSync(args[1]!,screenshotBytes);
+    return {};
+  });
+  const close=vi.spyOn(EgoWorkspaceBrowser.prototype,'close').mockResolvedValue(undefined);
+  return {prepare,run,close};
+}
+
 it('captures and shares a browser PNG in ordinary Chat with a current-turn session',async()=>{
+  const ego=taskEgoFixture();
   const url='https://example.com/',inquiry='Open the page',followup='Send me a screenshot of that page';
   let previousSession='',captureId='';
   const {host,driver}=await fixture({async run(request){
@@ -1174,7 +1196,7 @@ it('captures and shares a browser PNG in ordinary Chat with a current-turn sessi
   }});
   const chat=host.chat.create('alice',undefined,'direct');
   const send=async(text:string)=>{
-    const {runId}=host.chat.send(chat.id,'alice',{text,clientMessageId:randomUUID()});
+    const {runId}=host.chat.send(chat.id,'alice',{text,clientMessageId:randomUUID(),localUi:true});
     const job=()=>host.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+runId);
     await vi.waitFor(async()=>{
       await host.tick();
@@ -1188,9 +1210,87 @@ it('captures and shares a browser PNG in ordinary Chat with a current-turn sessi
   const messages=host.chat.view(chat.id,'alice').messages.filter(message=>message.imageShare);
   expect(messages).toMatchObject([{runId,text:'Page screenshot',attachments:[{id:captureId,name:'screenshot.png',mimeType:'image/png'}]}]);
   expect(readFileSync(host.browser.screenshot('alice',captureId).path)).toEqual(screenshotBytes);
-  const captures=driver.calls.filter(({args})=>args[0]==='screenshot');
+  const captures=ego.run.mock.calls.filter(([,args])=>args[0]==='screenshot');
   expect(captures).toHaveLength(1);
-  expect(captures[0]?.args.at(-1)).toBe('--full');
+  expect(captures[0]?.[1].at(-1)).toBe('--full');
+  expect(driver.calls).toHaveLength(0);
+});
+
+it('gives authorized parallel assistants distinct Ego Lite Spaces and rejects sibling sessions',async()=>{
+  const ego=taskEgoFixture();
+  let releaseFirst!:(id:string)=>void;
+  const first=new Promise<string>(resolve=>{releaseFirst=resolve});
+  const sessions=new Set<string>();
+  const {host,driver}=await fixture({async run(request){
+    if(!request.directTurn&&request.role!=='subagent')return model.run(request);
+    const turn={threadId:request.threadId??randomUUID(),turnId:randomUUID()};
+    const call=(name:string,args:unknown)=>request.onTool!(name,args,randomUUID());
+    const value=async(name:string,args:unknown)=>{
+      const result=await call(name,args);
+      expect(result.success,result.contentItems[0]?.text).toBe(true);
+      return JSON.parse(result.contentItems[0]!.text!);
+    };
+    if(request.role!=='subagent'){
+      const jobs=await value('direct_delegate',{tasks:[
+        {task:'first',files:[],browser:true},
+        {task:'second',files:[],browser:true},
+        {task:'no grant',files:[]},
+      ]});
+      expect(jobs.map((job:{state:string})=>job.state)).toEqual(['completed','completed','completed']);
+      return {...turn,text:'Checked both Spaces.'};
+    }
+    const {task}=JSON.parse(request.input);
+    if(task==='no grant'){
+      expect(request.tools?.some(tool=>tool.name==='browser_control')).toBe(false);
+      expect((await call('browser_control',{action:'open',requestId:randomUUID()})).success).toBe(false);
+      return {...turn,text:'Browser grant withheld.'};
+    }
+    const tab=await value('browser_control',{action:'open',url:'https://example.com/'+task,requestId:randomUUID()});
+    expect(tab.provider).toBe('ego-lite');
+    sessions.add(tab.id);
+    if(task==='first')releaseFirst(tab.id);
+    else{
+      const other=await first;
+      expect(tab.id).not.toBe(other);
+      expect((await call('browser_control',{action:'snapshot',sessionId:other,requestId:randomUUID()})).success).toBe(false);
+    }
+    return {...turn,text:'Only this Space was used.'};
+  }});
+  const chat=host.chat.create('alice',undefined,'direct');
+  const {runId}=host.chat.send(chat.id,'alice',{text:'Delegate the browser checks',clientMessageId:randomUUID(),localUi:true});
+  await vi.waitFor(async()=>{
+    await host.tick();
+    const job=host.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+runId);
+    expect(job,String(job?.error??'')).toMatchObject({state:'done'});
+  },{timeout:7500});
+  expect(sessions.size).toBe(2);
+  expect(new Set(ego.prepare.mock.calls.map(([space])=>space.name)).size).toBe(2);
+  expect(ego.close.mock.calls.filter(([session])=>session.ego?.taskScope)).toHaveLength(2);
+  expect(driver.calls).toHaveLength(0);
+});
+
+it('opens only Ego Lite from the ordinary Chat workbench',async()=>{
+  const {host,driver}=await fixture();
+  const chat=host.chat.create('local-operator',undefined,'direct');
+  Object.assign(driver,{provider:'roppo'});
+  host.store.put('browser-workspace','local-operator',{id:randomUUID(),paused:false});
+  const server=await serve(host);
+  servers.push(server.server);
+  const headers={authorization:'Bearer '+readFileSync(server.tokenPath,'utf8').trim(),'content-type':'application/json'};
+  const open=(forwarded?:string)=>fetch(server.url+'/api/browser/open',{
+    method:'POST',headers:{...headers,...(forwarded&&{'x-forwarded-for':forwarded})},
+    body:JSON.stringify({client:randomUUID(),conversationId:chat.id}),
+  });
+  const list=await fetch(server.url+'/api/browser?conversation='+chat.id,{headers});
+  expect(await list.json()).toMatchObject({egoLite:false,sessions:[]});
+  expect((await open()).status).toBe(403);
+  const ego=taskEgoFixture();
+  expect((await open('203.0.113.2')).status).toBe(403);
+  const response=await open();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ego:{needsSetup:false}});
+  expect(ego.prepare.mock.calls[0]?.[0]).toMatchObject({conversationId:chat.id,ordinary:true});
+  expect(driver.calls).toHaveLength(0);
 });
 
 it('authorizes browser file transfers over HTTP and preserves selected files until close',async()=>{

@@ -176,9 +176,8 @@ export class BrowserManager {
       .filter((row) => row.active);
     this.recovery = Promise.allSettled(
       abandoned.map(async (row) => {
-        // A preview build could leave a vendor Task Space behind. Only clean
-        // Roppo state for that record; the product no longer requires its app.
-        if(row.provider!=='ego-lite')await this.driverFor(row).close(row).catch(()=>{});
+        // Only reclaim Ego Spaces created for a specific Roppo task.
+        if(row.provider!=='ego-lite'||row.ego?.taskScope)await this.driverFor(row).close(row).catch(()=>{});
         if (!row.personal && !row.cdpPort)
           rmSync(row.directory, { recursive: true, force: true });
         host.store.put("browser-session", row.id, {
@@ -321,6 +320,8 @@ export class BrowserManager {
       );
     if (s.profileId)
       this.authorizeProfile(s.profileId, principal.user, principal.workerId);
+    if(isDirectWork(owner.ticketId)&&!s.ego?.taskScope)
+      throw new BrowserError('ego_space_missing','Open an Ego Lite Space for this task.');
     return s;
   }
   private enqueue<T>(s: Session, action: () => Promise<T>): Promise<T> {
@@ -365,23 +366,23 @@ export class BrowserManager {
     const sessions=[...this.sessions.values()].filter(s=>s.ready&&!s.closing&&!s.ended&&(s.user===user||s.user==='host'))
     return {total:sessions.length,items:sessions.slice(0,50).map(s=>({id:s.id,workerId:s.workerId,control:s.control}))}
   }
-  list(user: string, client?: string, conversationId?: string, allowEgo=true) {
-    const profiles = this.host.store
+  list(user: string, client?: string, conversationId?: string, allowEgo=true, ordinary=false) {
+    const profiles = ordinary ? [] : this.host.store
       .list<BrowserProfile>("browser-profile")
       .filter((p) => p.owner === user);
     return {
       enabled: this.host.config.browser.enabled,
       profiles,
-      workspace: this.workspaceEnabled(user),
-      egoLite: allowEgo&&this.ego.available(user),
+      workspace: ordinary ? allowEgo&&this.ego.available(user,true) : this.workspaceEnabled(user),
+      egoLite: allowEgo&&this.ego.available(user,ordinary),
       egoSpace: allowEgo&&conversationId ? this.egoBinding(user,conversationId)?.ego?.name : undefined,
       egoNeedsSetup: allowEgo&&conversationId ? this.egoBinding(user,conversationId)?.ego?.spaceId===undefined : false,
-      credentials: this.getVault().list(user),
+      credentials: ordinary ? [] : this.getVault().list(user),
       sessions: [...this.sessions.values()]
         .filter(
           (s) =>
             s.ready && !s.closing && (s.user === user || s.user === "host") &&
-            (s.ego ? allowEgo&&!!s.ego.window&&s.conversationId===conversationId : !conversationId||s.workspace||s.conversationId===conversationId),
+            (s.ego ? allowEgo&&!!s.ego.window&&s.conversationId===conversationId : !ordinary&&(!conversationId||s.workspace||s.conversationId===conversationId)),
         )
         .map((s) => this.view(s, client)),
       workers: workerProfiles(this.host.config).map((w) => ({
@@ -441,7 +442,7 @@ export class BrowserManager {
     let workspacePath: string | undefined;
     try {
       writeFileSync(path,bytes,{flag:'wx',mode:0o400});
-      if(owner.sandbox==='workspace-write'&&this.host.validWork(owner)) {
+      if(!isDirectWork(owner.ticketId)&&owner.sandbox==='workspace-write'&&this.host.validWork(owner)) {
         const target=join(realpathSync(owner.cwd),'roppo-'+id+'-'+name);
         writeFileSync(target,bytes,{flag:'wx',mode:0o600});
         workspacePath=target;
@@ -547,6 +548,7 @@ export class BrowserManager {
     owner?: WorkOwner,
     url = "about:blank",
     workspace?: WorkspaceBinding,
+    task?: EgoWorkspace,
   ) {
     this.enabled();
     browserUrl.parse(url);
@@ -579,11 +581,12 @@ export class BrowserManager {
     // Upload selections belong to one browser lifetime, including a recovered profile.
     rmSync(join(directory,'uploads'),{recursive:true,force:true});
     mkdirSync(join(directory,'downloads'),{recursive:true,mode:0o700});
+    const ego=task??workspace?.ego;
     const s: Session = {
       id,
       directory,
-      provider: workspace?.ego ? 'ego-lite' : managed ? this.driver.provider : undefined,
-      ego: workspace?.ego,
+      provider: ego ? 'ego-lite' : managed ? this.driver.provider : undefined,
+      ego,
       user,
       personal,
       workspace: !!workspace,
@@ -616,6 +619,7 @@ export class BrowserManager {
       directory,
       cdpPort: s.cdpPort,
       provider: s.provider,
+      ...(task&&{ego}),
       personal,
       persistent:s.persistent,
       profileId,
@@ -700,6 +704,47 @@ export class BrowserManager {
       throw error;
     }
   }
+  egoTaskAvailable(user:string){
+    return this.ego.available(user,true);
+  }
+
+  private async openTaskEgo(owner:WorkOwner,user:string,conversationId:string,url:string,deadline?:AbortSignal){
+    const name='Roppo task '+hash([owner.ticketId,owner.assignmentId,owner.agentId]).slice(0,16);
+    let session=[...this.sessions.values()].find(s=>s.user===user&&s.ego?.name===name&&s.ready&&!s.closing);
+    if(!session){
+      let pending=this.opening.get(name);
+      if(!pending){
+        const space:EgoWorkspace={user,conversationId,name,taskScope:true};
+        pending=(async()=>{
+          const {ego,paused}=await this.ego.prepare(space,false,deadline);
+          if(paused)throw new BrowserError('ego_space_control','Return control of this Ego Lite Space before continuing.');
+          try {
+            deadline?.throwIfAborted();
+            return await this.create(user,false,undefined,owner,'about:blank',undefined,ego);
+          }catch(error){
+            await this.ego.close({id:name,directory:this.root,ego}).catch(()=>{});
+            throw error;
+          }
+        })().finally(()=>this.opening.delete(name));
+        this.opening.set(name,pending);
+      }
+      session=await abortable(pending,deadline);
+    }
+    const s=session;
+    const signal=deadline?AbortSignal.any([deadline,s.controller.signal]):s.controller.signal;
+    const check=()=>{
+      signal.throwIfAborted();
+      this.workerSession(s.id,owner);
+      if(s.control!=='worker')throw new BrowserError('browser_human_control','Return control of this Ego Lite Space before continuing.');
+    };
+    return this.enqueue(s,async()=>{
+      check();
+      await this.perform(s,{action:'navigate',url},check,false,signal);
+      const result=await this.snapshot(s,signal);
+      check();
+      return result;
+    });
+  }
   private openPersonalSession(
     user: string,
     profileId: string,
@@ -765,7 +810,7 @@ export class BrowserManager {
   }
   private egoBinding(user:string,conversation:string){
     const binding=this.host.store.get<WorkspaceBinding>('browser-ego-workspace',conversation);
-    return this.ego.available(user)&&binding?.ego?.user===user ? binding : undefined;
+    return binding?.ego?.user===user&&this.ego.available(user,binding.ego.ordinary) ? binding : undefined;
   }
   private activeEgo(user:string){
     return this.host.store.get<{id:string;conversationId:string}>('browser-ego-active',user);
@@ -783,9 +828,9 @@ export class BrowserManager {
     if(s.ego)this.host.store.put('browser-ego-workspace',s.ego.conversationId,binding);
     else this.host.store.put('browser-workspace',s.user,binding);
   }
-  private async startEgo(user:string,conversationId:string,mode:EgoOpenMode,client?:string){
+  private async startEgo(user:string,conversationId:string,mode:EgoOpenMode,client?:string,ordinary=false){
     this.enabled();
-    if(!this.ego.available(user))throw new BrowserError('ego_browser_unavailable','Ego Lite is unavailable for this Chat.',403);
+    if(!this.ego.available(user,ordinary))throw new BrowserError('ego_browser_unavailable','Install Ego Lite to use the browser in this Chat.',403);
     const existing=this.egoBinding(user,conversationId);
     const id=existing?.id??randomUUID();
     const active=this.activeEgo(user);
@@ -797,7 +842,7 @@ export class BrowserManager {
         throw new BrowserError('ego_workspace_busy','Release the Ego Lite workspace in the other Chat first.');
     };
     checkSwitch();
-    let binding=existing??{id,paused:true,ego:{conversationId,user,name:'Roppo '+id.replaceAll('-','').slice(0,12)}};
+    let binding=existing??{id,paused:true,ego:{conversationId,user,name:'Roppo '+id.replaceAll('-','').slice(0,12),...(ordinary&&{ordinary:true as const})}};
     if(!existing)this.host.store.put('browser-ego-workspace',conversationId,binding);
     const preparing=!binding.ego?.spaceId;
     if(preparing){
@@ -832,16 +877,16 @@ export class BrowserManager {
     if(current&&!current.closing)current.ego=binding.ego;
     return binding;
   }
-  private prepareEgo(user:string,conversationId:string,mode:EgoOpenMode,client?:string){
+  private prepareEgo(user:string,conversationId:string,mode:EgoOpenMode,client?:string,ordinary=false){
     const prior=this.egoOpening.get(user);
-    const opening=(prior??Promise.resolve()).catch(()=>{}).then(()=>this.startEgo(user,conversationId,mode,client)).finally(()=>{
+    const opening=(prior??Promise.resolve()).catch(()=>{}).then(()=>this.startEgo(user,conversationId,mode,client,ordinary)).finally(()=>{
       if(this.egoOpening.get(user)===opening)this.egoOpening.delete(user);
     });
     this.egoOpening.set(user,opening);
     return opening;
   }
-  async openEgo(user:string,conversationId:string,client:string,connect:boolean,location?:BrowserOpenLocation){
-    const binding=await this.prepareEgo(user,conversationId,connect?'connect':'prepare',client);
+  async openEgo(user:string,conversationId:string,client:string,connect:boolean,location?:BrowserOpenLocation,ordinary=false){
+    const binding=await this.prepareEgo(user,conversationId,connect?'connect':'prepare',client,ordinary);
     const ego=binding.ego!;
     if(!ego.spaceId||this.activeEgo(user)?.id!==binding.id)return {name:ego.name,needsSetup:!ego.spaceId};
     if(!location&&!ego.window)return {name:ego.name,needsSetup:false};
@@ -868,8 +913,8 @@ export class BrowserManager {
   }
   private workspaceSession(user: string,conversation?:string): Promise<Session> {
     this.enabled();
-    if (!this.workspaceEnabled(user)) throw new BrowserError("browser_owner", "Workspace browser unavailable.", 403);
     const ego=conversation&&this.egoBinding(user,conversation);
+    if (!ego&&!this.workspaceEnabled(user)) throw new BrowserError("browser_owner", "Workspace browser unavailable.", 403);
     if(ego&&ego.ego?.spaceId&&this.activeEgo(user)?.id!==ego.id)throw new BrowserError('ego_workspace_busy','Reconnect this Chat to its Ego Lite Space.');
     const binding = ego&&ego.ego?.spaceId ? ego : this.workspaceBinding(user);
     const pending = this.opening.get(binding.id);
@@ -886,13 +931,13 @@ export class BrowserManager {
     this.opening.set(binding.id, opening);
     return opening;
   }
-  async restoreWorkspace(user: string, sessionId?: string,conversation?:string) {
-    if (!this.workspaceEnabled(user)) return;
+  async restoreWorkspace(user: string, sessionId?: string,conversation?:string,egoOnly=false) {
     const ego=conversation?this.egoBinding(user,conversation):sessionId?this.host.store.list<WorkspaceBinding>('browser-ego-workspace').find(item=>item.id===sessionId&&item.ego?.user===user):undefined;
     if(ego?.ego?.spaceId&&this.activeEgo(user)?.id===ego.id&&(!sessionId||sessionId===ego.id)){
       await this.workspaceSession(user,ego.ego.conversationId);
       return;
     }
+    if (egoOnly||!this.workspaceEnabled(user)) return;
     if(conversation&&this.ego.available(user))return;
     const binding = this.host.store.get<WorkspaceBinding>("browser-workspace",user);
     if (binding && (!sessionId || binding.id === sessionId)) await this.workspaceSession(user);
@@ -1329,8 +1374,9 @@ export class BrowserManager {
           .join("[hidden]");
     return JSON.parse(resultText);
   }
-  async tool(owner: WorkOwner, input: BrowserToolInput): Promise<unknown> {
+  async tool(owner: WorkOwner, input: BrowserToolInput, deadline?:AbortSignal): Promise<unknown> {
     this.enabled();
+    deadline?.throwIfAborted();
     const p = this.principal(owner);
     const key = browserReceiptId(owner, input.requestId),
       fingerprint = hash(input);
@@ -1391,14 +1437,10 @@ export class BrowserManager {
       if (input.action === "open") {
         record("running");
         try {
-          const s = await this.create(
-            p.user,
-            false,
-            input.profileId,
-            owner,
-            input.url ?? "about:blank",
-          );
-          const value = await this.snapshot(s);
+          const url=input.url??'about:blank';
+          const value=isDirectWork(owner.ticketId)
+            ?await this.openTaskEgo(owner,p.user,p.conversationId!,url,deadline)
+            :await this.snapshot(await this.create(p.user,false,input.profileId,owner,url));
           record("complete", value);
           return value;
         } catch (error) {
@@ -1414,6 +1456,7 @@ export class BrowserManager {
         );
       const s = this.workerSession(input.sessionId, owner),
         epoch = s.epoch;
+      const signal=deadline?AbortSignal.any([deadline,s.controller.signal]):s.controller.signal;
       if (s.control !== "worker")
         throw new BrowserError(
           "browser_human_control",
@@ -1421,6 +1464,7 @@ export class BrowserManager {
         );
       return this.enqueue(s, async () => {
         const guard = () => {
+          signal.throwIfAborted();
           this.workerSession(s.id, owner);
           if (s.control !== "worker" || s.epoch !== epoch)
             throw new BrowserError(
@@ -1448,7 +1492,7 @@ export class BrowserManager {
           mkdirSync(directory,{recursive:true,mode:0o700});
           record("running");
           try {
-            await this.driverFor(s).run(s,["screenshot",path,...(input.fullPage?["--full"]:[])],s.controller.signal);
+            await this.driverFor(s).run(s,["screenshot",path,...(input.fullPage?["--full"]:[])],signal);
             guard();
             const bytes=evidenceBytes(directory,"screenshot.png",32*1024*1024);
             if(!bytes||!bytes.subarray(0,8).equals(pngSignature))throw new BrowserError("browser_screenshot","Browser did not return a PNG screenshot.");
@@ -1495,11 +1539,11 @@ export class BrowserManager {
           );
         record("running");
         try {
-          const downloaded = await this.perform(s, action, guard, download);
+          const downloaded = await this.perform(s, action, guard, download,signal);
           const result =
             action.action === "request_takeover"
               ? {...this.view(s), instruction: 'Return waiting without a question. The user can take over from Chat; returning control wakes this same assignment automatically. Do not report ready or create another task.'}
-              : {...await this.snapshot(s),...(downloaded?{download:downloaded}:{})};
+              : {...await this.snapshot(s,signal),...(downloaded?{download:downloaded}:{})};
           record("complete", result);
           return result;
         } catch (error) {
@@ -1580,6 +1624,12 @@ export class BrowserManager {
         s.updatedAt = Date.now();
         if(s.recording)void this.stopRecording(s).catch(() => {});
       }
+  }
+  async closeAssistantBrowser(owner:WorkOwner){
+    await Promise.allSettled([...this.sessions.values()]
+      .filter(s=>s.ego?.taskScope&&s.owner?.ticketId===owner.ticketId&&
+        s.owner.assignmentId===owner.assignmentId&&s.owner.agentId===owner.agentId)
+      .map(s=>this.closeSession(s)));
   }
   async close() {
     this.closing = true;

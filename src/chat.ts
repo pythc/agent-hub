@@ -156,9 +156,10 @@ interface ChatRun {
   foregroundEndedAt?:number
   directCheckpoint?:{binding:string;retried:boolean;effect?:string;turn?:{threadId:string;turnId:string}}
   directReplyIndex?:number
+  localUi?:true
   executionMode?:ChatExecutionMode;allowSubagents?:true;workerTargets?:import('./chat-worker-steering.ts').ChatWorkerTarget[];workerReceipt?:import('./chat-worker-steering.ts').ChatWorkerReceipt;beforeWork?:true;resumedAt?:number;namedParticipants?:import('./chat-supplied-evidence.ts').EvidenceGroup;suppliedEvidence?:import('./chat-supplied-evidence.ts').EvidenceGroup;interjection?:ChatInterjection;inquiryIds?:string[];textReplyAttempt?:{jobId:string;threadId:string;turnId:string};openingLocale?:'zh-CN'|'en';permissionEpoch?:number;directApprovalMode?:ApprovalMode;decisionTicketId?:string;id:string; conversationId:string; triggerId:string; clientMessageId:string; locale?:string; timeZone?:string; createdAt:number; cancelRequested?:boolean; cancelled?:boolean;feedback?:ReactionChange[];skill?:SelectedChatSkill;router?:ChatRouterBinding;recovery?:import('./chat-status.ts').ChatRecovery;planningId?:string;startPlan?:true;planApproval?:PlanApproval}
 interface PlanApproval {messageId:string;turns:string[]}
-interface ChatSendInput {teamTemplate?:string;resumeAssistantId?:string;allowSubagents?:true;clientMessageId:string;text:string;locale?:string;timeZone?:string;openingLocale?:'zh-CN'|'en';attachments?:string[];quote?:ChatQuote;skillId?:string;startPlan?:true;planningId?:string}
+interface ChatSendInput {teamTemplate?:string;resumeAssistantId?:string;allowSubagents?:true;clientMessageId:string;text:string;locale?:string;timeZone?:string;openingLocale?:'zh-CN'|'en';attachments?:string[];quote?:ChatQuote;skillId?:string;startPlan?:true;planningId?:string;localUi?:true}
 type ResolveChatSkill = (skillId:string,project:string|undefined)=>SelectedChatSkill|undefined
 interface ReactionChange {messageId:string;before:string[];after:string[]}
 interface PendingReactions {timeZone?:string;id:string;conversationId:string;changes:ReactionChange[];createdAt:number;dueAt:number}
@@ -2326,7 +2327,7 @@ export class ChatSessions {
       const direct=c.executionMode==='direct'?{executionMode:c.executionMode,...(roppoDelivery?{roppoDelivery}:{allowSubagents:true as const}),startPlan:input.startPlan,...(input.resumeAssistantId && {resumeAssistantId:input.resumeAssistantId})}:{}
       const permission=this.permissionSetting(owner)
       const run:ChatRun={...direct,...(teamTemplateDigest && {teamTemplateDigest}),...(ordinary?{beforeWork:true as const}:{}),permissionEpoch:permission.epoch,
-        ...(c.executionMode==='direct' && {directApprovalMode:permission.mode}),id:received.triggerId,triggerId:received.triggerId,conversationId:id,clientMessageId:input.clientMessageId,locale:input.locale,timeZone:input.timeZone,openingLocale:input.openingLocale,createdAt:Date.now(),router:c.executionMode==='direct'?{backendId:ready.backend,model:ready.model,options:this.directOptions(c.directModel)}:this.routerBinding(ready),...(skill?{skill}:{}),...(approval?{planApproval:approval}:{})}
+        ...(c.executionMode==='direct' && {directApprovalMode:permission.mode,...(input.localUi&&!roppoDelivery&&{localUi:true as const})}),id:received.triggerId,triggerId:received.triggerId,conversationId:id,clientMessageId:input.clientMessageId,locale:input.locale,timeZone:input.timeZone,openingLocale:input.openingLocale,createdAt:Date.now(),router:c.executionMode==='direct'?{backendId:ready.backend,model:ready.model,options:this.directOptions(c.directModel)}:this.routerBinding(ready),...(skill?{skill}:{}),...(approval?{planApproval:approval}:{})}
       this.host.store.put('chat-run',run.id,run)
       this.uploads.bind(attachments.map(a=>a.id),run.id)
       const visibleText=approval?(input.openingLocale==='zh-CN'||input.locale?.startsWith('zh')?'确认并执行方案':'Confirm and run the plan'):text

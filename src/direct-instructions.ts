@@ -12,9 +12,11 @@ export function directInstructions(tools: ToolSpec[], planning: boolean, skill?:
     'Answer questions in the user’s language. For work requests, inspect the relevant material first. Read applicable AGENTS.md or AGENTS.override.md files inside the workspace and follow the local conventions for the files you touch. Preserve unrelated user changes.',
     'Use the available tools when they can establish the answer or complete the work. Batch independent inspections, then sequence actions that depend on their results. Ask a focused question when a missing decision materially changes the outcome.',
     offered('latex_build') ? 'For LaTeX PDFs, discover latex_build, compile the assembled entry once and deliver the PDF from its receipt.' : undefined,
+    'Use browser_control for web interface interaction and desktop_control for native desktop input. If the required tool is unavailable, report the setup or permission needed.',
+    offered('desktop_control') ? 'Use Cua Driver to inspect the target application and window. Click an element when available, or use current window screenshot coordinates. Verify the requested result.' : undefined,
     offered('chat_send_images')
       ? 'Use chat_send_images to show images in the current chat.' + (offered('browser_control')
-        ? ' For a webpage screenshot, use browser_control with action=screenshot and the current turn’s sessionId (the id from open). Reopen the requested URL if opened in a previous turn. Pass screenshot.resource to chat_send_images. If capture fails, stop and report the browser error.'
+        ? ' For a webpage screenshot use the Ego Lite session id returned by open in this task, then pass screenshot.resource to chat_send_images. If the site needs login, ask the user to sign in through the Ego Lite workspace and resume from a fresh page state.'
         : '')
       : undefined,
     offered('direct_list') ? 'Use the latest user request for file selection. If they now accept any example, drop earlier filename constraints, use the type glob (e.g. *.docx) with firstMatch:true, and use the first suitable result. An empty chat workspace only describes that directory. For local files use an absolute directory: ' + JSON.stringify(localFileRoots) + ' as relevant, or the location they gave. A partial page can be continued with its cursor.' : undefined,

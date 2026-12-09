@@ -700,6 +700,32 @@ it('retains interrupted Todo progress after restart without leaking it into the 
   } finally { await next.close() }
 })
 
+it('routes approved local desktop input to Cua Driver and withholds it from other turns',async()=>{
+  const f=fixture(async request=>{
+    if(JSON.parse(request.input).message==='Remote turn'){
+      expect(request.tools?.some(tool=>tool.name==='desktop_control')).toBe(false)
+      return 'No desktop grant.'
+    }
+    expect(request.tools?.some(tool=>tool.name==='desktop_control')).toBe(true)
+    await use(request,'desktop_control',{action:'click',arguments:{pid:123,window_id:456,x:25,y:30},requestId:'click-fixture'})
+    return 'Cua Driver click completed.'
+  })
+  const native=vi.spyOn(f.h.desktop,'call').mockResolvedValue({
+    success:true,contentItems:[{type:'inputText',text:JSON.stringify({provider:'cua-driver'})}],
+  })
+  await f.settle(f.send('Remote turn'))
+  f.h.chat.setApprovalMode('owner','ask')
+  const {runId}=f.h.chat.send(f.c.id,'owner',{text:'Local click',clientMessageId:randomUUID(),localUi:true})
+  const pending=()=>f.h.permissions.forChat(f.c.id).find(action=>action.tool==='desktop_control'&&action.phase==='pending')
+  await f.wait(()=>!!pending())
+  expect(native).not.toHaveBeenCalled()
+  expect(pending()?.facts).toMatchObject({action:'click',pid:'123',window_id:'456'})
+  await f.h.chat.answerApproval(f.c.id,'owner',pending()!.id,'accept')
+  await f.settle(runId)
+  expect(native).toHaveBeenCalledTimes(1)
+  expect(native.mock.calls[0]![1]).toMatchObject({action:'click',arguments:{pid:123,window_id:456,x:25,y:30}})
+})
+
 it('shares workspace images and current browser captures in ordinary Chat exactly once',async()=>{
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE9sAAAAASUVORK5CYII=','base64')
   const f=fixture(async request=>{

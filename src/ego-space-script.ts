@@ -2,8 +2,12 @@
 export const egoSpaceScript=String.raw`
 const result = value => console.log('ROPPO_EGO ' + JSON.stringify(value));
 try {
-  const {name, id, operation, args, profile, expected} = request;
+  const {name, id, operation, args, profile, expected, taskScope} = request;
   const matches = (await listTaskSpaces()).filter(space => space.name === name);
+  if (operation === 'finish' && !matches.length) {
+    result({ok:true});
+    return;
+  }
   if (matches.length > 1 || id !== undefined && matches[0]?.id !== id) throw Error('ego_space_missing');
   const existing = matches[0];
   if (operation === 'status') {
@@ -34,6 +38,11 @@ try {
     return;
   }
   if (!existing) throw Error('ego_space_missing');
+  if (operation === 'finish') {
+    if (existing.ownership === 'agent') await (await taskSpace(existing.id)).finish({keep:[]});
+    result({ok:true});
+    return;
+  }
   if (operation === 'open_for_user') {
     const delegated = existing.ownership === 'agentDelegatedToUser';
     if (!delegated && existing.ownership !== 'agent') throw Error('ego_space_control');
@@ -84,18 +93,34 @@ try {
   }
   if (!selected) throw Error('ego_space_no_tab');
   const page = selected.page;
+  const snapshotOptions=taskScope?undefined:{scope:'full_page'};
   let value;
   switch(operation) {
     case 'open': await page.goto(args[0], {waitUntil:'domcontentloaded'}); break;
     case 'snapshot': {
-      const snapshot = await page.snapshot({scope:'full_page'});
+      const snapshot = await page.snapshot(snapshotOptions);
       const {createHash} = await import('node:crypto');
       value = {snapshot:snapshot.replace(/(\[ref=)(\d+)(?=[,\]])/g,'$1e$2'),
         check:{target:page.targetId,digest:createHash('sha256').update(snapshot).digest('hex')}};
       break;
     }
+    case 'screenshot': {
+      if (args[1]!=='--full') {
+        await page.screenshot({path:args[0]});
+        break;
+      }
+      const {cssContentSize:{width,height}} = await page.cdp('Page.getLayoutMetrics');
+      if (!(width>0 && height>0 && Number.isFinite(width*height))) throw Error('browser_screenshot');
+      const scale=Math.min(1,16384/width,16384/height,Math.sqrt(16_000_000/(width*height)));
+      const {data}=await page.cdp('Page.captureScreenshot',{
+        format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale},
+      });
+      const {writeFile}=await import('node:fs/promises');
+      await writeFile(args[0],Buffer.from(data,'base64'),{flag:'wx',mode:0o600});
+      break;
+    }
     case 'click': case 'fill': case 'press': {
-      const snapshot = await page.snapshot({scope:'full_page'});
+      const snapshot = await page.snapshot(snapshotOptions);
       const {createHash} = await import('node:crypto');
       if (!expected || expected.target !== page.targetId || expected.digest !== createHash('sha256').update(snapshot).digest('hex')) throw Error('browser_stale_snapshot');
       if (operation === 'press') {

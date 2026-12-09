@@ -202,6 +202,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     const browserOperator=account.configured?account.authorized(req):sessions.authorized(req)
     const local=['::1','127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress??'') &&
       ['localhost','127.0.0.1','[::1]'].includes(new URL(requestOrigin).hostname)
+    const localDesktop=local&&!options.configurationPreview&&!req.headers.forwarded&&!req.headers['x-forwarded-for']&&!req.headers['x-real-ip']
     const appRoute=/^\/api\/connected-apps\/([a-z]+)\/(callback|start|disconnect|bind|remove|client)$/.exec(path)
     const appKind=appKinds.find(k=>k===appRoute?.[1])
     if (appKind && (isCommunication(appKind) || appKind==='github') && appRoute?.[2]==='callback' && req.method==='GET') {
@@ -813,17 +814,16 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     if(path==='/api/browser/desktop-access'){
       requireCurrentOperator(req)
       if(req.method==='GET'){
-        send(res,200,local&&!options.configurationPreview?await runtime.desktop.runtime.access():{state:'unavailable'});return
+        send(res,200,localDesktop?await runtime.desktop.runtime.access():{state:'unavailable'});return
       }
       if(req.method==='POST'){
-        if(!local||options.configurationPreview){send(res,403,{code:'local_host_required'});return}
+        if(!localDesktop){send(res,403,{code:'local_host_required'});return}
         z.object({}).strict().parse(await operatorBody(req))
         send(res,200,await runtime.desktop.runtime.requestAccess(()=>requireCurrentOperator(req)));return
       }
       send(res,405,{code:'method_not_allowed'});return
     }
     if(path==='/api/browser'||path.startsWith('/api/browser/')){
-      const localDesktop=local&&!options.configurationPreview&&!req.headers.forwarded&&!req.headers['x-forwarded-for']&&!req.headers['x-real-ip']
       await browserRequest(runtime,account.status(req).user?.id??'local-operator',req,res,()=>body(req),
         ()=>!changing&&!unavailable&&!stopping&&(authorized(req)||(account.configured?account.authorized(req):sessions.authorized(req))),localDesktop,()=>httpDrain.trackStream(res));return
     }
@@ -1187,7 +1187,8 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         }
         if(action==='messages'&&req.method==='POST'){
           const input=z.object({teamTemplate:z.string().optional(),resumeAssistantId:z.string().uuid().optional(),allowSubagents:z.literal(true).optional(),text:z.string().trim().max(messageCharacters),quote:z.object({messageId:z.string().min(1).max(500),excerpt:z.string().trim().min(1).max(8000).optional()}).strict().optional(),attachments:z.array(z.string().uuid()).max(chatUploadLimits.maxFiles).optional(),clientMessageId:z.string().uuid(),skillId:z.string().regex(/^[A-Za-z0-9_-]{28}$/).optional(),startPlan:z.literal(true).optional(),planningId:z.string().uuid().optional(),timeZone:chatTimeZone,openingLocale:z.enum(['en','zh-CN']).optional(),locale:z.string().min(2).max(100).refine(value=>{try{return Intl.getCanonicalLocales(value).length===1}catch{return false}},'Invalid language tag').optional()}).strict().parse(await body(req))
-          send(res,202,runtime.chat.send(id,owner,input,(skillId,project)=>library.chatSkill(runtime,endpoint,project,skillId)));return
+          send(res,202,runtime.chat.send(id,owner,{...input,...(localDesktop&&{localUi:true as const})},
+            (skillId,project)=>library.chatSkill(runtime,endpoint,project,skillId)));return
         }
         if((action==='pause'||action==='resume')&&req.method==='POST'){
           const input=z.object({runId:z.string().min(1).max(500)}).strict().parse(await operatorBody(req))

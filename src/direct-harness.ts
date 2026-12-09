@@ -44,7 +44,8 @@ import { createSnapshotMount, shellInput, executeWorkspaceShell } from '#roppo-h
 import { DirectWorkspaces, type DirectWorkspaceBinding } from './direct-workspaces.ts'
 import type { ContextManifest } from './router-memory.ts'
 import { memoryToolSpecs } from './router-memory.ts'
-import { browserToolSchema, browserToolDefinition, type BrowserToolInput } from './browser-contract.ts'
+import { BrowserError } from './browser-contract.ts'
+import { directBrowserInput, directBrowserTool, directDesktopInput, directDesktopTool } from './direct-ui-tools.ts'
 import { actionFacts, permissionActionId, workerRisk } from './chat-permissions.ts'
 import { connectorToolDefinitions, directConnectionCatalogInput, connectionCallInput } from './connector-tool-contract.ts'
 import { collectDirectAccess, directAccess, directCallSignal, directResourceInput, requiresDirectMcpRead, receiptInput, runDetachedDirectWork } from './direct-tool-results.ts'
@@ -103,33 +104,6 @@ const mcpSpecs = connectorToolDefinitions.map((d) => ({
     : d.description.replace('MCP tool','connector tool'),
   inputSchema: d.name==='connector_tool_search' ? z.toJSONSchema(directConnectionCatalogInput,{target:'draft-7',io:'input'}) : d.schema
 }))
-const browsing = new Set<BrowserToolInput['action']>([
-  'open',
-  'snapshot',
-  'screenshot',
-  'navigate',
-  'click',
-  'fill',
-  'press',
-  'scroll',
-  'back',
-  'forward',
-  'reload',
-  'new_tab',
-  'close_tab',
-  'select_tab',
-  'close'
-])
-const browserTool: ToolSpec = {
-  type: 'function',
-  name: 'browser_control',
-  description:
-    'Use a browser tab owned by this turn. Snapshot provides text, tabs, refs and revision. Screenshot captures a PNG and returns screenshot.resource for chat_send_images.',
-  inputSchema: {
-    ...browserToolDefinition.schema,
-    properties: { ...browserToolDefinition.schema.properties, action: { type: 'string', enum: [...browsing] } }
-  }
-}
 const response = (value: unknown, success = true): ToolResult => ({
   success,
   contentItems: [{ type: 'inputText', text: typeof value === 'string' ? value : JSON.stringify(value) }]
@@ -262,6 +236,7 @@ type ChildInput = {
   startingPaths?: string[]
   adaptive?: true
   connectorReads?: PinnedRead[]
+  browser?: true
   upstream?: { taskId: string; report: string }[]
   template?: AssistantRole
   toolLimit?: string[]
@@ -380,6 +355,7 @@ export class DirectHarness {
   private readonly objectives: DirectObjectives
   skillCatalog = new CapabilityLibrary()
   private actors = new Map<string,{input:ChildInput; owner:WorkOwner; tools:string[]; reads:PinnedRead[]; instructions:string; threadId?:string; material:(path:string)=>Materials[number]; progress:()=>void; control?:Parameters<NonNullable<ModelRequest['onActive']>>[0]}>()
+  private desktopTurn?:string
   private readonly publishing=new Set<string>()
   private readonly approvalGate = new HostedApprovalGate()
   private preparing = new Map<string, { task: Promise<string>; controller: AbortController; users: number }>()
@@ -636,18 +612,20 @@ export class DirectHarness {
       (id) => this.host.chat.uploads.authorize(id, { chatTriggerId: owner.assignmentId }).path
     )
   }
+  private browserAvailable(owner:WorkOwner,granted=!owner.agentId||this.actors.get(owner.agentId)?.input.browser===true) {
+    if(!granted||!this.toolAllowed(owner,directBrowserTool.name)||!this.host.config.work.network||!this.host.config.browser.enabled)
+      return false
+    const {run,conversation}=this.context(owner.assignmentId)
+    return run.localUi===true&&this.host.config.execution.direct?.browser?.enabled!==false&&
+      run.router?.options?.browser?.enabled!==false&&this.host.browser.egoTaskAvailable(conversation.owner)
+  }
   browserPrincipal(owner: WorkOwner) {
-    const ctx = this.context(owner.assignmentId)
-    if (
-      owner.agentId ||
-      !this.valid(owner) ||
-      !this.host.config.work.network ||
-      !this.host.config.browser.enabled ||
-      ctx.run.router?.options?.browser?.enabled === false ||
-      this.host.config.execution.direct?.browser?.enabled === false
-    )
-      throw Error('Browser unavailable for this turn')
-    return ctx
+    if(!this.browserAvailable(owner))
+      throw new BrowserError('ego_browser_unavailable','Ego Lite requires an authorized local Chat and browser grant.',403)
+    return this.context(owner.assignmentId)
+  }
+  private desktopAvailable(owner:WorkOwner) {
+    return !owner.agentId&&this.toolAllowed(owner,directDesktopTool.name)&&this.context(owner.assignmentId).run.localUi===true
   }
   reconcile() {
     for (const [id, active] of this.active) {
@@ -1349,6 +1327,7 @@ export class DirectHarness {
     if(!item.threadId || !['completed','failed','interrupted','cancelled'].includes(item.state))throw Error('Assistant has no available conversation to resume')
     const next:ChildInput={...previous,task:message,resumeOf:item.id,peerWake:peerWake?true:undefined,history:input.history,binding:this.assistantBinding(owner),
       toolLimit:intersectTools(actor && [...actor.tools, ...(actor.reads.length ? [readAssigned.name] : [])],previous.toolLimit)}
+    if(next.browser&&!this.browserAvailable(owner))delete next.browser
     if(previous.workspaceTask && previous.project){
       const record=this.workspaces.manager.child(conversation.id,item.id)
       next.checkpointId=record.submitted ?? record.checkpoint
@@ -1449,6 +1428,8 @@ export class DirectHarness {
     const parentReads = actor?.reads ?? []
     const inheritedWebReads = parentReads.filter(read=>read.connection==='web-search' && isWebReadTool(read.tool))
     let tasks = input.tasks.map(task => {
+      if(task.browser&&!this.browserAvailable(owner))
+        throw new ToolNotExecutedError('Ego Lite is unavailable to this parent.',{status:'browser_grant_missing',retryable:false})
       if (run.startPlan && task.requires?.length)
         throw new ToolNotExecutedError('Planning assistants can only investigate read-only project material.')
       // Required capabilities select host grants; explicit grants, including [], stay authoritative.
@@ -1486,7 +1467,7 @@ export class DirectHarness {
     })
     if(readers){
       const [task]=tasks
-      if(tasks.length!==1 || !task?.connectorReads?.length || task.project || task.files.length || task.proposeEdits || task.commands || task.workspaceTask || task.localFileAccess || task.sharedWord || task.after?.length || task.createFiles?.length || task.key)
+      if(tasks.length!==1 || !task?.connectorReads?.length || task.browser || task.project || task.files.length || task.proposeEdits || task.commands || task.workspaceTask || task.localFileAccess || task.sharedWord || task.after?.length || task.createFiles?.length || task.key)
         throw new ToolNotExecutedError('For independent readers supply one connector-only read task.')
       tasks=Array.from({length:readers},()=>task)
     }
@@ -1534,6 +1515,8 @@ export class DirectHarness {
         throw Error('unknown_template: Omit template for the default assistant, or use an installed ID from assistantTemplates.')
       const template = entry ? await this.role(conversation,task.template!,entry) : undefined
       const toolLimit = intersectTools(actor && [...actor.tools, ...(actor.reads.length ? [readAssigned.name] : [])],template?.tools)
+      if(task.browser&&toolLimit&&!toolLimit.includes(directBrowserTool.name))
+        throw new ToolNotExecutedError('Ego Lite is disabled for this assistant role.',{status:'browser_grant_missing',retryable:false})
       const parentBackend=actor?.input.backendId ?? conversation.directSession?.backendId ?? run.router?.backendId
       const backendId=template?.backendId ?? parentBackend
       const parentModel=actor?.input.model ?? conversation.directSession?.model ?? run.router?.model
@@ -1552,6 +1535,7 @@ export class DirectHarness {
       }
       captured.push({
         ...(connectorReads.length && { connectorReads }),
+        ...(task.browser&&{browser:task.browser}),
         task: task.task, toolLimit, backendId, model, effort,
         ...(task.continueFrom && {handoffFrom:task.continueFrom}),
         ...(childNode && parentPath && {teamPath:[...parentPath,childNode.id]}),
@@ -1594,6 +1578,7 @@ export class DirectHarness {
           ...(child.commands ? ['snapshot-commands'] : []),
           ...(child.localFileAccess ? ['local-file-access'] : []),
           child.template?.digest, child.backendId, child.forkThread, child.model, child.effort, child.toolLimit,
+          ...(child.browser?['ego-browser']:[]),
           ...(child.connectorReads ? [child.connectorReads] : []),
           child.materials.map(f=>f.executable ? [f.path,f.revision,f.executable] : [f.path,f.revision]),
         ]),
@@ -1833,12 +1818,14 @@ export class DirectHarness {
       })
       const indexedArgs = reads.some(read=>!namedWebRead(read) && read.arguments==='assistant')
       const assistantReads = reads.some(read=>read.arguments==='assistant')
+      const egoBrowser=input.browser===true&&(!input.toolLimit||input.toolLimit.includes(directBrowserTool.name))&&this.browserAvailable(owner,true)
       const ordinaryTools=[assistantProgressTool,...(this.toolAllowed(owner,'report_checkpoint') ? [reportCheckpointTool] : []),
         ...directTodoTools.filter(tool=>this.toolAllowed(owner,tool.name)),...workspaceReads,...officeTools,receiptTool,...(mount ? processTools : []),
+        ...(egoBrowser?[directBrowserTool]:[]),
         ...(input.proposeEdits || writable ? [stagePatchTool,proposeTool] : []),
         ...(nested ? [delegateTool(this.sessions.roles(member),!!reads.length,{
           project:input.project,localFileAccess:input.localFileAccess,writable,proposals:writable || input.proposeEdits,
-        },run.startPlan,false,assistantReads,!!template)] : []),
+        },run.startPlan,false,assistantReads,!!template,egoBrowser)] : []),
         ...(this.toolAllowed(owner,'assistant_message') ? [template ? teamPeerTool : peerTool] : [])]
         .filter(tool=>(!input.toolLimit || input.toolLimit.includes(tool.name)) && (!run.startPlan || planReads.has(tool.name)))
       const tools=[...ordinaryTools, ...(indexed ? [indexedArgs ? readWithAssistantArguments : readAssigned] : []),
@@ -1903,6 +1890,7 @@ export class DirectHarness {
           (officeTools.length && (input.project || writable) ? ' Use connector_tool_search with app:office-word, app:office-excel, or app:office-powerpoint for Office files. Pass filePath. Edited copies go to your private workspace.' : '') +
           (indexed ? ' Call direct_connector_read with the zero-based assignedReads index, or the explicit index when shown.' : '') +
           (nested && webBatch ? ' Set requires to the web tools a child must use. Omit connectorReads to inherit your grants or pass [] to withhold them.' : '') +
+          (egoBrowser ? ' Use browser_control for Ego Lite. The Space belongs to this task. Stop and report if the authorized browser is unavailable.' : '') +
           (nested ? ' Use completed reports when a child fails and state any gaps. Reopen a child only for work that is still needed.' : '') +
           (input.peerWake ? ' Respond to the delivered teammate messages using saved evidence. Keep the reply short and avoid reopening finished research.' : '') +
           (indexedArgs ? ' For an indexed read marked arguments="assistant", follow its inputSchema.' : '') +
@@ -1946,7 +1934,7 @@ export class DirectHarness {
             if(name==='direct_delegate') return await this.delegate(processOwner,args,callSignal,id)
             if(name==='assistant_message') return await this.messageAssistant(processOwner,args,callSignal,id)
             if (input.upstream?.length && (item.connectorReads?.length || item.appEvidence?.length)) await this.authorizeAssistantOutput(owner, item)
-            if (name==='todo_read' || name==='todo_write') return await this.call(processOwner,name,args,callSignal,id)
+            if (name==='todo_read' || name==='todo_write'||name===directBrowserTool.name) return await this.call(processOwner,name,args,callSignal,id)
             if (name===assistantProgressTool.name) {
               const stage=assistantProgressInput.parse(args),title=shortAssistantTitle(stage.title)
               if(title)this.host.work.recordAssistantStage(owner,{id,at:Date.now(),title,...(stage.blocked && {blocked:true})})
@@ -2113,11 +2101,12 @@ export class DirectHarness {
       await this.peerInboxes.get(item.id)?.finish()
       this.peerInboxes.delete(item.id)
       this.actors.delete(item.id)
+      for (const action of this.host.permissions.forChat(conversation.id))
+        if (action.actor.runId === run.id && action.actor.agentId === item.id) this.host.permissions.cancel(action.id)
+      await this.host.browser.closeAssistantBrowser(owner)
       await this.host.work.cancelOwned(item.ticketId,item.assignmentId,item.id,'Assistant finished')
       if (mount) {
         try {
-          for (const action of this.host.permissions.forChat(conversation.id))
-            if (action.actor.runId === run.id && action.actor.agentId === item.id) this.host.permissions.cancel(action.id)
           this.host.terminals.closeTask(item.id)
         } finally { this.childMounts.delete(item.id); if(input.project && writable && !completed)await this.workspaces.manager.retain(conversation.id,item.id,AbortSignal.timeout(30000))
           else if(!input.project && !writable && mount.cwd===taskRoot)rmSync(taskRoot,{recursive:true,force:true}) }
@@ -2476,17 +2465,30 @@ export class DirectHarness {
         }
         case 'browser_control': {
           this.browserPrincipal(owner)
-          const input = browserToolSchema.parse(args)
-          if (!browsing.has(input.action) || input.profileId || input.credentialId || input.download)
-            throw Error('Use a task-owned browser tab for this action')
+          const input = directBrowserInput.parse(args)
           const perform = async (id: string) => {
             this.assert(owner, signal)
-            return response(await this.host.browser.tool(owner, { ...input, requestId: id }))
+            return response(await this.host.browser.tool(owner, { ...input, requestId: id },signal))
           }
           const risk = workerRisk(name, input)
           return risk
             ? await this.effect(owner, name, input, risk, signal, perform)
             : await perform(input.requestId)
+        }
+        case 'desktop_control': {
+          if(!this.desktopAvailable(owner))throw new ToolNotExecutedError('Cua Driver requires a local ordinary Chat.')
+          const input=directDesktopInput.parse(args)
+          const check=()=>{
+            this.assert(owner,signal)
+            if(!this.desktopAvailable(owner))throw new ToolNotExecutedError('Desktop access ended.')
+            if(this.desktopTurn&&this.desktopTurn!==owner.assignmentId)
+              throw new ToolNotExecutedError('Another Chat is controlling the desktop.',{status:'desktop_busy',retryable:false})
+          }
+          check()
+          this.desktopTurn=owner.assignmentId
+          const perform=(id:string)=>this.host.desktop.call(owner,{...input,requestId:id},check,signal)
+          const risk=workerRisk(name,input)
+          return risk?await this.effect(owner,name,input,risk,signal,perform):await perform(input.requestId)
         }
         case 'resource_read':
           return await this.readResource(owner, args, signal)
@@ -2670,7 +2672,8 @@ export class DirectHarness {
       signal.throwIfAborted()
       if (name === 'direct_delegate' && error instanceof ChatError && error.code === 'workbench_file_missing')
         return response(`${error.message} ${delegateFilesHint}`, false)
-      return response(error instanceof ToolNotExecutedError && error.details ? { error: error.message, ...error.details } : report(error), false)
+      return response(error instanceof ToolNotExecutedError && error.details ? { error: error.message, ...error.details } :
+        error instanceof BrowserError ? {code:error.code,error:error.message} : report(error), false)
     }
   }
   private settle(id: string, text: string) {
@@ -2834,13 +2837,9 @@ export class DirectHarness {
       const mcpConnections = roomTurn ? [] : this.connections(owner)
       if (appSession?.size || mcpConnections.length) tools.push(...mcpSpecs)
       if (active.connectors) tools.push(...active.connectors.rootTools)
-      if (
-        this.host.config.browser.enabled &&
-        this.host.config.work.network &&
-        this.host.config.execution.direct?.browser?.enabled !== false &&
-        run.router?.options?.browser?.enabled !== false
-      )
-        tools.push(browserTool)
+      const egoBrowser=this.browserAvailable(owner)
+      if(egoBrowser)tools.push(directBrowserTool)
+      if(this.desktopAvailable(owner))tools.push(directDesktopTool)
       if (directHostCommandsAllowed(this.host.config.work,workspace.sandbox)) {
         tools.push(shellTool)
         if (this.host.terminals.enabled) tools.push(workspaceTerminalTool)
@@ -2864,7 +2863,7 @@ export class DirectHarness {
       const webRequirements = assistantReads.flatMap(grant=>namedWebRead(grant) ?? [])
       if (run.allowSubagents)
         tools.push(
-          delegateTool([...(active.template?.root.children ?? []),...templates], !run.startPlan && (!!active.connectors?.github || !!appSession?.size || mcpConnections.length > 0),undefined,run.startPlan,!!this.host.config.officeCliPath && run.delegationGrant?.scope!=='files',assistantReads.length > 0,!!active.template),
+          delegateTool([...(active.template?.root.children ?? []),...templates], !run.startPlan && (!!active.connectors?.github || !!appSession?.size || mcpConnections.length > 0),undefined,run.startPlan,!!this.host.config.officeCliPath && run.delegationGrant?.scope!=='files',assistantReads.length > 0,!!active.template,egoBrowser),
           readArtifactTool, active.template ? teamMessageTool : messageTool, boardTool,
         )
       if (run.startPlan)
@@ -3192,6 +3191,7 @@ export class DirectHarness {
       this.host.chat.roppos.deliveryChanged(store.get<ChatRun>('chat-run',id))
       await Promise.all([active.connectors?.apps.close(),active.connectors?.mcp.close()])
       this.host.browser.endAssignment(job, id)
+      if(this.desktopTurn===id)this.desktopTurn=undefined
       for (const action of this.host.permissions.forChat(conversationId))
         if (action.actor.runId === id) this.host.permissions.cancel(action.id)
       try {
