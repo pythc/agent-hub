@@ -25,7 +25,7 @@ interface PeerGrant {
   upstream?:{taskId:string}[]
   toolLimit?:string[]
 }
-export function assertPeerGrants(sender:WorkItem,recipient:WorkItem) {
+export function assertPeerGrants(sender:WorkItem,recipient:WorkItem,reader: 'assistant_message' | 'resource_read' = 'assistant_message') {
   const a:PeerGrant=JSON.parse(sender.executionPrompt??sender.prompt!)
   const b:PeerGrant=JSON.parse(recipient.executionPrompt??recipient.prompt!)
   const contains=<T>(available:readonly T[]|undefined,required:readonly T[]|undefined)=>{
@@ -36,7 +36,7 @@ export function assertPeerGrants(sender:WorkItem,recipient:WorkItem) {
   if(!a.binding || a.binding!==b.binding || a.project && !sameProject ||
     a.forkThread && (a.forkThread!==b.forkThread || !sender.creationGroup || sender.creationGroup!==recipient.creationGroup) || a.sharedWord && a.sharedWord!==b.sharedWord ||
     a.localFileAccess && !b.localFileAccess || a.commands && !b.commands ||
-    b.toolLimit && !b.toolLimit.includes('assistant_message') ||
+    b.toolLimit && !b.toolLimit.includes(reader) ||
     a.materials.some(f=>!b.materials.some(g=>g.path===f.path && g.revision===f.revision)) ||
     !contains(b.connectorReads,a.connectorReads) || !contains(b.upstream?.map(x=>x.taskId),a.upstream?.map(x=>x.taskId)) ||
     !contains(recipient.appEvidence,sender.appEvidence))
@@ -110,13 +110,14 @@ export class DirectPeers {
     const id=assistantIdentity(item),previous=team.member(id)
     const stage=item.timelineStages?.at(-1), parent=item.agentId && this.store.get<WorkItem>('work',item.agentId)
     const safePhase=!item.appEvidence?.length && !item.connectorReads?.length
-    const result=item.result as {workspace?:{changeSetId?:string};artifacts?:{id:string}[];attention?:string}|undefined
+    const result=item.result as {workspace?:{changeSetId?:string};artifacts?:{id:string}[];attention?:string;report?:string}|undefined
     const member:PeerMember={id,parent:item.assistantParentId??(parent ? assistantIdentity(parent):this.scope(item.assignmentId)),activation:item.id,
       name:item.assistantName??item.timelineTitle??previous?.name,state:item.userStopped?'stopped':item.state,
       ...(stage && {phase:'title' in stage ? safePhase?stage.title:undefined : stage.activity}),
       ...((item.state==='running' && stage && 'blocked' in stage && stage.blocked || result?.attention) && {blocked:true}),
       ...(item.dependencies?.length && {dependencies:item.dependencies}),
-      ...(result?.workspace?.changeSetId || result?.artifacts?.length ? {artifact:result.workspace?.changeSetId??result.artifacts![0]!.id}:{}),
+      ...(result?.workspace?.changeSetId || result?.artifacts?.length ? {artifact:result.workspace?.changeSetId??result.artifacts![0]!.id}:
+        result?.report?.trim() || item.reportCheckpoints?.length ? {artifact:'job/'+item.id+'/report'} : {}),
     }
     team.record(member)
     if(item.state==='interrupted')team.transition(team.entering(id).map(l=>l.id),'entering','held')

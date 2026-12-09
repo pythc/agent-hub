@@ -74,6 +74,7 @@ export interface ModelProvider {
   step(request: {
     messages: readonly Message[]
     tools: readonly ToolDefinition[]
+    reportOnly?: true
     signal: AbortSignal
     onText?: (delta: string) => void
   }): Promise<ModelStepResult>
@@ -225,6 +226,8 @@ export interface RepositoryRepairPolicy {
 }
 
 export interface RunOptions {
+  /** A durable work budget shared by replacement executors and child runs. */
+  objective?: import('../runtime/work-objective.js').ObjectiveAdmission
   connectors?: ConnectorScope
   toolExposure?: { rootActions?: readonly string[]; inline?: readonly string[]; threshold?: number; maxActive?: number }
   resultRetention?: { inlineBytes?: number; maxBytes?: number; ttlMs?: number; store?: OriginalBodyStore }

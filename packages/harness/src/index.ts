@@ -61,6 +61,9 @@ export { createFileSystemWorkspace, type FileSystemDriver, type FilePage } from 
 export { createMemoryWorkspace } from './environments/memory-files.js'
 export { createGitWorkspace } from './environments/git-files.js'
 export { runMetrics } from './runtime/metrics.js'
+export { admitObjectiveStep, appendReportCheckpoint, checkpointReport, ObjectiveBudgetExhausted, reportInstruction,
+  createReportCheckpointTool, checkpointDescription, reportCheckpointInput,
+  type ObjectiveAdmission, type ObjectiveBudget, type ReportCheckpoint } from './runtime/work-objective.js'
 
 export { createPublicTestCommand } from './executors/public-test-command.js'
 

@@ -25,8 +25,8 @@ export interface AssistantReport {
 export function savedReportsText(reports: readonly { title: string; report: string }[], chinese: boolean) {
   const heading = chinese ? '部分结果' : 'Partial results'
   const notice = chinese
-    ? '执行中断，以下是已交付的报告原文。最终汇总和其余核查尚未完成。'
-    : 'Execution was interrupted. The completed reports are below. Final synthesis and remaining checks are pending.'
+    ? '执行中断，以下是已保存的报告和阶段记录。最终汇总和其余核查尚未完成。'
+    : 'Execution was interrupted. The saved reports and interim findings follow. Final synthesis and remaining checks are pending.'
   return '## ' + heading + '\n\n' + notice + '\n\n' +
     reports.map(({ title, report }) => '### ' + title + '\n\n' + report).join('\n\n')
 }

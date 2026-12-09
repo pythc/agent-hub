@@ -4,6 +4,8 @@ import { validRetainedPath } from './chat-file-handoff.ts'
 import { absoluteFilePath } from './local-files.ts'
 import { delegatedRead, directDelegatedRead } from './connector-read-grants.ts'
 import { maxSubagents } from './execution-limits.ts'
+import { checkpointDescription, reportCheckpointInput } from '#roppo-harness'
+export { reportCheckpointInput } from '#roppo-harness'
 
 export const pathInput = z.string().refine(validRetainedPath)
 
@@ -21,6 +23,9 @@ export const delegateInput = z
             name: z.string().trim().min(1).max(48).optional().describe('Assistant name chosen by the parent.'),
             title: z.string().trim().min(1).max(80).optional().describe('Short title for the assigned task.'),
             template: z.string().max(130).optional(),
+            continueFrom: z.string().uuid().optional().describe('Replace your child on the same issue. Use its job ID to reuse evidence and remaining steps.'),
+            workKey: z.string().trim().min(1).max(64).optional().describe('Stable issue key for related assignments. Reuse it when checking an unresolved question.'),
+            stepBudget: z.number().int().min(2).max(256).optional().describe('Optional shared step ceiling for a new issue, including descendants and replacements.'),
             fork: z.literal(true).optional().describe('Inherit the parent conversation history.'),
             todoId: z.string().trim().min(1).max(64).optional().describe('Optional checklist item ID.'),
             parentTodoId: z.string().trim().min(1).max(64).optional(),
@@ -75,7 +80,8 @@ export const teamMessageTool=spec('assistant_message',rootMessage+teamMessage,me
 export const teamPeerTool=spec('assistant_message',peerMessage+teamMessage,messageFields)
 export const boardInput=z.strictObject({since:z.number().int().nonnegative().optional()})
 export const boardTool=spec('team_status','Read team stages, blockers and deliverable references. Pass the last cursor as since for changes only.',boardInput)
-export const planReads=new Set(['direct_list','direct_read','direct_search','direct_attachment','resource_read','direct_delegate','assistant_message','assistant_progress','team_status'])
+export const planReads=new Set(['direct_list','direct_read','direct_search','direct_attachment','resource_read','direct_delegate','assistant_message','assistant_progress','report_checkpoint','team_status'])
+export const reportCheckpointTool=spec('report_checkpoint',checkpointDescription,reportCheckpointInput)
 export const delegateFilesHint = 'Use "files": [] if the task needs no workspace files.'
 interface ParentGrant {project?:boolean;localFileAccess?:boolean;writable:boolean;proposals:boolean}
 export function delegateTool(templates: readonly { id: string }[], connectors=false, parent?:ParentGrant, planning=false, sharedWordAvailable=false, assistantReads=false, team=false) {
@@ -111,7 +117,7 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
     ' Use workspaceTask=execute for private edits or localFileAccess=true for local reads.' +
     (connectors ? ' Use connectorReads for fixed app reads and readers for parallel checks.' : '') +
     (sharedWordAvailable ? ' For concurrent Word edits, first use word_create_copy, then pass the same absolute sharedWord path to each assistant and ask each to call word_batch_edit directly.' : '') +
-    ' Use job_control to integrate changeSetId.',
+    ' Use continueFrom with the previous job ID when a replacement checks an open question. Use job_control to integrate changeSetId.',
     (parent || planning ? available.omit({wakeOnCompletion:true}) : available)
       .extend({ tasks: z.array(selected).min(1).max(maxSubagents) }))
 }

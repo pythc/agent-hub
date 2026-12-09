@@ -32,6 +32,21 @@ function output(kind:Kind,text:string,calls:{id:string;name:string;args:any}[]=[
 const definition=(kind:Kind,url:string,extra:any={}):ApiDefinition=>backendDefinition.parse({kind,baseUrl:url+'/v1',model:'fixture-model',requestTimeoutMs:3000,...extra}) as ApiDefinition
 const schema={type:'object',additionalProperties:false,properties:{answer:{type:'string'}},required:['answer']}
 const request=(extra:Partial<ModelRequest>={}):ModelRequest=>({cwd:tmpdir(),instructions:'Synthetic test',input:'read marker',schema,managed:true,tools:[{type:'function',name:'read_marker',description:'Read a synthetic marker',inputSchema:{type:'object',additionalProperties:false,properties:{path:{type:'string'}},required:['path']}}],...extra})
+it.each(kinds)('%s restores evidence in a replacement with one reporting step and sends no tools',async kind=>{
+ const fixture=await server(()=>output(kind,'Report from the retained evidence'))
+ const model=new ApiModel('test',definition(kind,fixture.url),memory(),5000)
+ let admissions=0
+ const response=await model.run(request({directTurn:true,role:'subagent',schema:{},
+   objective:{admit(){admissions++;return 'report'},closingEvidence:async()=>'Previous finding from paragraph 42'},
+   onTool:async()=>{throw Error('A closing report cannot dispatch tools')},
+ }))
+ expect(admissions).toBe(1)
+ expect(response.text).toBe('Report from the retained evidence')
+ expect(fixture.requests).toHaveLength(1)
+ expect(fixture.requests[0].body.tools ?? []).toEqual([])
+ expect(JSON.stringify(fixture.requests[0].body)).toContain('Previous finding from paragraph 42')
+})
+
 it('retries a disconnected Direct inference using the same completed tool receipt',async()=>{
  const requests:string[]=[]
  const fixture=createServer(async(req,res)=>{

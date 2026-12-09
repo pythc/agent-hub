@@ -27,6 +27,10 @@ import { ApiNetworkFailure } from './backends/api-failure.ts'
 import { assistantActivity, shortAssistantTitle, type AssistantPeerEvent, type AssistantStage } from './assistant-timeline.ts'
 import { ownedCommandReceipt, commandOutputMode, type CommandOutputMode } from './command-receipt.ts'
 import { DirectAssistantSessions, assistantIdentity, intersectTools, teamNode, type AssistantRole } from './direct-assistant-sessions.ts'
+import { DirectObjectives, savedWorkReport, runNativeObjective } from './direct-objectives.ts'
+import { reportCheckpointInput, reportCheckpointTool } from './direct-assistant-tools.ts'
+import { ObjectiveBudgetExhausted, checkpointReport } from '#roppo-harness'
+import { isApiBackend } from './backend-config.ts'
 import { CapabilityLibrary } from './capability-library.ts'
 import type { TemplateEntry } from './worker-templates.ts'
 import type { ToolResult } from './chat-permissions.ts'
@@ -266,6 +270,7 @@ type ChildInput = {
   forkThread?: string
   forkInstructions?: string
   resumeOf?: string
+  handoffFrom?: string
   peerWake?: true
   history?: 'focused' | 'full'
   binding?: string
@@ -371,6 +376,7 @@ export class DirectHarness {
   private readonly wakingPeers=new Map<string,Promise<void>>()
   readonly workspaces: DirectWorkspaces
   private readonly sessions: DirectAssistantSessions
+  private readonly objectives: DirectObjectives
   skillCatalog = new CapabilityLibrary()
   private actors = new Map<string,{input:ChildInput; owner:WorkOwner; tools:string[]; instructions:string; threadId?:string; material:(path:string)=>Materials[number]; progress:()=>void; control?:Parameters<NonNullable<ModelRequest['onActive']>>[0]}>()
   private readonly publishing=new Set<string>()
@@ -382,6 +388,7 @@ export class DirectHarness {
     private readonly connectorReceipts: ReturnType<typeof connectorJournal>,
   ) { this.peers=new DirectPeers(host.store,id=>host.chat.assistantTimelineChanged(id))
     this.sessions=new DirectAssistantSessions(host.store)
+    this.objectives=new DirectObjectives(host.store)
     this.workspaces=new DirectWorkspaces(host.config) }
   private hasTurnSlot(conversationId:string) {
     const foreground=[...this.active.values()].filter(turn=>!turn.parked)
@@ -870,14 +877,54 @@ export class DirectHarness {
   private async readResource(owner: WorkOwner, args: unknown, signal: AbortSignal) {
     const { resource, offset, limit } = directResourceInput.parse(args)
     if (!resource.startsWith('job/')) return this.readReceipt(owner, args)
-    const job = this.host.work.agentItem(owner, resource.split('/')[1]!)
-    const saved = retainedAssistantReport(job)
-    if (!saved ||
-        this.host.memory.cleanup.blocked('work', job.id, job))
+    const id=resource.split('/')[1]!
+    const job=this.host.store.get<WorkItem>('work',id)
+    if (!job || job.kind!=='agent' || this.host.memory.cleanup.blocked('work',id,job))
       throw Error('No saved assistant report is available for this job')
-    await this.authorizeAssistantOutput(owner, job)
+    if (job.ticketId===owner.ticketId && job.assignmentId===owner.assignmentId && job.agentId===owner.agentId) {
+      await this.authorizeAssistantOutput(owner,this.host.work.agentItem(owner,id))
+    } else {
+      const recipient=owner.agentId && this.host.store.get<WorkItem>('work',owner.agentId)
+      if (!recipient) throw Error('Assistant report is outside this assignment')
+      await this.authorizeHandoff(owner,job,recipient,signal)
+    }
     this.assert(owner, signal)
-    return response({ resource, ...textPage(saved.report, offset, limit) })
+    const text=savedWorkReport(job)
+    if (!text) throw Error('No saved assistant report is available for this job')
+    return response({ resource, ...textPage(text, offset, limit) })
+  }
+  private async authorizeHandoff(owner:WorkOwner, source:WorkItem, recipient:WorkItem, signal:AbortSignal) {
+    const verify=()=>{
+      const job=this.host.store.get<WorkItem>('work',source.id)
+      const reader=this.host.store.get<WorkItem>('work',recipient.id)
+      const origin=job && this.host.store.get<ChatRun>('chat-run',job.assignmentId)
+      if (!job || !reader || !job.objectiveId || job.objectiveId!==reader.objectiveId || !reader.handoffSources?.includes(job.id) ||
+          !origin || origin.conversationId!==this.context(owner.assignmentId).conversation.id ||
+          origin.cancelled || origin.cancelRequested || job.userStopped || reader.userStopped ||
+          this.host.memory.cleanup.blocked('chat-run',origin.id,origin) || this.host.memory.cleanup.blocked('work',job.id,job) ||
+          (JSON.parse(job.prompt!) as ChildInput).binding!==this.assistantBinding(owner))
+        throw Error('Assistant report grant is unavailable')
+      assertPeerGrants(job,reader,'resource_read')
+    }
+    verify()
+    await this.authorizeAssistantOutput(owner,source)
+    this.assert(owner,signal)
+    verify()
+  }
+  private async handoffIndex(owner:WorkOwner,item:WorkItem,preferred:string|undefined,signal:AbortSignal) {
+    const sources=this.objectives.sources(item)
+    if (preferred) sources.sort((a,b)=>Number(b.id===preferred)-Number(a.id===preferred))
+    const index:{resource:string;summary:string;partial:boolean;sources?:string[];unresolved?:string}[]=[]
+    for (const source of sources) {
+      try { await this.authorizeHandoff(owner,source,item,signal) } catch {signal.throwIfAborted();continue}
+      const text=savedWorkReport(source)
+      const latest=source.reportCheckpoints?.at(-1)
+      if (text) index.push({resource:'job/'+source.id+'/report', summary:readReportText(text,0,240).text,
+        partial:source.state!=='completed', ...(latest?.sources?.length && {sources:latest.sources.slice(0,2)}),
+        ...(latest?.unresolved && {unresolved:readReportText(latest.unresolved,0,160).text})})
+      if(index.length===4)break
+    }
+    return index.length ? index : undefined
   }
   private async readReceipt(owner: WorkOwner, args: unknown) {
     const { resource, offset, limit } = receiptInput.parse(args),
@@ -892,12 +939,15 @@ export class DirectHarness {
       tool?: string
       result: unknown
     }>('model-tool-receipt', id)
-    if (
-      !row ||
-      (row.agentId !== owner.agentId && !this.resumedWebRead(owner, row)) ||
-      this.host.memory.cleanup.blocked('model-tool-receipt', id, row)
-    )
+    if (!row || this.host.memory.cleanup.blocked('model-tool-receipt', id, row))
       throw Error('Tool receipt unavailable')
+    if (row.agentId !== owner.agentId && !this.resumedWebRead(owner,row)) {
+      const source=row.agentId && this.host.store.get<WorkItem>('work',row.agentId)
+      const reader=owner.agentId && this.host.store.get<WorkItem>('work',owner.agentId)
+      if (!reader || !source || !source.reportCheckpoints?.some(note=>note.sources?.includes(resource)))
+        throw Error('Tool receipt unavailable')
+      await this.authorizeHandoff(owner,source,reader,this.active.get(owner.assignmentId)!.controller.signal)
+    }
     if (this.context(row.triggerId).conversation.id !== this.context(owner.assignmentId).conversation.id)
       throw Error('Tool receipt belongs to another conversation')
     if (row.contextId) {
@@ -966,13 +1016,17 @@ export class DirectHarness {
     return reports
   }
   private receipt(owner: WorkOwner, job: ReturnType<Runtime['work']['read']>, mode?: CommandOutputMode, offset = 0, limit = 1200) {
-    const identity=job.kind==='agent' ? this.host.store.get<WorkItem>('work',job.id)?.assistantId : undefined
+    const stored=job.kind==='agent' ? this.host.store.get<WorkItem>('work',job.id) : undefined
+    const identity=stored?.assistantId
     const view = job.kind === 'shell' ? ownedCommandReceipt(this.host.work, owner, job, mode) : job
     let result = view.result
     if (job.kind === 'agent') {
       const tools = owner.agentId ? this.actors.get(owner.agentId)?.tools : undefined
       const reader = (['job_control', 'resource_read'] as const)
         .find(name => tools ? tools.includes(name) : this.toolAllowed(owner, name))
+      if (!result && stored?.reportCheckpoints?.length && view.state==='failed' && reader) {
+        result={report:checkpointReport(stored.reportCheckpoints),partialRecovery:true,proposedEdits:[]}
+      }
       result = assistantResultPage(result, job.id, mode === 'full', offset, limit, reader)
     }
     return {
@@ -1155,10 +1209,13 @@ export class DirectHarness {
     const acknowledge=()=>inbox.team.transition(ids,'entering','entered')
     inbox.team.transition(ids,'queued','entering')
     try{
-      const result=await this.infer({...this.teamRequest(request),
+      const scoped={...this.teamRequest(request),
         input:messages.length ? JSON.stringify(includeTask?{assignment:JSON.parse(request.input),...payload}:payload) : request.input,
-        onTurn:id=>{acknowledge();request.onTurn?.(id)},
-      })
+        onTurn:(id:string)=>{acknowledge();request.onTurn?.(id)},
+      }
+      const backend=scoped.backendId && this.host.config.backends[scoped.backendId]
+      const result=await (scoped.objective && (!backend || !isApiBackend(backend))
+        ? runNativeObjective(scoped,this.infer) : this.infer(scoped))
       acknowledge()
       return result
     }finally{
@@ -1309,6 +1366,7 @@ export class DirectHarness {
       if(entry.fresh){
         entry.item={...entry.item,depth:item.depth,assistantId:identity,assistantParentId:this.sessions.parent(item),appEvidence:item.appEvidence}
         this.host.store.put('work',entry.item.id,entry.item)
+        this.objectives.attach(entry.item,parent || undefined,undefined,item)
       }
       return entries
     })
@@ -1461,6 +1519,7 @@ export class DirectHarness {
       captured.push({
         ...(connectorReads.length && { connectorReads }),
         task: task.task, toolLimit, backendId, model, effort,
+        ...(task.continueFrom && {handoffFrom:task.continueFrom}),
         ...(childNode && parentPath && {teamPath:[...parentPath,childNode.id]}),
         binding:this.assistantBinding(owner),
         ...(forkThread && {forkThread,forkInstructions:actor?.instructions ?? active.instructions}),
@@ -1494,6 +1553,7 @@ export class DirectHarness {
           index,
           ...(active.template ? ['team',callId] : []),
           child.task,
+          ...(tasks[index]?.continueFrom || tasks[index]?.workKey || tasks[index]?.stepBudget ? [tasks[index]?.continueFrom,tasks[index]?.workKey,tasks[index]?.stepBudget] : []),
           child.proposeEdits,
           ...(child.project ? ['project',callId,child.startingPaths] : []),
           ...(child.workspaceTask ? [child.workspaceTask] : []),
@@ -1511,6 +1571,19 @@ export class DirectHarness {
       if (plan.after.length) requests[index]!.requestId = stableDigest([requests[index]!.requestId, batchDigest])
     }
     const parentEvidence=active.connectors!.apps.thread.forDelegation()
+    const parent = owner.agentId ? this.host.store.get<WorkItem>('work',owner.agentId) : undefined
+    const predecessors = tasks.map(task => {
+      if (!task.continueFrom) return
+      const source = this.host.store.get<WorkItem>('work',task.continueFrom)
+      const origin = source && this.host.store.get<ChatRun>('chat-run',source.assignmentId)
+      if (!source || source.kind!=='agent' || !origin || origin.conversationId!==conversation.id ||
+          this.sessions.parent(source)!==(parent ? assistantIdentity(parent) : undefined) ||
+          origin.cancelled || origin.cancelRequested || source.userStopped ||
+          this.host.memory.cleanup.blocked('chat-run',origin.id,origin) || this.host.memory.cleanup.blocked('work',source.id,source) ||
+          !source.prompt || (JSON.parse(source.prompt) as ChildInput).binding!==this.assistantBinding(owner))
+        throw new ToolNotExecutedError('Previous work is unavailable to this parent.')
+      return source
+    })
     const reserved=this.host.store.atomic(()=>{
       const entries=this.reserve(owner,requests)
       if(standbyId)this.sessions.bindStandby(standbyId,conversation.id,entries[0]!.item)
@@ -1523,6 +1596,13 @@ export class DirectHarness {
         active.connectors!.apps.remember(owner.assignmentId,item.id,parentEvidence)
         const after = plans[index]!.after
         if (fresh && after.length) this.host.work.recordAgentDependencies(item,after.map(key => idsByKey.get(key)!))
+        if (fresh) {
+          const task=tasks[index]!
+          const backend=captured[index]!.backendId && this.host.config.backends[captured[index]!.backendId!]
+          const limit=backend && isApiBackend(backend) ? backend.maxSteps : undefined
+          this.objectives.attach(item,parent,task.workKey ?? task.parentTodoId ?? task.todoId,predecessors[index],
+            task.stepBudget ? Math.min(task.stepBudget,limit ?? task.stepBudget) : limit)
+        }
       }
       return entries
     })
@@ -1696,7 +1776,7 @@ export class DirectHarness {
       const member=teamNode(template,input.teamPath)
       const nested=this.canSpawn(owner)
       const assistantReads = input.connectorReads?.some(read => read.arguments === 'assistant') ?? false
-      const tools=[assistantProgressTool,...directTodoTools.filter(tool=>this.toolAllowed(owner,tool.name)),...workspaceReads,...officeTools,receiptTool,...(mount ? processTools : []),
+      const tools=[assistantProgressTool,...(this.toolAllowed(owner,'report_checkpoint') ? [reportCheckpointTool] : []),...directTodoTools.filter(tool=>this.toolAllowed(owner,tool.name)),...workspaceReads,...officeTools,receiptTool,...(mount ? processTools : []),
         ...(input.connectorReads?.length?[assistantReads ? readWithAssistantArguments : readAssigned]:[]),
         ...(input.proposeEdits || writable ? [stagePatchTool,proposeTool] : []),
         ...(nested ? [delegateTool(this.sessions.roles(member),!!input.connectorReads?.length,{
@@ -1724,6 +1804,17 @@ export class DirectHarness {
       this.peerInboxes.set(item.id,inbox)
       const roster=allowedTools.has('assistant_message') ? room.roster(identity).slice(0,8) : []
       const previous=input.resumeOf ? this.host.store.get<WorkItem>('work',input.resumeOf) : undefined
+      const priorReports=allowedTools.has('resource_read') ? await this.handoffIndex(owner,item,input.handoffFrom ?? input.resumeOf,signal) : undefined
+      const workBudget=this.objectives.state(item)
+      const objective=this.objectives.admission(item)
+      if(objective)objective.closingEvidence=async()=>{
+        this.assert(owner,signal)
+        const own=checkpointReport(this.host.store.get<WorkItem>('work',item.id)?.reportCheckpoints?.slice(-3) ?? [])
+        const previous=allowedTools.has('resource_read') ? await this.handoffIndex(owner,item,input.handoffFrom ?? input.resumeOf,signal) : undefined
+        const children=await this.savedAssistantReports(owner,signal)
+        return JSON.stringify({checkpoints:readReportText(own,0,3200).text,previous,
+          children:children.slice(-4).map(row=>({resource:'job/'+row.id+'/report',summary:readReportText(row.report,0,400).text}))})
+      }
       const toolDigest=stableDigest([tools,codeMode])
       const nativeToolsMatch=!input.forkThread && (!previous || previous.toolDigest===toolDigest)
       const request:ModelRequest={
@@ -1731,6 +1822,7 @@ export class DirectHarness {
         directCodeMode: codeMode,
         readDirectPage: args => this.readReceipt(owner, args),
         role: 'subagent',
+        objective,
         ...this.taskBinding(conversation.id, run.id, item.id,item.agentId ?? run.id),
         managed: true,
         sandbox: 'read-only',
@@ -1766,14 +1858,15 @@ export class DirectHarness {
           (roster.length ? ' '+peerInstructions : '') +
           (!template && allowedTools.has('todo_write') ? ' Your optional todo_write checklist is private to this task.' : '') +
           (input.adaptive ? ' ' + reportGuidance : '') +
+          (allowedTools.has('report_checkpoint') ? ' Save substantive findings, source locations and open questions with report_checkpoint before further exploration or delegation. Read priorReports as needed; cover only the outstanding question. Deliver by returning a report as text.' : '') +
           (input.template?.loadedSkills?.map(skill=>'\n'+skill.name+'\n'+skill.instructions).join('') ?? ''),
-        input: previous ? JSON.stringify({followup:input.task,...(roster.length && {peers:roster}),
+        input: previous ? JSON.stringify({followup:input.task,priorReports,workBudget,...(roster.length && {peers:roster}),
           previousReport:isAssistantResult(previous.result)?readReportText(previous.result.report,0,240).text:undefined,
           files:input.project ? undefined : input.materials.map(f=>f.path),
           ...(assignedReads && {assignedReads}),
           ...(shared && {sharedWord:shared.path}),
           instruction:'Continue your investigation. Reuse verified findings and check unresolved points. Recover missing evidence before citing.'}) : JSON.stringify({
-          task: input.task,
+          task: input.task, priorReports, workBudget,
           ...(roster.length && {peers:roster}),
           ...(input.localFileAccess && {localFileAccess:true}),
           ...(input.project && {startingPaths:input.startingPaths,workspace:'project'}),
@@ -1790,6 +1883,11 @@ export class DirectHarness {
           this.assert(owner, callSignal)
           try {
             if (!allowedTools.has(name)) throw Error('Tool is outside this assistant snapshot')
+            if(name===reportCheckpointTool.name) {
+              const saved=this.objectives.checkpoint(item.id,{id,...reportCheckpointInput.parse(args)})
+              this.assistantChanged(saved)
+              return response({resource:'job/'+item.id+'/report',checkpoints:saved.reportCheckpoints?.length})
+            }
             if(name==='direct_delegate') return await this.delegate(processOwner,args,callSignal,id)
             if(name==='assistant_message') return await this.messageAssistant(processOwner,args,callSignal,id)
             if (input.upstream?.length && (item.connectorReads?.length || item.appEvidence?.length)) await this.authorizeAssistantOutput(owner, item)
@@ -1929,11 +2027,13 @@ export class DirectHarness {
       peerBlocked ||= room.needsAttention(identity)
       completed=true
     } catch(error) {
-      if((error instanceof ApiNetworkFailure || idle?.signal.aborted) && !assignmentSignal.aborted){
+      if((error instanceof ApiNetworkFailure || error instanceof ObjectiveBudgetExhausted || idle?.signal.aborted) && !assignmentSignal.aborted){
         const reports=await this.savedAssistantReports(owner,assignmentSignal)
-        if(reports.length)throw new AssistantPartialFailure(
-          error instanceof ApiNetworkFailure ? error : idle!.signal.reason,
-          {report:savedReportsText(reports,run.locale?.startsWith('zh') ?? run.openingLocale==='zh-CN'),
+        const own=checkpointReport(this.host.store.get<WorkItem>('work',item.id)?.reportCheckpoints ?? [])
+        const available=own ? [{title:item.timelineTitle ?? item.id, report:own}, ...reports] : reports
+        if(available.length)throw new AssistantPartialFailure(
+          error instanceof Error ? error : idle!.signal.reason,
+          {report:savedReportsText(available,run.locale?.startsWith('zh') ?? run.openingLocale==='zh-CN'),
             partialRecovery:true, sourceReports:reports.map(report=>report.id), attention:'blocked', proposedEdits:[]})
         if(idle?.signal.aborted)throw idle.signal.reason
       }

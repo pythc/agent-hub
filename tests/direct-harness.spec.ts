@@ -137,6 +137,45 @@ async function use(r: ModelRequest, name: string, args: unknown) {
   return JSON.parse(result.contentItems[0]!.text!)
 }
 
+
+it('hands an interrupted report and remaining budget to a replacement with matching grants only', async () => {
+  let origin='', resource=''
+  const f=fixture(async r=>{
+    const {task,priorReports,workBudget}=JSON.parse(r.input)
+    if(task==='first reader'){
+      expect(workBudget).toEqual({limit:12,remaining:12})
+      const checkpoint=await use(r,'report_checkpoint',{report:'Finding from a primary source',sources:['paper section 4'],unresolved:'Check the comparator'})
+      resource=checkpoint.resource
+      throw new ApiNetworkFailure('connection_timeout')
+    }
+    if(task==='replacement'){
+      expect(priorReports[0]).toMatchObject({resource,partial:true})
+      expect(workBudget.limit).toBe(12)
+      expect(workBudget.remaining).toBeLessThan(12)
+      const page=await use(r,'resource_read',{resource})
+      expect(page.text).toContain('paper section 4')
+      return 'Comparator checked, using the prior evidence.'
+    }
+    if(task==='other issue'){
+      expect(priorReports).toBeUndefined()
+      await expect(use(r,'resource_read',{resource})).rejects.toThrow(/grant|outside/i)
+      return 'Independent'
+    }
+    const [first]=await use(r,'direct_delegate',{tasks:[{task:'first reader',files:[],workKey:'comparison',stepBudget:12}]})
+    origin=first.id
+    expect(first.state).toBe('failed')
+    expect(first.result).toMatchObject({partialRecovery:true})
+    expect(first.result.report).toContain('paper section 4')
+    const [second]=await use(r,'direct_delegate',{tasks:[{task:'replacement',files:[],continueFrom:origin}]})
+    expect(second.state).toBe('completed')
+    const [other]=await use(r,'direct_delegate',{tasks:[{task:'other issue',files:[]}]})
+    expect(other.state).toBe('completed')
+    return 'Comparative report delivered'
+  })
+  await f.settle(f.send('Verify source handoff',true))
+  expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('Comparative report delivered')
+})
+
 it.each([true, false])('keeps parallel Todos advisory when delegation is available=%s', async available => {
   const f = fixture(async request => {
     expect(request.role).not.toBe('subagent')

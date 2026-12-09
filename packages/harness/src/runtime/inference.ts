@@ -15,6 +15,7 @@ import { ModelBudgetError, type budget } from './budget.js'
 import type { ExecutionLog } from './journal.js'
 import { fitModelContext, type ContextView, type Project } from './model-context.js'
 import { checkCalls, errorMessage, taskErrorMessage } from './registry.js'
+import { reportInstruction, ObjectiveBudgetExhausted } from './work-objective.js'
 
 interface InferenceContext {
   taskId: string
@@ -50,7 +51,7 @@ export function inferenceRunner(
   emit: (id: string, type: string, data: JsonObject) => void,
   attemptId: (id: string) => string,
   retry: RetryPolicy,
-  options: Pick<RunOptions, 'onText' | 'onTextReset'>,
+  options: Pick<RunOptions, 'onText' | 'onTextReset' | 'objective' | 'requestId'>,
 ) {
   return async (ctx: InferenceContext): Promise<ModelStepResult> => {
     const { taskId, turn, provider, signal, key, saved } = ctx
@@ -134,10 +135,15 @@ export function inferenceRunner(
         const response = await slots.run(true, async () => {
           await ctx.authorize()
           signal.throwIfAborted()
+          const phase = options.objective?.admit(`${options.requestId}/${taskId}/${turn}/${attempt}`)
+          const evidence = phase === 'report' ? await options.objective?.closingEvidence?.() : undefined
+          const messages = phase === 'report' ? [...view.messages, {role:'user' as const,
+            content:[reportInstruction,evidence].filter(Boolean).join('\n')}] : view.messages
+          const tools = phase === 'report' ? [] : view.tools
           const held = meter.admit(
             provider,
-            view.messages,
-            view.tools,
+            messages,
+            tools,
             ctx.reserveParent,
             taskId,
             ctx.taskLimit,
@@ -162,8 +168,8 @@ export function inferenceRunner(
           let usage: ModelUsage | undefined
           try {
             const reply = await provider.step({
-              messages: view.messages,
-              tools: view.tools,
+              messages, tools,
+              ...(phase === 'report' && {reportOnly:true}),
               signal,
               onText:
                 options.onText &&
@@ -173,6 +179,7 @@ export function inferenceRunner(
                 }),
             })
             usage = modelUsage(reply.usage)
+            if (phase === 'report' && reply.calls.length) throw new ObjectiveBudgetExhausted()
             signal.throwIfAborted()
             if (
               typeof reply.text !== 'string' ||

@@ -1,5 +1,6 @@
 import { responsesInstructions } from './direct-instructions.ts'
 import { webEvidenceKind } from '../direct-web-results.ts'
+import { ObjectiveBudgetExhausted, reportInstruction } from '#roppo-harness'
 import {HarnessTurnStore, harnessQuestionTimeoutMs, hostArtifactBindings} from './harness-turn-store.ts'
 import {undispatchedToolResult,WorkerToolNotDispatched} from '../worker-tool-dispatch.ts'
 import {createGeminiProvider, runHarness, type ModelProvider, type HarnessTool, type JsonObject, type Message, type ModelUsage as HarnessUsage} from '#roppo-harness'
@@ -146,11 +147,11 @@ export class ApiModel implements Model {
     : parameters
  }
  private body(t:ApiThread,instructions:string,r:ModelRequest,historyBytes=Infinity){
-  const d=this.definition,tools=r.tools??[]
+  const d=this.definition,configured=r.tools??[],tools=r.reportOnly ? [] : configured
   const boundResponsesTurn=r.directTurn && r.role==='subagent' && d.kind==='openai-responses' && r.directHistory!=='full'
   const historyLimit=Math.min(historyBytes,Math.floor(Math.min(d.maxContextBytes,r.contextBudget?.maxBytes??d.maxContextBytes)/2),
     boundResponsesTurn ? directResponsesHistoryBytes : Infinity)
-  const context=tools.some(t=>t.name===recallSpec.name)?contextProjection(t,historyLimit,r.input,r.directTurn ? r.directHistory ?? 'auto' : undefined,boundResponsesTurn):{messages:t.messages,notice:''}
+  const context=configured.some(t=>t.name===recallSpec.name)?contextProjection(t,historyLimit,r.input,r.directTurn ? r.directHistory ?? 'auto' : undefined,boundResponsesTurn):{messages:t.messages,notice:''}
   t={...t,messages:context.messages}
   const freeText=(r.suppliedText||r.directTurn)&&r.schema.type!=='object'
   const format=freeText?{}:apiOutputFormat(d,r.schema)
@@ -314,7 +315,7 @@ export class ApiModel implements Model {
       }
       const result = await provider.step({
         messages: (body as { messages: Message[] }).messages,
-        tools: (r.tools ?? []).map((tool) => ({ ...tool, inputSchema: tool.inputSchema as JsonObject })),
+        tools: (r.reportOnly ? [] : r.tools ?? []).map((tool) => ({ ...tool, inputSchema: tool.inputSchema as JsonObject })),
         signal,
         onText: (delta) => r.onOutput?.({ id: usageId, type: 'delta', phase: 'answer', text: delta }),
       })
@@ -642,7 +643,7 @@ export class ApiModel implements Model {
       }))
       const provider: ModelProvider = {
         id: this.id + '/' + t.model,
-        step: async ({ messages, signal: activeSignal }) => {
+        step: async ({ messages, signal: activeSignal, reportOnly }) => {
           try {
             settle(messages)
             if (providerError) throw providerError
@@ -650,7 +651,7 @@ export class ApiModel implements Model {
             if (attempt && !attempt.current)
               throw new WorkerToolNotDispatched(attempt.attemptId, attempt.dataRevision)
             const last = messages.at(-1)
-            if (step > 0 && last?.role === 'user') appendUser(last.content)
+            if ((step > 0 || reportOnly) && last?.role === 'user') appendUser(last.content)
             const incoming = queue.splice(0)
             for (const item of incoming)
               appendUser(
@@ -658,7 +659,14 @@ export class ApiModel implements Model {
                   ? 'Source input within the existing mandate: '
                   : 'Operator steering within the existing mandate: ') + item.text,
               )
-            const body = this.body(t, instructions, r)
+            const closing = reportOnly || (r.objective && step + 1 >= this.definition.maxSteps)
+            if (closing && !reportOnly) {
+              const evidence=await r.objective?.closingEvidence?.()
+              if(evidence)appendUser(evidence)
+            }
+            const request = closing ? {...r, reportOnly:true as const} : r
+            const guidance = closing ? instructions + '\n' + reportInstruction : instructions
+            const body = this.body(t, guidance, request)
             // Native Gemini constructs its final wire envelope in the standalone provider.
             if (this.definition.kind !== 'gemini') {
               checkBudget(
@@ -669,7 +677,7 @@ export class ApiModel implements Model {
               )
               checkBudget(body, r.contextBudget, 'api-wire', 'request', r.onBudget)
             }
-            const {body: admitted, requestInputTokens} = await this.fitDirectContext(t, r, instructions, body, activeSignal)
+            const {body: admitted, requestInputTokens} = await this.fitDirectContext(t, request, guidance, body, activeSignal)
             if (admitted !== body) {
               checkBudget(
                 admitted,
@@ -698,8 +706,9 @@ export class ApiModel implements Model {
             const usageId = turn.id + ':' + step++
             r.onOutput?.({ id: usageId, type: 'start', phase: 'answer' })
             r.onUsage?.({ id: usageId, ...(requestInputTokens !== undefined && { requestInputTokens }) })
-            const accepted = await this.infer(t, r, admitted, activeSignal, usageId),
+            const accepted = await this.infer(t, request, admitted, activeSignal, usageId),
               seen = new Set<string>()
+            if (closing && accepted.calls.length) throw new ObjectiveBudgetExhausted()
             if (
               r.allowPlainTextReply &&
               !accepted.calls.length &&
@@ -792,6 +801,9 @@ export class ApiModel implements Model {
         },
       }
       const run = await runHarness({
+        objective: r.objective && {closingEvidence:r.objective.closingEvidence,admit(id) {
+          try { return r.objective!.admit(id) } catch (error) { providerError=error; throw error }
+        }},
         // The API adapter owns provider-native history and compacts the actual wire body above.
         contextBytes: 0,
         // This adapter publishes native stream events and owns retries over its mutable wire history.

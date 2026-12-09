@@ -25,6 +25,8 @@ export interface ModelRequest {
   /** Host-built instruction segments. Never persist these in a provider thread. */
   directLayout?: { source: string; stable: string; live: string }
   directHistory?: 'focused' | 'full'
+  objective?: import('#roppo-harness').ObjectiveAdmission
+  reportOnly?: true
   /** Host identity shared across tool loops, child executions and parent continuations. */
   harnessTask?:import('#roppo-harness').HarnessTaskRef
   onHarnessActivation?:(activation:import('./backends/harness-turn-store.ts').HarnessActivation)=>void

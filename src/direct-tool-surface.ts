@@ -22,6 +22,7 @@ const inline = [
   'direct_attachment',
   'chat_send_images',
   'direct_delegate',
+  'report_checkpoint',
   'todo_write',
   'todo_read',
   'direct_connector_read',
@@ -77,6 +78,7 @@ export function withDirectToolSurface(
     tools: definitions,
     inline: [...inline, reader],
     discoveryOnly: ['latex_build'],
+    inlineSchemaBytes: {direct_delegate: 3200},
     lazySchemas: request.role === 'subagent' ? ['todo_read'] : undefined,
     // Preserve the existing workspace catalog when these controls are added.
     threshold: 20 + definitions.filter(tool => ['todo_write', 'todo_read', 'chat_send_images'].includes(tool.name)).length,

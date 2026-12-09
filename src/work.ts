@@ -36,6 +36,11 @@ export const directHostCommandsAllowed=(work:Config['work'], sandbox:WorkOwner['
  sandbox==='workspace-write' && work.network
 type ShellTool = 'workspace_shell' | 'direct_edit'
 export interface WorkItem extends WorkOwner {
+  objectiveId?: string
+  objectiveScope?: string
+  handoffSources?: string[]
+  objectiveBudget?: import('#roppo-harness').ObjectiveBudget
+  reportCheckpoints?: readonly import('#roppo-harness').ReportCheckpoint[]
   id: string
   kind: 'shell' | 'agent'
   state: 'starting' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
@@ -464,7 +469,7 @@ export class WorkManager {
    }finally{closeSync(fd)}
   }
   const output=textPage(window,0,limit).text,next=offset+output.length
-  const {patchRoots,contendedRoots,reviewBasis,shellTool,fileProposals,executionPrompt,appEvidence,messageReceipts,toolDigest,assistantParentId,assistantName,userStopped,startedAt,collectedAt,dependencies,timelineTitle,timelineStages,creationGroup,...publicItem}=item
+  const {objectiveId,objectiveScope,objectiveBudget,handoffSources,reportCheckpoints,patchRoots,contendedRoots,reviewBasis,shellTool,fileProposals,executionPrompt,appEvidence,messageReceipts,toolDigest,assistantParentId,assistantName,userStopped,startedAt,collectedAt,dependencies,timelineTitle,timelineStages,creationGroup,...publicItem}=item
   return {...publicItem,output,outputOffset:offset,nextOffset:next<characters?next:null,outputCharacters:characters,resource:'job/'+item.id}
  }
  read(owner:WorkOwner,id:string,offset=0,limit=resourcePage.defaultCharacters){return this.view(this.own(owner,id),offset,limit)}
