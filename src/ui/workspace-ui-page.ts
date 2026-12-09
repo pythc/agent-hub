@@ -18,6 +18,8 @@ const mediaTypes: Record<string, string> = {
   svg: 'image/svg+xml',
   webp: 'image/webp',
   ico: 'image/x-icon',
+  ttf: 'font/ttf',
+  woff: 'font/woff',
   woff2: 'font/woff2',
 }
 
