@@ -9,7 +9,9 @@ import { NewAssistantModal } from './components/NewAssistantModal';
 import { InspectorTabId, RightInspector } from './components/RightInspector';
 import { SidebarModalKind, WorkspaceModals } from './components/WorkspaceModals';
 import { agentDisplayName, type BotProfile, type ChoiceOption } from './data/bots';
-import type { AttachedFileItem, ChatSkillItem, CheckpointRecord, DirectProject, QuotedMessageRef, SendShortcutMode } from './data/harness';
+import type { AttachedFileItem, ChatSkillItem, CheckpointRecord, DirectProject, QuotedMessageRef } from './data/harness';
+import { read, workerDiffStorageKey } from '../../chat/chat-preference-storage';
+import { parseSendShortcut, sendShortcutStorageKey } from '../../chat/send-shortcut';
 import type { GrokBotState } from './engine/grok-player.js';
 import { preferences } from './live/api';
 import { useWorkspace } from './live/useWorkspace';
@@ -39,8 +41,18 @@ export const App: React.FC = () => {
   const [inspectorTabs, setInspectorTabs] = useState<InspectorTabId[]>(['home']);
   const [inspectorActiveTab, setInspectorActiveTab] = useState<InspectorTabId>('home');
   const [companionOpen, setCompanionOpen] = useState(false);
-  const [sendShortcut, setSendShortcut] = useState<SendShortcutMode>(() => preferences.read('send-shortcut', 'enter'));
-  const [autoExpandDiff, setAutoExpandDiff] = useState(() => preferences.read('auto-expand-diff', true));
+  const [sendShortcut, setSendShortcut] = useState(() =>
+    parseSendShortcut(read(sendShortcutStorageKey, preferences.read('send-shortcut', 'enter'))));
+  const [autoExpandDiff, setAutoExpandDiff] = useState(() =>
+    read(workerDiffStorageKey, preferences.read('auto-expand-diff', true) ? 'on' : 'off') !== 'off');
+  useEffect(() => {
+    const update = (event: StorageEvent) => {
+      if (event.key === sendShortcutStorageKey || event.key === null) setSendShortcut(parseSendShortcut(event.newValue));
+      if (event.key === workerDiffStorageKey || event.key === null) setAutoExpandDiff(event.newValue !== 'off');
+    };
+    window.addEventListener('storage', update);
+    return () => window.removeEventListener('storage', update);
+  }, []);
   const [draft, setDraft] = useState('');
   const [activeSkill, setActiveSkill] = useState<ChatSkillItem | null>(null);
   const [planMode, setPlanMode] = useState(false);
@@ -216,11 +228,13 @@ export const App: React.FC = () => {
           userName={workspace.user || 'Roppo'}
           activeBotId={activeBot.id}
           botStates={botStates}
+          requestingConversations={workspace.requestingConversations}
           onSelectBot={selectBot}
           onNewAssistant={() => setNewAssistantDraft({ project: null })}
           onRequestRenameBot={setRenameTarget}
           onRequestDeleteBot={setDeleteTarget}
           onOpenModal={(m) => setOpenModal(m)}
+          onOpenSettings={workspace.refreshModelsAfterSettings}
           onOpenGallery={() => setGalleryOpen(true)}
         />
 
@@ -233,9 +247,8 @@ export const App: React.FC = () => {
             botState={currentMascotState}
             messages={activeBot.messages}
             isTyping={isStreaming}
+            requesting={workspace.requestingConversations.has(activeBot.id)}
             onStopStreaming={() => void workspace.stop().catch(report)}
-            inspectorOpen={inspectorOpen}
-            onToggleInspector={() => setInspectorOpen((v) => !v)}
             onOpenInspectorTab={openInspectorTab}
             companionOpen={companionOpen}
             onToggleCompanion={() => setCompanionOpen((v) => !v)}
@@ -300,9 +313,9 @@ export const App: React.FC = () => {
           onSelectTab={setInspectorActiveTab}
           onOpenTab={openInspectorTab}
           onCloseTab={closeInspectorTab}
-          onClose={() => {
+          onToggleOpen={() => {
             setRightMaximized(false);
-            setInspectorOpen(false);
+            setInspectorOpen(value => !value);
           }}
           usage={currentUsage}
           onCompactContext={handleCompactContext}
@@ -333,10 +346,6 @@ export const App: React.FC = () => {
           }}
           connectors={connectors}
           onToggleConnector={() => { location.href = '/configure#connectors'; }}
-          sendShortcut={sendShortcut}
-          onChangeSendShortcut={value => { setSendShortcut(value); preferences.write('send-shortcut', value); }}
-          autoExpandDiff={autoExpandDiff}
-          onToggleAutoExpandDiff={() => { const next = !autoExpandDiff; setAutoExpandDiff(next); preferences.write('auto-expand-diff', next); }}
           renameTarget={renameTarget}
           onCloseRename={() => setRenameTarget(null)}
           onConfirmRename={(id, name) => void workspace.rename(id, name).catch(report)}

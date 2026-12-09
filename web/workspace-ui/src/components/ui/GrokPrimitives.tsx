@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, MotionStyle, motion } from 'framer-motion';
 import {
   Check,
@@ -1330,10 +1330,12 @@ export const GrokSelect: React.FC<{
   value: string;
   onChange: (val: string) => void;
   prefixLabel?: string;
-}> = ({ options, value, onChange, prefixLabel }) => {
+  ariaLabel?: string;
+}> = ({ options, value, onChange, prefixLabel, ariaLabel }) => {
   const [open, setOpen] = useState(false);
   const [hoveredVal, setHoveredVal] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -1352,6 +1354,9 @@ export const GrokSelect: React.FC<{
     <div ref={containerRef} style={{ position: 'relative', width: '100%' }}>
       <motion.button
         type="button"
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        aria-controls={menuId}
         onClick={() => setOpen((o) => !o)}
         whileHover={{ borderColor: '#D6D6DF' }}
         whileTap={{ scale: 0.985 }}
@@ -1383,7 +1388,8 @@ export const GrokSelect: React.FC<{
         </motion.span>
       </motion.button>
 
-      <AnimatePresence>
+      <div id={menuId} aria-hidden={!open} ref={element => { if (element) element.inert = !open; }}>
+        <AnimatePresence>
         {open && (
           <motion.div
             initial={{ opacity: 0, y: -6, scale: 0.96 }}
@@ -1400,6 +1406,8 @@ export const GrokSelect: React.FC<{
               border: '1px solid rgba(0, 0, 0, 0.085)',
               borderRadius: 15,
               padding: 5,
+              maxHeight: 'min(36vh, 240px)',
+              overflowY: 'auto',
               boxShadow: 'var(--shadow-popover)',
               zIndex: 55,
             }}
@@ -1415,6 +1423,7 @@ export const GrokSelect: React.FC<{
                   onMouseEnter={() => setHoveredVal(opt.value)}
                   onClick={() => {
                     onChange(opt.value);
+                    setHoveredVal(null);
                     setOpen(false);
                   }}
                   style={{
@@ -1432,7 +1441,7 @@ export const GrokSelect: React.FC<{
                 >
                   {highlighted && (
                     <motion.span
-                      layoutId="select-hover-bg"
+                      layoutId={menuId + '-selection'}
                       transition={{
                         type: 'spring',
                         stiffness: 520,
@@ -1478,7 +1487,8 @@ export const GrokSelect: React.FC<{
             })}
           </motion.div>
         )}
-      </AnimatePresence>
+        </AnimatePresence>
+      </div>
     </div>
   );
 };

@@ -35,8 +35,11 @@ export const CompanionPopover: React.FC<CompanionPopoverProps> = ({
   const cardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (open) setSubTab('activity');
+  }, [open]);
+
+  useEffect(() => {
     if (!open) return;
-    setSubTab('activity');
     const onPointerDown = (e: PointerEvent) => {
       if (
         e.target instanceof Node &&

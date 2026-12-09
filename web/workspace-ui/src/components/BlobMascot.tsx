@@ -26,6 +26,10 @@ const VARIANT_SKIN_MAP: Record<
   'x-ops': { skin: 'stone', defaultState: 'sleeping', seed: 97 },
 };
 
+export function roppoSkinFor(variant: MascotVariant): RoppoSkin {
+  return VARIANT_SKIN_MAP[variant === 'grassroots-team' ? 'alex' : variant].skin;
+}
+
 // Selectable skins for the "新建助理" / companion popover pickers
 export const MASCOT_SKIN_OPTIONS: Array<{
   variant: Exclude<MascotVariant, 'grassroots-team'>;
@@ -109,6 +113,7 @@ interface BlobMascotProps {
   slowMotion?: boolean;
   enableClickPoke?: boolean;
   animated?: boolean;
+  suppressIdleGlance?: boolean;
   className?: string;
 }
 
@@ -179,6 +184,7 @@ const SingleRoppoMascot: React.FC<SingleRoppoProps> = ({
   slowMotion = false,
   enableClickPoke = false,
   animated = true,
+  suppressIdleGlance = false,
   className = '',
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -198,6 +204,7 @@ const SingleRoppoMascot: React.FC<SingleRoppoProps> = ({
     size,
     glanceDirection,
     interactive,
+    suppressIdleGlance,
   });
   liveConfigRef.current = {
     state: isSpeaking ? 'thinking' : state,
@@ -205,6 +212,7 @@ const SingleRoppoMascot: React.FC<SingleRoppoProps> = ({
     size,
     glanceDirection,
     interactive,
+    suppressIdleGlance,
   };
 
   // Poke trigger bridge into rAF physics
@@ -247,6 +255,7 @@ const SingleRoppoMascot: React.FC<SingleRoppoProps> = ({
     }
 
     let clock = (spec.seed % 17) * 0.37;
+    let idleGlanceWeight = liveConfigRef.current.suppressIdleGlance ? 0 : 1;
     let waveTimer = 0;
     let blinkTimer = 1.6 + (spec.seed % 5) * 0.65;
     let blinkProgress = -1; // -1 = not blinking, 0..1 = blinking
@@ -328,6 +337,11 @@ const SingleRoppoMascot: React.FC<SingleRoppoProps> = ({
         const cfg = liveConfigRef.current;
         const dt = rawDt * (cfg.slowMotion ? 0.35 : 1);
         clock += dt;
+        if (cfg.suppressIdleGlance) {
+          idleGlanceWeight = 0;
+        } else if (idleGlanceWeight < 1) {
+          idleGlanceWeight = Math.min(1, idleGlanceWeight + dt / 0.32);
+        }
 
         // 120Hz sub-stepped spring integration
         const steps = Math.max(1, Math.ceil(dt * 120));
@@ -447,7 +461,9 @@ const SingleRoppoMascot: React.FC<SingleRoppoProps> = ({
           autoScaleX = 1 - Math.sin(clock * 1.7) * 0.01;
           const lookWave = Math.sin(clock * 0.85 + spec.seed);
           const lookHold =
-            Math.abs(lookWave) > 0.55 ? Math.sign(lookWave) * 0.45 : 0;
+            Math.abs(lookWave) > 0.55
+              ? Math.sign(lookWave) * 0.45 * smoothstep01(idleGlanceWeight)
+              : 0;
           autoEyeX = lookHold;
           autoEyeY = Math.sin(clock * 0.6 + spec.seed) * 0.14;
           autoTiltDeg = lookHold * 5.5;

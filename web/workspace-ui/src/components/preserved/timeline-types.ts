@@ -1,4 +1,5 @@
 import type { MascotVariant } from '../BlobMascot';
+import type { TodoPlan } from '../../../../chat/todo-model';
 
 export type AssistantState =
   | 'starting'
@@ -70,6 +71,7 @@ export interface TimelineAssistant extends ContextReading {
   peerEvents?: AssistantPeerEvent[];
   dependencies?: string[];
   waitingFor?: string[];
+  todo?: TodoPlan;
 }
 
 export interface LeadCall {

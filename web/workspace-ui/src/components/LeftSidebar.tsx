@@ -1,12 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   CalendarClock,
   FolderOpen,
   GitFork,
   LayoutGrid,
-  PanelLeftClose,
-  PanelLeftOpen,
   Pencil,
   Plug,
   Search,
@@ -19,6 +17,8 @@ import {
 import { BotProfile } from '../data/bots';
 import { GrokBotState } from '../engine/grok-player.js';
 import { BlobMascot } from './BlobMascot';
+import { RoppoRequestAvatar } from './RoppoRequestAvatar';
+import { SidebarToggle } from './SidebarToggle';
 import { SidebarModalKind } from './WorkspaceModals';
 
 interface LeftSidebarProps {
@@ -29,11 +29,13 @@ interface LeftSidebarProps {
   bots: BotProfile[];
   activeBotId: string;
   botStates: Record<string, GrokBotState>;
+  requestingConversations: ReadonlySet<string>;
   onSelectBot: (id: string) => void;
   onNewAssistant: () => void;
   onRequestRenameBot: (target: { id: string; title: string }) => void;
   onRequestDeleteBot: (target: { id: string; title: string }) => void;
   onOpenModal: (modal: SidebarModalKind) => void;
+  onOpenSettings: () => void;
   onOpenGallery: () => void;
   userName?: string;
 }
@@ -50,17 +52,21 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   bots,
   activeBotId,
   botStates,
+  requestingConversations,
   onSelectBot,
   onNewAssistant,
   onRequestRenameBot,
   onRequestDeleteBot,
   onOpenModal,
+  onOpenSettings,
   onOpenGallery,
   userName = '灿宇 周',
 }) => {
   const [alexHovered, setAlexHovered] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
+  const searchToggle = useRef<HTMLButtonElement>(null);
   const [hoveredBotId, setHoveredBotId] = useState<string | null>(null);
   const [resizing, setResizing] = useState(false);
   const [handleHover, setHandleHover] = useState(false);
@@ -78,10 +84,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   );
 
   const isAlexActive = activeBotId === coordinator.id;
-  const ToggleIcon = open ? PanelLeftClose : PanelLeftOpen;
-  const toggleLabel = open ? '收起左侧栏' : '展开左侧栏';
-  const alexTileBg =
-    isAlexActive || alexHovered ? '#E9E9EB' : 'rgba(233, 233, 235, 0)';
+  const searchLabel = searchOpen ? '收起搜索' : '搜索助理';
+  const closeSearch = () => {
+    setSearchQuery('');
+    setSearchOpen(false);
+    searchToggle.current?.focus({ preventScroll: true });
+  };
+
+  useLayoutEffect(() => {
+    if (open && searchOpen) searchInput.current?.focus({ preventScroll: true });
+  }, [open, searchOpen]);
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -133,32 +145,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
   return (
     <>
-      <motion.button
-        type="button"
-        title={toggleLabel}
-        aria-label={toggleLabel}
-        aria-expanded={open}
-        aria-controls="workspace-left-sidebar"
-        whileHover={{ scale: 1.06, backgroundColor: '#EAEAEF' }}
-        whileTap={{ scale: 0.93 }}
-        onClick={onToggle}
-        style={{
-          position: 'absolute',
-          zIndex: 35,
-          left: 12,
-          top: 12,
-          width: 28,
-          height: 28,
-          borderRadius: 999,
-          background: '#EFEFF1',
-          color: '#48484D',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <ToggleIcon size={14.5} strokeWidth={1.9} />
-      </motion.button>
+      <SidebarToggle side="left" open={open} onToggle={onToggle} />
     <AnimatePresence initial={false}>
       {open && (
         <motion.aside
@@ -194,98 +181,37 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               overflow: 'hidden',
             }}
           >
-            {/* Top Utility Row: Search & Collapse */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'flex-end',
-                gap: 6,
-                padding: searchOpen ? '12px 12px 4px 46px' : '12px 12px 4px',
-                minHeight: 44,
-              }}
-            >
-              <AnimatePresence mode="wait" initial={false}>
-                {searchOpen ? (
-                  <motion.div
-                    key="search-bar"
-                    initial={{ opacity: 0, width: 60 }}
-                    animate={{ opacity: 1, width: '100%' }}
-                    exit={{ opacity: 0, width: 60 }}
-                    transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      background: '#FFFFFF',
-                      border: '1px solid #E3E3E6',
-                      borderRadius: 999,
-                      padding: '4px 9px',
-                      width: '100%',
-                    }}
-                  >
-                    <Search size={13} color="#8E8E93" />
-                    <input
-                      autoFocus
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="搜索助理..."
-                      style={{
-                        fontSize: 12.5,
-                        width: '100%',
-                        color: '#18181B',
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setSearchOpen(false);
-                      }}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        color: '#8E8E93',
-                      }}
-                    >
-                      <X size={13} />
-                    </button>
-                  </motion.div>
-                ) : (
-                  <motion.div
-                    key="action-icons"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'flex-end',
-                      width: '100%',
-                    }}
-                  >
-                    <motion.button
-                      type="button"
-                      whileHover={{ scale: 1.06, backgroundColor: '#EAEAEF' }}
-                      whileTap={{ scale: 0.93 }}
-                      onClick={() => setSearchOpen(true)}
-                      title="搜索助理"
-                      style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: 999,
-                        background: '#EFEFF1',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: '#48484D',
-                      }}
-                    >
-                      <Search size={14} strokeWidth={2} />
-                    </motion.button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+            <div className="sidebar-search" data-open={searchOpen}>
+              <div className="sidebar-search__field" aria-hidden={!searchOpen}>
+                <Search size={13} aria-hidden="true" />
+                <input
+                  ref={searchInput}
+                  id="workspace-assistant-search"
+                  type="search"
+                  disabled={!searchOpen}
+                  aria-label="搜索助理"
+                  value={searchQuery}
+                  onChange={event => setSearchQuery(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key !== 'Escape') return;
+                    event.preventDefault();
+                    closeSearch();
+                  }}
+                  placeholder="搜索助理..."
+                />
+              </div>
+              <button
+                ref={searchToggle}
+                type="button"
+                className="sidebar-search__toggle"
+                aria-label={searchLabel}
+                title={searchLabel}
+                aria-expanded={searchOpen}
+                aria-controls="workspace-assistant-search"
+                onClick={searchOpen ? closeSearch : () => setSearchOpen(true)}
+              >
+                {searchOpen ? <X size={14} aria-hidden="true" /> : <Search size={14} aria-hidden="true" />}
+              </button>
             </div>
 
             {/* Hero Chief Coordinator ("Roppo") + 新建助理 Pill */}
@@ -307,7 +233,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 <motion.button
                   type="button"
                   onClick={() => onSelectBot(coordinator.id)}
-                  animate={{ backgroundColor: alexTileBg }}
+                  aria-current={isAlexActive ? 'page' : undefined}
                   whileTap={{ scale: 0.96 }}
                   transition={{ duration: 0.16 }}
                   style={{
@@ -320,10 +246,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     gap: 5,
                   }}
                 >
-                  <BlobMascot
+                  <RoppoRequestAvatar
                     variant="alex"
                     size={48}
                     state={alexHovered ? 'curious' : botStates[coordinator.id]}
+                    requesting={requestingConversations.has(coordinator.id)}
                   />
                   <span
                     style={{
@@ -340,21 +267,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   >
                     {coordinator.name}
                   </span>
-                  {coordinator.preview && (
-                    <span
-                      title={coordinator.preview}
-                      style={{
-                        maxWidth: '100%',
-                        fontSize: 11.6,
-                        color: '#636368',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {coordinator.preview}
-                    </span>
-                  )}
                 </motion.button>
 
                 {/* Cross-Pane Floating Popover Bubble */}
@@ -524,10 +436,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       }}
                     >
                       <div style={{ flexShrink: 0 }}>
-                        <BlobMascot
+                        <RoppoRequestAvatar
                           variant={bot.variant}
                           size={33}
                           state={botStates[bot.id]}
+                          requesting={requestingConversations.has(bot.id)}
                         />
                       </div>
 
@@ -668,7 +581,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   { id: 'schedules', title: '定时任务', Icon: CalendarClock },
                   { id: 'skills', title: '技能与模板', Icon: Sparkles },
                   { id: 'connectors', title: '连接与工具', Icon: Plug },
-                  { id: 'settings', title: '通用设置', Icon: Settings },
                 ] as const
               ).map(({ id, title, Icon }) => (
                 <motion.button
@@ -695,6 +607,19 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   <Icon size={14.5} strokeWidth={1.85} />
                 </motion.button>
               ))}
+              <motion.a
+                href="/configure#general"
+                target="_blank"
+                rel="noopener"
+                title="通用设置"
+                aria-label="通用设置"
+                onClick={onOpenSettings}
+                whileHover={{ scale: 1.08, backgroundColor: '#E9E9EC', color: '#18181B' }}
+                whileTap={{ scale: 0.92 }}
+                style={{ width: 32, height: 28, borderRadius: 9, display: 'inline-grid', placeItems: 'center', color: '#6E6E76' }}
+              >
+                <Settings size={14.5} strokeWidth={1.85} aria-hidden="true" />
+              </motion.a>
               <motion.button
                 type="button"
                 whileHover={{

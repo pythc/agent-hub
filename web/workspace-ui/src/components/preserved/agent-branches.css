@@ -229,6 +229,45 @@
   font-weight: 560;
 }
 
+.rp-branch__dock-todos {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--rpb-muted);
+  font-size: 10px;
+  line-height: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rp-branch__dock-todos > svg {
+  flex: none;
+}
+
+.rp-branch__child-toggle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 18px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--rpb-text);
+}
+
+.rp-branch__child-toggle:hover {
+  background: var(--rpb-inset);
+}
+
+.rp-branch__child-toggle:focus-visible {
+  outline: 2px solid var(--rpb-blue);
+}
+
+.rp-branch__child-toggle > svg {
+  transition: transform 150ms ease;
+}
+
+.rp-branch__child-toggle[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+
 /* Right Rolling Track */
 .rp-branch__track {
   position: relative;
@@ -681,6 +720,14 @@
 .rp-branch__details .rp-branch__peer-history { padding-inline-start: 0; list-style: none; }
 .rp-branch__peer-history time { margin-inline-end: 6px; font-family: var(--font-mono); color: var(--rpb-muted); }
 
+.rp-branch__details > .grok-todo {
+  --todo-list-height: min(28vh, 180px);
+  margin: 7px 0 0;
+  padding-block-start: 4px;
+  border-block-start: 1px solid var(--rpb-line);
+  border-block-end: 0;
+}
+
 .rp-branch__details .chat-todo {
   --chat-card-heading: 34px;
   --chat-card-inset: 0px;
@@ -720,7 +767,7 @@
 @container (max-width: 380px) {
   .rp-branch__body {
     --rpb-indent: 5px;
-    --rpb-dock: 92px;
+    --rpb-dock: 105px;
     padding-inline: 6px;
   }
 
@@ -749,6 +796,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .rp-branch__child-toggle > svg { transition: none; }
   .rp-branch :is([data-enter],.rp-branch__block[data-live],.rp-branch__dock-sprite) { animation: none; }
   .rp-branch__ctx-bar > i { transition: none; }
 }

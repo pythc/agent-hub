@@ -39,34 +39,34 @@
 }
 
 /* Skin filters matching authentic agent-hub Roppo Worker identities */
-.roppo-stage[data-skin='classic'] {
+:is(.roppo-stage, .roppo-morph)[data-skin='classic'] {
   --roppo-filter: drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.12));
   --roppo-arm-bg: radial-gradient(ellipse at 35% 22%, #525357, #27282b 76%);
   --roppo-orbit-ink: #18181b;
 }
 
-.roppo-stage[data-skin='sage'] {
+:is(.roppo-stage, .roppo-morph)[data-skin='sage'] {
   --roppo-filter: grayscale(1) brightness(2.55) sepia(0.63) saturate(1.28)
     hue-rotate(68deg) contrast(0.76) drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.1));
   --roppo-arm-bg: radial-gradient(ellipse at 35% 22%, #8ca191, #617566 76%);
   --roppo-orbit-ink: #5d7362;
 }
 
-.roppo-stage[data-skin='blue'] {
+:is(.roppo-stage, .roppo-morph)[data-skin='blue'] {
   --roppo-filter: grayscale(1) brightness(2.35) sepia(0.58) saturate(2.4)
     hue-rotate(153deg) contrast(0.8) drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.1));
   --roppo-arm-bg: radial-gradient(ellipse at 35% 22%, #7d96a6, #556b79 76%);
   --roppo-orbit-ink: #526c7d;
 }
 
-.roppo-stage[data-skin='clay'] {
+:is(.roppo-stage, .roppo-morph)[data-skin='clay'] {
   --roppo-filter: grayscale(1) brightness(2.55) sepia(0.75) saturate(1.75)
     hue-rotate(335deg) contrast(0.8) drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.1));
   --roppo-arm-bg: radial-gradient(ellipse at 35% 22%, #b38e7b, #856352 76%);
   --roppo-orbit-ink: #8e6754;
 }
 
-.roppo-stage[data-skin='stone'] {
+:is(.roppo-stage, .roppo-morph)[data-skin='stone'] {
   --roppo-filter: grayscale(1) brightness(2.35) contrast(0.76)
     drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.09));
   --roppo-arm-bg: radial-gradient(ellipse at 35% 22%, #8e8f91, #68696b 76%);

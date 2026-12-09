@@ -112,7 +112,7 @@ export class DirectPeers {
     const safePhase=!item.appEvidence?.length && !item.connectorReads?.length
     const result=item.result as {workspace?:{changeSetId?:string};artifacts?:{id:string}[];attention?:string}|undefined
     const member:PeerMember={id,parent:item.assistantParentId??(parent ? assistantIdentity(parent):this.scope(item.assignmentId)),activation:item.id,
-      name:item.timelineTitle??previous?.name,state:item.userStopped?'stopped':item.state,
+      name:item.assistantName??item.timelineTitle??previous?.name,state:item.userStopped?'stopped':item.state,
       ...(stage && {phase:'title' in stage ? safePhase?stage.title:undefined : stage.activity}),
       ...((item.state==='running' && stage && 'blocked' in stage && stage.blocked || result?.attention) && {blocked:true}),
       ...(item.dependencies?.length && {dependencies:item.dependencies}),

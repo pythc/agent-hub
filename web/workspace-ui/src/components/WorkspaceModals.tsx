@@ -7,12 +7,10 @@ import {
   Check,
   FolderOpen,
   GitBranch,
-  Keyboard,
   Play,
   Plug,
   Plus,
   RefreshCw,
-  Settings,
   Sparkles,
   Trash2,
   UsersRound,
@@ -25,7 +23,6 @@ import {
   DIRECT_PROJECTS,
   DirectProject,
   ScheduledTaskItem,
-  SendShortcutMode,
 } from '../data/harness';
 import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
 
@@ -34,8 +31,7 @@ export type SidebarModalKind =
   | 'projects'
   | 'schedules'
   | 'skills'
-  | 'connectors'
-  | 'settings';
+  | 'connectors';
 
 interface WorkspaceModalsProps {
   openModal: SidebarModalKind;
@@ -50,10 +46,6 @@ interface WorkspaceModalsProps {
   onActivateSkill: (skill: ChatSkillItem) => void;
   connectors: ConnectorItem[];
   onToggleConnector: (id: string) => void;
-  sendShortcut: SendShortcutMode;
-  onChangeSendShortcut: (mode: SendShortcutMode) => void;
-  autoExpandDiff: boolean;
-  onToggleAutoExpandDiff: () => void;
   renameTarget: { id: string; title: string } | null;
   onCloseRename: () => void;
   onConfirmRename: (id: string, nextTitle: string) => void;
@@ -75,10 +67,6 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
   onActivateSkill,
   connectors,
   onToggleConnector,
-  sendShortcut,
-  onChangeSendShortcut,
-  autoExpandDiff,
-  onToggleAutoExpandDiff,
   renameTarget,
   onCloseRename,
   onConfirmRename,
@@ -685,94 +673,6 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
             </ModalShell>
           )}
 
-          {/* 5. Settings */}
-          {openModal === 'settings' && (
-            <ModalShell
-              icon={<Settings size={16} />}
-              title="通用设置"
-              subtitle="配置对话快捷键与文件改动显示偏好"
-              onClose={onClose}
-              width={460}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div
-                  style={{
-                    padding: '12px 14px',
-                    borderRadius: 14,
-                    border: '1px solid #EAEAEF',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                  }}
-                >
-                  <div>
-                    <div
-                      style={{
-                        fontSize: 13.5,
-                        fontWeight: 600,
-                        color: '#18181B',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
-                    >
-                      <Keyboard size={14} />
-                      发送消息快捷键
-                    </div>
-                    <div style={{ fontSize: 11.5, color: '#7A7A84', marginTop: 2 }}>
-                      选择回车直接发送或使用 ⌘+Enter 发送
-                    </div>
-                  </div>
-                  <div
-                    style={{
-                      display: 'inline-flex',
-                      background: '#F3F3F5',
-                      borderRadius: 999,
-                      padding: 2,
-                    }}
-                  >
-                    {(
-                      [
-                        { id: 'enter', label: 'Enter' },
-                        { id: 'mod-enter', label: '⌘+Enter' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => onChangeSendShortcut(opt.id)}
-                        style={{
-                          padding: '4px 10px',
-                          borderRadius: 999,
-                          fontSize: 11.5,
-                          fontWeight: 500,
-                          background:
-                            sendShortcut === opt.id ? '#FFFFFF' : 'transparent',
-                          color:
-                            sendShortcut === opt.id ? '#18181B' : '#7A7A84',
-                          boxShadow:
-                            sendShortcut === opt.id
-                              ? '0 1px 3px rgba(0,0,0,0.08)'
-                              : 'none',
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <SettingSwitchRow
-                  title="自动展开文件改动卡片"
-                  desc="在对话流中直接展示行级 Diff 变更明细"
-                  checked={autoExpandDiff}
-                  onToggle={onToggleAutoExpandDiff}
-                />
-              </div>
-            </ModalShell>
-          )}
-
           {/* 6. Rename Assistant Dialog */}
           {renameTarget && (
             <ModalShell
@@ -984,62 +884,4 @@ const ModalShell: React.FC<{
       {children}
     </div>
   </motion.div>
-);
-
-const SettingSwitchRow: React.FC<{
-  title: string;
-  desc: string;
-  checked: boolean;
-  onToggle: () => void;
-}> = ({ title, desc, checked, onToggle }) => (
-  <div
-    style={{
-      padding: '12px 14px',
-      borderRadius: 14,
-      border: '1px solid #EAEAEF',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 12,
-    }}
-  >
-    <div>
-      <div style={{ fontSize: 13.5, fontWeight: 600, color: '#18181B' }}>
-        {title}
-      </div>
-      <div style={{ fontSize: 11.5, color: '#7A7A84', marginTop: 2 }}>
-        {desc}
-      </div>
-    </div>
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={onToggle}
-      style={{
-        width: 38,
-        height: 21,
-        borderRadius: 999,
-        background: checked ? '#18181B' : '#E2E2E7',
-        padding: 2,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: checked ? 'flex-end' : 'flex-start',
-        transition: 'background-color 180ms ease',
-        flexShrink: 0,
-      }}
-    >
-      <motion.span
-        layout
-        transition={GROK_SPRING_SNAPPY}
-        style={{
-          width: 17,
-          height: 17,
-          borderRadius: 999,
-          background: '#FFFFFF',
-          boxShadow: '0 1px 2px rgba(0,0,0,0.16)',
-        }}
-      />
-    </button>
-  </div>
 );

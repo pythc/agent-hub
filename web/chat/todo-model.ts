@@ -1,7 +1,25 @@
-import type { ChatSessions } from '../../src/chat.ts'
+// The two chat clients share the Todo projection from the public Chat snapshot.
+type Step = {
+  id: string
+  title: string
+  state: 'pending' | 'running' | 'completed' | 'blocked'
+  after?: string[]
+  assistantId?: string
+  assistantIds?: string[]
+}
 
-export type TodoPlan = ReturnType<ChatSessions['view']>['publicPlans'][number]
-type Step = TodoPlan['steps'][number]
+export type TodoPlan = {
+  id: string
+  runId: string
+  title: string
+  todo?: true
+  live: boolean
+  steps: Step[]
+  createdAt?: number
+  updatedAt?: number
+  workerId?: string
+  ticketId?: string
+}
 
 // History pages overlap at run boundaries. A missing board in a refreshed run
 // is authoritative too: removing its last item removes the card.

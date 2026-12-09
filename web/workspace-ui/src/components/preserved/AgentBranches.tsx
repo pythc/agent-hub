@@ -1,6 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Check } from 'lucide-react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Check, ChevronDown, ListChecks } from 'lucide-react';
 import { BlobMascot } from '../BlobMascot';
+import { GrokTodoList } from '../GrokTodoList';
 import type { GrokBotState } from '../../engine/grok-player.js';
 import { timelineWindowMs, useTimelineMotion, useTimelineViewport } from './use-timeline-viewport';
 import { TimelineTrack } from './timeline-track';
@@ -255,6 +256,8 @@ export function AgentBranches({
   const overview = overviewAt !== undefined;
   const [selectedId, setSelectedId] = useState<string>();
   const [hoveredId, setHoveredId] = useState<string>();
+  const [childrenOpen, setChildrenOpen] = useState(true);
+  const childRowsId = useId();
   const hasAssistants = assistants.length > 0;
   const motion = useTimelineMotion();
   const lanes = useMemo(() => assistantLanes(assistants), [assistants]);
@@ -307,13 +310,14 @@ export function AgentBranches({
     return () => observer.disconnect();
   }, [hasAssistants, track]);
 
-  const rows = lanes.map((assistant) => ({
+  const allRows = lanes.map((assistant) => ({
     ...assistant,
     tone: tones[assistant.ordinal % tones.length]!,
     name: assistant.name || assistant.title || assistant.template || '助手 ' + (assistant.ordinal + 1),
     shortTitle: assistant.shortTitle || assistant.title || '助手任务',
     ...status(assistant),
   }));
+  const rows = childrenOpen ? allRows : [];
   const selected = rows.find((row) => row.id === selectedId);
   const ancestry: string[] = [];
   for (
@@ -364,7 +368,7 @@ export function AgentBranches({
   const height = (rows.length + 1) * laneHeight;
   const contexts = [
     { id: 'lead', name: rootName, tone: 'blue', usage: primaryUsage },
-    ...rows.map((row) => ({ ...row, usage: row as ContextReading })),
+    ...allRows.map((row) => ({ ...row, usage: row as ContextReading })),
   ];
   const capacities = new Set(contexts.map((item) => item.usage?.capacity));
   const capacity = capacities.size === 1 ? primaryUsage?.capacity : undefined;
@@ -446,7 +450,21 @@ export function AgentBranches({
                   {running && !leadRunning ? '已回复' : '调度'}
                 </span>
               </span>
+              {hasAssistants && (
+                <button
+                  type="button"
+                  className="rp-branch__child-toggle"
+                  aria-controls={childRowsId}
+                  aria-expanded={childrenOpen}
+                  aria-label={childrenOpen ? '收起子智能体' : '展开子智能体'}
+                  title={`${childrenOpen ? '收起' : '展开'} ${assistants.length} 个子智能体`}
+                  onClick={() => { setHoveredId(undefined); setChildrenOpen(value => !value); }}
+                >
+                  <ChevronDown size={13} aria-hidden="true" />
+                </button>
+              )}
             </div>
+            <div id={childRowsId} hidden={!childrenOpen}>
             {rows.map((row) => (
               <button
                 type="button"
@@ -484,9 +502,16 @@ export function AgentBranches({
                     {row.name}
                   </span>
                   <span className="rp-branch__dock-sub">{row.label}</span>
+                  {!!row.todo?.steps.length && (
+                    <span className="rp-branch__dock-todos" title="查看子智能体清单">
+                      <ListChecks size={11} aria-label="任务清单" />
+                      {row.todo.steps.filter(step => step.state === 'completed').length}/{row.todo.steps.length}
+                    </span>
+                  )}
                 </span>
               </button>
             ))}
+            </div>
           </div>
           <TimelineTrack
             track={track}
@@ -582,7 +607,7 @@ export function AgentBranches({
                   })}
                 </svg>
                 <div className="rp-branch__markers">
-                  {branchPoints(lanes, 'createdAt')
+                  {branchPoints(rows, 'createdAt')
                     .filter((point) => visible(point.at))
                     .map(({ at, parent }) => (
                       <span
@@ -593,7 +618,7 @@ export function AgentBranches({
                         aria-hidden="true"
                       />
                     ))}
-                  {branchPoints(lanes, 'collectedAt')
+                  {branchPoints(rows, 'collectedAt')
                     .filter((point) => visible(point.at))
                     .map(({ at, parent, count }) => (
                       <span
@@ -607,7 +632,7 @@ export function AgentBranches({
                     ))}
                 </div>
                 <TimelinePeerLinks
-                  links={peerLinks}
+                  links={childrenOpen ? peerLinks : []}
                   rows={rows}
                   x={x}
                   y={laneY}
@@ -770,6 +795,9 @@ export function AgentBranches({
             </ol>
           )}
           {selected.error && <p>{selected.error}</p>}
+          {!!selected.todo?.steps.length && (
+            <GrokTodoList key={selected.todo.id} todo={selected.todo} label="子智能体清单" initiallyOpen />
+          )}
         </div>
       )}
       <footer className="rp-branch__ctx">
@@ -785,7 +813,7 @@ export function AgentBranches({
           </span>
         </div>
         <ul className="rp-branch__ctx-grid">
-          {contexts.map(({ id, name, tone, usage }) => {
+          {(childrenOpen ? contexts : contexts.slice(0, 1)).map(({ id, name, tone, usage }) => {
             const knownCapacity = !!usage?.capacity && usage.capacity > 0;
             const fill =
               usage?.inputTokens == null

@@ -61,6 +61,7 @@ export interface WorkItem extends WorkOwner {
   collectedAt?: number
   dependencies?: string[]
   timelineTitle?: string
+  assistantName?: string
   creationGroup?: string
   timelineStages?: AssistantStage[]
   pid?: number
@@ -236,7 +237,7 @@ export class WorkManager {
   }
   return jobs.filter(job=>currentToolName(job.shellTool ?? '')==='workspace_shell'||commands.has(job.id))
  }
- private create(owner:WorkOwner,kind:WorkItem['kind'],requestId:string,body:{command?:string;prompt?:string;connectorReads?:PinnedRead[];shellTool?:ShellTool;inputMode?:InputMode;backgroundSession?:string;commandSandbox?:true;timelineTitle?:string;creationGroup?:string;assistantId?:string;assistantParentId?:string}){
+ private create(owner:WorkOwner,kind:WorkItem['kind'],requestId:string,body:{command?:string;prompt?:string;connectorReads?:PinnedRead[];shellTool?:ShellTool;inputMode?:InputMode;backgroundSession?:string;commandSandbox?:true;timelineTitle?:string;assistantName?:string;creationGroup?:string;assistantId?:string;assistantParentId?:string}){
   this.assert(owner)
   const key=this.key(owner,requestId),previous=this.store.get<string>('work-request',key)
   if(previous){
@@ -325,7 +326,7 @@ export class WorkManager {
   return entries.map(({item})=>this.view(this.store.get<WorkItem>('work',item.id)!))
  }
  /** No model or tool can run until every reservation in this batch has committed. */
- reserveAgents(owner: WorkOwner, requests: readonly {prompt:string;requestId:string;connectorReads?:PinnedRead[];timelineTitle?:string;creationGroup?:string;assistantId?:string;assistantParentId?:string}[]) {
+ reserveAgents(owner: WorkOwner, requests: readonly {prompt:string;requestId:string;connectorReads?:PinnedRead[];timelineTitle?:string;assistantName?:string;creationGroup?:string;assistantId?:string;assistantParentId?:string}[]) {
   return this.store.atomic(()=>{
    const entries = requests.map(({ requestId, ...body }) => this.create(owner, 'agent', requestId, body),
    )
@@ -463,7 +464,7 @@ export class WorkManager {
    }finally{closeSync(fd)}
   }
   const output=textPage(window,0,limit).text,next=offset+output.length
-  const {patchRoots,contendedRoots,reviewBasis,shellTool,fileProposals,executionPrompt,appEvidence,messageReceipts,toolDigest,assistantParentId,userStopped,startedAt,collectedAt,dependencies,timelineTitle,timelineStages,creationGroup,...publicItem}=item
+  const {patchRoots,contendedRoots,reviewBasis,shellTool,fileProposals,executionPrompt,appEvidence,messageReceipts,toolDigest,assistantParentId,assistantName,userStopped,startedAt,collectedAt,dependencies,timelineTitle,timelineStages,creationGroup,...publicItem}=item
   return {...publicItem,output,outputOffset:offset,nextOffset:next<characters?next:null,outputCharacters:characters,resource:'job/'+item.id}
  }
  read(owner:WorkOwner,id:string,offset=0,limit=resourcePage.defaultCharacters){return this.view(this.own(owner,id),offset,limit)}

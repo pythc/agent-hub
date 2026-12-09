@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MascotVariant } from '../components/BlobMascot';
 import type { ApprovalMode, AttachedFileItem, ChatSkillItem, DirectProject, ModelConnection, QuotedMessageRef, ReasoningEffort } from '../data/harness';
 import type { ChoiceOption } from '../data/bots';
+import { requestIndicatorMs } from '../data/roppo-request';
 import { readTeamFile, savedDraftTeam, saveDraftTeam, teamDraftError, type TeamDraft } from '../../../chat/team-template-draft';
 import { chat, command, preferences, request, threadPath, WorkspaceRequestError } from './api';
 import type { Attachment, Bootstrap, Checkpoints, Conversation, Effort, SkillEntry, Snapshot, TeamUsage, Usage } from './contracts';
@@ -25,6 +26,19 @@ const fail = (report: (message: string) => void, error: unknown) => {
   if (!(error instanceof DOMException && error.name === 'AbortError')) report(error instanceof Error ? error.message : '操作未完成，请稍后重试。');
 };
 
+function waitingForFirstReply(view?: Snapshot) {
+  if (!view?.run) return false;
+  const run = view.run;
+  if (!working(run.state) || view.harnessCards.length || view.pendingCards?.length ||
+    view.approvals.some(card => (card.state ?? card.status) === 'pending') ||
+    view.planning?.state === 'review' || view.planning?.state === 'question') return false;
+  return !view.messages.some(message => message.runId === run.id && message.role !== 'user' &&
+    !message.commentary && !message.opening && message.text.trim()) &&
+    !view.calls.some(call => call.runId === run.id && call.kind === 'tool' && call.state === 'running') &&
+    !view.publicPlans?.some(plan => plan.todo && plan.live && plan.runId === run.id &&
+      plan.steps.some(step => step.state === 'running'));
+}
+
 export function useWorkspace(report: (message: string) => void) {
   const [startup, setStartup] = useState<Bootstrap>();
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -42,9 +56,12 @@ export function useWorkspace(report: (message: string) => void) {
   const [approvalMode, setApproval] = useState<ApprovalMode>('ask');
   const [variants, setVariants] = useState<Record<string, MascotVariant>>(() => preferences.read('variants', {}));
   const capabilityCache = useRef(new Map<string, Promise<{ models: string[]; reasoning?: { efforts?: Effort[] } }>>());
+  const settingsOpened = useRef(false);
   const [attachments, setAttachments] = useState<AttachedFileItem[]>([]);
   const [uploading, setUploading] = useState(0);
   const [sending, setSending] = useState('');
+  const [requesting, setRequesting] = useState<ReadonlySet<string>>(() => new Set());
+  const requestTimers = useRef(new Map<string, number>());
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [earlier, setEarlier] = useState<Snapshot['messages']>([]);
   const [hasEarlier, setHasEarlier] = useState(true);
@@ -55,7 +72,28 @@ export function useWorkspace(report: (message: string) => void) {
   const current = snapshot?.conversation.id === selected ? snapshot : undefined;
   const selectedRow = current?.conversation ?? conversations.find(item => item.id === selected);
   selection.current = selected;
-  const isRunning = sending === selected && !!selected || working(current?.run?.state) || current?.reply?.state === 'running';
+  const isSending = sending === selected && !!selected;
+  const isRunning = isSending || working(current?.run?.state) || current?.reply?.state === 'running';
+  const requestingConversations = useMemo(() => {
+    if (!selected || (!isSending && !waitingForFirstReply(current)) || requesting.has(selected)) return requesting;
+    return new Set([...requesting, selected]);
+  }, [current, isSending, requesting, selected]);
+  const showRequest = useCallback((id: string) => {
+    window.clearTimeout(requestTimers.current.get(id));
+    setRequesting(previous => previous.has(id) ? previous : new Set([...previous, id]));
+    requestTimers.current.set(id, window.setTimeout(() => {
+      requestTimers.current.delete(id);
+      setRequesting(previous => {
+        const next = new Set(previous);
+        next.delete(id);
+        return next;
+      });
+    }, requestIndicatorMs));
+  }, []);
+  useEffect(() => {
+    const timers = requestTimers.current;
+    return () => { for (const timer of timers.values()) window.clearTimeout(timer); timers.clear(); };
+  }, []);
   const canLoadTeam = !!startup && !isRunning && (!selected || (
     selectedRow?.executionMode === 'direct' && !selectedRow.sequence &&
     !selectedRow.archived && !selectedRow.forkedFrom && !selectedRow.team
@@ -128,6 +166,23 @@ export function useWorkspace(report: (message: string) => void) {
   }, [report, select]);
 
   const hasOtherConversations = conversations.length > 1;
+  const refreshModelsAfterSettings = useCallback(() => { settingsOpened.current = true; }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const refreshModels = () => {
+      if (!settingsOpened.current) return;
+      settingsOpened.current = false;
+      void request<Bootstrap['models']>(chat + '/direct-models', { signal: controller.signal }).then(models => {
+        if (controller.signal.aborted) return;
+        capabilityCache.current.clear();
+        setStartup(data => data && { ...data, models });
+        setModelCatalog(modelDefaults(models));
+      }).catch(error => fail(report, error));
+    };
+    window.addEventListener('focus', refreshModels);
+    return () => { controller.abort(); window.removeEventListener('focus', refreshModels); };
+  }, [report]);
+
   useEffect(() => {
     if (!hasOtherConversations) return;
     const controller = new AbortController();
@@ -239,9 +294,12 @@ export function useWorkspace(report: (message: string) => void) {
     if (!pending) {
       pending = request('/model-connections/capabilities?' + key);
       cache.set(key, pending);
-      void pending.catch(() => cache.delete(key));
+      void pending.catch(() => {
+        if (cache.get(key) === pending) cache.delete(key);
+      });
     }
     const data = await pending;
+    if (cache.get(key) !== pending) return;
     setModelCatalog(items => items.map(item => item.id !== backend ? item : {
       ...item,
       models: Array.from(new Set([model ?? item.defaultModel, ...data.models])).filter(Boolean).map(id => ({
@@ -348,6 +406,7 @@ export function useWorkspace(report: (message: string) => void) {
       const id = await ensureThread();
       activeSend.current = { id, clientMessageId };
       setSending(id);
+      showRequest(id);
       const freeQuestion = current?.harnessCards?.find(card => card.kind === 'question' && !card.request.options?.length && card.request.allowCustom !== false);
       if (freeQuestion && !draft.attachments.length && !draft.skill && !teamDraft) {
         await command(threadPath(id, '/harness-cards'), { runId: freeQuestion.runId, id: freeQuestion.id, kind: 'question', answer: draft.text });
@@ -375,7 +434,7 @@ export function useWorkspace(report: (message: string) => void) {
       activeSend.current = undefined;
       setSending('');
     }
-  }, [canLoadTeam, current, ensureThread, readingTeam, refresh, report, restoreTeam, saveTeam, teamDraft, uploading]);
+  }, [canLoadTeam, current, ensureThread, readingTeam, refresh, report, restoreTeam, saveTeam, showRequest, teamDraft, uploading]);
   const stop = useCallback(async (target = selection.current) => {
     if (!target) return;
     const sending = activeSend.current;
@@ -457,13 +516,13 @@ export function useWorkspace(report: (message: string) => void) {
   }, [conversations, current, earlier, variants, primary]);
 
   return {
-    bots, selected, select, selectedRow, current, skills, modelCatalog, loadCapabilities, approvalMode,
+    bots, selected, select, selectedRow, current, skills, modelCatalog, loadCapabilities, refreshModelsAfterSettings, approvalMode,
     projects: (startup?.projects ?? []).map(item => ({ id: item.id, label: item.label ?? item.cwd.split('/').at(-1) ?? item.id,
       cwd: item.cwd, sandbox: item.sandbox ?? 'read-only', branch: '' } satisfies DirectProject)),
     connectors: (startup?.tools ?? []).map(item => ({ id: item.id, name: item.label, category: item.transport,
       connected: item.enabled, statusText: item.enabled ? '已启用' : '已停用', latencyMs: 0 })),
     title: title(selectedRow?.title), user: startup?.user?.displayName,
-    isRunning, canLoadTeam, teamDraft, readingTeam, loadTeamFile,
+    isRunning, requestingConversations, canLoadTeam, teamDraft, readingTeam, loadTeamFile,
     removeTeamDraft: () => saveTeam(selection.current, null),
     attachments, upload, removeAttachment, uploading: uploading > 0,
     create, ensureThread, rename, remove, chooseModel, changeApproval, send, stop, answerApproval, answerChoice, confirmPlan, refresh,

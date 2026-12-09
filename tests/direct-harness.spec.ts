@@ -3195,6 +3195,7 @@ it('publishes two live phases for one assistant and keeps timeline labels out of
   const f = fixture(async request => {
     if(request.role==='subagent'){
       expect(JSON.parse(request.input)).not.toHaveProperty('title')
+      expect(JSON.parse(request.input)).not.toHaveProperty('name')
       const id=randomUUID()
       expect((await request.onTool!('assistant_progress',{title:'检索鉴权入口'},id)).success).toBe(true)
       expect((await request.onTool!('assistant_progress',{title:'重放不会新增阶段'},id)).success).toBe(true)
@@ -3202,17 +3203,17 @@ it('publishes two live phases for one assistant and keeps timeline labels out of
       await use(request,'assistant_progress',{title:'核对刷新测试'})
       return 'verified'
     }
-    await use(request,'direct_delegate',{tasks:[{title:'检查鉴权',task:'Inspect auth and verify refresh tests.',files:[]}]})
+    await use(request,'direct_delegate',{tasks:[{name:'鉴权审查',title:'检查鉴权',task:'Inspect auth and verify refresh tests.',files:[]}]})
     return 'finished'
   })
   const run=f.send('Check auth with an assistant',true)
   const assistant=()=>f.h.chat.view(f.c.id,'owner').assistants[0]
   try{
     await f.wait(()=>assistant()?.stages?.length===1)
-    expect(assistant()).toMatchObject({title:'检查鉴权', state:'running', stages:[{title:'检索鉴权入口'}]})
+    expect(assistant()).toMatchObject({name:'鉴权审查',title:'检查鉴权', state:'running', stages:[{title:'检索鉴权入口'}]})
   }finally{release.resolve()}
   await f.settle(run)
-  expect(assistant()).toMatchObject({state:'completed',stages:[{title:'检索鉴权入口'},{title:'核对刷新测试'}]})
+  expect(assistant()).toMatchObject({name:'鉴权审查',state:'completed',stages:[{title:'检索鉴权入口'},{title:'核对刷新测试'}]})
   expect(assistant()!.stages![1]!.at).toBeGreaterThanOrEqual(assistant()!.stages![0]!.at)
 })
 

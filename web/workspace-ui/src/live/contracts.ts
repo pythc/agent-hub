@@ -1,6 +1,7 @@
 import type { ApprovalMode, CheckpointRecord, ContextUsageSnapshot, ModelConnection, ReasoningEffort } from '../data/harness';
 import type { LeadCall, TimelineAssistant } from '../components/preserved/timeline-types';
 import type { PreservedToolCall } from '../components/preserved/ThinkingActivityCard';
+import type { TodoPlan } from '../../../chat/todo-model';
 
 export interface Conversation {
   id: string;
@@ -81,7 +82,7 @@ export interface Message {
   createdAt: number;
   commentary?: boolean;
   opening?: boolean;
-  quote?: { messageId: string; text?: string; excerpt?: string; role?: 'user' | 'assistant'; label?: string; speaker?: string };
+  quote?: { messageId: string; text?: string; excerpt?: string; role?: 'user' | 'assistant'; label?: string; speaker?: string; speakerId?: string };
   speaker?: { id: string; label: string; kind: string };
   attachments?: Attachment[];
   deliveries?: Delivery[];
@@ -133,6 +134,7 @@ export interface Snapshot {
   harnessCards: HarnessCard[];
   pendingCards?: Array<{ kind: string; question?: { id: string; question: string; options?: Choice[] }; approval?: Approval }>;
   approvals: Approval[];
+  publicPlans?: TodoPlan[];
   planning?: Planning | null;
   schedules: Schedule[];
   deliveries: Delivery[];

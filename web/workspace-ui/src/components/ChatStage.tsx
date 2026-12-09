@@ -10,7 +10,6 @@ import {
   FileDiff,
   FileText,
   FolderOpen,
-  PanelRightOpen,
   Quote,
   TerminalSquare,
   X,
@@ -39,6 +38,7 @@ import {
 import { ThinkingActivityCard } from './preserved/ThinkingActivityCard';
 import { InspectorTabId } from './RightInspector';
 import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
+import { RoppoRequestAvatar } from './RoppoRequestAvatar';
 
 interface ChatStageProps {
   bot: BotProfile;
@@ -47,9 +47,8 @@ interface ChatStageProps {
   botState: GrokBotState;
   messages: ChatMessageItem[];
   isTyping: boolean;
+  requesting: boolean;
   onStopStreaming: () => void;
-  inspectorOpen: boolean;
-  onToggleInspector: () => void;
   onOpenInspectorTab: (tab: InspectorTabId) => void;
   companionOpen: boolean;
   onToggleCompanion: () => void;
@@ -216,9 +215,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   botState,
   messages,
   isTyping,
+  requesting,
   onStopStreaming,
-  inspectorOpen,
-  onToggleInspector,
   onOpenInspectorTab,
   companionOpen,
   onToggleCompanion,
@@ -426,7 +424,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
             whileHover={{ scale: 1.03 }}
             whileTap={{ scale: 0.96 }}
             onClick={onToggleCompanion}
-            title={`查看 ${bot.name} 详情`}
+            title={`查看 ${bot.name} 详情${requesting ? ' · 正在请求' : ''}`}
             style={{
               pointerEvents: 'auto',
               display: 'inline-flex',
@@ -448,9 +446,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                 overflow: 'hidden',
               }}
             >
-              {/* 44px keeps the whole mascot box inscribed in the 64px circle,
-                  so corner props can never touch the round edge */}
-              <BlobMascot variant={mascotVariant} size={44} state={botState} />
+              <RoppoRequestAvatar key={bot.id} variant={mascotVariant} state={botState} size={44} requesting={requesting} />
             </span>
             <span
               style={{
@@ -476,38 +472,6 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           </motion.button>
         )}
 
-        {/* Top-Right Inspector Restore Button (only when Right Panel is collapsed) */}
-        {!inspectorOpen && (
-          <div
-            style={{
-              position: 'absolute',
-              right: 0,
-              display: 'flex',
-              alignItems: 'center',
-              pointerEvents: 'auto',
-            }}
-          >
-            <motion.button
-              type="button"
-              whileHover={{ backgroundColor: '#ECECEF', color: '#18181B' }}
-              whileTap={{ scale: 0.92 }}
-              onClick={onToggleInspector}
-              title="展开右侧工作台"
-              style={{
-                width: 30,
-                height: 30,
-                borderRadius: 999,
-                background: '#F4F4F6',
-                color: '#52525B',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <PanelRightOpen size={14.5} />
-            </motion.button>
-          </div>
-        )}
       </div>
 
       {/* Top-Pill Anchored Companion Popover (ONLY opens from top Roppo pill!) */}

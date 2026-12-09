@@ -15,7 +15,6 @@ import {
   Globe,
   Maximize2,
   Minimize2,
-  PanelRightClose,
   Plus,
   Search,
   TerminalSquare,
@@ -41,6 +40,7 @@ import {
   GrokTerminalView,
 } from './RightWorkbenchTools';
 import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
+import { SidebarToggle } from './SidebarToggle';
 
 export type InspectorTabId =
   | 'home'
@@ -65,7 +65,7 @@ interface RightInspectorProps {
   onSelectTab: (tab: InspectorTabId) => void;
   onOpenTab: (tab: InspectorTabId) => void;
   onCloseTab: (tab: InspectorTabId) => void;
-  onClose: () => void;
+  onToggleOpen: () => void;
   usage: ContextUsageSnapshot;
   onCompactContext: () => void;
   checkpoints: CheckpointRecord[];
@@ -114,7 +114,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onSelectTab,
   onOpenTab,
   onCloseTab,
-  onClose,
+  onToggleOpen,
   usage,
   onCompactContext,
   checkpoints,
@@ -202,10 +202,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const isWide = maximized || width >= 500;
 
   return (
-    <AnimatePresence initial={false}>
+    <>
+      <SidebarToggle side="right" open={open} onToggle={onToggleOpen} />
+      <AnimatePresence initial={false}>
       {open && (
         <motion.aside
           key="grok-right-workbench"
+          id="workspace-right-inspector"
           initial={maximized ? { opacity: 0 } : { width: 0, opacity: 0 }}
           animate={
             maximized
@@ -285,7 +288,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                padding: reserveLeftToggle ? '10px 12px 8px 46px' : '10px 12px 8px',
+                padding: reserveLeftToggle ? '10px 46px 8px 46px' : '10px 46px 8px 12px',
                 gap: 6,
                 borderBottom: '1px solid rgba(0, 0, 0, 0.045)',
               }}
@@ -421,24 +424,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   ) : (
                     <Maximize2 size={13.5} />
                   )}
-                </motion.button>
-                <motion.button
-                  type="button"
-                  whileHover={{ backgroundColor: '#F3F3F5', color: '#18181B' }}
-                  whileTap={{ scale: 0.92 }}
-                  onClick={onClose}
-                  title="收起右侧栏"
-                  style={{
-                    width: 27,
-                    height: 27,
-                    borderRadius: 999,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: '#6E6E76',
-                  }}
-                >
-                  <PanelRightClose size={14.5} />
                 </motion.button>
               </div>
             </div>
@@ -681,6 +666,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </div>
         </motion.aside>
       )}
-    </AnimatePresence>
+      </AnimatePresence>
+    </>
   );
 };

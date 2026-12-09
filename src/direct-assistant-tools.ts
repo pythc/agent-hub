@@ -18,7 +18,8 @@ export const delegateInput = z
         z
           .object({
             task: z.string().trim().min(1).max(8000).describe('Assignment and desired result.'),
-            title: z.string().trim().min(1).max(80).optional().describe('Short sidebar title in the user’s language.'),
+            name: z.string().trim().min(1).max(48).optional().describe('Assistant name chosen by the parent.'),
+            title: z.string().trim().min(1).max(80).optional().describe('Short title for the assigned task.'),
             template: z.string().max(130).optional(),
             fork: z.literal(true).optional().describe('Inherit the parent conversation history.'),
             todoId: z.string().trim().min(1).max(64).optional().describe('Optional checklist item ID.'),

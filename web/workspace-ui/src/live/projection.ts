@@ -12,12 +12,13 @@ export const title = (value?: string) => value?.trim() || '新助理';
 export const sizeLabel = (n: number) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 const variants: MascotVariant[] = ['slack-manager', 'harness-audit', 'x-intel', 'x-ops'];
 
+function assistantName(assistant?: Assistant) {
+  return assistant?.name?.trim() || assistant?.title?.trim() || assistant?.template?.trim() || undefined;
+}
+
 export function timelineAssistants(items: readonly Assistant[]): TimelineAssistant[] {
   return items.map((item, index) => ({
-    ...item, name: agentDisplayName, variant: variants[index % variants.length],
-    peerEvents: item.peerEvents?.map(event => ({
-      ...event, senderName: agentDisplayName, recipientName: agentDisplayName,
-    })),
+    ...item, name: assistantName(item), variant: variants[index % variants.length],
   }));
 }
 
@@ -29,7 +30,7 @@ export function timelineCalls(snapshot?: Snapshot): LeadCall[] {
 }
 
 function toolEntry(call: Call): PreservedProcessEntry {
-  const workerName = call.workerName ? agentDisplayName : undefined;
+  const workerName = call.workerName;
   return {
     key: call.id, kind: 'tool', actorLabel: workerName, at: call.startedAt,
     call: { id: call.id, name: call.name, kind: call.kind === 'status' ? 'status' : 'tool',
@@ -56,9 +57,10 @@ function message(value: Message, id: string): ChatMessageItem {
   return {
     id: value.id, role: value.role === 'user' ? 'user' : 'bot',
     paragraphs: value.text ? value.text.split(/\n\s*\n/) : [],
-    senderName: value.speaker?.kind === 'worker' ? agentDisplayName : undefined,
+    senderName: value.speaker?.kind === 'worker' ? value.speaker.label : undefined,
     quote: value.quote && {
-      speaker: value.quote.role === 'assistant' ? agentDisplayName : value.quote.label || value.quote.speaker || '',
+      speaker: value.quote.speakerId === 'direct' ? agentDisplayName : value.quote.label || value.quote.speaker
+        || (value.quote.role === 'assistant' ? agentDisplayName : ''),
       text: value.quote.excerpt ?? value.quote.text ?? '',
     },
     attachments: files.length ? files : undefined,
@@ -177,7 +179,7 @@ export function contextUsage(usage: Usage | undefined, team: TeamUsage[] | undef
     teamActors: team?.flatMap(row => {
       if (row.inputTokens === null) return [];
       const assistant = snapshot?.assistants?.find(a => a.id === row.agentId || a.assistantId === row.agentId);
-      return [{ id: row.activity, name: agentDisplayName,
+      return [{ id: row.activity, name: row.role === 'router' ? agentDisplayName : assistantName(assistant) || row.workerId || '子智能体',
         role: row.role, model: row.model ?? '', inputTokens: row.inputTokens,
         cachedInputTokens: row.cachedInputTokens ?? 0, capacity: row.capacity ?? 0, taskLabel: assistant?.shortTitle ?? '' }];
     }),
@@ -195,7 +197,7 @@ export function checkpoints(page: Checkpoints | undefined, conversations: readon
     byPoint.set(branch.parent, siblings);
   }
   return (page?.records ?? []).map(point => ({
-    ...point, kind: point.kind === 'handoff' ? 'assistant' : point.kind, speaker: point.speaker ? agentDisplayName : undefined,
+    ...point, kind: point.kind === 'handoff' ? 'assistant' : point.kind,
     label: point.label || point.text.slice(0, 80), branches: byPoint.get(point.id),
   }));
 }

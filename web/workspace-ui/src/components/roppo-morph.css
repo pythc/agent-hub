@@ -1,0 +1,38 @@
+.roppo-request-avatar {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  vertical-align: middle;
+  isolation: isolate;
+}
+
+.roppo-request-avatar__native {
+  display: inline-flex;
+  transform-origin: center 85%;
+}
+
+.roppo-request-avatar[data-morphing='true'] .roppo-request-avatar__native {
+  pointer-events: none;
+}
+
+.roppo-request-avatar__native .roppo-eyes-box {
+  opacity: var(--roppo-eye-handoff, 1);
+}
+
+.roppo-morph {
+  display: block;
+}
+
+.roppo-morph__surface {
+  filter: var(--roppo-filter);
+}
+
+.roppo-morph__rotor {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+  opacity: 0;
+}

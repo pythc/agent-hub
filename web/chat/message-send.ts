@@ -4,15 +4,10 @@ import type {ChatQuote} from '../../src/chat-interactions.ts'
 import type {ChatSkillRef} from '../../src/chat-skills.ts'
 import {savedDraftTeam,teamDraftKey,type TeamDraft} from './team-template-draft.ts'
 import type {DraftQuote} from './message-interactions.tsx'
+import {read,write} from './chat-preference-storage.ts'
 
 export {savedDraftTeam,teamDraftKey} from './team-template-draft.ts'
-
-export function read(key:string,fallback=''){
-  try{return localStorage.getItem(key)??fallback}catch{return fallback}
-}
-export function write(key:string,value:string){
-  try{localStorage.setItem(key,value)}catch{}
-}
+export {read,write} from './chat-preference-storage.ts'
 export const draftKey=(id:string|null)=>'roppo.chat.draft.'+(id??'new')
 export const skillDraftKey=(id:string|null)=>'roppo.chat.draft.skill.'+(id??'new')
 export const planDraftKey=(id:string|null)=>'roppo.chat.draft.plan.'+(id??'new')

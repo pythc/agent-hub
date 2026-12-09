@@ -351,6 +351,7 @@ export interface DirectAssistant {
   waitingFor?: string[]
   peerEvents?: AssistantPeerEvent[]
   blocked?: boolean
+  name?: string
   title?: string
   stages?: AssistantStage[]
   task: string
@@ -742,7 +743,7 @@ export class DirectHarness {
         json_extract(body,'$.createdAt') AS createdAt, json_extract(body,'$.startedAt') AS startedAt,
         json_extract(body,'$.endedAt') AS endedAt, json_extract(body,'$.collectedAt') AS collectedAt,
         json_extract(body,'$.notify') AS notify, json_extract(body,'$.dependencies') AS dependencies, json_extract(body,'$.creationGroup') AS creationGroup,
-        json_extract(body,'$.timelineTitle') AS title, json_extract(body,'$.timelineStages') AS stages,
+        json_extract(body,'$.assistantName') AS name, json_extract(body,'$.timelineTitle') AS title, json_extract(body,'$.timelineStages') AS stages,
         json_extract(body,'$.prompt') ->> '$.task' AS task, json_extract(body,'$.prompt') ->> '$.template.id' AS template,
         json_extract(body,'$.result.report') AS report, json_extract(body,'$.error') AS error
       FROM records WHERE kind='work' AND json_extract(body,'$.ticketId') IN (SELECT value FROM json_each(?))
@@ -761,6 +762,7 @@ export class DirectHarness {
         collectedAt: row.collectedAt == null ? undefined : Number(row.collectedAt),
         collected: row.notify === 'collected' ? true : undefined,
         dependencies: typeof row.dependencies === 'string' ? JSON.parse(row.dependencies) as string[] : undefined,
+        ...(typeof row.name === 'string' && {name:row.name}),
         title: typeof row.title === 'string' ? row.title : undefined,
         stages: typeof row.stages === 'string' ? JSON.parse(row.stages) as AssistantStage[] : undefined,
         task: String(row.task ?? ''), template: row.template ? String(row.template) : undefined,
@@ -1301,7 +1303,7 @@ export class DirectHarness {
     const reserved=this.host.store.atomic(()=>{
       const latest=this.sessions.latest(conversation.id,identity)
       if(latest?.id!==item.id || latest.userStopped && run.resumeAssistantId!==identity)throw Error('Another assistant activation began')
-      const entries=this.reserve(owner,[{requestId:key,prompt:JSON.stringify(next),connectorReads:next.connectorReads,assistantId:identity,assistantParentId:this.sessions.parent(item),timelineTitle:item.timelineTitle}])
+      const entries=this.reserve(owner,[{requestId:key,prompt:JSON.stringify(next),connectorReads:next.connectorReads,assistantId:identity,assistantParentId:this.sessions.parent(item),assistantName:item.assistantName,timelineTitle:item.timelineTitle}])
       const entry=entries[0]!
       if(parentTodoId)linkDirectTodos(this.host.store,owner,[{todoId:parentTodoId,assistantId:entry.item.id}])
       if(entry.fresh){
@@ -1485,6 +1487,7 @@ export class DirectHarness {
       creationGroup: stableDigest(callId),
       prompt: JSON.stringify(child),
       connectorReads: child.connectorReads,
+      assistantName: tasks[index]?.name?.replace(/\s+/g, ' '),
       timelineTitle: shortAssistantTitle(tasks[index]?.title ?? '') || undefined,
       requestId: standbyId ? stableDigest(['resume',callId]) : stableDigest(
         JSON.stringify([

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { modifierEnterLabel } from '../../../chat/send-shortcut';
 import {
   ArrowLeft,
   ArrowUp,
@@ -17,7 +18,6 @@ import {
   Paperclip,
   Plus,
   Quote,
-  RotateCcw,
   Search,
   ShieldCheck,
   ShieldOff,
@@ -34,15 +34,14 @@ import {
   ChatSkillItem,
   ContextUsageSnapshot,
   EFFORT_LABELS,
-  findModelSpec,
   formatEffortLabel,
-  MODEL_CONNECTIONS,
-  type ModelConnection,
   QuotedMessageRef,
   ReasoningEffort,
   SendShortcutMode,
 } from '../data/harness';
 import { useWorkspaceData } from '../live/WorkspaceData';
+import { ComposerModelPicker } from './ComposerModelPicker';
+import { GrokTodoList } from './GrokTodoList';
 import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
 
 export type SlashCommandId =
@@ -83,7 +82,6 @@ const SLASH_COMMANDS: Array<{
   { id: 'plan', title: '先规划再执行', Icon: ClipboardList },
 ];
 
-const emptyConnection: ModelConnection = { id: '', label: '', defaultModel: '', models: [] };
 
 export interface UsageRingProps {
   fraction: number | null;
@@ -234,22 +232,13 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
   const [page, setPage] = useState<PalettePage>('commands');
   const [activeIndex, setActiveIndex] = useState(0);
 
-  // Model picker sub-state
-  const [browsingBackend, setBrowsingBackend] = useState(backendId);
   const live = useWorkspaceData();
+  const currentRun = live?.current?.run?.id;
+  const todo = live?.current?.publicPlans?.find(plan => plan.todo && plan.runId === currentRun && plan.steps.length);
   const teamDraft = live?.teamDraft;
   const teamName = teamDraft?.name ?? live?.selectedRow?.team?.name;
   const loadingTeam = !!live?.readingTeam;
   const skills = live?.skills ?? CHAT_SKILLS;
-  const connections = live?.modelCatalog ?? MODEL_CONNECTIONS;
-  const loadCapabilities = live?.loadCapabilities;
-  const report = live?.report;
-  useEffect(() => {
-    if (!paletteOpen || !loadCapabilities || (page !== 'model' && page !== 'model-list')) return;
-    const id = page === 'model' ? backendId : browsingBackend;
-    void loadCapabilities(id).catch(error => report?.(error.message));
-  }, [backendId, browsingBackend, loadCapabilities, page, paletteOpen, report]);
-  const [modelQuery, setModelQuery] = useState('');
   // Reference picker sub-state
   const [refQuery, setRefQuery] = useState('');
 
@@ -361,19 +350,6 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
       ? `${((usage.cachedInputTokens / usage.inputTokens) * 100).toFixed(1)}%`
       : null;
 
-  const connection = connections.find(item => item.id === backendId);
-  const currentModelSpec = live ? connection?.models.find(item => item.id === modelId) : findModelSpec(backendId, modelId).spec;
-  const effortStops: Array<ReasoningEffort | null> = [null, ...(currentModelSpec?.efforts ?? [])];
-  const currentEffortIdx = Math.max(0, effortStops.indexOf(effort));
-
-  const browsingConn = connections.find(item => item.id === browsingBackend) ?? connections[0] ?? emptyConnection;
-  const filteredModels = useMemo(() => {
-    const q = modelQuery.trim().toLowerCase();
-    return browsingConn.models.filter(
-      (m) => !q || m.id.toLowerCase().includes(q)
-    );
-  }, [browsingConn, modelQuery]);
-
   const filteredRefs = useMemo(() => {
     const q = refQuery.trim().toLowerCase();
     return referenceCandidates.filter(
@@ -400,8 +376,6 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
     }
     setPaletteSource(source);
     setPage(targetPage);
-    setBrowsingBackend(backendId);
-    setModelQuery('');
     setRefQuery('');
     setPaletteOpen(true);
   };
@@ -416,7 +390,6 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
     };
     switch (cmd) {
       case 'model':
-        setBrowsingBackend(backendId);
         openSubPage('model');
         break;
       case 'permissions':
@@ -528,6 +501,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
     }
   };
 
+  const modelPage = page === 'model' || page === 'model-list';
   const isNestedSubpage =
     (paletteSource === 'plus' || paletteSource === 'slash') &&
     page !== 'commands';
@@ -561,34 +535,28 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
         {paletteOpen && (
           <motion.div
             key="harness-composer-palette"
-            initial={{ opacity: 0, y: 10, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.97 }}
-            transition={GROK_SPRING_SNAPPY}
+            initial={modelPage ? { opacity: 0, transform: 'translateY(6px)' } : { opacity: 0, y: 10, scale: 0.97 }}
+            animate={modelPage ? { opacity: 1, transform: 'translateY(0px)' } : { opacity: 1, y: 0, scale: 1 }}
+            exit={modelPage ? { opacity: 0, transform: 'translateY(4px)' } : { opacity: 0, y: 8, scale: 0.97 }}
+            transition={modelPage
+              ? { duration: 0.16, ease: [0.22, 0.75, 0.25, 1] }
+              : GROK_SPRING_SNAPPY}
             style={{
               position: 'absolute',
               bottom: 'calc(100% + 10px)',
               left: page === 'context' ? 'auto' : 0,
               right: page === 'context' ? 0 : 'auto',
-              transformOrigin:
-                page === 'context' ? 'bottom right' : 'bottom left',
-              width:
-                page === 'ref'
-                  ? 380
-                  : page === 'model' || page === 'model-list'
-                    ? 340
-                    : page === 'context'
-                      ? 300
-                      : 316,
+              transformOrigin: page === 'context' ? 'bottom right' : 'bottom left',
+              width: modelPage ? 306 : page === 'ref' ? 380 : page === 'context' ? 300 : 316,
               maxWidth: '100%',
-              background: 'rgba(255, 255, 255, 0.97)',
-              backdropFilter: 'blur(20px)',
-              WebkitBackdropFilter: 'blur(20px)',
+              background: modelPage ? '#FFFFFF' : 'rgba(255, 255, 255, 0.97)',
+              backdropFilter: modelPage ? undefined : 'blur(20px)',
+              WebkitBackdropFilter: modelPage ? undefined : 'blur(20px)',
               border: '1px solid #E4E4EA',
-              borderRadius: 18,
-              boxShadow:
-                '0 18px 46px rgba(0, 0, 0, 0.11), 0 2px 6px rgba(0, 0, 0, 0.04)',
-              overflow: 'hidden',
+              borderRadius: modelPage ? 15 : 18,
+              boxShadow: modelPage ? 'var(--shadow-popover)'
+                : '0 18px 46px rgba(0, 0, 0, 0.11), 0 2px 6px rgba(0, 0, 0, 0.04)',
+              overflow: modelPage ? 'visible' : 'hidden',
               zIndex: 60,
             }}
           >
@@ -753,317 +721,20 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               </div>
             )}
 
-            {/* PAGE 2: Model Dial (Effort Slider + Model Entry) */}
-            {page === 'model' && (
-              <div style={{ padding: 13, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {isNestedSubpage && (
-                      <button
-                        type="button"
-                        onClick={() => setPage('commands')}
-                        style={{
-                          width: 24,
-                          height: 24,
-                          borderRadius: 8,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          color: '#52525B',
-                          background: '#F4F4F6',
-                        }}
-                      >
-                        <ArrowLeft size={14} />
-                      </button>
-                    )}
-                    <div>
-                      <div
-                        style={{
-                          fontSize: 13.5,
-                          fontWeight: 600,
-                          color: '#18181B',
-                        }}
-                      >
-                        思考强度：{formatEffortLabel(effort)}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setPage('model-list')}
-                        style={{
-                          marginTop: 2,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 3,
-                          fontSize: 12,
-                          color: '#52525B',
-                          fontWeight: 500,
-                        }}
-                      >
-                        <span>{modelId}</span>
-                        <ChevronRight size={13} />
-                      </button>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={effort === null}
-                    onClick={() => onChangeModel(backendId, modelId, null)}
-                    title="恢复模型默认思考强度"
-                    style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: 9,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: effort === null ? '#C8C8D0' : '#52525B',
-                      background: effort === null ? 'transparent' : '#F4F4F6',
-                    }}
-                  >
-                    <RotateCcw size={14} />
-                  </button>
-                </div>
-
-                {/* Effort Slider Track */}
-                <div style={{ padding: '4px 2px 2px' }}>
-                  <input
-                    type="range"
-                    min={0}
-                    max={effortStops.length - 1}
-                    step={1}
-                    value={currentEffortIdx}
-                    onChange={(e) => {
-                      const next = effortStops[Number(e.target.value)] ?? null;
-                      onChangeModel(backendId, modelId, next);
-                    }}
-                    style={{
-                      width: '100%',
-                      accentColor: '#18181B',
-                      cursor: 'pointer',
-                    }}
-                  />
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      marginTop: 5,
-                      gap: 4,
-                    }}
-                  >
-                    {effortStops.map((stop, idx) => {
-                      const isSel = idx === currentEffortIdx;
-                      return (
-                        <button
-                          key={stop ?? 'default'}
-                          type="button"
-                          onClick={() => onChangeModel(backendId, modelId, stop)}
-                          style={{
-                            fontSize: 11,
-                            fontWeight: isSel ? 600 : 400,
-                            color: isSel ? '#18181B' : '#8E8E95',
-                            padding: '2px 5px',
-                            borderRadius: 6,
-                            background: isSel ? '#EFEFF2' : 'transparent',
-                          }}
-                        >
-                          {stop === null ? '默认' : EFFORT_LABELS[stop]}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setPage('model-list')}
-                  style={{
-                    width: '100%',
-                    padding: '8px 11px',
-                    borderRadius: 11,
-                    background: '#F7F7F9',
-                    border: '1px solid #ECECF0',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    fontSize: 12.5,
-                    color: '#27272A',
-                  }}
-                >
-                  <span>切换模型与服务商连接</span>
-                  <ChevronRight size={14} color="#8E8E95" />
-                </button>
-              </div>
-            )}
-
-            {/* PAGE 2B: Choose Model Subpage */}
-            {page === 'model-list' && (
-              <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 9 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <button
-                    type="button"
-                    onClick={() => setPage('model')}
-                    style={{
-                      width: 24,
-                      height: 24,
-                      borderRadius: 8,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: '#52525B',
-                      background: '#F4F4F6',
-                    }}
-                  >
-                    <ArrowLeft size={14} />
-                  </button>
-                  <strong style={{ fontSize: 13.5, color: '#18181B' }}>
-                    选择模型
-                  </strong>
-                </div>
-
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <select
-                    value={browsingBackend}
-                    onChange={(e) => {
-                      setBrowsingBackend(e.target.value);
-                      setModelQuery('');
-                    }}
-                    style={{
-                      height: 30,
-                      padding: '0 8px',
-                      borderRadius: 9,
-                      border: '1px solid #E4E4E9',
-                      background: '#FFFFFF',
-                      fontSize: 12,
-                      color: '#18181B',
-                    }}
-                  >
-                    {connections.map((conn) => (
-                      <option key={conn.id} value={conn.id}>
-                        {conn.label}
-                      </option>
-                    ))}
-                  </select>
-                  <div
-                    style={{
-                      flex: 1,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 5,
-                      height: 30,
-                      padding: '0 8px',
-                      borderRadius: 9,
-                      border: '1px solid #E4E4E9',
-                      background: '#FFFFFF',
-                    }}
-                  >
-                    <Search size={12.5} color="#9A9AA3" />
-                    <input
-                      value={modelQuery}
-                      onChange={(e) => setModelQuery(e.target.value)}
-                      placeholder="搜索或输入模型名..."
-                      style={{ flex: 1, fontSize: 12, color: '#18181B' }}
-                    />
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 2,
-                    maxHeight: 220,
-                    overflowY: 'auto',
-                  }}
-                >
-                  {filteredModels.map((m) => {
-                    const selected =
-                      browsingBackend === backendId && m.id === modelId;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => {
-                          onChangeModel(browsingConn.id, m.id, null);
-                          setPaletteOpen(false);
-                        }}
-                        style={{
-                          width: '100%',
-                          padding: '8px 10px',
-                          borderRadius: 10,
-                          background: selected ? '#F2F4F8' : 'transparent',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 8,
-                          textAlign: 'left',
-                        }}
-                      >
-                        <div>
-                          <div
-                            style={{
-                              fontSize: 12.5,
-                              fontWeight: 600,
-                              color: '#18181B',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 6,
-                            }}
-                          >
-                            <span>{m.id}</span>
-                            {m.badge && (
-                              <span
-                                style={{
-                                  fontSize: 10,
-                                  fontWeight: 500,
-                                  padding: '1px 6px',
-                                  borderRadius: 999,
-                                  background: '#EFEFF3',
-                                  color: '#6E6E77',
-                                }}
-                              >
-                                {m.badge}
-                              </span>
-                            )}
-                          </div>
-                          <div style={{ fontSize: 11, color: '#8E8E95' }}>
-                            上下文 {(m.contextWindow / 1000).toFixed(0)}K tokens
-                          </div>
-                        </div>
-                        {selected && <Check size={14} color="#18181B" />}
-                      </button>
-                    );
-                  })}
-
-                  {modelQuery.trim() &&
-                    !filteredModels.some((m) => m.id === modelQuery.trim()) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onChangeModel(browsingConn.id, modelQuery.trim(), null);
-                          setPaletteOpen(false);
-                        }}
-                        style={{
-                          padding: '8px 10px',
-                          borderRadius: 10,
-                          background: '#F7F7F9',
-                          fontSize: 12.5,
-                          color: '#18181B',
-                          textAlign: 'left',
-                          fontWeight: 500,
-                        }}
-                      >
-                        使用自定义模型：{modelQuery.trim()}
-                      </button>
-                    )}
-                </div>
-              </div>
+            {modelPage && (
+              <ComposerModelPicker
+                browsing={page === 'model-list'}
+                backendId={backendId}
+                modelId={modelId}
+                effort={effort}
+                onBrowse={value => setPage(value ? 'model-list' : 'model')}
+                onBackToCommands={isNestedSubpage ? () => setPage('commands') : undefined}
+                onChooseModel={(backend, model) => {
+                  onChangeModel(backend, model, null);
+                  setPaletteOpen(false);
+                }}
+                onChooseEffort={next => onChangeModel(backendId, modelId, next)}
+              />
             )}
 
             {/* PAGE 3: Approval Policy (请求批准 / 无需审批) */}
@@ -1415,6 +1086,8 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
           transition: 'border-color 160ms ease, box-shadow 180ms ease',
         }}
       >
+        {todo && <GrokTodoList key={todo.id} todo={todo} />}
+
         {/* Mounted Draft Modifiers: Quote, Plan, Skill, Attachments */}
         <AnimatePresence initial={false}>
           {(quotedMessage || planMode || activeSkill || teamName || attachments.length > 0) && (
@@ -1864,7 +1537,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                   canSend
                     ? sendShortcut === 'enter'
                       ? '发送消息 · Enter'
-                      : '发送消息 · ⌘+Enter'
+                      : '发送消息 · ' + modifierEnterLabel
                     : '输入内容后可发送'
                 }
                 style={{
