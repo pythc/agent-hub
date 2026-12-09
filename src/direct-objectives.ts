@@ -8,8 +8,11 @@ import { modelSteps } from './execution-limits.ts'
 
 /** Links, usage and evidence have the same retention boundary as their owning work records. */
 export class DirectObjectives {
+  reportRevision = 0
+
   constructor(private readonly store: Store) {
     store.db.exec("CREATE INDEX IF NOT EXISTS work_objective_scope ON records(json_extract(body,'$.objectiveScope')) WHERE kind='work' AND json_type(body,'$.objectiveScope')='text'")
+    store.db.exec("CREATE INDEX IF NOT EXISTS work_shared_reports ON records(json_extract(body,'$.objectiveId'),json_extract(body,'$.assignmentId')) WHERE kind='work' AND json_type(body,'$.objectiveId')='text'")
   }
 
   private get(id: string) {
@@ -20,8 +23,9 @@ export class DirectObjectives {
 
   private initialize(source: WorkItem, limit: number, legacy: boolean) {
     const historical = legacy ? this.store.db.prepare(
-      "SELECT count(*) AS n FROM records u, json_each(u.body,'$.steps') s WHERE u.kind='model-usage' " +
-      "AND u.body ->> '$.agentId' IN (SELECT id FROM records WHERE kind='work' AND coalesce(body ->> '$.assistantId',id)=?) " +
+      "WITH RECURSIVE family(id) AS (SELECT id FROM records WHERE kind='work' AND coalesce(body ->> '$.assistantId',id)=? " +
+      "UNION SELECT w.id FROM records w JOIN family f ON w.body ->> '$.agentId'=f.id WHERE w.kind='work') " +
+      "SELECT count(*) AS n FROM records u, json_each(u.body,'$.steps') s WHERE u.kind='model-usage' AND u.body ->> '$.agentId' IN family " +
       "AND json_type(s.value,'$.inputTokens')='integer'"
     ).get(assistantIdentity(source)) : undefined
     this.store.put('work', source.id, {...source, objectiveId: source.id,
@@ -77,10 +81,23 @@ export class DirectObjectives {
     return budget ? {limit:budget.limit, remaining:Math.max(0, budget.limit - (budget.priorSteps ?? 0) - Object.keys(budget.admitted).length)} : undefined
   }
 
+  canReadSource(source: WorkItem, reader: WorkItem) {
+    if (!source.objectiveId || source.id === reader.id || source.objectiveId !== reader.objectiveId) return false
+    if (reader.handoffSources?.includes(source.id)) return true
+    return source.assignmentId === reader.assignmentId && source.depth === reader.depth &&
+      (source.assistantParentId ?? source.agentId) === (reader.assistantParentId ?? reader.agentId)
+  }
+
   sources(item: WorkItem) {
-    return (item.handoffSources ?? []).flatMap(id => {
+    if (!item.objectiveId) return []
+    const peers=this.store.db.prepare(
+      "SELECT id FROM records WHERE kind='work' AND json_type(body,'$.objectiveId')='text' AND json_extract(body,'$.objectiveId')=? " +
+      "AND json_extract(body,'$.assignmentId')=? AND id<>? AND (json_array_length(body,'$.reportCheckpoints')>0 OR json_type(body,'$.result.report')='text') ORDER BY rowid DESC"
+    ).all(item.objectiveId,item.assignmentId,item.id)
+    const ids=new Set([...(item.handoffSources ?? []),...peers.map(row=>String(row.id))])
+    return [...ids].flatMap(id => {
       const source=this.store.get<WorkItem>('work',id)
-      return source && savedWorkReport(source) ? [source] : []
+      return source && this.canReadSource(source,item) && savedWorkReport(source) ? [source] : []
     })
   }
 }

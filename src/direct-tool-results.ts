@@ -50,5 +50,5 @@ export const receiptInput = z
   .strict()
 
 export const directResourceInput = receiptInput.extend({
-  resource: z.union([receiptInput.shape.resource, z.templateLiteral(['job/', z.uuid(), '/report'])]),
+  resource: z.union([receiptInput.shape.resource, z.literal('work/reports'), z.templateLiteral(['job/', z.uuid(), '/report'])]),
 })

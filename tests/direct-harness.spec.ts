@@ -176,6 +176,35 @@ it('hands an interrupted report and remaining budget to a replacement with match
   expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('Comparative report delivered')
 })
 
+it('delivers a saved peer index once at the next existing tool call and keeps unrelated work private', async()=>{
+  const firstReady=gateForSibling(),saved=gateForSibling()
+  const f=fixture(async r=>{
+    const {task}=JSON.parse(r.input)
+    if(task==='peer writer'){
+      await firstReady.promise
+      await use(r,'report_checkpoint',{report:'Prior comparison',sources:['section 4']})
+      saved.resolve()
+      return 'Prior comparison, section 4'
+    }
+    if(task==='peer reader'){
+      firstReady.resolve()
+      await saved.promise
+      const pages=await r.onTool!('resource_read',{resource:'work/reports'},randomUUID())
+      expect(pages.success).toBe(true)
+      const entry=JSON.parse(pages.contentItems[0]!.text!).reports[0]
+      expect(entry.summary).toContain('Prior comparison')
+      expect(pages.contentItems.some(v=>v.text?.includes('Updated teammate report index'))).toBe(true)
+      const full=await use(r,'resource_read',{resource:entry.resource})
+      expect(full.text).toContain('section 4')
+      return 'Independent check'
+    }
+    const jobs=await use(r,'direct_delegate',{tasks:[{task:'peer writer',files:[],workKey:'shared-issue'},{task:'peer reader',files:[],workKey:'shared-issue'}]})
+    expect(jobs.map((j:any)=>j.state)).toEqual(['completed','completed'])
+    return 'Both reports delivered'
+  })
+  await f.settle(f.send('Verify shared report notifications',true))
+})
+
 it.each([true, false])('keeps parallel Todos advisory when delegation is available=%s', async available => {
   const f = fixture(async request => {
     expect(request.role).not.toBe('subagent')

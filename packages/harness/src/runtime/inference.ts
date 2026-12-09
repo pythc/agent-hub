@@ -33,6 +33,14 @@ interface InferenceContext {
   saved?: JsonObject
 }
 
+function reportingView(view: ContextView, evidence?: string): ContextView {
+  const messages = [...view.messages,{role:'user' as const,content:[reportInstruction,evidence].filter(Boolean).join('\n')}]
+  const tools: ContextView['tools'] = []
+  const serializedBytes = Buffer.byteLength(JSON.stringify({messages,tools}))
+  if (view.receipt) return {...view,messages,tools,receipt:{...view.receipt,afterBytes:serializedBytes}}
+  return {...view,messages,tools,serializedBytes}
+}
+
 type RetryPolicy = Required<NonNullable<RunOptions['modelRetry']>>
 
 function retryDelay(error: ModelProviderError, attempt: number, retry: RetryPolicy) {
@@ -84,11 +92,23 @@ export function inferenceRunner(
     for (let attempt = Number(prior?.attempt ?? 0) + 1; attempt <= retry.maxAttempts; attempt++) {
       signal.throwIfAborted()
       if (nextAt > Date.now()) await wait(nextAt - Date.now(), undefined, { signal })
+      let reportOnly = false
+      let project = ctx.project
+      if (options.objective) {
+        await ctx.authorize()
+        reportOnly = options.objective.admit(`${options.requestId}/${taskId}/${turn}/${attempt}`) === 'report'
+        if (reportOnly) {
+          const evidence = await options.objective.closingEvidence?.()
+          project = size => reportingView(ctx.project(size),evidence)
+        }
+        // The shared allowance and currently readable evidence can change between attempts.
+        prepared = undefined
+      }
       if (!prepared) {
         // A host counter can transmit the candidate. Cached retry measurements need only the dispatch check.
         if (provider.measure) await ctx.authorize()
         try {
-          prepared = await fitModelContext(provider, ctx.project, signal, target, rejectedInput)
+          prepared = await fitModelContext(provider, project, signal, target, rejectedInput)
         } catch (error) {
           emit(taskId, 'model.admission_rejected', {
             round: turn,
@@ -135,11 +155,7 @@ export function inferenceRunner(
         const response = await slots.run(true, async () => {
           await ctx.authorize()
           signal.throwIfAborted()
-          const phase = options.objective?.admit(`${options.requestId}/${taskId}/${turn}/${attempt}`)
-          const evidence = phase === 'report' ? await options.objective?.closingEvidence?.() : undefined
-          const messages = phase === 'report' ? [...view.messages, {role:'user' as const,
-            content:[reportInstruction,evidence].filter(Boolean).join('\n')}] : view.messages
-          const tools = phase === 'report' ? [] : view.tools
+          const {messages,tools} = view
           const held = meter.admit(
             provider,
             messages,
@@ -169,7 +185,7 @@ export function inferenceRunner(
           try {
             const reply = await provider.step({
               messages, tools,
-              ...(phase === 'report' && {reportOnly:true}),
+              ...(reportOnly && {reportOnly:true}),
               signal,
               onText:
                 options.onText &&
@@ -179,7 +195,7 @@ export function inferenceRunner(
                 }),
             })
             usage = modelUsage(reply.usage)
-            if (phase === 'report' && reply.calls.length) throw new ObjectiveBudgetExhausted()
+            if (reportOnly && reply.calls.length) throw new ObjectiveBudgetExhausted()
             signal.throwIfAborted()
             if (
               typeof reply.text !== 'string' ||

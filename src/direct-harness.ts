@@ -876,6 +876,11 @@ export class DirectHarness {
   }
   private async readResource(owner: WorkOwner, args: unknown, signal: AbortSignal) {
     const { resource, offset, limit } = directResourceInput.parse(args)
+    if (resource === 'work/reports') {
+      const current=owner.agentId && this.host.store.get<WorkItem>('work',owner.agentId)
+      if (!current) throw Error('Work report index requires an active assistant')
+      return response({reports:await this.handoffIndex(owner,current,undefined,signal) ?? []})
+    }
     if (!resource.startsWith('job/')) return this.readReceipt(owner, args)
     const id=resource.split('/')[1]!
     const job=this.host.store.get<WorkItem>('work',id)
@@ -898,7 +903,7 @@ export class DirectHarness {
       const job=this.host.store.get<WorkItem>('work',source.id)
       const reader=this.host.store.get<WorkItem>('work',recipient.id)
       const origin=job && this.host.store.get<ChatRun>('chat-run',job.assignmentId)
-      if (!job || !reader || !job.objectiveId || job.objectiveId!==reader.objectiveId || !reader.handoffSources?.includes(job.id) ||
+      if (!job || !reader || !this.objectives.canReadSource(job,reader) ||
           !origin || origin.conversationId!==this.context(owner.assignmentId).conversation.id ||
           origin.cancelled || origin.cancelRequested || job.userStopped || reader.userStopped ||
           this.host.memory.cleanup.blocked('chat-run',origin.id,origin) || this.host.memory.cleanup.blocked('work',job.id,job) ||
@@ -985,7 +990,7 @@ export class DirectHarness {
       if(item && recovery?.partialRecovery)for(const id of recovery.sourceReports ?? []){
         const source=this.host.store.get<WorkItem>('work',id)
         if(!source || id===item.id || source.ticketId!==item.ticketId || source.assignmentId!==item.assignmentId ||
-            !retainedAssistantReport(source) || this.host.memory.cleanup.blocked('work',id,source))
+            !savedWorkReport(source) || this.host.memory.cleanup.blocked('work',id,source))
           throw new ToolNotExecutedError('An original assistant report is unavailable')
         await this.authorizeAssistantOutput(owner,source,continuation)
       }
@@ -1005,10 +1010,13 @@ export class DirectHarness {
         this.assert(owner,signal)
         if(this.host.memory.cleanup.blocked('work',item.id,item))continue
         try{await this.authorizeAssistantOutput(owner,item)}catch{continue}
-        const result=retainedAssistantReport(item)
-        if(result?.report.trim() && !result.partialRecovery){
-          reports.push({id:item.id,title:shortAssistantTitle(item.timelineTitle ?? '') || item.id,report:result.report})
-        }else await visit(item.id)
+        if (item.userStopped || item.state==='cancelled') continue
+        const saved=savedWorkReport(item)
+        if (saved) {
+          reports.push({id:item.id,title:shortAssistantTitle(item.timelineTitle ?? '') || item.id,report:saved})
+          if (retainedAssistantReport(item)) continue
+        }
+        await visit(item.id)
       }
     }
     await visit(owner.agentId)
@@ -1148,6 +1156,7 @@ export class DirectHarness {
     verify()
   }
   assistantChanged(item:WorkItem){
+    if (item.reportCheckpoints?.length || retainedAssistantReport(item)) this.objectives.reportRevision++
     if(item.agentId)this.actors.get(item.agentId)?.progress()
     this.peers.changed(item)
     this.host.chat.assistantTimelineChanged(item.assignmentId)
@@ -1858,7 +1867,7 @@ export class DirectHarness {
           (roster.length ? ' '+peerInstructions : '') +
           (!template && allowedTools.has('todo_write') ? ' Your optional todo_write checklist is private to this task.' : '') +
           (input.adaptive ? ' ' + reportGuidance : '') +
-          (allowedTools.has('report_checkpoint') ? ' Save substantive findings, source locations and open questions with report_checkpoint before further exploration or delegation. Read priorReports as needed; cover only the outstanding question. Deliver by returning a report as text.' : '') +
+          (allowedTools.has('report_checkpoint') ? ' Save substantive findings, source locations and open questions with report_checkpoint before further exploration or delegation. Read priorReports or resource_read work/reports as needed. Cover only the outstanding question. Deliver by returning a report as text.' : '') +
           (input.template?.loadedSkills?.map(skill=>'\n'+skill.name+'\n'+skill.instructions).join('') ?? ''),
         input: previous ? JSON.stringify({followup:input.task,priorReports,workBudget,...(roster.length && {peers:roster}),
           previousReport:isAssistantResult(previous.result)?readReportText(previous.result.report,0,240).text:undefined,
@@ -1972,6 +1981,21 @@ export class DirectHarness {
             threadId,toolDigest:previous ? previous.toolDigest : input.forkThread ? undefined : toolDigest,
             modelCwd
           })
+        }
+      }
+      if (allowedTools.has('resource_read')) {
+        const known=new Map((priorReports ?? []).map(row=>[row.resource,stableDigest(row)]))
+        let version=this.objectives.reportRevision
+        const invoke=request.onTool!
+        request.onTool=async(name,args,id)=>{
+          const result=await invoke(name,args,id)
+          if (version===this.objectives.reportRevision || !result.success) return result
+          version=this.objectives.reportRevision
+          const latest=await this.handoffIndex(owner,item,undefined,signal)
+          const changes=(latest ?? []).filter(row=>known.get(row.resource)!==stableDigest(row))
+          if (!changes.length) return result
+          for (const row of changes) known.set(row.resource,stableDigest(row))
+          return {...result,contentItems:[...result.contentItems,{type:'inputText',text:'Updated teammate report index: '+JSON.stringify(changes)}]}
         }
       }
       actor.instructions=request.instructions
@@ -2426,10 +2450,11 @@ export class DirectHarness {
             if (!this.context(owner.assignmentId).run.allowSubagents) throw Error('Temporary assistants are disabled on this turn')
             const { id, offset, limit } = assistantJobInput.parse(args)
             const job = this.host.work.read(owner, id)
-            const saved=job.kind==='agent' && retainedAssistantReport(job)
+            const stored=job.kind==='agent' && this.host.store.get<WorkItem>('work',id)
+            const saved=stored && !this.host.memory.cleanup.blocked('work',id,stored) && savedWorkReport(stored)
             if (!saved) throw Error('No saved assistant report is available for this job')
             await this.authorizeAssistantOutput(owner, job)
-            const page = readReportText(saved.report, offset, limit)
+            const page = readReportText(saved, offset, limit)
             this.observeAssistant(owner,id)
             return response({ id, state: job.state, result: page })
           }
