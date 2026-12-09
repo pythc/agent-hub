@@ -40,7 +40,7 @@ export function contextReading(store: Store, usage: UsageRecord | undefined, cal
 }
 
 /** Chat-call lineage is immutable. A later task reassignment must never move old readings across conversations. */
-export function teamContext(store: Store, conversationId: string) {
+export function teamContext(store: Store, conversationId: string, runId?: string) {
   // Restrict by conversation first, then read only the newest call in each model session of each task.
   const rows = store.db.prepare(`WITH ranked AS (
     SELECT c.id, json_extract(c.body,'$.workerId') AS workerId, json_extract(c.body,'$.agentId') AS agentId, json_extract(c.body,'$.ticketId') AS ticketId,
@@ -52,9 +52,10 @@ export function teamContext(store: Store, conversationId: string) {
         ORDER BY json_extract(c.body,'$.startedAt') DESC,c.rowid DESC) AS rank
     FROM records c LEFT JOIN records u ON u.kind='model-usage' AND u.id=c.id
     WHERE c.kind='chat-call' AND json_extract(c.body,'$.conversationId')=?
+      ${runId ? "AND json_extract(c.body,'$.runId')=?" : ''}
       AND json_extract(c.body,'$.kind') IN ('router','worker','subagent')
   ) SELECT r.*,u.body AS usage FROM ranked r LEFT JOIN records u ON u.kind='model-usage' AND u.id=r.id
-    WHERE r.rank=1 ORDER BY r.startedAt DESC,r.id DESC`).all(conversationId)
+    WHERE r.rank=1 ORDER BY r.startedAt DESC,r.id DESC`).all(conversationId,...(runId?[runId]:[]))
   return rows.map(row => {
     const usage: UsageRecord | undefined = row.usage ? JSON.parse(String(row.usage)) : undefined
     const attempt = Object.keys(usage?.attempts ?? {}).map(Number).at(-1)

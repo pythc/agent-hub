@@ -1292,9 +1292,9 @@ export class ChatSessions {
     const call=this.host.store.get<ChatCall>('chat-call',activity)
     if(call)this.host.store.put('chat-context-input',activity,{conversationId:call.conversationId,runId:call.runId,attempt,size:measureChatInput(prepared)})
   }
-  teamContext(id:string,owner:string){
+  teamContext(id:string,owner:string,runId?:string){
     this.get(id,owner)
-    return teamContext(this.host.store,id)
+    return teamContext(this.host.store,id,runId)
   }
   contextUsage(id:string,owner:string,selected?:string){
     const conversation=this.get(id,owner)

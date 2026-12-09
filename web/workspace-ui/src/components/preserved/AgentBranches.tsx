@@ -7,6 +7,7 @@ import { timelineWindowMs, useTimelineMotion, useTimelineViewport } from './use-
 import { TimelineTrack } from './timeline-track';
 import { leadTimeline, type LeadPeriod } from './lead-timeline';
 import { assistantLanes, branchPoints, timelinePeerLinks } from './assistant-lanes';
+import { assistantExitMs, useAssistantLanes } from './use-assistant-lanes';
 import { PeerHistory, TimelinePeerLinks } from './timeline-peer-links';
 import type {
   ContextReading,
@@ -261,7 +262,10 @@ export function AgentBranches({
   const hasAssistants = assistants.length > 0;
   const motion = useTimelineMotion();
   const lanes = useMemo(() => assistantLanes(assistants), [assistants]);
-  const peerLinks = useMemo(() => timelinePeerLinks(lanes), [lanes]);
+  const allPeerLinks = useMemo(() => timelinePeerLinks(lanes), [lanes]);
+  const { rows: visibleLanes, total, collapsed, toggle } = useAssistantLanes(lanes, childrenOpen, motion);
+  const visibleIds = new Set(visibleLanes.map(row => row.id));
+  const peerLinks = timelinePeerLinks(visibleLanes, lanes.filter(row => !visibleIds.has(row.id)));
   const leadPeriods = useMemo(
     () => leadTimeline(assistants, calls, start, end),
     [assistants, calls, start, end]
@@ -279,7 +283,7 @@ export function AgentBranches({
     ...assistants.map((row) =>
       Math.max(row.collectedAt ?? 0, row.endedAt ?? 0, row.startedAt ?? 0, row.createdAt)
     ),
-    ...peerLinks.map((link) =>
+    ...allPeerLinks.map((link) =>
       Math.max(
         link.sourceIndex === undefined ? 0 : (link.sentAt ?? 0),
         link.targetIndex === undefined ? 0 : (link.deliveredAt ?? 0)
@@ -310,24 +314,24 @@ export function AgentBranches({
     return () => observer.disconnect();
   }, [hasAssistants, track]);
 
-  const allRows = lanes.map((assistant) => ({
+  const rows = visibleLanes.map((assistant) => ({
     ...assistant,
     tone: tones[assistant.ordinal % tones.length]!,
     name: assistant.name || assistant.title || assistant.template || '助手 ' + (assistant.ordinal + 1),
     shortTitle: assistant.shortTitle || assistant.title || '助手任务',
     ...status(assistant),
   }));
-  const rows = childrenOpen ? allRows : [];
-  const selected = rows.find((row) => row.id === selectedId);
+  const selected = rows.find((row) => row.id === selectedId && !row.exiting);
+  const activeHover = rows.some(row => row.id === hoveredId && !row.exiting) ? hoveredId : undefined;
   const ancestry: string[] = [];
   for (
     let row = selected;
     row;
-    row = row.parentIndex === undefined || row.parentIndex < 0 ? undefined : rows[row.parentIndex]
+    row = row.groupParentIndex === undefined || row.groupParentIndex < 0 ? undefined : rows[row.groupParentIndex]
   ) {
     ancestry.unshift(row.name);
-    if (row.parentIndex === -1) ancestry.unshift(rootName);
-    if (row.parentIndex === undefined) ancestry.unshift('本轮以外的父任务');
+    if (row.groupParentIndex === -1) ancestry.unshift(rootName);
+    if (row.groupParentIndex === undefined) ancestry.unshift('本轮以外的父任务');
   }
   const waitingFor = selected?.waitingFor?.map((id) => {
     const peer = [...rows].reverse().find((row) => (row.assistantId ?? row.id) === id);
@@ -367,8 +371,8 @@ export function AgentBranches({
   );
   const height = (rows.length + 1) * laneHeight;
   const contexts = [
-    { id: 'lead', name: rootName, tone: 'blue', usage: primaryUsage },
-    ...allRows.map((row) => ({ ...row, usage: row as ContextReading })),
+    { id: 'lead', name: rootName, tone: 'blue', usage: primaryUsage, exiting: false },
+    ...rows.map((row) => ({ ...row, usage: row as ContextReading })),
   ];
   const capacities = new Set(contexts.map((item) => item.usage?.capacity));
   const capacity = capacities.size === 1 ? primaryUsage?.capacity : undefined;
@@ -384,7 +388,8 @@ export function AgentBranches({
       : undefined;
 
   return (
-    <section className="rp-branch" aria-label="Agent 协作时间线">
+    <section className="rp-branch" aria-label="Agent 协作时间线"
+      style={{ '--rpb-exit-duration': assistantExitMs + 'ms' } as CSSProperties}>
       <div className="rp-branch__body">
         <div className="rp-branch__ruler">
           <span className="rp-branch__ruler-left">Roppo 编队</span>
@@ -450,14 +455,14 @@ export function AgentBranches({
                   {running && !leadRunning ? '已回复' : '调度'}
                 </span>
               </span>
-              {hasAssistants && (
+              {total > 0 && (
                 <button
                   type="button"
                   className="rp-branch__child-toggle"
                   aria-controls={childRowsId}
                   aria-expanded={childrenOpen}
                   aria-label={childrenOpen ? '收起子智能体' : '展开子智能体'}
-                  title={`${childrenOpen ? '收起' : '展开'} ${assistants.length} 个子智能体`}
+                  title={`${childrenOpen ? '收起' : '展开'} ${total} 个子智能体`}
                   onClick={() => { setHoveredId(undefined); setChildrenOpen(value => !value); }}
                 >
                   <ChevronDown size={13} aria-hidden="true" />
@@ -466,26 +471,26 @@ export function AgentBranches({
             </div>
             <div id={childRowsId} hidden={!childrenOpen}>
             {rows.map((row) => (
-              <button
-                type="button"
+              <div
                 key={row.id}
                 data-tone={row.tone}
-                aria-expanded={selectedId === row.id}
                 data-depth={row.depth}
                 style={{ '--rpb-depth': Math.min(3, Math.max(0, row.depth - 1)) } as CSSProperties}
-                data-enter={entries.current.get(row.id) ? '' : undefined}
+                data-enter={!row.exiting && entries.current.get(row.id) ? '' : undefined}
+                data-exit={row.exiting ? '' : undefined}
                 className={
                   'rp-branch__dock-item' +
                   (row.state === 'running' ? ' is-busy' : '') +
-                  (hoveredId === row.id || selectedId === row.id ? ' is-hot' : '')
+                  (activeHover === row.id || selected?.id === row.id ? ' is-hot' : '')
                 }
-                title={row.task}
                 onMouseEnter={() => setHoveredId(row.id)}
                 onMouseLeave={() => setHoveredId(undefined)}
                 onFocus={() => setHoveredId(row.id)}
                 onBlur={() => setHoveredId(undefined)}
-                onClick={() => setSelectedId((id) => (id === row.id ? undefined : row.id))}
               >
+                <button type="button" className="rp-branch__dock-select" title={row.task}
+                  disabled={row.exiting} aria-expanded={selected?.id === row.id}
+                  onClick={() => setSelectedId((id) => (id === row.id ? undefined : row.id))}>
                 <span className="rp-branch__dock-accent" aria-hidden="true" />
                 <span className="rp-branch__dock-sprite">
                   <span className="roppo-character">
@@ -509,7 +514,15 @@ export function AgentBranches({
                     </span>
                   )}
                 </span>
-              </button>
+                </button>
+                {row.childCount > 0 && !row.exiting && (
+                  <button type="button" className="rp-branch__child-toggle" aria-expanded={!collapsed.has(row.id)}
+                    aria-label={`${collapsed.has(row.id) ? '展开' : '收起'} ${row.name} 的子智能体`}
+                    onClick={() => { setHoveredId(undefined); toggle(row.id); }}>
+                    <ChevronDown size={13} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             ))}
             </div>
           </div>
@@ -558,9 +571,10 @@ export function AgentBranches({
                         className="rp-branch__g"
                         key={row.id}
                         data-tone={row.tone}
-                        data-enter={entries.current.get(row.id) ? '' : undefined}
-                        data-hot={hoveredId === row.id || selectedId === row.id ? '' : undefined}
-                        data-faded={hoveredId && hoveredId !== row.id ? '' : undefined}
+                        data-enter={!row.exiting && entries.current.get(row.id) ? '' : undefined}
+                        data-exit={row.exiting ? '' : undefined}
+                        data-hot={activeHover === row.id || selected?.id === row.id ? '' : undefined}
+                        data-faded={activeHover && activeHover !== row.id ? '' : undefined}
                       >
                         {parentY !== undefined && visible(row.createdAt) && (
                           <path
@@ -632,7 +646,7 @@ export function AgentBranches({
                     ))}
                 </div>
                 <TimelinePeerLinks
-                  links={childrenOpen ? peerLinks : []}
+                  links={peerLinks}
                   rows={rows}
                   x={x}
                   y={laneY}
@@ -644,7 +658,7 @@ export function AgentBranches({
                   className="rp-branch__lane"
                   data-lead=""
                   style={{ top: 0, height: laneHeight }}
-                  data-faded={hoveredId ? '' : undefined}
+                  data-faded={activeHover ? '' : undefined}
                 >
                   {leadPeriods.map((period) => {
                     const stop = period.end ?? (leadRunning ? horizon : latest);
@@ -701,8 +715,9 @@ export function AgentBranches({
                     <div
                       className="rp-branch__lane"
                       key={row.id}
-                      data-enter={entries.current.get(row.id) ? '' : undefined}
-                      data-faded={hoveredId && hoveredId !== row.id ? '' : undefined}
+                      data-enter={!row.exiting && entries.current.get(row.id) ? '' : undefined}
+                      data-exit={row.exiting ? '' : undefined}
+                      data-faded={activeHover && activeHover !== row.id ? '' : undefined}
                       style={{ top: (row.index + 1) * laneHeight, height: laneHeight }}
                     >
                       {segments.map((segment, index) => {
@@ -727,7 +742,7 @@ export function AgentBranches({
                           <span
                             key={segment.id}
                             className="rp-branch__block"
-                            tabIndex={0}
+                            tabIndex={row.exiting ? -1 : 0}
                             data-tone={row.tone}
                             data-overview-title={segment.title}
                             data-overview-meta={overviewMeta(
@@ -813,7 +828,7 @@ export function AgentBranches({
           </span>
         </div>
         <ul className="rp-branch__ctx-grid">
-          {(childrenOpen ? contexts : contexts.slice(0, 1)).map(({ id, name, tone, usage }) => {
+          {contexts.map(({ id, name, tone, usage, exiting }) => {
             const knownCapacity = !!usage?.capacity && usage.capacity > 0;
             const fill =
               usage?.inputTokens == null
@@ -822,7 +837,8 @@ export function AgentBranches({
                   ? Math.min(1, usage.inputTokens / usage.capacity!)
                   : 1;
             return (
-              <li key={id} data-tone={tone} data-faded={hoveredId && hoveredId !== id ? '' : undefined}>
+              <li key={id} data-tone={tone} data-exit={exiting ? '' : undefined}
+                data-faded={activeHover && activeHover !== id ? '' : undefined}>
                 <span className="rp-branch__ctx-swatch" aria-hidden="true" />
                 <span className="rp-branch__ctx-name" title={name}>
                   {name}

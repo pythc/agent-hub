@@ -126,6 +126,7 @@ export interface Run {
 }
 export interface Call extends Omit<LeadCall, 'kind' | 'trace' | 'action'> {
   kind: string;
+  usageRevision?: number;
   action?: string;
   target?: string;
   workerName?: string;

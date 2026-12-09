@@ -49,14 +49,14 @@ export function TimelineTrack({
     dismissTimer.current = setTimeout(() => setAnchor(null), 160);
   };
   const open = (trigger: HTMLElement | null) => {
-    if (!trigger || track.current?.hasAttribute('data-dragging')) return;
+    if (!trigger || trigger.closest('[data-exit]') || track.current?.hasAttribute('data-dragging')) return;
     cancelDismiss();
     setAnchor(trigger);
   };
 
   useEffect(() => () => clearTimeout(dismissTimer.current), []);
   useLayoutEffect(() => {
-    if (anchor && !anchor.isConnected) setAnchor(null);
+    if (anchor && (!anchor.isConnected || anchor.closest('[data-exit]'))) setAnchor(null);
   }, [anchor, children]);
 
   useLayoutEffect(() => {

@@ -57,6 +57,7 @@ interface RightInspectorProps {
   open: boolean;
   width: number;
   onWidthChange: (w: number) => void;
+  onResetWidth: () => void;
   maximized: boolean;
   onToggleMaximize: () => void;
   reserveLeftToggle?: boolean;
@@ -100,12 +101,12 @@ const LAUNCHER_TILES: InspectorTabId[] = [
 
 const MIN_WIDTH = 300;
 const MAX_WIDTH = 680;
-const DEFAULT_WIDTH = 360;
 
 export const RightInspector: React.FC<RightInspectorProps> = ({
   open,
   width,
   onWidthChange,
+  onResetWidth,
   maximized,
   onToggleMaximize,
   reserveLeftToggle,
@@ -125,6 +126,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 }) => {
   const [launcherQuery, setLauncherQuery] = useState('');
   const live = useWorkspaceData();
+  const liveAssistants = useMemo(() => timelineAssistants(live?.current?.assistants ?? [], live?.teamUsage),
+    [live?.current?.assistants, live?.teamUsage]);
   const diffs = useMemo(() => suppliedDiffs ?? (live ? snapshotDiffs(live.current) : WORKSPACE_DIFFS), [suppliedDiffs, live?.current, !!live]);
   const [initialFile, setInitialFile] = useState<string>();
   const index = useFileIndex(live?.selected, open && activeTab === 'home' && !!launcherQuery.trim());
@@ -163,7 +166,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const onMove = (ev: PointerEvent) => {
       if (!dragStartRef.current) return;
       const next = Math.min(
-        MAX_WIDTH,
+        Math.max(MAX_WIDTH, dragStartRef.current.startW),
         Math.max(
           MIN_WIDTH,
           dragStartRef.current.startW + (dragStartRef.current.x - ev.clientX)
@@ -242,7 +245,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               aria-label="拖动调整右侧栏宽度"
               title="拖动调整宽度，双击恢复默认"
               onPointerDown={startResize}
-              onDoubleClick={() => onWidthChange(DEFAULT_WIDTH)}
+              onDoubleClick={onResetWidth}
               onMouseEnter={() => setHandleHover(true)}
               onMouseLeave={() => setHandleHover(false)}
               style={{
@@ -644,10 +647,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               )}
               {activeTab === 'commits' && <GrokCommitTrailView key={live?.selected} />}
               {activeTab === 'branches' && <GrokCollabTimelineView
-                key={live?.current?.run?.id}
+                key={(live?.selected ?? 'demo') + ':' + (live?.current?.run?.id ?? '')}
                 {...(live ? {
-                  assistants: timelineAssistants(live.current?.assistants ?? []),
-                  rootName: agentDisplayName,
+                  assistants: liveAssistants,
+                  rootName: live.current?.conversation.agentName ?? agentDisplayName,
                   calls: timelineCalls(live.current),
                   start: live.current?.run?.startedAt ?? live.current?.run?.createdAt ?? 0,
                   end: live.current?.run?.foregroundEndedAt ?? live.current?.run?.endedAt ?? (live.isRunning ? undefined

@@ -1098,7 +1098,10 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           const search=z.string().trim().max(120).optional().parse(query.get('q')??undefined)
           send(res,200,runtime.chat.approvalHistory(id,owner,cursor,{query:search,result}));return
         }
-        if(action==='team-context'&&req.method==='GET'){send(res,200,runtime.chat.teamContext(id,owner));return}
+        if(action==='team-context'&&req.method==='GET'){
+          const run=z.string().min(1).max(600).optional().parse(query.get('run')??undefined)
+          send(res,200,runtime.chat.teamContext(id,owner,run));return
+        }
         if(action==='references'&&req.method==='GET'){
           const search=z.string().trim().max(200).parse(query.get('q')??'')
           send(res,200,runtime.chat.references(id,owner,search));return

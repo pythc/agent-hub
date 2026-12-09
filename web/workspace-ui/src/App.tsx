@@ -31,7 +31,7 @@ export const App: React.FC = () => {
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
   const [leftWidth, setLeftWidth] = useState(224);
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [rightWidth, setRightWidth] = useState(360);
+  const [rightWidth, setRightWidth] = useState<number>();
   const [rightMaximized, setRightMaximized] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   useEffect(() => {
@@ -77,7 +77,9 @@ export const App: React.FC = () => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
   }, []);
   const report = useCallback((error: unknown) => showToast(error instanceof Error ? error.message : String(error)), [showToast]);
-  const workspace = useWorkspace(showToast);
+  const teamView = inspectorOpen && (inspectorActiveTab === 'context' || inspectorActiveTab === 'branches')
+    ? inspectorActiveTab : undefined;
+  const workspace = useWorkspace(showToast, teamView);
   const rooms = useRoppoRooms(workspace.roppoRoomsEnabled, workspace.upsert, report);
   const teamInput = useRef<HTMLInputElement>(null);
   const openTeamPicker = () => {
@@ -120,23 +122,24 @@ export const App: React.FC = () => {
   const loadInspector = workspace.loadInspector;
   const selected = workspace.selected;
   const runId = workspace.current?.run?.id;
-  const assistants = workspace.current?.assistants?.length ?? 0;
-  const lastAssistant = useRef<{ conversation: string; run?: string; count: number }>();
+  const assistantIds = useMemo(() => (workspace.current?.assistants ?? []).filter(item => item.state !== 'failed')
+    .map(item => item.id), [workspace.current?.assistants]);
+  const lastAssistant = useRef<{ conversation: string; run?: string; ids: Set<string> }>();
   useEffect(() => {
-    if (inspectorOpen && (inspectorActiveTab === 'checkpoints' || inspectorActiveTab === 'context')) {
-      void loadInspector(inspectorActiveTab).catch(report);
+    if (inspectorOpen && inspectorActiveTab === 'checkpoints') {
+      void loadInspector('checkpoints').catch(report);
     }
   }, [inspectorActiveTab, inspectorOpen, loadInspector, report, selected, runId]);
   const snapshotReady = !!workspace.current;
   useEffect(() => {
     if (!snapshotReady) return;
     const previous = lastAssistant.current;
-    if (assistants && (workspace.isRunning || previous?.conversation === selected) &&
-        (previous?.conversation !== selected || previous.run !== runId || previous.count < assistants)) {
+    if (assistantIds.length && (workspace.isRunning || previous?.conversation === selected) &&
+        (previous?.conversation !== selected || previous.run !== runId || assistantIds.some(id => !previous.ids.has(id)))) {
       openInspectorTab('branches');
     }
-    lastAssistant.current = { conversation: selected, run: runId, count: assistants };
-  }, [runId, assistants, snapshotReady, selected, workspace.isRunning, openInspectorTab]);
+    lastAssistant.current = { conversation: selected, run: runId, ids: new Set(assistantIds) };
+  }, [runId, assistantIds, snapshotReady, selected, workspace.isRunning, openInspectorTab]);
 
   const handleSendMessage = (payload: {
     text: string;
@@ -180,20 +183,14 @@ export const App: React.FC = () => {
   const handleResetChoiceOption = () => showToast('已提交的回复可在当前会话继续补充。');
 
   const chatHidden = inspectorOpen && rightMaximized;
-  const rightWidthLimit = Math.max(
-    RIGHT_PANEL_MIN_WIDTH,
-    viewportWidth - (leftSidebarOpen ? leftWidth : 0) - CHAT_MIN_WIDTH
-  );
-  const effectiveRightWidth = chatHidden
-    ? rightWidth
-    : Math.min(rightWidth, rightWidthLimit);
   const leftWidthLimit = Math.max(
     LEFT_SIDEBAR_MIN_WIDTH,
-    viewportWidth -
-      (inspectorOpen && !chatHidden ? effectiveRightWidth : 0) -
-      CHAT_MIN_WIDTH
+    viewportWidth - CHAT_MIN_WIDTH - (inspectorOpen && !chatHidden && !rooms.roomId ? RIGHT_PANEL_MIN_WIDTH : 0)
   );
   const effectiveLeftWidth = Math.min(leftWidth, leftWidthLimit);
+  const chatAreaWidth = Math.max(0, viewportWidth - (leftSidebarOpen ? effectiveLeftWidth : 0));
+  const rightWidthLimit = Math.max(Math.min(RIGHT_PANEL_MIN_WIDTH, chatAreaWidth / 2), chatAreaWidth - CHAT_MIN_WIDTH);
+  const effectiveRightWidth = rightWidth === undefined ? Math.round(chatAreaWidth / 2) : Math.min(rightWidth, rightWidthLimit);
 
   return (
     <WorkspaceData.Provider value={workspace}>
@@ -315,6 +312,7 @@ export const App: React.FC = () => {
           open={inspectorOpen}
           width={effectiveRightWidth}
           onWidthChange={setRightWidth}
+          onResetWidth={() => setRightWidth(undefined)}
           maximized={rightMaximized}
           onToggleMaximize={() => setRightMaximized((v) => !v)}
           reserveLeftToggle={!leftSidebarOpen && rightMaximized}
@@ -325,7 +323,8 @@ export const App: React.FC = () => {
           onCloseTab={closeInspectorTab}
           onToggleOpen={() => {
             setRightMaximized(false);
-            setInspectorOpen(value => !value);
+            if (inspectorOpen) setRightWidth(undefined);
+            setInspectorOpen(!inspectorOpen);
           }}
           usage={currentUsage}
           onCompactContext={handleCompactContext}

@@ -137,6 +137,22 @@
 .rp-branch__dock-item[data-depth] {
   padding-inline-start: calc(4px + var(--rpb-depth) * var(--rpb-indent, 9px));
 }
+
+.rp-branch__dock-select {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  text-align: inherit;
+}
+
+.rp-branch__dock-select:focus-visible {
+  outline: 2px solid var(--rpb-blue);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
 .rp-branch__dock-item[data-depth]:not([data-depth='1'])::before {
   position: absolute;
   inset-inline-start: calc(var(--rpb-depth) * var(--rpb-indent, 9px) - 3px);
@@ -283,6 +299,7 @@
     var(--rpb-line) 50px
   );
   overflow: clip;
+  transition: height 160ms var(--rpb-ease);
 }
 
 .rp-branch__track[data-pannable] {
@@ -487,6 +504,17 @@
 @keyframes rp-branch-enter {
   from { transform: translateY(5px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
+}
+
+.rp-branch [data-exit] {
+  animation: rp-branch-exit var(--rpb-exit-duration, 180ms) ease-in both;
+  pointer-events: none;
+}
+
+.rp-branch [data-exit] .rp-branch__block { pointer-events: none; }
+
+@keyframes rp-branch-exit {
+  to { transform: translateY(-5px); opacity: 0; }
 }
 
 .rp-branch__block[data-live] {
@@ -797,8 +825,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .rp-branch__child-toggle > svg { transition: none; }
-  .rp-branch :is([data-enter],.rp-branch__block[data-live],.rp-branch__dock-sprite) { animation: none; }
-  .rp-branch__ctx-bar > i { transition: none; }
+  .rp-branch :is([data-enter],[data-exit],.rp-branch__block[data-live],.rp-branch__dock-sprite) { animation: none; }
+  .rp-branch :is(.rp-branch__track, .rp-branch__ctx-bar > i) { transition: none; }
 }
 
 :root[data-appearance-motion=on] .rp-branch :is([data-enter],.rp-branch__block[data-live],.rp-branch__dock-sprite) { animation:none; }

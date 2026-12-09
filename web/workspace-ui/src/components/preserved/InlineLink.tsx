@@ -222,6 +222,7 @@ export function InlineLink({
   if (!href) return <span>{children}</span>;
   const reference = workspaceReference(href);
   if (reference) {
+    if (!openReference) return <span>{children}</span>;
     const { path, line, endLine } = reference;
     const lines =
       line === undefined
@@ -230,7 +231,7 @@ export function InlineLink({
           ? `第 ${line}–${endLine} 行`
           : `第 ${line} 行`;
     const open = (event: MouseEvent<HTMLButtonElement>) =>
-      openReference?.(reference, event.currentTarget);
+      openReference(reference, event.currentTarget);
     return (
       <button
         type="button"

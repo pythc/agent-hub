@@ -7,6 +7,7 @@ import { readTeamFile, savedDraftTeam, saveDraftTeam, teamDraftError, type TeamD
 import { chat, command, preferences, request, threadPath, WorkspaceRequestError } from './api';
 import type { Attachment, Bootstrap, Checkpoints, Conversation, Effort, SkillEntry, Snapshot, TeamUsage, Usage } from './contracts';
 import { bot, checkpoints, contextUsage, modelDefaults, schedulesFor, title, working } from './projection';
+import { useContextReading } from './useContextReading';
 
 interface Draft {
   text: string;
@@ -39,7 +40,7 @@ function waitingForFirstReply(view?: Snapshot) {
       plan.steps.some(step => step.state === 'running'));
 }
 
-export function useWorkspace(report: (message: string) => void) {
+export function useWorkspace(report: (message: string) => void, teamView?: 'branches' | 'context') {
   const [startup, setStartup] = useState<Bootstrap>();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selected, setSelected] = useState(fromLocation);
@@ -48,8 +49,6 @@ export function useWorkspace(report: (message: string) => void) {
   const [readingTeam, setReadingTeam] = useState(false);
   const teamDrafts = useRef(new Map<string, TeamDraft | null>());
   const [snapshot, setSnapshot] = useState<Snapshot>();
-  const [usage, setUsage] = useState<Usage>();
-  const [team, setTeam] = useState<TeamUsage[]>();
   const [points, setPoints] = useState<Checkpoints>();
   const [skills, setSkills] = useState<ChatSkillItem[]>([]);
   const [modelCatalog, setModelCatalog] = useState<ModelConnection[]>([]);
@@ -71,6 +70,16 @@ export function useWorkspace(report: (message: string) => void) {
   const submitting = useRef(false);
   const current = snapshot?.conversation.id === selected ? snapshot : undefined;
   const selectedRow = current?.conversation ?? conversations.find(item => item.id === selected);
+  const rootCall = current?.contextActivity ?? current?.calls.filter(call => call.kind === 'direct' || call.kind === 'router').at(-1);
+  const { value: usage, refresh: refreshUsage } = useContextReading<Usage>(selected ? threadPath(selected, '/context') : undefined,
+    [rootCall?.id, rootCall?.usageRevision, current?.run?.state, selectedRow?.backend, selectedRow?.model].join(':'));
+  const teamRun = teamView === 'branches' ? current?.run?.id : undefined;
+  const teamPath = selected && teamView && (teamView === 'context' || teamRun)
+    ? threadPath(selected, '/team-context') + (teamRun ? '?run=' + encodeURIComponent(teamRun) : '') : undefined;
+  const teamRevision = useMemo(() => teamPath ? (current?.calls ?? []).filter(call =>
+    (call.kind === 'worker' || call.kind === 'subagent' || call.kind === 'router') && (!teamRun || call.runId === teamRun))
+    .map(call => [call.id, call.usageRevision, call.state].join(':')).join('|') : '', [current?.calls, teamPath, teamRun]);
+  const { value: team, refresh: refreshTeam } = useContextReading<TeamUsage[]>(teamPath, teamRevision);
   selection.current = selected;
   const isSending = sending === selected && !!selected;
   const isRunning = isSending || working(current?.run?.state) || current?.reply?.state === 'running';
@@ -134,8 +143,6 @@ export function useWorkspace(report: (message: string) => void) {
     setEarlier([]);
     setHasEarlier(true);
     setAttachments([]);
-    setUsage(undefined);
-    setTeam(undefined);
     setPoints(undefined);
     if (hash) history.replaceState(null, '', id ? '/chat#conversation/' + id : '/chat');
   }, [restoreTeam]);
@@ -258,17 +265,6 @@ export function useWorkspace(report: (message: string) => void) {
     schedule();
     return () => { controller.abort(); stream.close(); window.clearTimeout(timer); };
   }, [selected, refresh, report]);
-
-  useEffect(() => {
-    if (!selected) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void request<Usage>(threadPath(selected, '/context'), { signal: controller.signal })
-        .then(value => { if (!controller.signal.aborted) setUsage(value); })
-        .catch(() => {});
-    }, 180);
-    return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [selected, current?.contextActivity?.id, current?.contextActivity?.usageRevision, current?.run?.state]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -474,15 +470,12 @@ export function useWorkspace(report: (message: string) => void) {
     const id = selection.current;
     if (!id) return;
     if (target === 'context') {
-      const [reading, actors] = await Promise.all([
-        request<Usage>(threadPath(id, '/context')), request<TeamUsage[]>(threadPath(id, '/team-context')),
-      ]);
-      if (selection.current === id) { setUsage(reading); setTeam(actors); }
+      await Promise.all([refreshUsage(), refreshTeam()]);
     } else {
       const data = await request<Checkpoints>(threadPath(id, '/checkpoints'));
       if (selection.current === id) setPoints(data);
     }
-  }, []);
+  }, [refreshUsage, refreshTeam]);
   const fork = useCallback(async (point: string) => {
     const id = selection.current;
     const branch = await command<Conversation>(threadPath(id, '/checkpoints'), { point, operationId: crypto.randomUUID() });
@@ -530,6 +523,7 @@ export function useWorkspace(report: (message: string) => void) {
     attachments, upload, removeAttachment, uploading: uploading > 0,
     create, ensureThread, rename, remove, chooseModel, changeApproval, send, stop, answerApproval, answerChoice, confirmPlan, refresh,
     applyVariant, usage: contextUsage(usage, team, current), checkpoints: checkpoints(points, conversations), loadInspector, fork, loadOlder,
+    teamUsage: team,
     canLoadOlder: hasEarlier && (!!earlier.length || !!current?.hasMore), loadingEarlier,
     schedules: schedulesFor(current), changeSchedule, report,
   };

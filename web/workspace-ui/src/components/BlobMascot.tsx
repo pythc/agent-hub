@@ -1,15 +1,10 @@
 import React, { useEffect, useRef } from 'react';
 import roppoBodyUrl from '../assets/roppo/roppo-body.webp';
 import { GrokBotState } from '../engine/grok-player.js';
+import type { MascotVariant } from '../data/mascot-variant';
 import './roppo-mascot.css';
 
-export type MascotVariant =
-  | 'alex'
-  | 'slack-manager'
-  | 'x-intel'
-  | 'x-ops'
-  | 'harness-audit'
-  | 'grassroots-team';
+export type { MascotVariant } from '../data/mascot-variant';
 
 export type BotActivityState = GrokBotState;
 

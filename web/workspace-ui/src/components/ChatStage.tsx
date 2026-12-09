@@ -1,11 +1,9 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { useWorkspaceFile } from '../live/workbench';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Check,
   ClipboardList,
-  Copy,
   FileCode2,
   FileDiff,
   FileText,
@@ -30,11 +28,9 @@ import { BlobMascot, MascotVariant } from './BlobMascot';
 import { CompanionPopover } from './CompanionPopover';
 import { HarnessComposer } from './HarnessComposer';
 import { InlineChoiceCard } from './InlineChoiceCard';
-import {
-  FileMark,
-  InlineLink,
-  WorkspaceReference,
-} from './preserved/InlineLink';
+import { ChatMarkdown } from './preserved/ChatMarkdown';
+import { CopyButton } from './preserved/CopyButton';
+import { FileMark, type WorkspaceReference } from './preserved/InlineLink';
 import { ThinkingActivityCard } from './preserved/ThinkingActivityCard';
 import { InspectorTabId } from './RightInspector';
 import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
@@ -168,44 +164,17 @@ function AttachmentLink({ item, style, children }: {
     : <span style={style}>{children}</span>;
 }
 
-function renderRichParagraph(
-  text: string,
-  openReference: (ref: WorkspaceReference) => void
-) {
-  const tokenRegex = /(\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*)/g;
-  const parts = text.split(tokenRegex);
+function messageText(message: ChatMessageItem) {
+  return message.text ?? message.paragraphs?.join('\n\n') ?? '';
+}
 
-  return parts.map((part, idx) => {
-    if (part.startsWith('[') && part.endsWith(')')) {
-      const m = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
-      if (m) {
-        return (
-          <InlineLink
-            key={idx}
-            href={m[2]}
-            openReference={(ref) => openReference(ref)}
-          >
-            {m[1]}
-          </InlineLink>
-        );
-      }
-    }
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return (
-        <strong key={idx} style={{ fontWeight: 600 }}>
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-      return (
-        <span key={idx} className="inline-token">
-          {part.slice(1, -1)}
-        </span>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
+function messageReference(message: ChatMessageItem, title: string): QuotedMessageRef {
+  return {
+    messageId: message.id,
+    role: message.role,
+    speaker: message.role === 'user' ? '你' : message.senderName || title,
+    text: messageText(message).replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\s+/g, ' ').trim(),
+  };
 }
 
 export const ChatStage: React.FC<ChatStageProps> = ({
@@ -257,9 +226,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const historyAnchor = useRef<{ conversation: string; height: number; top: number }>();
   const following = useRef(true);
-  const copyTimerRef = useRef<number | null>(null);
   const [hoveredMsgId, setHoveredMsgId] = useState<string | null>(null);
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [previewRef, setPreviewRef] = useState<WorkspaceReference | null>(null);
 
   const livePreview = useWorkspaceFile(live?.selected, previewRef?.path);
@@ -296,15 +263,6 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     } else if (following.current) element.scrollTo({ top: element.scrollHeight, behavior: live ? 'instant' : 'smooth' });
   }, [bot.id, messages, isTyping, isEmpty, !!live, live?.loadingEarlier]);
 
-  useEffect(
-    () => () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    },
-    []
-  );
-
   // Only the newest choice card may claim the A / B / C keyboard shortcuts
   const latestUnansweredChoiceId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -318,15 +276,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
 
   const referenceCandidates = useMemo<QuotedMessageRef[]>(() => {
     return messages
-      .filter((m) => m.paragraphs && m.paragraphs.length > 0)
-      .map((m) => ({
-        messageId: m.id,
-        role: m.role,
-        speaker: m.role === 'user' ? '你' : m.senderName || title,
-        text: (m.paragraphs ?? [])
-          .join(' ')
-          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'),
-      }))
+      .filter((message) => Boolean(messageText(message)))
+      .map((message) => messageReference(message, title))
       .reverse();
   }, [messages, title]);
 
@@ -615,6 +566,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
               {messages.map((msg) => {
                 const isUser = msg.role === 'user';
                 const isHovered = hoveredMsgId === msg.id;
+                const text = messageText(msg);
 
                 return (
                   <motion.div
@@ -674,12 +626,13 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                           entries={msg.processActivity.entries}
                           running={msg.processActivity.running}
                           elapsedSeconds={msg.processActivity.elapsedSeconds}
+                          openReference={setPreviewRef}
                         />
                       </div>
                     )}
 
-                    {/* 2. Agent reply: plain text on the canvas, no bubble */}
-                    {(!!msg.paragraphs?.length || !!msg.attachments?.length) && !isUser && (
+                    {/* 2. Agent reply on the canvas */}
+                    {!isUser && (!!text || !!msg.attachments?.length) && (
                       <div className="message assistant-message">
                         <div className="assistant-body">
                           <div className="message-line">
@@ -735,57 +688,17 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                                 </div>
                               )}
 
-                              <div className="message-surface">
-                                {msg.paragraphs?.map((p, pIdx) => (
-                                  <p key={pIdx}>
-                                    {renderRichParagraph(p, (ref) =>
-                                      setPreviewRef(ref)
-                                    )}
-                                  </p>
-                                ))}
-                              </div>
+                              {text && <ChatMarkdown text={text} files={msg.attachments} openReference={setPreviewRef} />}
                             </div>
                           </div>
 
                           <div className="message-actions">
-                            <button
-                              type="button"
-                              className="icon-button"
-                              title="复制内容"
-                              onClick={() => {
-                                navigator.clipboard
-                                  ?.writeText((msg.paragraphs ?? []).join('\n'))
-                                  .catch(() => {});
-                                setCopiedMsgId(msg.id);
-                                if (copyTimerRef.current !== null) {
-                                  window.clearTimeout(copyTimerRef.current);
-                                }
-                                copyTimerRef.current = window.setTimeout(() => {
-                                  setCopiedMsgId(null);
-                                  copyTimerRef.current = null;
-                                }, 1600);
-                              }}
-                            >
-                              {copiedMsgId === msg.id ? (
-                                <Check size={13} color="#18181B" />
-                              ) : (
-                                <Copy size={13} />
-                              )}
-                            </button>
+                            {text && <CopyButton className="icon-button copy-button" value={text} label="复制内容" />}
                             <button
                               type="button"
                               className="icon-button"
                               title="引用此消息到输入框"
-                              onClick={() =>
-                                onChangeQuotedMessage({
-                                  messageId: msg.id,
-                                  role: msg.role,
-                                  speaker: msg.senderName || title,
-                                  text: (msg.paragraphs ?? [])
-                                    .join(' ')
-                                    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'),
-                                })
-                              }
+                              onClick={() => onChangeQuotedMessage(messageReference(msg, title))}
                             >
                               <Quote size={13} />
                             </button>
@@ -795,10 +708,12 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                     )}
 
                     {/* 2b. User reply keeps its bubble */}
-                    {msg.paragraphs && msg.paragraphs.length > 0 && isUser && (
+                    {isUser && !!text && (
                       <div
+                        className="user-bubble"
                         style={{
                           position: 'relative',
+                          minWidth: 0,
                           maxWidth: '76%',
                           marginBottom: 12,
                           padding: '9px 15px',
@@ -865,11 +780,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                           </div>
                         )}
 
-                        {msg.paragraphs?.map((p, pIdx) => (
-                          <p key={pIdx} style={{ margin: 0 }}>
-                            {renderRichParagraph(p, (ref) => setPreviewRef(ref))}
-                          </p>
-                        ))}
+                        <ChatMarkdown text={text} files={msg.attachments} openReference={setPreviewRef} />
 
                         {/* Hover Micro-Toolbar: Copy + Quote */}
                         <AnimatePresence>
@@ -894,51 +805,11 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                                 zIndex: 10,
                               }}
                             >
-                              <button
-                                type="button"
-                                title="复制内容"
-                                onClick={() => {
-                                  navigator.clipboard
-                                    ?.writeText((msg.paragraphs ?? []).join('\n'))
-                                    .catch(() => {});
-                                  setCopiedMsgId(msg.id);
-                                  if (copyTimerRef.current !== null) {
-                                    window.clearTimeout(copyTimerRef.current);
-                                  }
-                                  copyTimerRef.current = window.setTimeout(() => {
-                                    setCopiedMsgId(null);
-                                    copyTimerRef.current = null;
-                                  }, 1600);
-                                }}
-                                style={{
-                                  width: 22,
-                                  height: 22,
-                                  borderRadius: 999,
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  color: '#52525B',
-                                }}
-                              >
-                                {copiedMsgId === msg.id ? (
-                                  <Check size={12} color="#18181B" />
-                                ) : (
-                                  <Copy size={12} />
-                                )}
-                              </button>
+                              <CopyButton value={text} label="复制内容" />
                               <button
                                 type="button"
                                 title="引用此消息到输入框"
-                                onClick={() =>
-                                  onChangeQuotedMessage({
-                                    messageId: msg.id,
-                                    role: msg.role,
-                                    speaker: '你',
-                                    text: (msg.paragraphs ?? [])
-                                      .join(' ')
-                                      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'),
-                                  })
-                                }
+                                onClick={() => onChangeQuotedMessage(messageReference(msg, title))}
                                 style={{
                                   width: 22,
                                   height: 22,

@@ -1374,6 +1374,34 @@ it('reads the ordinary chat window and each assistant from its own model call', 
   expect(() => f.h.chat.contextUsage(other.id,'owner',root.activity!)).toThrow('Context record not found')
 })
 
+it('publishes fresh child context revisions before the team finishes and scopes readings to the selected run', async () => {
+  const next=gateForSibling(), finish=gateForSibling()
+  const f=fixture(async request=>{
+    if(request.role==='subagent'){
+      request.onUsage?.({id:'initial',inputTokens:128,contextWindowTokens:1024})
+      await next.promise
+      request.onUsage?.({id:'later',inputTokens:256,cachedInputTokens:64,contextWindowTokens:1024})
+      await finish.promise
+      return 'checked'
+    }
+    await use(request,'direct_delegate',{tasks:[{task:'Watch live context',files:[]}]})
+    return 'done'
+  })
+  const {h,c}=f,run=f.send('Watch the team')
+  const call=()=>h.chat.view(c.id,'owner').calls.find(row=>row.runId===run&&row.kind==='subagent')
+  try {
+    await f.wait(()=>call()?.usageRevision===1)
+    const revision=h.chat.revision(c.id,'owner')
+    expect(h.chat.teamContext(c.id,'owner',run)[0]).toMatchObject({state:'running',inputTokens:128,capacity:1024})
+    expect(h.chat.teamContext(c.id,'owner','other-run')).toEqual([])
+    next.resolve()
+    await f.wait(()=>call()?.usageRevision===2)
+    expect(h.chat.revision(c.id,'owner')).toBeGreaterThan(revision)
+    expect(h.chat.teamContext(c.id,'owner',run)[0]).toMatchObject({state:'running',inputTokens:256,cachedInputTokens:64,capacity:1024})
+  } finally {next.resolve();finish.resolve()}
+  await f.settle(run)
+})
+
 it('keeps the measured context visible while a follow-up awaits its first model usage report', async () => {
   const gate=gateForSibling()
   const f=fixture(async request=>{
