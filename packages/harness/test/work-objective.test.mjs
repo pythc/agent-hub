@@ -46,3 +46,12 @@ test('a replacement runner receives a tool-free final step and the original evid
   assert.equal(appendReportCheckpoint(notes,{...notes[0]}),notes)
   assert.throws(()=>appendReportCheckpoint(notes,{...notes[0],report:'different'}),/reused/)
 })
+
+
+test('a delivery acknowledgement keeps distinct checkpoint evidence and deduplicates an inline final',()=>{
+  const stages=[{id:'a',report:'Verified section four',sources:['source A'],unresolved:'Check the date'}]
+  assert.equal(checkpointReport(stages,'Delivered'), 'Delivered\n\n[Saved checkpoint 1]\nVerified section four\nsource A\nCheck the date')
+  const complete='Verified section four; source A. Check the date.'
+  assert.equal(checkpointReport([...stages,...stages],complete),complete)
+  assert.equal(checkpointReport([],complete),complete)
+})

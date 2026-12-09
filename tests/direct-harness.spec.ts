@@ -176,6 +176,40 @@ it('hands an interrupted report and remaining budget to a replacement with match
   expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('Comparative report delivered')
 })
 
+it('opens complete checkpoint pages after a short handoff acknowledgement',async()=>{
+  const full='Original evidence and source paragraphs. '.repeat(67)+'Exact end.'
+  let resource=''
+  const f=fixture(async r=>{
+    const input=JSON.parse(r.input)
+    if(input.task==='write evidence'){
+      const saved=await use(r,'report_checkpoint',{report:full,sources:['section 4']})
+      resource=saved.resource
+      expect((await use(r,'resource_read',{resource,limit:100})).text).toBe(full.slice(0,100))
+      return 'Report ready at '+resource
+    }
+    if(input.task==='review evidence'){
+      expect(input.priorReports[0].summary).toContain('Original evidence')
+      let offset:number|null=0,text=''
+      while(offset!==null){
+        const page=await use(r,'resource_read',{resource,offset,limit:630})
+        text+=page.text;offset=page.nextOffset
+      }
+      expect(text).toContain(full);expect(text).toContain('section 4')
+      return 'Checked exact end'
+    }
+    const [first]=await use(r,'direct_delegate',{tasks:[{task:'write evidence',files:[],stepBudget:40}]})
+    expect(first.result.partial).toBe(true)
+    expect(first.result.reportCharacters).toBeGreaterThan(full.length)
+    const page=await use(r,'job_control',{action:'read',id:first.id,limit:512,offset:0})
+    expect(page.result).toMatchObject({format:'json',nextOffset:512})
+    const [second]=await use(r,'direct_delegate',{tasks:[{task:'review evidence',files:[],continueFrom:first.id}]})
+    expect(second.state).toBe('completed')
+    return 'Complete handoff'
+  })
+  await f.settle(f.send('Check full checkpoint access',true))
+  expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('Complete handoff')
+})
+
 it('holds a follow-up allowance and reuses a Todo even when its replacement chooses a narrower work key',async()=>{
   let firstId=''
   const f=fixture(async r=>{
@@ -198,6 +232,9 @@ it('holds a follow-up allowance and reuses a Todo even when its replacement choo
     const [first]=await use(r,'direct_delegate',{tasks:[{task:'first pass',files:[],todoId:'comparison',workKey:'research',stepBudget:7,reserveForHandoff:3}]})
     firstId=first.id
     expect(first.handoff).toEqual({resource:'job/'+first.id+'/report',remainingSteps:3})
+    const correction=await r.onTool!('assistant_message',{id:first.id,message:'Try to spend the reserved steps on an initial correction'},randomUUID())
+    expect(correction.success).toBe(false)
+    expect(correction.contentItems[0]?.text).toContain('No steps are available')
     const [second]=await use(r,'direct_delegate',{tasks:[{task:'second pass',files:[],todoId:'comparison',workKey:'research-narrower',stepBudget:32}]})
     expect(second.result.report).toContain('B checked')
     expect(second.handoff.remainingSteps).toBe(0)

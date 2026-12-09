@@ -71,7 +71,19 @@ export function appendReportCheckpoint(saved: readonly ReportCheckpoint[], check
   return [...saved, checkpoint]
 }
 
-export function checkpointReport(checkpoints: readonly ReportCheckpoint[]): string {
-  return checkpoints.map(({report, sources, unresolved}) =>
+export function checkpointReport(checkpoints: readonly ReportCheckpoint[], finalReport?: string): string {
+  if (!finalReport?.trim()) return checkpoints.map(({report, sources, unresolved}) =>
     [report, ...(sources ?? []), unresolved].filter(Boolean).join('\n')).join('\n\n')
+
+  // A final message may only acknowledge the handoff. Keep its conclusion first and
+  // retain any distinct evidence behind the same paged resource after completion.
+  let text = finalReport
+  for (const [index, entry] of checkpoints.entries()) {
+    const additional: string[] = []
+    for (const part of [entry.report, ...(entry.sources ?? []), entry.unresolved]) {
+      if (part && !text.includes(part) && !additional.some(line => line.includes(part))) additional.push(part)
+    }
+    if (additional.length) text += `\n\n[Saved checkpoint ${index + 1}]\n${additional.join('\n')}`
+  }
+  return text
 }

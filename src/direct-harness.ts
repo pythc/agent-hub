@@ -886,7 +886,9 @@ export class DirectHarness {
     const job=this.host.store.get<WorkItem>('work',id)
     if (!job || job.kind!=='agent' || this.host.memory.cleanup.blocked('work',id,job))
       throw Error('No saved assistant report is available for this job')
-    if (job.ticketId===owner.ticketId && job.assignmentId===owner.assignmentId && job.agentId===owner.agentId) {
+    if (job.id===owner.agentId && job.ticketId===owner.ticketId && job.assignmentId===owner.assignmentId && job.state==='running' && !job.userStopped) {
+      await this.authorizeAssistantOutput(owner,job)
+    } else if (job.ticketId===owner.ticketId && job.assignmentId===owner.assignmentId && job.agentId===owner.agentId) {
       await this.authorizeAssistantOutput(owner,this.host.work.agentItem(owner,id))
     } else {
       const recipient=owner.agentId && this.host.store.get<WorkItem>('work',owner.agentId)
@@ -924,7 +926,10 @@ export class DirectHarness {
       try { await this.authorizeHandoff(owner,source,item,signal) } catch {signal.throwIfAborted();continue}
       const text=savedWorkReport(source)
       const latest=source.reportCheckpoints?.at(-1)
-      if (text) index.push({resource:'job/'+source.id+'/report', summary:readReportText(text,0,240).text,
+      const resource='job/'+source.id+'/report'
+      const final=retainedAssistantReport(source)?.report
+      const summary=latest && final?.includes(resource) && final.length < latest.report.length ? latest.report : text
+      if (summary) index.push({resource, summary:readReportText(summary,0,240).text,
         partial:source.state!=='completed', ...(latest?.sources?.length && {sources:latest.sources.slice(0,2)}),
         ...(latest?.unresolved && {unresolved:readReportText(latest.unresolved,0,160).text})})
       if(index.length===4)break
@@ -1033,11 +1038,14 @@ export class DirectHarness {
       const tools = owner.agentId ? this.actors.get(owner.agentId)?.tools : undefined
       const reader = (['job_control', 'resource_read'] as const)
         .find(name => tools ? tools.includes(name) : this.toolAllowed(owner, name))
-      if (!result && stored?.reportCheckpoints?.length && view.state==='failed' && reader) {
-        result={report:checkpointReport(stored.reportCheckpoints),partialRecovery:true,proposedEdits:[]}
+      const saved = stored && savedWorkReport(stored)
+      if (saved && isAssistantResult(result) && saved !== result.report) {
+        result = {...result, report:saved}
+      } else if (saved && !result && view.state==='failed' && reader) {
+        result = {report:saved,partialRecovery:true,proposedEdits:[]}
       }
       result = assistantResultPage(result, job.id, mode === 'full', offset, limit, reader)
-      if (reader && stored?.objectiveId && ['completed','failed','interrupted'].includes(stored.state) && savedWorkReport(stored))
+      if (reader && stored?.objectiveId && ['completed','failed','interrupted'].includes(stored.state) && saved)
         handoff={resource:'job/'+stored.id+'/report',remainingSteps:this.objectives.state(stored)?.remaining}
     }
     return {
@@ -1379,7 +1387,7 @@ export class DirectHarness {
       if(entry.fresh){
         entry.item={...entry.item,depth:item.depth,assistantId:identity,assistantParentId:this.sessions.parent(item),appEvidence:item.appEvidence}
         this.host.store.put('work',entry.item.id,entry.item)
-        this.objectives.attach(entry.item,parent || undefined,{previous:item,reserveForHandoff:peerWake ? item.reserveForHandoff : undefined})
+        this.objectives.attach(entry.item,parent || undefined,{previous:item,reserveForHandoff:item.reserveForHandoff})
       }
       return entries
     })

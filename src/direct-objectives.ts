@@ -135,8 +135,8 @@ export class DirectObjectives {
 
 export function savedWorkReport(item: WorkItem): string | undefined {
   const result = item.result as {report?:unknown;partialRecovery?:boolean} | undefined
-  if ((item.state === 'completed' || result?.partialRecovery) && typeof result?.report === 'string' && result.report.trim()) return result.report
-  return checkpointReport(item.reportCheckpoints ?? []) || undefined
+  const final = (item.state === 'completed' || result?.partialRecovery) && typeof result?.report === 'string' ? result.report : undefined
+  return checkpointReport(item.reportCheckpoints ?? [], final) || undefined
 }
 
 /** Native runtimes own their private inference loop. Meter the admitted activation and each visible tool action. */
