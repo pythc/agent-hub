@@ -1,4 +1,4 @@
-import type { AssistantPeerEvent, TimelineAssistant } from './timeline-types';
+import type { AssistantPeerEvent, TimelineAssistant } from './timeline-types.ts';
 
 type Parent = Pick<
   TimelineAssistant,
@@ -62,6 +62,50 @@ export function assistantLanes(
   return rows;
 }
 
+export interface VisibleAssistantLane extends AssistantLane {
+  groupParentIndex?: number;
+  childCount: number;
+  exiting: boolean;
+}
+
+export function visibleAssistantLanes(lanes: readonly AssistantLane[], collapsed: ReadonlySet<string>,
+  exiting: ReadonlySet<string>, childrenOpen: boolean) {
+  const hierarchy: VisibleAssistantLane[] = [];
+  const ancestors = new Map<number, number>();
+  const retained = new Map<number, number>();
+  for (const lane of lanes) {
+    const parent = lane.parentIndex;
+    const groupParentIndex = parent === -1 ? -1 : parent === undefined ? undefined : ancestors.get(parent);
+    const fading = exiting.has(lane.id);
+    if (lane.state === 'failed' && !fading) {
+      if (groupParentIndex !== undefined) ancestors.set(lane.index, groupParentIndex);
+      continue;
+    }
+    const index = hierarchy.length;
+    ancestors.set(lane.index, index);
+    retained.set(lane.index, index);
+    const groupParent = groupParentIndex === undefined ? undefined : hierarchy[groupParentIndex];
+    if (groupParent) groupParent.childCount++;
+    hierarchy.push({ ...lane, index, groupParentIndex, childCount: 0, exiting: fading,
+      depth: groupParent ? groupParent.depth + 1 : groupParentIndex === -1 ? 1 : lane.depth,
+      parentIndex: parent === -1 ? -1 : parent === undefined ? undefined : retained.get(parent),
+    });
+  }
+
+  const rows: VisibleAssistantLane[] = [];
+  const visible = new Map<number, number>([[-1, -1]]);
+  if (childrenOpen) for (const lane of hierarchy) {
+    const parent = lane.groupParentIndex;
+    const groupParentIndex = parent === undefined ? undefined : visible.get(parent);
+    if (parent !== undefined && (groupParentIndex === undefined || collapsed.has(hierarchy[parent]?.id ?? ''))) continue;
+    const index = rows.length;
+    visible.set(lane.index, index);
+    rows.push({ ...lane, index, groupParentIndex,
+      parentIndex: lane.parentIndex === undefined ? undefined : visible.get(lane.parentIndex) });
+  }
+  return { rows, total: hierarchy.length };
+}
+
 export interface PeerLink extends AssistantPeerEvent {
   sourceIndex?: number;
   targetIndex?: number;
@@ -84,8 +128,10 @@ export function branchPoints(
   return [...points.values()];
 }
 
-export function timelinePeerLinks(rows: readonly AssistantLane[]): PeerLink[] {
+export function timelinePeerLinks(rows: readonly AssistantLane[], hidden: readonly AssistantLane[] = []): PeerLink[] {
   const byId = new Map(rows.map((row) => [row.id, row.index]));
+  const hiddenIds = new Set(hidden.map(row => row.id));
+  const hiddenIdentities = new Set(hidden.map(row => row.assistantId ?? row.id));
   const byIdentity = new Map<string, number | undefined>();
   for (const row of rows) {
     const id = row.assistantId ?? row.id;
@@ -101,5 +147,7 @@ export function timelinePeerLinks(rows: readonly AssistantLane[]): PeerLink[] {
           : byIdentity.get(event.to),
       }))
     )
+    .filter(link => !hiddenIds.has(link.sourceActivation) && (link.targetActivation
+      ? !hiddenIds.has(link.targetActivation) : byIdentity.has(link.to) || !hiddenIdentities.has(link.to)))
     .sort((a, b) => a.sequence - b.sequence);
 }

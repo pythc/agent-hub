@@ -83,27 +83,6 @@ button {
   background: rgba(0, 0, 0, 0.14);
 }
 
-/* Inline Slack / channel / handle token inside bubbles */
-.inline-token {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.5px 5px;
-  margin: 0 1.5px;
-  border-radius: 5px;
-  background: rgba(0, 0, 0, 0.055);
-  color: #48484d;
-  font-family: 'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace;
-  font-size: 12.2px;
-  line-height: 1.45;
-  font-weight: 500;
-  vertical-align: baseline;
-}
-
-.user-bubble .inline-token {
-  background: rgba(255, 255, 255, 0.16);
-  color: #f4f4f6;
-}
-
 /* Subtle shimmer for running virtual desktop screen */
 @keyframes screenPulse {
   0%,

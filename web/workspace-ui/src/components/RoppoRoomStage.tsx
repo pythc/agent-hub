@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, Lock, UsersRound } from 'lucide-react';
 import { sendModifier, type SendShortcut } from '../../../chat/send-shortcut';
 import type { RoppoRoomView } from '../live/contracts';
+import { ChatMarkdown } from './preserved/ChatMarkdown';
 import './RoppoRoomStage.css';
 
 interface Props {
@@ -72,7 +73,9 @@ export function RoppoRoomStage({ view, error, loadingEarlier, sendShortcut, onEa
                 {!!message.mentions.length && <div className="roppo-room__mentions">
                   {message.mentions.map(id => '@' + (names.get(id) ?? 'roppo')).join(' ')}
                 </div>}
-                <div className="roppo-room__text">{message.text}</div>
+                <div className={'roppo-room__text' + (message.sender ? '' : ' user-bubble')}>
+                  <ChatMarkdown text={message.text} />
+                </div>
                 {(pending > 0 || failed.length > 0) && <div className="roppo-room__status">
                   {pending > 0 && <span>{pending} 位成员待回复</span>}
                   {failed.length > 0 && <span>{failed.map(item => names.get(item.recipientId) ?? 'roppo').join('、')} 未完成</span>}

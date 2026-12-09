@@ -1,10 +1,8 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   BookOpen,
-  Check,
   ChevronRight,
   Code2,
-  Copy,
   FilePenLine,
   FolderOpen,
   GitFork,
@@ -26,6 +24,9 @@ import sagePortrait from '../../assets/roppo/worker-sage.webp';
 import bluePortrait from '../../assets/roppo/worker-blue.webp';
 import clayPortrait from '../../assets/roppo/worker-clay.webp';
 import stonePortrait from '../../assets/roppo/worker-stone.webp';
+import { ChatMarkdown } from './ChatMarkdown';
+import { CopyButton } from './CopyButton';
+import type { OpenWorkspaceReference } from './InlineLink';
 
 export interface WebTraceSource {
   host: string;
@@ -74,37 +75,6 @@ export type PreservedProcessEntry =
       agents: Array<{ id: string; name: string; skinIndex?: number }>;
       at?: number;
     };
-
-function CopyButton({ value, label }: { value: string; label?: string }) {
-  const [state, setState] = useState<'idle' | 'copied'>('idle');
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  const handleCopy = async () => {
-    window.clearTimeout(timer.current);
-    try {
-      await navigator.clipboard?.writeText(value);
-    } catch {
-      // ignore in sandboxed contexts
-    }
-    setState('copied');
-    timer.current = window.setTimeout(() => setState('idle'), 2000);
-  };
-
-  const caption = state === 'copied' ? '已复制' : label ?? '复制';
-  return (
-    <button
-      type="button"
-      className="copy-button"
-      data-state={state}
-      aria-label={caption}
-      title={caption}
-      onClick={() => void handleCopy()}
-    >
-      {state === 'copied' ? <Check size={13} /> : <Copy size={13} />}
-    </button>
-  );
-}
 
 export function SiteMark({ host }: { host: string }) {
   const match = (d: string) => host === d || host.endsWith('.' + d);
@@ -397,10 +367,12 @@ export function ThinkingActivityCard({
   entries,
   running = false,
   elapsedSeconds = 5,
+  openReference,
 }: {
   entries: PreservedProcessEntry[];
   running?: boolean;
   elapsedSeconds?: number;
+  openReference?: OpenWorkspaceReference;
 }) {
   // Mirrors agent-hub: expanded while the run is live, collapsed once it ends,
   // unless the reader has made an explicit choice for the current state.
@@ -502,7 +474,7 @@ export function ThinkingActivityCard({
                     data-arrival="true"
                     className="process-commentary"
                   >
-                    {entry.text}
+                    <ChatMarkdown text={entry.text} openReference={openReference} />
                   </li>
                 );
               })}

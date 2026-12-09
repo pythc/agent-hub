@@ -16,10 +16,17 @@ function assistantName(assistant?: Assistant) {
   return assistant?.name?.trim() || assistant?.title?.trim() || assistant?.template?.trim() || undefined;
 }
 
-export function timelineAssistants(items: readonly Assistant[]): TimelineAssistant[] {
-  return items.map((item, index) => ({
-    ...item, name: assistantName(item), variant: variants[index % variants.length],
-  }));
+export function timelineAssistants(items: readonly Assistant[], team?: readonly TeamUsage[]): TimelineAssistant[] {
+  const readings = new Map<string, TeamUsage>();
+  for (const row of team ?? []) {
+    if (row.agentId && row.role === 'subagent' && row.inputTokens !== null && !readings.has(row.agentId)) readings.set(row.agentId, row);
+  }
+  return items.map((item, index) => {
+    const reading = readings.get(item.id);
+    return { ...item, name: assistantName(item), variant: variants[index % variants.length],
+      ...(reading && { inputTokens: reading.inputTokens ?? undefined, cachedInputTokens: reading.cachedInputTokens ?? undefined,
+        capacity: reading.capacity ?? undefined }) };
+  });
 }
 
 export function timelineCalls(snapshot?: Snapshot): LeadCall[] {
@@ -56,7 +63,7 @@ function message(value: Message, id: string): ChatMessageItem {
   }
   return {
     id: value.id, role: value.role === 'user' ? 'user' : 'bot',
-    paragraphs: value.text ? value.text.split(/\n\s*\n/) : [],
+    text: value.text,
     senderName: value.speaker?.kind === 'worker' ? value.speaker.label : undefined,
     quote: value.quote && {
       speaker: value.quote.speakerId === 'direct' ? agentDisplayName : value.quote.label || value.quote.speaker

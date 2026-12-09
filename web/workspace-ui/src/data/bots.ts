@@ -24,7 +24,9 @@ export interface TurnProcessBlock {
 export interface ChatMessageItem {
   id: string;
   role: 'user' | 'bot';
-  /** Each string renders as a paragraph inside a single bubble; supports `code` tokens & [label](href) preserved InlineLinks */
+  /** Original message source, including Markdown whitespace. */
+  text?: string;
+  /** Paragraphs used by the bundled demo conversations and cards. */
   paragraphs?: string[];
   /** Optional sender badge for multi-bot group thread (草台班子) */
   senderName?: string;

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { leadTimeline, type LeadCall } from '../web/chat/lumina/lead-timeline.ts'
 import { assistantLanes, branchPoints, timelinePeerLinks } from '../web/chat/lumina/assistant-lanes.ts'
 import type { DirectAssistant } from '../src/direct-harness.ts'
+import { assistantLanes as workspaceLanes, timelinePeerLinks as workspacePeerLinks, visibleAssistantLanes } from '../web/workspace-ui/src/components/preserved/assistant-lanes.ts'
+import type { TimelineAssistant } from '../web/workspace-ui/src/components/preserved/timeline-types.ts'
 
 const call = (name: string, startedAt: number, endedAt?: number, scope?: Partial<LeadCall>): LeadCall => ({
   id: name + ':' + startedAt, kind: 'tool', name, runId: 'run', startedAt, endedAt,
@@ -92,4 +94,22 @@ it('keeps separate peer activations, letter order and untimed historical contact
   expect(links.map(l => [l.id,l.sourceIndex,l.targetIndex,l.sentAt])).toEqual([
     ['untimed',0,2,undefined],['answer',2,0,20],['last',1,2,35],['external',2,undefined,40],['inbound',undefined,1,45],
   ])
+})
+
+it('folds an individual branch and removes failed lanes after exit without hiding surviving descendants', () => {
+  const member = (id: string, parent: string, state: TimelineAssistant['state'] = 'completed'): TimelineAssistant => ({
+    id, parentTaskId: parent, runId: 'run', createdAt: 10, state, task: id, variant: 'alex',
+  })
+  const leaf = member('leaf', 'middle')
+  const peer = member('peer','run')
+  peer.peerEvents = [{ id:'letter', sequence:0, kind:'message', state:'entered',
+    sourceActivation:'peer', targetActivation:'leaf', to:'leaf' }]
+  const lanes = workspaceLanes([member('parent','run'), member('middle','parent','failed'), leaf, peer])
+  const exiting = visibleAssistantLanes(lanes, new Set(), new Set(['middle']), true).rows
+  expect(exiting.map(row=>[row.id,row.exiting])).toEqual([['parent',false],['middle',true],['leaf',false],['peer',false]])
+  const compact = visibleAssistantLanes(lanes,new Set(),new Set(),true).rows
+  expect(compact.map(row=>[row.id,row.parentIndex,row.groupParentIndex])).toEqual([['parent',-1,-1],['leaf',undefined,0],['peer',-1,-1]])
+  const folded = visibleAssistantLanes(lanes,new Set(['parent']),new Set(),true).rows
+  expect(folded.map(row=>[row.id,row.childCount])).toEqual([['parent',1],['peer',0]])
+  expect(workspacePeerLinks(folded,lanes.filter(row=>!folded.some(visible=>visible.id===row.id)))).toEqual([])
 })

@@ -387,6 +387,15 @@
   color: var(--c-success);
 }
 
+.copy-button[data-state='failed'] {
+  color: var(--lum-rose);
+}
+
+.copy-button:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 1px;
+}
+
 /* ---------- 3. Preserved File & Website Citations (.chat-inline-link) ---------- */
 .message .chat-inline-link,
 .chat-inline-link {
@@ -487,9 +496,10 @@
   opacity: 0.82;
 }
 
-/* ---------- 4. Assistant reply (style.css + message-interactions.css) ----------
- * The agent reply is plain text on the canvas: no bubble, no avatar, no card. */
+/* ---------- 4. Assistant reply (style.css + message-interactions.css) ---------- */
 .message {
+  max-inline-size: 100%;
+  min-inline-size: 0;
   line-height: 1.8;
   font-size: 15px;
 }
@@ -502,10 +512,6 @@
   padding-left: 0;
   overflow-wrap: anywhere;
   min-width: 0;
-}
-
-.assistant-body p {
-  margin: 0 0 14px;
 }
 
 .message-line {
@@ -522,21 +528,11 @@
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
-  max-width: 648px;
+  max-width: min(648px, 100%);
   gap: 6px;
 }
 
-.message-surface {
-  min-width: 0;
-  max-width: 648px;
-  overflow-wrap: anywhere;
-}
-
-.message-surface > p:last-child {
-  margin-bottom: 0;
-}
-
-.assistant-body blockquote {
+.message-stack > blockquote {
   border-left: 3px solid var(--c-line);
   margin: 0 0 6px;
   padding-left: 16px;
