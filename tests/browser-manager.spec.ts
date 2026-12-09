@@ -1131,6 +1131,68 @@ it('returns browser screenshots visually to the Worker and includes noninteracti
  await expect(host.resources.read({resource:asset.resource},{...owner,ticketId:'foreign'})).rejects.toThrow();
 });
 
+it('captures and shares a browser PNG in ordinary Chat with a current-turn session',async()=>{
+  const url='https://example.com/',inquiry='Open the page',followup='Send me a screenshot of that page';
+  let previousSession='',captureId='';
+  const {host,driver}=await fixture({async run(request){
+    if(!request.directTurn)return model.run(request);
+    const call=(name:string,args:unknown)=>request.onTool!(name,args,randomUUID());
+    const value=async(name:string,args:unknown)=>{
+      const result=await call(name,args);
+      expect(result.success,result.contentItems[0]?.text).toBe(true);
+      return JSON.parse(result.contentItems[0]!.text!);
+    };
+    const offered=request.tools?.find(tool=>tool.name==='browser_control');
+    const schema=offered?.inputSchema?.properties ? offered : await value('tool_describe',{name:'browser_control'});
+    expect(schema.inputSchema.properties.action.enum).toContain('screenshot');
+    expect(schema.inputSchema.properties.action.enum).not.toContain('tabs');
+    const browser=(args:unknown)=>offered ? call('browser_control',args) : call('tool_write',{name:'browser_control',args});
+    const opened=JSON.parse(request.input).message===inquiry;
+    const turn={threadId:request.threadId??'direct-browser-fixture',turnId:randomUUID()};
+    if(!opened){
+      const stale=await browser({action:'screenshot',sessionId:previousSession,requestId:randomUUID()});
+      expect(stale.success).toBe(false);
+    }
+    const page=await browser({action:'open',url,requestId:randomUUID()});
+    expect(page.success,page.contentItems[0]?.text).toBe(true);
+    const sessionId=JSON.parse(page.contentItems[0]!.text!).id;
+    if(opened){
+      previousSession=sessionId;
+      return {...turn,text:'Opened the page.'};
+    }
+    expect(sessionId).not.toBe(previousSession);
+    const args={action:'screenshot',sessionId,fullPage:true,requestId:randomUUID()};
+    const captured=await browser(args);
+    expect(captured.success,captured.contentItems[0]?.text).toBe(true);
+    expect(captured.contentItems.map(item=>item.type)).toEqual(['inputText']);
+    expect(await browser(args)).toEqual(captured);
+    const {screenshot}=JSON.parse(captured.contentItems[0]!.text!);
+    captureId=screenshot.id;
+    expect(screenshot).toEqual({id:captureId,resource:'asset/'+captureId,mimeType:'image/png',bytes:screenshotBytes.length});
+    await value('chat_send_images',{requestId:randomUUID(),images:[screenshot.resource],caption:'Page screenshot'});
+    return {...turn,text:'Sent the screenshot.'};
+  }});
+  const chat=host.chat.create('alice',undefined,'direct');
+  const send=async(text:string)=>{
+    const {runId}=host.chat.send(chat.id,'alice',{text,clientMessageId:randomUUID()});
+    const job=()=>host.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+runId);
+    await vi.waitFor(async()=>{
+      await host.tick();
+      expect(job()?.state).not.toMatch(/^(pending|running|background)$/);
+    },{timeout:5000});
+    expect(job(),String(job()?.error??'')).toMatchObject({state:'done'});
+    return runId;
+  };
+  await send(inquiry);
+  const runId=await send(followup);
+  const messages=host.chat.view(chat.id,'alice').messages.filter(message=>message.imageShare);
+  expect(messages).toMatchObject([{runId,text:'Page screenshot',attachments:[{id:captureId,name:'screenshot.png',mimeType:'image/png'}]}]);
+  expect(readFileSync(host.browser.screenshot('alice',captureId).path)).toEqual(screenshotBytes);
+  const captures=driver.calls.filter(({args})=>args[0]==='screenshot');
+  expect(captures).toHaveLength(1);
+  expect(captures[0]?.args.at(-1)).toBe('--full');
+});
+
 it('authorizes browser file transfers over HTTP and preserves selected files until close',async()=>{
  const {host,driver}=await fixture(),server=await serve(host);servers.push(server.server);
  const headers={authorization:'Bearer '+readFileSync(join(host.config.stateDir,'access-token'),'utf8').trim()},client=randomUUID();

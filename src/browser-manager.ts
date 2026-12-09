@@ -1454,14 +1454,17 @@ export class BrowserManager {
             if(!bytes||!bytes.subarray(0,8).equals(pngSignature))throw new BrowserError("browser_screenshot","Browser did not return a PNG screenshot.");
             chmodSync(path,0o400);
             const screenshot:BrowserCapture={id,kind:'browser-screenshot',conversationId:s.conversationId,runId:this.chatRunId(owner),path,name:"screenshot.png",bytes:bytes.length,ticketId:owner.ticketId,assignmentId:owner.assignmentId,resource:"asset/"+id,mime:"image/png",sha256:createHash("sha256").update(bytes).digest("hex"),explicitChat:true,url:s.url,title:s.title};
-            const page=await this.snapshot(s);
-            guard();
-            // The native model's filesystem policy excludes host state. Deliver
-            // writable tasks a fresh workspace file instead of asking the model
-            // to reinterpret that policy for an attachment exception.
-            const workspacePath=owner.sandbox==='workspace-write'?join(realpathSync(owner.cwd),'roppo-screenshot-'+id+'.png'):undefined;
-            if(workspacePath)writeFileSync(workspacePath,bytes,{flag:'wx',mode:0o600});
-            const result={...page,screenshot:{...screenshot,...(workspacePath?{workspacePath}:{})}};
+            let result: unknown;
+            if(isDirectWork(owner.ticketId)){
+              result={screenshot:{id,resource:screenshot.resource,bytes:screenshot.bytes,mimeType:screenshot.mime}};
+            }else{
+              const page=await this.snapshot(s);
+              guard();
+              // Native Workers can use a workspace copy without reading host state.
+              const workspacePath=owner.sandbox==='workspace-write'?join(realpathSync(owner.cwd),'roppo-screenshot-'+id+'.png'):undefined;
+              if(workspacePath)writeFileSync(workspacePath,bytes,{flag:'wx',mode:0o600});
+              result={...page,screenshot:{...screenshot,...(workspacePath?{workspacePath}:{})}};
+            }
             this.host.store.atomic(()=>{this.host.store.put("asset",id,screenshot);record("complete",result)});
             return result;
           } catch(error) {

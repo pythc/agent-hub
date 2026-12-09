@@ -44,7 +44,7 @@ import { createSnapshotMount, shellInput, executeWorkspaceShell } from '#roppo-h
 import { DirectWorkspaces, type DirectWorkspaceBinding } from './direct-workspaces.ts'
 import type { ContextManifest } from './router-memory.ts'
 import { memoryToolSpecs } from './router-memory.ts'
-import { browserToolSchema, browserToolDefinition } from './browser-contract.ts'
+import { browserToolSchema, browserToolDefinition, type BrowserToolInput } from './browser-contract.ts'
 import { actionFacts, permissionActionId, workerRisk } from './chat-permissions.ts'
 import { connectorToolDefinitions, directConnectionCatalogInput, connectionCallInput } from './connector-tool-contract.ts'
 import { collectDirectAccess, directAccess, directCallSignal, directResourceInput, requiresDirectMcpRead, receiptInput, runDetachedDirectWork } from './direct-tool-results.ts'
@@ -103,10 +103,10 @@ const mcpSpecs = connectorToolDefinitions.map((d) => ({
     : d.description.replace('MCP tool','connector tool'),
   inputSchema: d.name==='connector_tool_search' ? z.toJSONSchema(directConnectionCatalogInput,{target:'draft-7',io:'input'}) : d.schema
 }))
-const browsing = [
+const browsing = new Set<BrowserToolInput['action']>([
   'open',
-  'tabs',
   'snapshot',
+  'screenshot',
   'navigate',
   'click',
   'fill',
@@ -119,15 +119,15 @@ const browsing = [
   'close_tab',
   'select_tab',
   'close'
-]
+])
 const browserTool: ToolSpec = {
   type: 'function',
   name: 'browser_control',
   description:
-    'Use a browser tab for this conversation. Read a snapshot for element refs and revision before interacting.',
+    'Use a browser tab owned by this turn. Snapshot provides text, tabs, refs and revision. Screenshot captures a PNG and returns screenshot.resource for chat_send_images.',
   inputSchema: {
     ...browserToolDefinition.schema,
-    properties: { ...browserToolDefinition.schema.properties, action: { type: 'string', enum: browsing } }
+    properties: { ...browserToolDefinition.schema.properties, action: { type: 'string', enum: [...browsing] } }
   }
 }
 const response = (value: unknown, success = true): ToolResult => ({
@@ -2477,7 +2477,7 @@ export class DirectHarness {
         case 'browser_control': {
           this.browserPrincipal(owner)
           const input = browserToolSchema.parse(args)
-          if (!browsing.includes(input.action) || input.profileId || input.credentialId || input.download)
+          if (!browsing.has(input.action) || input.profileId || input.credentialId || input.download)
             throw Error('Use a task-owned browser tab for this action')
           const perform = async (id: string) => {
             this.assert(owner, signal)
@@ -2837,6 +2837,7 @@ export class DirectHarness {
       if (
         this.host.config.browser.enabled &&
         this.host.config.work.network &&
+        this.host.config.execution.direct?.browser?.enabled !== false &&
         run.router?.options?.browser?.enabled !== false
       )
         tools.push(browserTool)
