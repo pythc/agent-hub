@@ -33,6 +33,8 @@ export type SidebarModalKind =
   | 'skills'
   | 'connectors';
 
+export type ConversationModalTarget = { id: string; title: string; kind: 'assistant' | 'group' };
+
 interface WorkspaceModalsProps {
   openModal: SidebarModalKind;
   onClose: () => void;
@@ -46,12 +48,12 @@ interface WorkspaceModalsProps {
   onActivateSkill: (skill: ChatSkillItem) => void;
   connectors: ConnectorItem[];
   onToggleConnector: (id: string) => void;
-  renameTarget: { id: string; title: string } | null;
-  onCloseRename: () => void;
-  onConfirmRename: (id: string, nextTitle: string) => void;
-  deleteTarget: { id: string; title: string } | null;
+  renameTarget: ConversationModalTarget | null;
+  onCloseRename: (target: ConversationModalTarget) => void;
+  onConfirmRename: (target: ConversationModalTarget, nextTitle: string) => Promise<void>;
+  deleteTarget: ConversationModalTarget | null;
   onCloseDelete: () => void;
-  onConfirmDelete: (id: string) => void;
+  onConfirmDelete: (target: ConversationModalTarget) => void;
 }
 
 export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
@@ -79,21 +81,16 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
   const [testingConnectorId, setTestingConnectorId] = useState<string | null>(
     null
   );
-  const [renameDraft, setRenameDraft] = useState('');
   const live = useWorkspaceData();
   const inventory = useConnectors(!!live && openModal === 'connectors', connectors, live?.report);
   const reportConnection = (error: unknown) => live?.report(error instanceof Error ? error.message : String(error));
   const testTimerRef = React.useRef<number | null>(null);
 
-  React.useEffect(() => {
-    if (renameTarget) setRenameDraft(renameTarget.title);
-  }, [renameTarget]);
-
   const anyOpen = openModal !== null || renameTarget !== null || deleteTarget !== null;
 
   const handleBackdropClose = () => {
     if (openModal) onClose();
-    if (renameTarget) onCloseRename();
+    if (renameTarget) onCloseRename(renameTarget);
     if (deleteTarget) onCloseDelete();
   };
 
@@ -673,84 +670,19 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
             </ModalShell>
           )}
 
-          {/* 6. Rename Assistant Dialog */}
           {renameTarget && (
-            <ModalShell
-              title="重命名会话"
-              onClose={onCloseRename}
-              width={400}
-            >
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!renameDraft.trim()) return;
-                  onConfirmRename(renameTarget.id, renameDraft.trim());
-                  onCloseRename();
-                }}
-                style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-              >
-                <input
-                  autoFocus
-                  value={renameDraft}
-                  maxLength={100}
-                  onChange={(e) => setRenameDraft(e.target.value)}
-                  placeholder="输入新的会话名称..."
-                  style={{
-                    width: '100%',
-                    padding: '9px 12px',
-                    borderRadius: 12,
-                    border: '1px solid #DCDCE2',
-                    fontSize: 13.5,
-                    color: '#18181B',
-                  }}
-                />
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'flex-end',
-                    gap: 8,
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={onCloseRename}
-                    style={{
-                      height: 32,
-                      padding: '0 14px',
-                      borderRadius: 999,
-                      border: '1px solid #E5E5EA',
-                      fontSize: 12.5,
-                      color: '#52525B',
-                    }}
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!renameDraft.trim()}
-                    style={{
-                      height: 32,
-                      padding: '0 16px',
-                      borderRadius: 999,
-                      background: '#18181B',
-                      color: '#FFFFFF',
-                      fontSize: 12.5,
-                      fontWeight: 500,
-                      opacity: renameDraft.trim() ? 1 : 0.4,
-                    }}
-                  >
-                    保存
-                  </button>
-                </div>
-              </form>
-            </ModalShell>
+            <RenameConversationDialog
+              key={renameTarget.kind + ':' + renameTarget.id}
+              target={renameTarget}
+              onClose={() => onCloseRename(renameTarget)}
+              onSave={onConfirmRename}
+            />
           )}
 
-          {/* 7. Delete Assistant Dialog */}
           {deleteTarget && (
             <ModalShell
               icon={<Trash2 size={15} color="#DC2626" />}
-              title="删除助理？"
+              title={deleteTarget.kind === 'group' ? '删除群聊？' : '删除助理？'}
               onClose={onCloseDelete}
               width={400}
             >
@@ -762,7 +694,9 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
                   marginBottom: 14,
                 }}
               >
-                「{deleteTarget.title}」将从助理列表移除，相关检查点记录也会一并清除。
+                {deleteTarget.kind === 'group'
+                  ? `「${deleteTarget.title}」将从会话列表移除，群聊消息将无法再打开。`
+                  : `「${deleteTarget.title}」将从助理列表移除，相关检查点记录也会一并清除。`}
               </p>
               <div
                 style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}
@@ -784,7 +718,7 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    onConfirmDelete(deleteTarget.id);
+                    onConfirmDelete(deleteTarget);
                     onCloseDelete();
                   }}
                   style={{
@@ -807,6 +741,87 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
     </AnimatePresence>
   );
 };
+
+function RenameConversationDialog({ target, onClose, onSave }: {
+  target: ConversationModalTarget;
+  onClose: () => void;
+  onSave: WorkspaceModalsProps['onConfirmRename'];
+}) {
+  const [draft, setDraft] = useState(target.title);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const savingNow = React.useRef(false);
+  const isGroup = target.kind === 'group';
+  const name = draft.trim();
+
+  const save = async () => {
+    if (!name || savingNow.current) return;
+    if (name === target.title) { onClose(); return; }
+    setError('');
+    savingNow.current = true;
+    setSaving(true);
+    try {
+      await onSave(target, name);
+      onClose();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '名称保存失败，请重试。');
+    } finally {
+      savingNow.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalShell title={isGroup ? '重命名群聊' : '重命名会话'} onClose={onClose} width={400}>
+      <form onSubmit={event => { event.preventDefault(); void save(); }}
+        style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <input
+          autoFocus
+          aria-label={isGroup ? '群名' : '会话名称'}
+          aria-invalid={!!error}
+          value={draft}
+          maxLength={isGroup ? 80 : 100}
+          readOnly={saving}
+          onChange={event => { setDraft(event.target.value); setError(''); }}
+          placeholder={isGroup ? '输入新的群名' : '输入新的会话名称'}
+          style={{
+            width: '100%',
+            padding: '9px 12px',
+            borderRadius: 12,
+            border: '1px solid #DCDCE2',
+            fontSize: 13.5,
+            color: '#18181B',
+          }}
+        />
+        {error && <p role="alert" style={{ fontSize: 12.5, color: '#B91C1C' }}>{error}</p>}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button type="button" onClick={onClose} style={{
+            height: 32,
+            padding: '0 14px',
+            borderRadius: 999,
+            border: '1px solid #E5E5EA',
+            fontSize: 12.5,
+            color: '#52525B',
+          }}>
+            取消
+          </button>
+          <button type="submit" disabled={!name || saving} style={{
+            height: 32,
+            padding: '0 16px',
+            borderRadius: 999,
+            background: '#18181B',
+            color: '#FFFFFF',
+            fontSize: 12.5,
+            fontWeight: 500,
+            opacity: !name || saving ? 0.4 : 1,
+          }}>
+            {saving ? '保存中…' : '保存'}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
+  );
+}
 
 const ModalShell: React.FC<{
   icon?: React.ReactNode;

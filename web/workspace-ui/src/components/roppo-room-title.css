@@ -1,0 +1,52 @@
+.roppo-room-title {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: min(100%, 260px);
+  min-width: 0;
+  min-height: 32px;
+  pointer-events: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+button.roppo-room-title:hover { background: var(--bg-sidebar-hover); }
+
+.roppo-room-title__text,
+.roppo-room-title__input {
+  grid-area: 1 / 1;
+  min-width: 0;
+  padding: 5px 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roppo-room-title__measure { visibility: hidden; min-width: 96px; }
+.roppo-room-title__input { width: 100%; text-align: center; font: inherit; border-radius: inherit; }
+
+.roppo-room-title:focus-visible,
+.roppo-room-title:focus-within {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+
+.roppo-room-title__error {
+  position: absolute;
+  top: calc(100% + 6px);
+  width: max-content;
+  max-width: min(220px, 100%);
+  justify-self: center;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  color: #a32734;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+}

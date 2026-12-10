@@ -1,9 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { modifierEnterLabel } from '../../../chat/send-shortcut';
 import {
   ArrowLeft,
-  ArrowUp,
   ArrowUpRight,
   Box,
   Check,
@@ -23,7 +21,6 @@ import {
   ShieldOff,
   SlidersHorizontal,
   UsersRound,
-  Square,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -40,6 +37,7 @@ import {
   SendShortcutMode,
 } from '../data/harness';
 import { useWorkspaceData } from '../live/WorkspaceData';
+import { ChatComposerInput, ChatComposerSend, isComposerSend } from './ChatComposer';
 import { ComposerModelPicker } from './ComposerModelPicker';
 import { GrokTodoList } from './GrokTodoList';
 import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
@@ -224,7 +222,6 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
   sendShortcut,
   onSend,
 }) => {
-  const [focused, setFocused] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteSource, setPaletteSource] = useState<
     'slash' | 'plus' | 'model' | 'permissions' | 'context'
@@ -299,18 +296,6 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
     document.addEventListener('pointerdown', handlePointerDown);
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [paletteOpen, slashQuery]);
-
-  // Auto-resize textarea
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    if (!draft) {
-      el.style.height = '24px';
-      return;
-    }
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 136)}px`;
-  }, [draft]);
 
   // Matching slash commands & skills
   const query = paletteSource === 'slash' ? (slashQuery ?? '') : '';
@@ -488,16 +473,9 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
       }
     }
 
-    if (sendShortcut === 'enter') {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        submitMessage();
-      }
-    } else {
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        submitMessage();
-      }
+    if (isComposerSend(e, sendShortcut)) {
+      e.preventDefault();
+      submitMessage();
     }
   };
 
@@ -507,15 +485,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
     page !== 'commands';
 
   return (
-    <div
-      ref={containerRef}
-      style={{
-        position: 'relative',
-        width: '100%',
-        maxWidth: 740,
-        margin: '0 auto',
-      }}
-    >
+    <div ref={containerRef} className="chat-composer">
       {/* Hidden real file picker for /attach */}
       <input
         ref={fileInputRef}
@@ -1073,19 +1043,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Main Floating Pure-Grok Pill Composer */}
-      <div
-        style={{
-          background: '#FFFFFF',
-          borderRadius: 26,
-          border: focused ? '1px solid #CFCFD8' : '1px solid #EAEAEF',
-          boxShadow: focused
-            ? '0 8px 28px rgba(0,0,0,0.075), 0 0 0 3px rgba(24,24,27,0.035)'
-            : '0 4px 20px rgba(0,0,0,0.045)',
-          padding: '6px 10px 5px 12px',
-          transition: 'border-color 160ms ease, box-shadow 180ms ease',
-        }}
-      >
+      <div className="chat-composer-frame">
         {todo && <GrokTodoList key={todo.id} todo={todo} />}
 
         {/* Mounted Draft Modifiers: Quote, Plan, Skill, Attachments */}
@@ -1300,17 +1258,14 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
         </AnimatePresence>
 
         {/* Textarea */}
-        <textarea
-          ref={textareaRef}
-          rows={1}
+        <ChatComposerInput
+          inputRef={textareaRef}
           value={draft}
           placeholder={placeholder}
           onFocus={() => {
-            setFocused(true);
             if (draft.trim()) onListeningChange(true);
           }}
           onBlur={() => {
-            setFocused(false);
             onListeningChange(false);
           }}
           onChange={(e) => {
@@ -1325,32 +1280,9 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
             }
           }}
           onKeyDown={handleKeyDown}
-          style={{
-            width: '100%',
-            display: 'block',
-            resize: 'none',
-            border: 'none',
-            outline: 'none',
-            background: 'transparent',
-            fontSize: 13.8,
-            lineHeight: 1.4,
-            color: '#18181B',
-            padding: '1px 2px 2px',
-            minHeight: 23,
-            maxHeight: 136,
-          }}
         />
 
-        {/* Bottom Action Toolbar: + | Model | Approval  ...  UsageRing | Send/Stop */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            paddingTop: 1,
-          }}
-        >
+        <div className="chat-composer-toolbar">
           {/* Left Controls */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
             <motion.button
@@ -1506,57 +1438,8 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               <UsageRing fraction={usageFraction} size={19} />
             </motion.button>
 
-            {isStreaming ? (
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.92 }}
-                onClick={onStopStreaming}
-                title="终止当前生成"
-                style={{
-                  width: 27,
-                  height: 27,
-                  borderRadius: 999,
-                  background: '#18181B',
-                  color: '#FFFFFF',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Square size={12} fill="currentColor" />
-              </motion.button>
-            ) : (
-              <motion.button
-                type="button"
-                disabled={!canSend}
-                whileHover={canSend ? { scale: 1.06 } : undefined}
-                whileTap={canSend ? { scale: 0.92 } : undefined}
-                onClick={submitMessage}
-                title={
-                  canSend
-                    ? sendShortcut === 'enter'
-                      ? '发送消息 · Enter'
-                      : '发送消息 · ' + modifierEnterLabel
-                    : '输入内容后可发送'
-                }
-                style={{
-                  width: 27,
-                  height: 27,
-                  borderRadius: 999,
-                  background: '#18181B',
-                  color: '#FFFFFF',
-                  opacity: canSend ? 1 : 0.32,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: canSend ? 'pointer' : 'default',
-                  transition: 'transform 150ms ease, opacity 150ms ease',
-                }}
-              >
-                <ArrowUp size={16} strokeWidth={2.2} />
-              </motion.button>
-            )}
+            <ChatComposerSend disabled={!canSend} shortcut={sendShortcut} onSend={submitMessage}
+              onStop={isStreaming ? onStopStreaming : undefined} />
           </div>
         </div>
       </div>

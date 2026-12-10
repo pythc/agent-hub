@@ -1,105 +1,104 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUp, Lock, UsersRound } from 'lucide-react';
-import { sendModifier, type SendShortcut } from '../../../chat/send-shortcut';
-import type { RoppoRoomView } from '../live/contracts';
-import { ChatMarkdown } from './preserved/ChatMarkdown';
-import './RoppoRoomStage.css';
+import { useMemo, useRef, useState } from 'react';
+import type { SendShortcut } from '../../../chat/send-shortcut';
+import type { BotProfile, ChatMessageItem } from '../data/bots';
+import type { RoppoRoom, RoppoRoomView } from '../live/contracts';
+import { ChatComposerInput, ChatComposerSend, isComposerSend } from './ChatComposer';
+import { ConversationStage } from './ConversationStage';
+import { RoppoRoomTitle } from './RoppoRoomTitle';
 
 interface Props {
+  summary?: RoppoRoom;
   view?: RoppoRoomView;
+  bots: BotProfile[];
   error: string;
   loadingEarlier: boolean;
   sendShortcut: SendShortcut;
   onEarlier: () => Promise<void>;
   onSend: (text: string) => Promise<void>;
+  onRename: (name: string) => Promise<void>;
   onError: (error: unknown) => void;
 }
 
-export function RoppoRoomStage({ view, error, loadingEarlier, sendShortcut, onEarlier, onSend, onError }: Props) {
+const activeDeliveries = new Set(['pending', 'running', 'background']);
+
+export function RoppoRoomStage({
+  summary, view, bots, error, loadingEarlier, sendShortcut, onEarlier, onSend, onRename, onError,
+}: Props) {
+  const room = view?.room ?? summary;
+  const title = room?.title ?? 'Roppo 会话';
+  const isGroup = room?.kind === 'group';
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
-  const scroll = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  const lastMessage = view?.messages.at(-1)?.id;
-  useLayoutEffect(() => {
-    const node = scroll.current;
-    if (node && follow.current) node.scrollTop = node.scrollHeight;
-  }, [lastMessage, view?.messages[0]?.id]);
+  const sendingNow = useRef(false);
+  const canSend = !!view && !sending && !!draft.trim();
+  const messages = useMemo<ChatMessageItem[]>(() => {
+    if (!view) return [];
+    const variants = new Map(bots.map(bot => [bot.id, bot.variant]));
+    const names = new Map(view.room.members.map(member => [member.id, member.name]));
+    return view.messages.map(message => {
+      const pending = message.deliveries.filter(delivery => activeDeliveries.has(delivery.state)).length;
+      const incomplete = message.deliveries.filter(delivery => delivery.state !== 'done' && !activeDeliveries.has(delivery.state))
+        .map(delivery => names.get(delivery.recipientId) ?? 'roppo');
+      return {
+        id: message.id,
+        role: message.sender ? 'bot' : 'user',
+        text: message.text,
+        senderName: message.sender?.name,
+        senderVariant: message.sender ? variants.get(message.sender.id) : undefined,
+        mentions: message.mentions.map(id => '@' + (names.get(id) ?? 'roppo')),
+        ...(pending > 0 || incomplete.length > 0 ? { deliveryStatus: { pending, incomplete } } : {}),
+      };
+    });
+  }, [view?.messages, view?.room.members, bots]);
 
   const submit = async () => {
+    if (!canSend || sendingNow.current) return;
     const text = draft.trim();
-    if (!text || sending) return;
+    sendingNow.current = true;
     setSending(true);
     try {
       await onSend(text);
-      follow.current = true;
       setDraft(value => value.trim() === text ? '' : value);
-    } catch (error) { onError(error); }
-    finally { setSending(false); }
+    } catch (error) {
+      onError(error);
+    } finally {
+      sendingNow.current = false;
+      setSending(false);
+    }
   };
 
-  if (!view) return <main className="roppo-room">{error || '正在读取会话…'}</main>;
-  const { room, messages } = view;
-  const Icon = room.kind === 'group' ? UsersRound : Lock;
-  const names = new Map(room.members.map(member => [member.id, member.name]));
-  return (
-    <main className="roppo-room" aria-label={room.title}>
-      <header className="roppo-room__header">
-        <Icon size={19} aria-hidden="true" />
-        <div>
-          <h1>{room.title}</h1>
-          <p>{room.members.map(member => (
-            <span key={member.id} title={member.title}>{member.name}{member.unavailable ? '（不可用）' : ''}</span>
-          ))}</p>
-        </div>
-      </header>
-      {error && <div className="roppo-room__error" role="alert">{error}</div>}
-      <div className="roppo-room__log clean-scroll" ref={scroll} onScroll={event => {
-        const node = event.currentTarget;
-        follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 36;
-      }}>
-        <div className="roppo-room__content">
-          {view.before && <button className="roppo-room__earlier" disabled={loadingEarlier} type="button"
-            onClick={() => {
-              follow.current = false;
-              void onEarlier();
-            }}>更早消息</button>}
-          {messages.map(message => {
-            const pending = message.deliveries.filter(delivery => ['pending', 'running', 'background'].includes(delivery.state)).length;
-            const failed = message.deliveries.filter(delivery => !['pending', 'running', 'background', 'done'].includes(delivery.state));
-            return (
-              <article key={message.id} className={'roppo-room__message' + (message.sender ? '' : ' is-user')}>
-                <div className="roppo-room__author">{message.sender?.name ?? '你'}</div>
-                {!!message.mentions.length && <div className="roppo-room__mentions">
-                  {message.mentions.map(id => '@' + (names.get(id) ?? 'roppo')).join(' ')}
-                </div>}
-                <div className={'roppo-room__text' + (message.sender ? '' : ' user-bubble')}>
-                  <ChatMarkdown text={message.text} />
-                </div>
-                {(pending > 0 || failed.length > 0) && <div className="roppo-room__status">
-                  {pending > 0 && <span>{pending} 位成员待回复</span>}
-                  {failed.length > 0 && <span>{failed.map(item => names.get(item.recipientId) ?? 'roppo').join('、')} 未完成</span>}
-                </div>}
-              </article>
-            );
-          })}
-        </div>
-      </div>
-      {room.kind === 'group' && <form className="roppo-room__composer" onSubmit={event => {
-        event.preventDefault();
-        void submit();
-      }}>
-        <textarea aria-label="群聊消息" placeholder="向群内所有成员发送消息" rows={1} value={draft}
+  const composer = isGroup && (
+    <div className="chat-composer">
+      <div className="chat-composer-frame">
+        <ChatComposerInput aria-label="群聊消息" placeholder={`给 ${title} 发消息`} value={draft}
           onChange={event => setDraft(event.target.value)}
           onKeyDown={event => {
-            const matches = sendShortcut === 'modifier-enter' ? event[sendModifier.eventKey] : !event.metaKey && !event.ctrlKey;
-            if (event.key === 'Enter' && matches && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              void submit();
-            }
+            if (!isComposerSend(event, sendShortcut)) return;
+            event.preventDefault();
+            void submit();
           }} />
-        <button type="submit" aria-label="发送群聊消息" disabled={!draft.trim() || sending}><ArrowUp size={17} /></button>
-      </form>}
-    </main>
+        <div className="chat-composer-toolbar">
+          <ChatComposerSend disabled={!canSend} shortcut={sendShortcut} onSend={() => void submit()} />
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <ConversationStage
+      id={room?.id ?? ''}
+      title={title}
+      compactHeader
+      header={<RoppoRoomTitle title={title} onRename={isGroup ? onRename : undefined} />}
+      messages={messages}
+      empty={<div className="conversation-stage__empty">
+        <p className="conversation-stage__notice" role={error ? 'alert' : 'status'}>
+          {error || (view ? '暂无消息' : '正在读取会话…')}
+        </p>
+      </div>}
+      error={error}
+      history={{ canLoad: !!view?.before, loading: loadingEarlier, load: onEarlier, showButton: true }}
+      composer={composer}
+    />
   );
 }

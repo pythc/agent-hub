@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { chat, command, request } from './api';
+import { chat, command, request, WorkspaceRequestError } from './api';
 import type { Conversation, RoppoRoom, RoppoRoomView } from './contracts';
 
 const route = chat + '/roppos';
 const roomFromHash = () => location.hash.match(/^#roppo-room\/([0-9a-f-]{36})$/i)?.[1] ?? '';
 type Directory = { rooms: RoppoRoom[]; assistants: Conversation[] };
+type Notice = { type: 'directory' } | { type: 'room'; roomId: string; previewChanged?: boolean }
+  | { type: 'deleted'; roomId: string };
 
 function mergeMessages(previous: RoppoRoomView, next: RoppoRoomView) {
   const byId = new Map([...previous.messages, ...next.messages].map(message => [message.id, message]));
@@ -19,6 +21,7 @@ export function useRoppoRooms(enabled: boolean, upsert: (row: Conversation) => v
   const [error, setError] = useState('');
   const [revision, refresh] = useState(0);
   const selected = useRef(roomId);
+  const mutationVersion = useRef(0);
   const expanded = useRef(false);
   const pendingMessage = useRef<{ roomId: string; text: string; clientMessageId: string }>();
 
@@ -40,6 +43,13 @@ export function useRoppoRooms(enabled: boolean, upsert: (row: Conversation) => v
     activate('');
     history.replaceState(null, '', conversationId ? '/chat#conversation/' + conversationId : '/chat');
   }, [activate]);
+  const forgetRoom = useCallback((id: string) => {
+    mutationVersion.current++;
+    setRooms(previous => previous.filter(room => room.id !== id));
+    if (pendingMessage.current?.roomId === id) pendingMessage.current = undefined;
+    if (selected.current === id) close();
+    else if (selected.current) refresh(v => v + 1);
+  }, [close]);
 
   useEffect(() => {
     const follow = () => activate(roomFromHash());
@@ -58,9 +68,11 @@ export function useRoppoRooms(enabled: boolean, upsert: (row: Conversation) => v
     const readDirectory = async () => {
       if (reading) { pending = true; return; }
       reading = true;
+      const version = mutationVersion.current;
       try {
         const data = await request<Directory>(route, { signal: controller.signal });
         if (controller.signal.aborted) return;
+        if (version !== mutationVersion.current) { pending = true; return; }
         setRooms(data.rooms);
         data.assistants.forEach(upsert);
       } catch (error) {
@@ -81,9 +93,13 @@ export function useRoppoRooms(enabled: boolean, upsert: (row: Conversation) => v
     const reconnect = () => { scheduleDirectory(); scheduleRoom(); };
     stream.addEventListener('open', reconnect);
     stream.addEventListener('change', event => {
-      const notice = JSON.parse((event as MessageEvent).data) as { type: string; roomId?: string };
+      const notice = JSON.parse((event as MessageEvent).data) as Notice;
       if (notice.type === 'directory') reconnect();
-      else if (notice.roomId === selected.current) scheduleRoom();
+      else if (notice.type === 'deleted') forgetRoom(notice.roomId);
+      else {
+        if (notice.previewChanged) scheduleDirectory();
+        if (notice.roomId === selected.current) scheduleRoom();
+      }
     });
     void readDirectory();
     return () => {
@@ -92,18 +108,21 @@ export function useRoppoRooms(enabled: boolean, upsert: (row: Conversation) => v
       window.clearTimeout(directoryTask);
       window.clearTimeout(roomTask);
     };
-  }, [enabled, report, upsert]);
+  }, [enabled, report, upsert, forgetRoom]);
 
   useEffect(() => {
     if (!enabled || !roomId) return;
     const controller = new AbortController();
+    const version = mutationVersion.current;
     request<RoppoRoomView>(route + '/' + roomId, { signal: controller.signal }).then(next => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || version !== mutationVersion.current) return;
       setView(previous => expanded.current && previous?.room.id === next.room.id
         ? { ...next, before: previous.before, messages: mergeMessages(previous, next) } : next);
       setError('');
     }).catch(error => {
-      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : '无法读取会话。');
+      if (controller.signal.aborted || version !== mutationVersion.current) return;
+      if (error instanceof WorkspaceRequestError && error.code === 'roppo_room_missing') setView(undefined);
+      setError(error instanceof Error ? error.message : '无法读取会话。');
     });
     return () => controller.abort();
   }, [enabled, revision, roomId]);
@@ -134,9 +153,22 @@ export function useRoppoRooms(enabled: boolean, upsert: (row: Conversation) => v
     refresh(v => v + 1);
   };
 
+  const rename = async (id: string, name: string) => {
+    const room = await command<RoppoRoom>(route + '/' + id, { name }, 'PATCH');
+    mutationVersion.current++;
+    setRooms(previous => previous.map(item => item.id === room.id ? { ...item, title: room.title } : item));
+    setView(previous => previous?.room.id === room.id ? { ...previous, room } : previous);
+    refresh(v => v + 1);
+  };
+
+  const remove = async (id: string) => {
+    await request(route + '/' + id, { method: 'DELETE' });
+    forgetRoom(id);
+  };
+
   const latest = view?.room.id === roomId ? view : undefined;
   return {
-    rooms, roomId: enabled ? roomId : '', open, close, send, loadEarlier, loadingEarlier, error,
+    rooms, roomId: enabled ? roomId : '', open, close, send, rename, remove, loadEarlier, loadingEarlier, error,
     current: latest,
   };
 }

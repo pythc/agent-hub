@@ -1816,7 +1816,7 @@ it('serves authenticated APIs, validates ownership and synchronizes durable revi
   const other=h.chat.create('local-operator',undefined,'direct'),path='/conversations/'+other.id
   const rename=await call(path,{title:'  Local name  '},'PATCH')
   expect(rename.status).toBe(200)
-  expect(await (await call(path)).json()).toMatchObject({conversation:{title:'Local name'}})
+  expect(await (await call(path)).json()).toMatchObject({conversation:{title:'Local name',titleEdited:true}})
   expect((await fetch(host.url+'/api/chat'+path,{method:'DELETE',headers:{...headers,origin:'https://wrong.example'}})).status).toBe(403)
   for(let i=0;i<2;i++)expect(await (await call(path,{},'DELETE')).json()).toEqual({deleted:true})
   expect((await call(path)).status).toBe(404)

@@ -83,7 +83,7 @@ import {accountPage} from './ui/account.ts'
 import {chatPage,chatAsset} from './ui/chat-page.ts'
 import {workspaceAssetsPath,workspaceUiAsset,workspaceUiPage} from './ui/workspace-ui-page.ts'
 import {ChatError} from './chat.ts'
-import {roppoUserPost} from './chat-roppos.ts'
+import {roppoRoomRename,roppoUserPost} from './chat-roppos.ts'
 import {listWorkbenchFiles,readWorkbenchFile} from './chat-workbench-files.ts'
 import {chatTerminalRequest,terminalPath} from './chat-terminal-http.ts'
 import {openWorkerPatch,sendWorkerPatch,revealLocalFile,revealRetainedDelivery,sendRetainedDelivery} from './chat-file-http.ts'
@@ -876,6 +876,12 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         }
         if(req.method==='POST'){
           send(res,202,runtime.chat.roppos.post(owner,roomId,roppoUserPost.parse(await operatorBody(req))));return
+        }
+        if(req.method==='PATCH'){
+          send(res,200,runtime.chat.roppos.rename(owner,roomId,roppoRoomRename.parse(await operatorBody(req))));return
+        }
+        if(req.method==='DELETE'){
+          send(res,200,runtime.chat.roppos.delete(owner,roomId));return
         }
       }
       if(path==='/api/chat/memory'&&req.method==='GET'){send(res,200,memoryWorkspace(runtime,owner));return}

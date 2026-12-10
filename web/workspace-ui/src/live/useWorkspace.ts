@@ -344,8 +344,10 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const rename = useCallback(async (id: string, heading: string) => {
     const row = await command<Conversation>(threadPath(id), { title: heading }, 'PATCH');
     upsert(row);
-    await refresh(id);
-  }, [upsert, refresh]);
+    setSnapshot(view => view?.conversation.id === id &&
+      view.conversation.sequence <= row.sequence && view.conversation.updatedAt <= row.updatedAt
+      ? { ...view, conversation: { ...view.conversation, ...row } } : view);
+  }, [upsert]);
   const remove = useCallback(async (id: string) => {
     await request(threadPath(id), { method: 'DELETE' });
     if (restoreTeam(id)) saveTeam(id, null);

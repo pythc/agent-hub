@@ -41,6 +41,8 @@ export interface ChatMessageItem {
   /** Optional sender badge for multi-bot group thread (草台班子) */
   senderName?: string;
   senderVariant?: MascotVariant;
+  mentions?: string[];
+  deliveryStatus?: { pending: number; incomplete: string[] };
   /** Preserved original Thinking + Tool Execution + Web Search block */
   processActivity?: TurnProcessBlock;
   /** Grok-styled inline interactive choice card */
@@ -98,11 +100,13 @@ export interface BotProfile {
   id: string;
   name: string;
   conversationTitle?: string;
+  displayTitle?: string;
   variant: MascotVariant;
   isCoordinator?: boolean;
   forkedFrom?: { conversation: string; point: string };
   statusPopoverText?: string;
   preview: string;
+  updatedAt?: number;
   computerStatus: 'running' | 'sleeping';
   computerTask: string;
   routines: RoutineTask[];

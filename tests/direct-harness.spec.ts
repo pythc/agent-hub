@@ -2646,6 +2646,11 @@ it('delivers main Roppo group broadcasts, explicit mentions and private messages
       expect((await call({action:'history',roomId:dm})).ok).toBe(false)
       return 'private room denied'
     }
+    if(payload.message==='read removed group'){
+      expect((await call({action:'history',roomId:group})).ok).toBe(false)
+      expect((await call({action:'send_group',roomId:group,text:'late delivery',mentions:[ada]})).ok).toBe(false)
+      return 'group closed'
+    }
     throw Error('Unexpected fixture input')
   })
   outsider=f.h.chat.create('another-owner',undefined,'direct').id
@@ -2665,12 +2670,24 @@ it('delivers main Roppo group broadcasts, explicit mentions and private messages
   expect(new Set(post.recipients)).toEqual(new Set([f.c.id,ada,lin]))
   expect(f.h.chat.roppos.post('owner',group,payload)).toEqual(post)
   expect(()=>f.h.chat.roppos.post('owner',group,{...payload,text:'reuse a client ID'})).toThrow('different content')
+  expect(()=>f.h.chat.roppos.delete('owner',group)).toThrow('still has active work')
   await f.wait(()=>received.length===3&&f.h.chat.roppos.view('owner',group).messages.length===4)
   await f.settle(f.send('address Ada'))
   await f.wait(()=>received.length===5&&f.h.chat.roppos.view('owner',dm).messages.length===2)
   expect(received.filter(item=>item.message==='mentioned-only').map(item=>item.recipientId)).toEqual([ada])
   expect(received.filter(item=>item.message==='dm-only').map(item=>item.recipientId)).toEqual([lin])
   expect(f.h.chat.roppos.view('owner',group).messages.map(message=>message.text)).not.toContain('dm-only')
+  const groupBeforeRename=f.h.chat.roppos.view('owner',group)
+  expect(f.h.chat.roppos.directory('owner').rooms.find(room=>room.id===group)?.preview)
+    .toBe(groupBeforeRename.messages.at(-1)?.text)
+  expect(()=>f.h.chat.roppos.rename('another-owner',group,{name:'Wrong account'})).toThrow('not found')
+  expect(()=>f.h.chat.roppos.rename('owner',dm,{name:'Private conversation'})).toThrow('Only group rooms')
+  expect(f.h.chat.roppos.rename('owner',group,{name:'Review room'})).toMatchObject({title:'Review room'})
+  expect(f.h.chat.roppos.directory('owner').rooms.find(room=>room.id===group))
+    .toMatchObject({title:'Review room',updatedAt:groupBeforeRename.room.updatedAt})
+  expect(f.h.chat.roppos.view('owner',group)).toEqual({
+    ...groupBeforeRename,room:{...groupBeforeRename.room,title:'Review room'},
+  })
   expect(f.h.chat.list('owner')).toHaveLength(3)
   const delivery=f.h.store.list<any>('chat-conversation').find(c=>c.roppoDelivery?.roomId===dm)
   expect(()=>f.h.chat.assertVisibleConversation(delivery.id,'owner')).toThrow('not found')
@@ -2679,6 +2696,28 @@ it('delivers main Roppo group broadcasts, explicit mentions and private messages
   await f.settle(f.h.chat.send(ada,'owner',{clientMessageId:randomUUID(),text:'unrelated private history'}).runId)
   expect(f.h.store.db.prepare('PRAGMA user_version').get()?.user_version).toBe(27)
   expect(f.h.chat.view(lin,'owner').messages.map(message=>message.text)).toEqual(['read as Lin','read my inbox'])
+
+  expect(()=>f.h.chat.roppos.delete('another-owner',group)).toThrow('not found')
+  expect(()=>f.h.chat.roppos.delete('owner',dm)).toThrow('Only group rooms')
+  const notice=vi.fn()
+  const unsubscribe=f.h.chat.roppos.subscribe('owner',notice)
+  expect(f.h.chat.roppos.delete('owner',group)).toEqual({deleted:true})
+  expect(f.h.chat.roppos.delete('owner',group)).toEqual({deleted:true})
+  await Promise.resolve()
+  unsubscribe()
+  expect(notice).toHaveBeenCalledExactlyOnceWith({type:'deleted',roomId:group})
+  expect(f.h.store.get('chat-roppo-room',group)).toBeUndefined()
+  expect(f.h.store.get('chat-roppo-room-deleted',group)).toMatchObject({title:'Review room'})
+  expect(f.h.store.get('chat-roppo-message',post.messageId)).toBeDefined()
+  expect(f.h.store.list<any>('chat-conversation').filter(c=>c.roppoDelivery?.roomId===group))
+    .toMatchObject(post.recipients.map(()=>({archived:true})))
+  expect(f.h.chat.roppos.directory('owner').rooms.map(room=>room.id)).toEqual([dm])
+  expect(()=>f.h.chat.roppos.view('owner',group)).toThrow('not found')
+  expect(()=>f.h.chat.roppos.rename('owner',group,{name:'Reopen'})).toThrow('not found')
+  expect(()=>f.h.chat.roppos.post('owner',group,payload)).toThrow('not found')
+  await f.settle(f.send('read removed group'))
+  expect(f.h.chat.roppos.view('owner',dm).messages).toHaveLength(2)
+  expect(f.h.chat.list('owner')).toHaveLength(3)
 })
 
 it('uses a granted stdio MCP tool and records its real result once', async () => {

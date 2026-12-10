@@ -4,11 +4,11 @@ import { MascotVariant } from './components/BlobMascot';
 import { ChatStage } from './components/ChatStage';
 import { ComputerPreviewModal } from './components/ComputerPreviewModal';
 import { ElementGallery } from './components/ElementGallery';
-import { LeftSidebar } from './components/LeftSidebar';
+import { DEFAULT_SIDEBAR_WIDTH, LeftSidebar } from './components/LeftSidebar';
 import { RoppoRoomStage } from './components/RoppoRoomStage';
 import { NewAssistantModal } from './components/NewAssistantModal';
 import { InspectorTabId, RightInspector } from './components/RightInspector';
-import { SidebarModalKind, WorkspaceModals } from './components/WorkspaceModals';
+import { WorkspaceModals, type ConversationModalTarget, type SidebarModalKind } from './components/WorkspaceModals';
 import { agentDisplayName, type BotProfile, type ChoiceOption } from './data/bots';
 import type { AttachedFileItem, ChatSkillItem, CheckpointRecord, DirectProject, QuotedMessageRef } from './data/harness';
 import { read, workerDiffStorageKey } from '../../chat/chat-preference-storage';
@@ -29,7 +29,7 @@ const draftBot: BotProfile = {
 
 export const App: React.FC = () => {
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
-  const [leftWidth, setLeftWidth] = useState(224);
+  const [leftWidth, setLeftWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [rightWidth, setRightWidth] = useState<number>();
   const [rightMaximized, setRightMaximized] = useState(false);
@@ -60,8 +60,8 @@ export const App: React.FC = () => {
   const [planMode, setPlanMode] = useState(false);
   const [quotedMessage, setQuotedMessage] = useState<QuotedMessageRef | null>(null);
   const [openModal, setOpenModal] = useState<SidebarModalKind>(null);
-  const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<ConversationModalTarget | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ConversationModalTarget | null>(null);
   const [computerModalBotId, setComputerModalBotId] = useState<string | null>(null);
   const [composerListening, setComposerListening] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -106,6 +106,11 @@ export const App: React.FC = () => {
     setCompanionOpen(false);
     setQuotedMessage(null);
     setDraft('');
+  };
+  const selectRoom = (id: string) => {
+    rooms.open(id);
+    setRightMaximized(false);
+    setCompanionOpen(false);
   };
 
   const openInspectorTab = useCallback((tab: InspectorTabId) => {
@@ -231,21 +236,23 @@ export const App: React.FC = () => {
           activeBotId={rooms.roomId ? '' : activeBot.id}
           rooms={rooms.rooms}
           activeRoomId={rooms.roomId}
-          onSelectRoom={id => { rooms.open(id); setRightMaximized(false); setCompanionOpen(false); }}
+          onSelectRoom={selectRoom}
           botStates={botStates}
           requestingConversations={workspace.requestingConversations}
           onSelectBot={selectBot}
           onNewAssistant={() => setNewAssistantDraft({ project: null })}
-          onRequestRenameBot={setRenameTarget}
-          onRequestDeleteBot={setDeleteTarget}
+          onRequestRenameConversation={setRenameTarget}
+          onRequestDeleteConversation={setDeleteTarget}
           onOpenModal={(m) => setOpenModal(m)}
           onOpenSettings={workspace.refreshModelsAfterSettings}
           onOpenGallery={() => setGalleryOpen(true)}
         />
 
         {/* Center Chat Stage (Hidden when Right Panel is maximized to take over Chat!) */}
-        {rooms.roomId ? <RoppoRoomStage key={rooms.roomId} view={rooms.current} error={rooms.error}
-          loadingEarlier={rooms.loadingEarlier} sendShortcut={sendShortcut} onEarlier={rooms.loadEarlier} onSend={rooms.send} onError={report} /> :
+        {rooms.roomId ? <RoppoRoomStage key={rooms.roomId} summary={rooms.rooms.find(room => room.id === rooms.roomId)}
+          view={rooms.current} bots={bots} error={rooms.error}
+          loadingEarlier={rooms.loadingEarlier} sendShortcut={sendShortcut} onEarlier={rooms.loadEarlier}
+          onSend={rooms.send} onRename={name => rooms.rename(rooms.roomId, name)} onError={report} /> :
         !(inspectorOpen && rightMaximized) && (
           <ChatStage
             bot={activeBot}
@@ -264,7 +271,7 @@ export const App: React.FC = () => {
             onChangeVariant={workspace.applyVariant}
             onRequestRenameConversation={() => {
               setCompanionOpen(false);
-              setRenameTarget({ id: activeBot.id, title: activeBot.conversationTitle || activeBot.name });
+              setRenameTarget({ id: activeBot.id, title: activeBot.displayTitle || activeBot.name, kind: 'assistant' });
             }}
             onOpenComputer={() => setComputerModalBotId(activeBot.id)}
             draft={draft}
@@ -356,11 +363,11 @@ export const App: React.FC = () => {
           connectors={connectors}
           onToggleConnector={() => { location.href = '/configure#connectors'; }}
           renameTarget={renameTarget}
-          onCloseRename={() => setRenameTarget(null)}
-          onConfirmRename={(id, name) => void workspace.rename(id, name).catch(report)}
+          onCloseRename={target => setRenameTarget(current => current === target ? null : current)}
+          onConfirmRename={({ id, kind }, name) => kind === 'group' ? rooms.rename(id, name) : workspace.rename(id, name)}
           deleteTarget={deleteTarget}
           onCloseDelete={() => setDeleteTarget(null)}
-          onConfirmDelete={id => void workspace.remove(id).catch(report)}
+          onConfirmDelete={({ id, kind }) => void (kind === 'group' ? rooms.remove(id) : workspace.remove(id)).catch(report)}
         />
 
         {/* New Assistant — name + skin */}

@@ -166,8 +166,10 @@ export function bot(row: Conversation, snapshot: Snapshot | undefined, variant: 
   const running = working(view?.run?.state);
   return {
     id: row.id, name: row.agentName ?? agentDisplayName, conversationTitle: row.title,
+    displayTitle: (row.titleEdited ? row.title : row.agentName) || row.title || agentDisplayName,
     variant: variant ?? (row.id === primary ? 'alex' : variants[index % variants.length]),
-    isCoordinator: row.id === primary, preview: view?.conversation.preview ?? row.preview ?? '', forkedFrom: row.forkedFrom,
+    isCoordinator: row.id === primary, preview: view?.conversation.preview ?? row.preview ?? '',
+    updatedAt: row.updatedAt, forkedFrom: row.forkedFrom,
     statusPopoverText: running ? '正在处理当前请求' : '暂无运行中的请求',
     computerStatus: running ? 'running' : 'sleeping', computerTask: running ? '正在执行' : '空闲',
     routines: (view?.schedules ?? []).map(s => ({ id: s.id, title: s.name, enabled: s.active, scheduleHint: scheduleTime(s) })),

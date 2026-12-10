@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { ChatError } from './chat-errors.ts'
+import { sidebarPreviewText } from './chat-sidebar.ts'
 import type { ChatConversation, ChatRun, ChatSessions } from './chat.ts'
 import { spec } from './direct-assistant-tools.ts'
 import { messageCharacters } from './execution-limits.ts'
@@ -36,6 +37,7 @@ export const roppoTool = spec('roppo_manage',
   'Manage persistent main Roppos. list returns IDs. create takes name and systemPrompt. create_group takes name and member IDs and includes you. invite adds members. send_group wakes only IDs in mentions. send_private takes recipientId. history reads a room you belong to.',
   parameters)
 export const roppoUserPost = z.object({clientMessageId:id,text}).strict()
+export const roppoRoomRename = z.object({name}).strict()
 
 export function roppoReadOnly(args:unknown) {
   const input=actionInput.safeParse(args)
@@ -72,7 +74,7 @@ type RoomMessage = {
   replyTo?:string
   createdAt:number
 }
-type Notice = {type:'directory'} | {type:'room';roomId:string}
+type Notice = {type:'directory'} | {type:'room';roomId:string;previewChanged?:true} | {type:'deleted';roomId:string}
 
 export class ChatRoppos {
   private listeners=new Map<string,Set<(notice:Notice)=>void>>()
@@ -118,7 +120,21 @@ export class ChatRoppos {
   }
 
   directory(owner:string) {
-    return {rooms:this.rooms(owner,undefined,0,-1).map(room=>this.roomInfo(room,true)),assistants:this.chat.namedRoppos(owner)}
+    const latest=this.host.store.db.prepare(
+      "SELECT body FROM records WHERE kind='chat-roppo-message' AND json_extract(body,'$.roomId')=? "+
+      "ORDER BY json_extract(body,'$.sequence') DESC"
+    )
+    const rooms=this.rooms(owner,undefined,0,-1).map(room=>{
+      let preview=''
+      for(const row of latest.iterate(room.id)){
+        const message=JSON.parse(String(row.body)) as RoomMessage
+        if(this.host.memory.cleanup.blocked('chat-roppo-message',message.id,message))continue
+        preview=sidebarPreviewText(message.text)
+        if(preview)break
+      }
+      return {...this.roomInfo(room,true),preview}
+    })
+    return {rooms,assistants:this.chat.namedRoppos(owner)}
   }
 
   private get(owner:string,roomId:string,member?:string) {
@@ -151,6 +167,46 @@ export class ChatRoppos {
       ...message,
       deliveries:runs.map(({recipientId,runId})=>({recipientId,state:String(job.get('direct:'+runId)?.state??'unavailable')})),
     }))}
+  }
+
+  rename(owner:string,roomId:string,input:z.infer<typeof roppoRoomRename>) {
+    return this.host.store.atomic(()=>{
+      const room=this.get(owner,roomId)
+      if(room.kind!=='group')throw new ChatError('roppo_group_required','Only group rooms can be renamed.',400)
+      if(room.title!==input.name){
+        room.title=input.name
+        this.host.store.put('chat-roppo-room',room.id,room)
+        this.notify(owner,{type:'directory'})
+      }
+      return this.roomInfo(room,true)
+    })
+  }
+
+  delete(owner:string,roomId:string) {
+    const store=this.host.store
+    return store.atomic(()=>{
+      if(store.get<Pick<Room,'owner'>>('chat-roppo-room-deleted',roomId)?.owner===owner)
+        return {deleted:true as const}
+      const room=this.get(owner,roomId)
+      if(room.kind!=='group')throw new ChatError('roppo_group_required','Only group rooms can be deleted.',400)
+      const busy=store.db.prepare(`SELECT 1 FROM jobs WHERE kind='direct'
+        AND state IN ('pending','running','background','paused')
+        AND json_extract(payload,'$.conversationId') IN (SELECT value FROM json_each(?)) LIMIT 1`)
+      if(busy.get(JSON.stringify(Object.values(room.threads))))
+        throw new ChatError('roppo_room_busy','This group still has active work. Wait for it to finish before deleting the group.')
+
+      // Keep the delivery history and prevent interrupted turns from being resumed.
+      for(const [recipientId,threadId] of Object.entries(room.threads)){
+        const thread=store.get<ChatConversation>('chat-conversation',threadId)
+        if(thread?.owner===owner&&thread.roppoDelivery?.roomId===roomId&&thread.roppoDelivery.recipientId===recipientId&&!thread.archived)
+          store.put('chat-conversation',threadId,{...thread,archived:true})
+      }
+      // Older hosts enumerate only live room records, so a rollback cannot show this room again.
+      store.db.prepare(`UPDATE records SET kind='chat-roppo-room-deleted',body=json_set(body,'$.deletedAt',?)
+        WHERE kind='chat-roppo-room' AND id=?`).run(Date.now(),roomId)
+      this.notify(owner,{type:'deleted',roomId})
+      return {deleted:true as const}
+    })
   }
 
   post(owner:string,roomId:string,input:z.infer<typeof roppoUserPost>) {
@@ -276,7 +332,7 @@ export class ChatRoppos {
     const message:RoomMessage={id:messageId,roomId:room.id,sequence:++room.sequence,sender,text,mentions,receivedBy:recipients,runs,createdAt:Date.now()}
     store.put('chat-roppo-message',message.id,message)
     this.save(room)
-    this.notify(room.owner,{type:'room',roomId:room.id})
+    this.notify(room.owner,{type:'room',roomId:room.id,previewChanged:true})
     return {roomId:room.id,messageId,recipients}
   }
 
@@ -298,6 +354,7 @@ export class ChatRoppos {
       receivedBy:room.kind==='private'&&parent.sender?[parent.sender.id]:[],runs:[],replyTo:parent.id}
     store.put('chat-roppo-message',item.id,item)
     this.save(room)
+    this.notify(room.owner,{type:'room',roomId:room.id,previewChanged:true})
   }
 
   deliveryChanged(run:ChatRun|undefined) {

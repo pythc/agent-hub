@@ -20,6 +20,16 @@ it('shows the agent name separately from a checkpoint conversation title', () =>
     forkedFrom: { conversation: 'parent', point: 'checkpoint' },
   }
   expect(bot(row, undefined, undefined, 0)).toMatchObject({
-    name: 'roppo', conversationTitle: row.title, preview: row.preview, forkedFrom: row.forkedFrom,
+    name: 'roppo', conversationTitle: row.title, displayTitle: row.title, preview: row.preview, forkedFrom: row.forkedFrom,
   })
+})
+
+it('uses the named agent as the default label and displays an explicitly edited conversation title', () => {
+  const row = {
+    id: 'named', title: '请更新进度 · Slack 经理', agentName: 'Slack 经理',
+    executionMode: 'direct' as const, sequence: 2, createdAt: 1, updatedAt: 2,
+  }
+  expect(bot(row, undefined, undefined, 0)).toMatchObject({ name: 'Slack 经理', displayTitle: 'Slack 经理' })
+  expect(bot({ ...row, title: '发布协作', titleEdited: true }, undefined, undefined, 0))
+    .toMatchObject({ name: 'Slack 经理', displayTitle: '发布协作' })
 })

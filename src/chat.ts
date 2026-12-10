@@ -83,6 +83,7 @@ export type ChatExecutionMode = 'direct' | 'team'
 interface Conversation {
   roppoProfile?:RoppoProfile
   roppoDelivery?:RoppoChannel
+  titleEdited?:true
   team?: Pick<TeamTemplate,'id'|'name'>
   fork?: CheckpointFork
   directWorkspaceOrigin?: 'session'
@@ -648,7 +649,7 @@ export class ChatSessions {
     const kind=binding?.backendId ? this.host.config.backends[binding.backendId]?.kind : undefined
     return {...options,...reasoningOverride(kind??'codex',options.parameters,effort)}
   }
-  private publicConversation(c:Conversation){const {backend,model,effort}=this.readiness(c.executionMode,c.directModel);return {executionMode:c.executionMode??'team',...(c.team && {team:c.team}),...(c.roppoProfile && {agentName:c.roppoProfile.name}),...(c.fork?{forkedFrom:{conversation:c.fork.parent,point:c.fork.point}}:{}),...(c.directPrepared?{workspace:c.directPrepared.cwd}:{}),id:c.id,sequence:c.sequence,title:c.title,createdAt:c.createdAt,updatedAt:c.updatedAt,archived:c.archived,...(c.project?{project:c.project}:{}),backend,model,effort}}
+  private publicConversation(c:Conversation){const {backend,model,effort}=this.readiness(c.executionMode,c.directModel);return {executionMode:c.executionMode??'team',...(c.team && {team:c.team}),...(c.roppoProfile && {agentName:c.roppoProfile.name}),...(c.titleEdited&&{titleEdited:true as const}),...(c.fork?{forkedFrom:{conversation:c.fork.parent,point:c.fork.point}}:{}),...(c.directPrepared?{workspace:c.directPrepared.cwd}:{}),id:c.id,sequence:c.sequence,title:c.title,createdAt:c.createdAt,updatedAt:c.updatedAt,archived:c.archived,...(c.project?{project:c.project}:{}),backend,model,effort}}
   private routerBinding(ready=this.readiness()):ChatRouterBinding{
     const router=this.host.config.execution.router??{}
     const definition=this.host.model instanceof BackendRegistry?this.host.model.definition(ready.backend!):undefined
@@ -1044,7 +1045,8 @@ export class ChatSessions {
     })
   }
   update(id:string,owner:string,patch:{title?:string;archived?:boolean}){
-    const c=this.get(id,owner),next={...c,...patch,updatedAt:Date.now()}
+    const c=this.get(id,owner)
+    const next={...c,...patch,...(patch.title!==undefined&&{titleEdited:true as const}),updatedAt:Date.now()}
     this.host.store.put('chat-conversation',id,next)
     if(next.archived)this.host.terminals.closeConversation(id,owner)
     this.changed(id)

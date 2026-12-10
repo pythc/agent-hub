@@ -7,6 +7,7 @@ export interface Conversation {
   id: string;
   agentName?: string;
   title: string;
+  titleEdited?: true;
   preview?: string;
   team?: { id: string; name: string };
   executionMode: 'direct' | 'team';
@@ -52,6 +53,7 @@ export interface RoppoRoom {
   title: string;
   members: Array<{ id: string; name: string; title?: string; unavailable: boolean }>;
   updatedAt: number;
+  preview?: string;
 }
 
 export interface RoppoRoomView {

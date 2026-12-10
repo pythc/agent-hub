@@ -756,12 +756,18 @@ const CREW_MEMBERS: Array<Exclude<MascotVariant, 'grassroots-team'>> = [
   'harness-audit',
 ];
 
-const GrassrootsTeamAvatar: React.FC<Omit<BlobMascotProps, 'variant'>> = ({
+export const RoppoAvatarGroup: React.FC<Pick<BlobMascotProps, 'size' | 'state' | 'className'> & {
+  members?: readonly MascotVariant[];
+}> = ({
   size = 34,
   state,
   className = '',
+  members = CREW_MEMBERS,
 }) => {
   const d = Math.round(size * 0.66);
+  const visible = members.slice(0, 4);
+  const overlap = size - d;
+  const center = overlap / 2;
   return (
     <div
       className={className}
@@ -772,13 +778,13 @@ const GrassrootsTeamAvatar: React.FC<Omit<BlobMascotProps, 'variant'>> = ({
         flexShrink: 0,
       }}
     >
-      {CREW_MEMBERS.map((variant, i) => (
+      {visible.map((variant, i) => (
         <span
-          key={variant}
+          key={i}
           style={{
             position: 'absolute',
-            left: i % 2 === 0 ? 0 : size - d,
-            top: i < 2 ? 0 : size - d,
+            left: visible.length === 1 || (visible.length === 3 && i === 2) ? center : (i % 2) * overlap,
+            top: visible.length < 3 ? center : Math.floor(i / 2) * overlap,
             width: d,
             height: d,
             display: 'flex',
@@ -787,7 +793,7 @@ const GrassrootsTeamAvatar: React.FC<Omit<BlobMascotProps, 'variant'>> = ({
           }}
         >
           <BlobMascot
-            variant={variant}
+            variant={variant === 'grassroots-team' ? 'alex' : variant}
             size={d}
             state={state ?? 'idle'}
             interactive={false}
@@ -806,11 +812,9 @@ export const BlobMascot: React.FC<BlobMascotProps> = ({
   ...rest
 }) =>
   variant === 'grassroots-team' ? (
-    <GrassrootsTeamAvatar
+    <RoppoAvatarGroup
       size={rest.size}
       state={rest.state}
-      interactive={rest.interactive}
-      slowMotion={rest.slowMotion}
       className={rest.className}
     />
   ) : (

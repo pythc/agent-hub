@@ -3,7 +3,7 @@ import type { ChatConversation, ChatMessage } from './chat.ts'
 import type { Runtime } from './runtime.ts'
 import { isRuntimeRecoveryQuestion } from './business-decisions.ts'
 
-function oneLine(text: string) {
+export function sidebarPreviewText(text: string) {
   const chars = Array.from(text.replace(/\s+/gu, ' ').trim().slice(0, 360))
   return chars.length > 180 ? chars.slice(0, 179).join('') + '…' : chars.join('')
 }
@@ -26,11 +26,11 @@ export function workspaceSidebarPreviews(host: Runtime, conversations: readonly 
       const message: ChatMessage = JSON.parse(String(row.body))
       if (host.memory.cleanup.blocked('chat-message', id, message) ||
           (id.startsWith('worker:') && isRuntimeRecoveryQuestion(message.text))) continue
-      preview = oneLine(transcriptText(id,message.text)) ||
-        oneLine([...new Set([...(message.attachments ?? []), ...(message.deliveries ?? [])].map(file => file.name))].join(', '))
+      preview = sidebarPreviewText(transcriptText(id,message.text)) ||
+        sidebarPreviewText([...new Set([...(message.attachments ?? []), ...(message.deliveries ?? [])].map(file => file.name))].join(', '))
       if (preview) break
     }
     return { id: conversation.id, sequence: conversation.sequence, updatedAt: conversation.updatedAt,
-      preview: preview || oneLine(inheritedCheckpointPreview(host, conversation)) }
+      preview: preview || sidebarPreviewText(inheritedCheckpointPreview(host, conversation)) }
   })
 }

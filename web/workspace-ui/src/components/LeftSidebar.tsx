@@ -5,7 +5,6 @@ import {
   FolderOpen,
   GitFork,
   LayoutGrid,
-  Lock,
   Pencil,
   Plug,
   Search,
@@ -13,16 +12,16 @@ import {
   Sparkles,
   SquarePen,
   Trash2,
-  UsersRound,
   X,
 } from 'lucide-react';
-import { BotProfile } from '../data/bots';
+import type { BotProfile } from '../data/bots';
 import { GrokBotState } from '../engine/grok-player.js';
-import { BlobMascot } from './BlobMascot';
+import { BlobMascot, RoppoAvatarGroup } from './BlobMascot';
 import { RoppoRequestAvatar } from './RoppoRequestAvatar';
 import { SidebarToggle } from './SidebarToggle';
-import { SidebarModalKind } from './WorkspaceModals';
+import type { ConversationModalTarget, SidebarModalKind } from './WorkspaceModals';
 import type { RoppoRoom } from '../live/contracts';
+import './conversation-sidebar.css';
 
 interface LeftSidebarProps {
   open: boolean;
@@ -38,8 +37,8 @@ interface LeftSidebarProps {
   requestingConversations: ReadonlySet<string>;
   onSelectBot: (id: string) => void;
   onNewAssistant: () => void;
-  onRequestRenameBot: (target: { id: string; title: string }) => void;
-  onRequestDeleteBot: (target: { id: string; title: string }) => void;
+  onRequestRenameConversation: (target: ConversationModalTarget) => void;
+  onRequestDeleteConversation: (target: ConversationModalTarget) => void;
   onOpenModal: (modal: SidebarModalKind) => void;
   onOpenSettings: () => void;
   onOpenGallery: () => void;
@@ -48,7 +47,7 @@ interface LeftSidebarProps {
 
 const MIN_WIDTH = 196;
 const MAX_WIDTH = 340;
-const DEFAULT_WIDTH = 224;
+export const DEFAULT_SIDEBAR_WIDTH = 272;
 
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   open,
@@ -64,8 +63,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   requestingConversations,
   onSelectBot,
   onNewAssistant,
-  onRequestRenameBot,
-  onRequestDeleteBot,
+  onRequestRenameConversation,
+  onRequestDeleteConversation,
   onOpenModal,
   onOpenSettings,
   onOpenGallery,
@@ -76,23 +75,34 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
   const searchToggle = useRef<HTMLButtonElement>(null);
-  const [hoveredBotId, setHoveredBotId] = useState<string | null>(null);
   const [resizing, setResizing] = useState(false);
   const [handleHover, setHandleHover] = useState(false);
   const dragStartRef = useRef<{ x: number; startW: number } | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
-  const coordinator = bots.find((b) => b.isCoordinator) ?? bots[0];
-  const assistantList = bots.filter(
-    (b) =>
-      !b.isCoordinator &&
-      (searchQuery.trim() === '' ||
-        b.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.conversationTitle?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.preview.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
-
+  const coordinator = bots.find(bot => bot.isCoordinator) ?? bots[0];
   const isAlexActive = activeBotId === coordinator.id;
+  const query = searchQuery.trim().toLocaleLowerCase();
+  const botsById = new Map(bots.map(bot => [bot.id, bot]));
+  const conversations = [
+    ...bots.filter(bot => !bot.isCoordinator).map(bot => ({
+      id: bot.id,
+      title: bot.displayTitle || bot.name,
+      preview: bot.preview,
+      updatedAt: bot.updatedAt ?? 0,
+      bot,
+    })),
+    ...rooms.map(room => ({
+      id: room.id,
+      title: room.title,
+      preview: room.preview ?? '',
+      updatedAt: room.updatedAt,
+      room,
+    })),
+  ].filter(item => !query || [item.title, item.preview, 'bot' in item ? item.bot.conversationTitle : '']
+    .some(value => value?.toLocaleLowerCase().includes(query)))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+
   const searchLabel = searchOpen ? '收起搜索' : '搜索助理';
   const closeSearch = () => {
     setSearchQuery('');
@@ -160,6 +170,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         <motion.aside
           key="grok-left-sidebar"
           id="workspace-left-sidebar"
+          className="conversation-sidebar"
           initial={{ width: 0, opacity: 0 }}
           animate={{ width, opacity: 1 }}
           exit={{ width: 0, opacity: 0, pointerEvents: 'none' }}
@@ -171,8 +182,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           style={{
             flexShrink: 0,
             height: '100%',
-            background: 'var(--bg-sidebar)',
-            borderRight: '1px solid var(--border-hairline)',
             display: 'flex',
             flexDirection: 'column',
             position: 'relative',
@@ -265,7 +274,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     style={{
                       fontSize: 12.5,
                       fontWeight: isAlexActive ? 600 : 500,
-                      color: '#1C1C1E',
+                      color: 'var(--text-primary)',
                       lineHeight: 1.2,
                       maxWidth: '100%',
                       whiteSpace: 'nowrap',
@@ -379,288 +388,78 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </motion.button>
             </div>
 
-            {/* Unified Assistant List (Each assistant is its own living Roppo conversation thread) */}
-            <div
-              className="clean-scroll"
-              style={{
-                flex: 1,
-                overflowY: 'auto',
-                padding: '0 8px 6px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 2,
-              }}
-            >
-              {assistantList.map((bot) => {
-                const isActive = bot.id === activeBotId;
-                const isHovered = hoveredBotId === bot.id;
-                const isForked = !!bot.forkedFrom;
-                const conversationTitle = bot.conversationTitle || bot.name;
+            <nav className="conversation-list clean-scroll" aria-label="会话">
+              {conversations.map(item => {
+                const bot = 'bot' in item ? item.bot : undefined;
+                const room = 'room' in item ? item.room : undefined;
+                const active = bot ? activeBotId === item.id : activeRoomId === item.id;
+                const editableKind = room?.kind === 'group' ? 'group' : bot && !bot.isCoordinator ? 'assistant' : undefined;
+                const itemLabel = editableKind === 'group' ? '群聊' : '会话';
+                const target: ConversationModalTarget | undefined = editableKind
+                  ? { id: item.id, title: item.title, kind: editableKind } : undefined;
                 return (
-                  <div
-                    key={bot.id}
-                    onMouseEnter={() => setHoveredBotId(bot.id)}
-                    onMouseLeave={() => setHoveredBotId(null)}
-                    style={{
-                      position: 'relative',
-                      borderRadius: 14,
-                      display: 'flex',
-                      alignItems: 'center',
-                    }}
-                  >
-                    {isActive && (
-                      <motion.div
-                        layoutId="sidebar-active-bot-pill"
-                        transition={{
-                          type: 'spring',
-                          stiffness: 460,
-                          damping: 35,
-                          mass: 0.8,
-                        }}
-                        style={{
-                          position: 'absolute',
-                          inset: 0,
-                          borderRadius: 14,
-                          background: 'var(--bg-sidebar-active)',
-                          zIndex: 0,
-                        }}
-                      />
-                    )}
-
-                    <motion.button
+                  <div key={(bot ? 'chat:' : 'room:') + item.id} className="conversation-row" data-active={active}>
+                    <button
                       type="button"
-                      onClick={() => onSelectBot(bot.id)}
-                      whileTap={{ scale: 0.985 }}
-                      style={{
-                        position: 'relative',
-                        zIndex: 1,
-                        flex: 1,
-                        minWidth: 0,
-                        padding: '9px 10px',
-                        borderRadius: 14,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 10,
-                        textAlign: 'left',
-                      }}
+                      className="conversation-row__select"
+                      aria-current={active ? 'page' : undefined}
+                      aria-label={room ? (room.kind === 'group' ? '群聊 ' : '私信 ') + item.title : item.title}
+                      onClick={() => bot ? onSelectBot(item.id) : onSelectRoom(item.id)}
                     >
-                      <div style={{ flexShrink: 0 }}>
-                        <RoppoRequestAvatar
-                          variant={bot.variant}
-                          size={33}
-                          state={botStates[bot.id]}
-                          requesting={requestingConversations.has(bot.id)}
-                        />
-                      </div>
-
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div
-                          style={{
-                            fontSize: 13,
-                            fontWeight: isActive ? 600 : 500,
-                            color: '#161618',
-                            lineHeight: 1.3,
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 4,
-                          }}
-                        >
-                          {isForked && (
-                            <GitFork
-                              aria-label="检查点分叉"
-                              size={11}
-                              color="#71717A"
-                              style={{ flexShrink: 0 }}
-                            />
-                          )}
-                          <span
-                            title={conversationTitle}
-                            style={{
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                            }}
-                          >
-                            {bot.name}
-                          </span>
-                        </div>
-                        <div
-                          title={bot.preview || undefined}
-                          style={{
-                            fontSize: 11.6,
-                            color: isActive ? '#636368' : '#85858B',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            marginTop: 2,
-                            lineHeight: 1.3,
-                          }}
-                        >
-                          {bot.preview}
-                        </div>
-                      </div>
-                    </motion.button>
-
-                    {isHovered && (
-                      <motion.div
-                        initial={{ opacity: 0, x: 4 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{ duration: 0.12 }}
-                        style={{
-                          position: 'relative',
-                          zIndex: 2,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 1,
-                          paddingRight: 6,
-                          flexShrink: 0,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          title={`重命名会话 ${conversationTitle}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRequestRenameBot({ id: bot.id, title: conversationTitle });
-                          }}
-                          style={{
-                            width: 22,
-                            height: 22,
-                            borderRadius: 7,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            color: '#6E6E76',
-                          }}
-                        >
-                          <Pencil size={11.5} />
+                      <span className="conversation-row__avatar" aria-hidden="true">
+                        {bot ? (
+                          <RoppoRequestAvatar variant={bot.variant} size={42} state={botStates[bot.id]}
+                            requesting={requestingConversations.has(bot.id)} />
+                        ) : (
+                          <RoppoAvatarGroup size={40} members={room?.members.map(member => botsById.get(member.id)?.variant ?? 'alex')} />
+                        )}
+                      </span>
+                      <span className="conversation-row__copy">
+                        <span className="conversation-row__title">
+                          {bot?.forkedFrom && <GitFork size={11} aria-label="检查点分叉" />}
+                          <span title={item.title}>{item.title}</span>
+                        </span>
+                        <span className="conversation-row__preview" title={item.preview || undefined}>
+                          {item.preview || '暂无消息'}
+                        </span>
+                      </span>
+                    </button>
+                    {target && (
+                      <div className="conversation-row__actions">
+                        <button type="button" title={`重命名${itemLabel} ${target.title}`}
+                          onClick={() => onRequestRenameConversation(target)}>
+                          <Pencil size={12} />
                         </button>
-                        <button
-                          type="button"
-                          title={`删除会话 ${conversationTitle}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRequestDeleteBot({ id: bot.id, title: conversationTitle });
-                          }}
-                          style={{
-                            width: 22,
-                            height: 22,
-                            borderRadius: 7,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            color: '#B91C1C',
-                          }}
-                        >
-                          <Trash2 size={11.5} />
+                        <button type="button" title={`删除${itemLabel} ${target.title}`}
+                          onClick={() => onRequestDeleteConversation(target)}>
+                          <Trash2 size={12} />
                         </button>
-                      </motion.div>
+                      </div>
                     )}
                   </div>
                 );
               })}
-              {!!rooms.length && <nav className="roppo-room-links" aria-label="Roppo 群聊与私信">
-                {rooms.filter(room => room.title.toLowerCase().includes(searchQuery.trim().toLowerCase())).map(room => {
-                  const Icon = room.kind === 'group' ? UsersRound : Lock;
-                  return <button key={room.id} type="button" className="roppo-room-link"
-                    aria-current={activeRoomId === room.id ? 'page' : undefined}
-                    aria-label={(room.kind === 'group' ? '群聊 ' : '私信 ') + room.title} onClick={() => onSelectRoom(room.id)}>
-                    <Icon size={14} aria-hidden="true" /><span>{room.title}</span>
-                  </button>;
-                })}
-              </nav>}
+              {conversations.length === 0 && <p className="conversation-list__empty">未找到匹配的会话</p>}
+            </nav>
 
-              {assistantList.length === 0 && (
-                <div
-                  style={{
-                    padding: '18px 8px',
-                    textAlign: 'center',
-                    fontSize: 12,
-                    color: '#8E8E95',
-                  }}
-                >
-                  未找到匹配的助理
-                </div>
-              )}
-            </div>
-
-            {/* Whisper-quiet Grok Monochrome Workspace Tools Dock */}
-            <div
-              style={{
-                padding: '6px 10px 4px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                borderTop: '1px solid rgba(0, 0, 0, 0.045)',
-              }}
-            >
-              {(
-                [
-                  { id: 'projects', title: '打开已有项目', Icon: FolderOpen },
-                  { id: 'schedules', title: '定时任务', Icon: CalendarClock },
-                  { id: 'skills', title: '技能与模板', Icon: Sparkles },
-                  { id: 'connectors', title: '连接与工具', Icon: Plug },
-                ] as const
-              ).map(({ id, title, Icon }) => (
-                <motion.button
-                  key={id}
-                  type="button"
-                  whileHover={{
-                    scale: 1.08,
-                    backgroundColor: '#E9E9EC',
-                    color: '#18181B',
-                  }}
-                  whileTap={{ scale: 0.92 }}
-                  onClick={() => onOpenModal(id)}
-                  title={title}
-                  style={{
-                    width: 32,
-                    height: 28,
-                    borderRadius: 9,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: '#6E6E76',
-                  }}
-                >
-                  <Icon size={14.5} strokeWidth={1.85} />
-                </motion.button>
+            <div className="conversation-sidebar__dock">
+              {([
+                { id: 'projects', title: '打开已有项目', Icon: FolderOpen },
+                { id: 'schedules', title: '定时任务', Icon: CalendarClock },
+                { id: 'skills', title: '技能与模板', Icon: Sparkles },
+                { id: 'connectors', title: '连接与工具', Icon: Plug },
+              ] as const).map(({ id, title, Icon }) => (
+                <button key={id} type="button" onClick={() => onOpenModal(id)} title={title}>
+                  <Icon size={15} aria-hidden="true" />
+                </button>
               ))}
-              <motion.a
-                href="/configure#general"
-                target="_blank"
-                rel="noopener"
-                title="通用设置"
-                aria-label="通用设置"
-                onClick={onOpenSettings}
-                whileHover={{ scale: 1.08, backgroundColor: '#E9E9EC', color: '#18181B' }}
-                whileTap={{ scale: 0.92 }}
-                style={{ width: 32, height: 28, borderRadius: 9, display: 'inline-grid', placeItems: 'center', color: '#6E6E76' }}
-              >
-                <Settings size={14.5} strokeWidth={1.85} aria-hidden="true" />
-              </motion.a>
-              <motion.button
-                type="button"
-                whileHover={{
-                  scale: 1.08,
-                  backgroundColor: '#E9E9EC',
-                  color: '#18181B',
-                }}
-                whileTap={{ scale: 0.92 }}
-                onClick={onOpenGallery}
-                title="元素总览"
-                style={{
-                  width: 32,
-                  height: 28,
-                  borderRadius: 9,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#6E6E76',
-                }}
-              >
-                <LayoutGrid size={14.5} strokeWidth={1.85} />
-              </motion.button>
+              <a href="/configure#general" target="_blank" rel="noopener" title="通用设置"
+                aria-label="通用设置" onClick={onOpenSettings}>
+                <Settings size={15} aria-hidden="true" />
+              </a>
+              <button type="button" onClick={onOpenGallery} title="元素总览">
+                <LayoutGrid size={15} aria-hidden="true" />
+              </button>
             </div>
 
             {/* Bottom User Profile */}
@@ -693,7 +492,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   <path d="M7 34 C9 23, 27 23, 29 34" fill="#2c2623" />
                 </svg>
               </div>
-              <span style={{ fontSize: 12.5, fontWeight: 500, color: '#1E1E20' }}>
+              <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--text-primary)' }}>
                 {userName}
               </span>
             </div>
@@ -706,7 +505,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             aria-label="拖动调整左侧栏宽度"
             title="拖动调整宽度，双击恢复默认"
             onPointerDown={startResize}
-            onDoubleClick={() => onWidthChange(DEFAULT_WIDTH)}
+            onDoubleClick={() => onWidthChange(DEFAULT_SIDEBAR_WIDTH)}
             onMouseEnter={() => setHandleHover(true)}
             onMouseLeave={() => setHandleHover(false)}
             style={{
@@ -727,10 +526,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 width: resizing || handleHover ? 3 : 0,
                 height: resizing ? '100%' : 40,
                 borderRadius: 999,
-                background: resizing
-                  ? 'rgba(24, 24, 27, 0.35)'
-                  : 'rgba(24, 24, 27, 0.16)',
-                transition: 'width 120ms ease, height 160ms ease, background 120ms ease',
+                background: 'var(--text-primary)',
+                opacity: resizing ? 0.35 : 0.16,
+                transition: 'width 120ms ease, height 160ms ease, opacity 120ms ease',
               }}
             />
           </div>
