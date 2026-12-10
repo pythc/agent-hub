@@ -7,7 +7,8 @@ import { maxSubagents } from './execution-limits.ts'
 import { checkpointDescription, reportCheckpointInput, type JsonObject } from '#roppo-harness'
 export { reportCheckpointInput } from '#roppo-harness'
 
-export const pathInput = z.string().refine(validRetainedPath)
+export const pathInput = z.string().refine(validRetainedPath,
+  'Choose a relative workspace path: no leading "/" or trailing "/", and no empty, "." or ".." segments. Absolute paths outside the workspace are not accepted here.')
 
 export function spec(name: string, description: string, schema: z.ZodType): ToolSpec {
   const { $schema, ...inputSchema } = z.toJSONSchema(schema, { target: 'draft-7', io: 'input' })

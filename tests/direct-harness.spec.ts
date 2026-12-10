@@ -4297,6 +4297,31 @@ it('discovers app and MCP grants, assigns two fixed app reads, and rechecks the 
   expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('verified')
 })
 
+it('delegates an assistant-chosen app read through direct_connector_read',async()=>{
+  const original=globalThis.fetch
+  globalThis.fetch=async(input,init)=>{
+    expect(String(input)).toBe('https://api.github.com/repos/fixture/project/pulls/7')
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-token')
+    return Response.json({number:7,title:'Release',base:{sha:'a'.repeat(40)},head:{sha:'b'.repeat(40)}})
+  }
+  cleanup.push(()=>{globalThis.fetch=original})
+  const grant={connection:'app:github',tool:'pull_get',arguments:'assistant' as const}
+  const f=fixture(async request=>{
+    if(request.role==='subagent') {
+      expect(JSON.parse(request.input).assignedReads).toMatchObject([{connection:'app:github',tool:'pull_get'}])
+      expect((await use(request,'direct_connector_read',{index:0,arguments:{number:7}})).title).toBe('Release')
+      return 'Release'
+    }
+    const [job]=await use(request,'direct_delegate',{tasks:[{task:'verify',connectorReads:[grant]}]})
+    expect(job).toMatchObject({state:'completed',result:{report:'Release'}})
+    return 'verified'
+  },cwd=>({...mcpSettings(cwd,['echo']),work:{sandboxDriver:'disabled',network:true}}))
+  disableWorkerToolPath(f.h)
+  await bindTestGithub(f.h)
+  await f.settle(f.send('Verify the PR with assistant-chosen arguments',true))
+  expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('verified')
+})
+
 it('asks once for a connected app write and releases a replay only while the selected repository is still visible',async()=>{
   let posts=0,reads=0,denied=false
   const original=globalThis.fetch

@@ -154,7 +154,7 @@ export class AppSession {
       throw rejected()
     const office = app.local && isOfficeConnection(input.connection)
     const officePath = office && typeof input.arguments.filePath==='string'
-    if(owner.agentId && (assigned ? !readOnly : !officePath)) throw rejected()
+    if(owner.agentId && (assigned ? !readOnly : !readOnly && !officePath)) throw rejected()
     const scoped = assigned
       ? app.scope.narrow([{ connection: app.provider.id, tool: input.tool, where: assigned }])
       : app.scope

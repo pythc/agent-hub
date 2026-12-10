@@ -116,6 +116,11 @@ export class DirectConnectors {
     this.current()
     const args = read.arguments
     if (args === 'assistant') {
+      if (read.connection.startsWith('app:')) {
+        const { readOnly, revision } = this.apps.prepare(read.connection, read.tool)
+        if (!readOnly) throw new ToolNotExecutedError('Only a read tool can be delegated for assistants to call')
+        return { ...read, revision }
+      }
       const { revision, session } = await this.assistantReadBinding(read, signal)
       const name = namedWebRead(read)
       if (name) scopedWebTool(name,session.actions.get(read.tool)!.definition.inputSchema)
@@ -140,6 +145,12 @@ export class DirectConnectors {
     if (args !== 'assistant')
       return Buffer.byteLength(JSON.stringify(args)) <= 256 ? { connection, tool, arguments: args } : { connection, tool }
     this.current()
+    if (connection.startsWith('app:')) {
+      const prepared = this.apps.prepare(connection, tool)
+      if (!prepared.readOnly || prepared.revision !== read.revision)
+        throw new ToolNotExecutedError('Assigned connection changed')
+      return { connection, tool, arguments: args, description: prepared.action.definition.description, inputSchema: prepared.action.inputSchema }
+    }
     const binding = await this.assistantReadBinding(read, signal)
     if (binding.revision !== read.revision) throw new ToolNotExecutedError('Assigned connection changed')
     const { description, inputSchema } = binding.session.actions.get(tool)!.definition

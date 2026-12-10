@@ -36,7 +36,7 @@ function words(value: string) {
   ]
 }
 export function toolSummary(description: string) {
-  const first = description.trim().split(/(?<=[.!?。！？])\s*/u, 1)[0] ?? ''
+  const first = description.trim().split(/(?<=[.!?])\s+|(?<=[。！？])\s*/u, 1)[0] ?? ''
   return first.length <= 140 ? first : first.slice(0, 137) + '…'
 }
 

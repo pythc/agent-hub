@@ -357,7 +357,7 @@ export function officeConnection(host: Runtime, owner: WorkOwner, principal: str
       }] : []),
       {
         name: kind + '_read', effect: 'read',
-        description: 'Read a ' + label + ' (' + extension + ') document. Supply one of filePath (local or workspace), attachmentId, or published deliveryId. List by offset and limit, or inspect a target path and its descendants. Reuse the document revision for edits. ' + description,
+        description: 'Read ' + (/^[aeiou]/i.test(label) ? 'an ' : 'a ') + label + ' (' + extension + ') document. Supply one of filePath (local or workspace), attachmentId, or published deliveryId. List by offset and limit, or inspect a target path and its descendants. Reuse the document revision for edits. ' + description,
         inputSchema: z.toJSONSchema(readInput, { target: 'draft-7', io: 'input' }) as JsonObject,
         async execute(args: JsonObject, ctx: ToolContext) {
           const input = readInput.parse(args)

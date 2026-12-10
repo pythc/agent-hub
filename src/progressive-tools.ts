@@ -118,6 +118,13 @@ export function withProgressiveTools(request: ModelRequest): ModelRequest {
         const query = (args as { query?: unknown } | null)?.query
         if (typeof query !== 'string' || !query.trim() || query.length > 256)
           return textResult('Supply a search query', false)
+        const exactInline = tools.find((t) => t.name === query.trim() && inline.has(t.name))
+        if (exactInline)
+          return textResult(JSON.stringify([{
+            name: exactInline.name,
+            effect: isParallelRead(exactInline.name) ? 'read' : 'write',
+            description: toolSummary(exactInline.description) + ' Already available inline; call it directly.',
+          }]))
         const matches = findTools(
           tools.filter((t) => !inline.has(t.name)),
           query,

@@ -22,8 +22,8 @@ export const directConnectionCatalogInput = catalogFields
     { path: ['tool'], message: 'For an exact schema, supply connection and tool only.' })
   .refine(x => x.offset === undefined || !!(x.connection || x.query),
     { path: ['offset'], message: 'To continue, pass nextOffset with the same query and connection as the preceding page.' })
-  .refine(x => !x.includeSchema || !!x.query,
-    { path: ['includeSchema'], message: 'Supply query to request the first matching schema on this page.' })
+  .refine(x => !x.includeSchema || !!x.query || !!x.tool,
+    { path: ['includeSchema'], message: 'Supply query to request the first matching schema on this page, or connection and tool for an exact schema.' })
 
 export const connectionCallInput = z
   .object({

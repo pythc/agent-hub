@@ -38,7 +38,7 @@ function compile() {
     })
     let run = invoke(cache, true)
     // Extend a private cache only when trusted resources are missing and the request allows networking.
-    const missing = /not found|not loadable|could(?:n't| not) open|failed to open|cache miss|not cached|cannot find/i
+    const missing = /not found|not loadable|could(?:n't| not) open|failed to open|cache miss|not cached|cannot find|NFSS|can't find the format|format[^.\n]*not (?:loadable|found|cached)/i
     if (!offline && run.status !== 0 && missing.test(run.stdout+'\n'+run.stderr)) {
       run = invoke(resources(accountCache, false), false)
     }

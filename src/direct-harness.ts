@@ -2855,10 +2855,16 @@ export class DirectHarness {
       const templates=run.allowSubagents ? this.sessions.roles() : []
       const teamSkills=roomTurn ? undefined : await this.roleSkills(conversation,active.template?.root.skills)
       const assistantReads = canDelegate && !run.startPlan && this.toolAllowed(owner, 'connector_tool_call')
-        ? mcpConnections.flatMap(connection => {
-            const config = sshWorkspaceConnection(this.host.config, conversation.owner, connection) ?? this.host.config.toolConnections[connection]
-            return (config?.assistantReadTools ?? []).map(tool => ({ connection, tool, arguments: 'assistant' as const }))
-          })
+        ? [
+            ...mcpConnections.flatMap(connection => {
+              const config = sshWorkspaceConnection(this.host.config, conversation.owner, connection) ?? this.host.config.toolConnections[connection]
+              return (config?.assistantReadTools ?? []).map(tool => ({ connection, tool, arguments: 'assistant' as const }))
+            }),
+            ...(appSession?.entries().flatMap(([connection]) =>
+              [...appSession.catalog(connection).actions.values()]
+                .filter(action => action.definition.effect === 'read')
+                .map(action => ({ connection, tool: action.definition.name, arguments: 'assistant' as const }))) ?? []),
+          ]
         : []
       const webRequirements = assistantReads.flatMap(grant=>namedWebRead(grant) ?? [])
       if (run.allowSubagents)
