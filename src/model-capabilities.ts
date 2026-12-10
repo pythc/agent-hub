@@ -40,6 +40,7 @@ function officialProvider(definition:ApiDefinition){
   if(base.origin==='https://api.openai.com'&&path==='/v1'&&definition.kind!=='anthropic')return 'openai'
   if(base.origin==='https://api.anthropic.com'&&path==='/v1'&&definition.kind==='anthropic')return 'anthropic'
   if(base.origin==='https://api.deepseek.com'&&(definition.kind==='openai-chat'&&['','/v1'].includes(path)||definition.kind==='anthropic'&&path==='/anthropic'))return 'deepseek'
+  if(base.origin==='https://api.meta.ai'&&path==='/v1'&&(definition.kind==='openai-responses'||definition.kind==='openai-chat'))return 'meta'
   if(base.origin==='https://generativelanguage.googleapis.com'&&path==='/v1beta/openai'&&definition.kind==='openai-chat')return 'gemini'
 }
 
@@ -65,6 +66,10 @@ const officialSpecs:Record<string,Record<string,ReasoningCapability>>={
   deepseek:{
     'deepseek-flash':capability(['low','high','max'],'high','official'),
     'deepseek-v4-pro':capability(['low','high','max'],'high','official'),
+  },
+  // https://dev.meta.ai/docs/muse-ember and /reasoning
+  meta:{
+    'muse-ember-1.1':capability(['minimal','low','medium','high','xhigh','max'],'max','official'),
   },
   // https://ai.google.dev/gemini-api/docs/openai and /thinking
   gemini:{

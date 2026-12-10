@@ -121,6 +121,32 @@ it.each(['openai-responses','openai-chat'] as const)('offers the documented GPT-
   await expect(service.read(runtime,'proxy')).resolves.toMatchObject({reasoning:{efforts:[],source:'unknown'}})
 })
 
+it.each(['openai-responses','openai-chat'] as const)('offers Muse Ember 1.1 levels on Meta’s official %s API', async kind => {
+  const model = 'muse-ember-1.1'
+  const runtime = host({
+    direct:{kind,model,baseUrl:'https://api.meta.ai/v1'},
+    proxy:{kind,model,baseUrl:'https://proxy.example/v1'},
+  })
+  const fetchCatalog = vi.fn(async () => Response.json({data:[{id:model},{id:'unlisted-muse-model'}]}))
+  vi.stubGlobal('fetch',fetchCatalog)
+  const service = new ModelCapabilityCatalog()
+  await expect(service.read(runtime,'direct')).resolves.toMatchObject({
+    reasoning:{efforts:['minimal','low','medium','high','xhigh','max'],defaultEffort:'max',source:'official'},
+  })
+  await expect(service.read(runtime,'direct','unlisted-muse-model')).resolves.toMatchObject({
+    reasoning:{efforts:[],source:'unknown'},
+  })
+  await expect(service.read(runtime,'proxy')).resolves.toMatchObject({
+    reasoning:{efforts:[],source:'unknown'},
+  })
+  fetchCatalog.mockResolvedValueOnce(Response.json({
+    data:[{id:model,supported_reasoning_efforts:['medium'],default_reasoning_effort:'medium'}],
+  }))
+  await expect(service.read(runtime,'direct',model,false,true)).resolves.toMatchObject({
+    reasoning:{efforts:['medium'],defaultEffort:'medium',source:'catalog'},
+  })
+})
+
 it('reads an official Markdown declaration for the exact model and checks Chat Completions compatibility', () => {
   const docs = 'Model ID: `sample-model`\n\nReasoning.effort supports: none (default), low, medium, high and xhigh.\n\nSupported endpoints: responses'
   expect(openAiReasoningSpec(docs,'sample-model')).toEqual({efforts:['none','low','medium','high','xhigh'],defaultEffort:'none',source:'official'})
