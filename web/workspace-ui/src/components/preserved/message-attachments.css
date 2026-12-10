@@ -1,0 +1,80 @@
+.chat-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.chat-attachment-image {
+  display: block;
+  flex: 0 1 auto;
+  inline-size: 352px;
+  max-inline-size: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  background: var(--bg-sidebar);
+}
+
+.chat-attachment-image > img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}
+
+.chat-attachments[data-multiple='true'] .chat-attachment-image,
+.user-message-attachments .chat-attachment-image {
+  inline-size: 124px;
+  aspect-ratio: 1;
+}
+
+.chat-attachment-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-inline-size: 100%;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: var(--bg-sidebar);
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  text-decoration: none;
+}
+
+.chat-attachment-file svg,
+.chat-attachment-size {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.chat-attachment-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.chat-attachment-file:hover {
+  background: var(--bg-sidebar-hover);
+}
+
+.chat-attachment-image:focus-visible,
+.chat-attachment-file:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: -2px;
+}
+
+.user-message-attachments {
+  min-inline-size: 0;
+  max-inline-size: 76%;
+  margin-block-end: 8px;
+}
+
+.user-message-attachments .chat-attachments {
+  justify-content: flex-end;
+}

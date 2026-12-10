@@ -107,8 +107,11 @@ export interface Message {
   createdAt: number;
   commentary?: boolean;
   opening?: boolean;
+  imageShare?: string;
+  ticketId?: string;
   quote?: { messageId: string; text?: string; excerpt?: string; role?: 'user' | 'assistant'; label?: string; speaker?: string; speakerId?: string };
   speaker?: { id: string; label: string; kind: string };
+  recipient?: { id: string };
   attachments?: Attachment[];
   deliveries?: Delivery[];
   assistants?: Assistant[];

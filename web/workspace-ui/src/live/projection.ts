@@ -5,6 +5,7 @@ import type { PreservedProcessEntry } from '../components/preserved/ThinkingActi
 import type { CheckpointRecord, ContextUsageSnapshot, ModelConnection, ScheduledTaskItem } from '../data/harness';
 import type { Assistant, Bootstrap, Call, Checkpoints, Conversation, HarnessCard, Message, Schedule, Snapshot, TeamUsage, Usage } from './contracts';
 import { threadPath } from './api';
+import { imageReplyGroups } from './image-replies';
 
 export const emptyUsage: ContextUsageSnapshot = { model: '', inputTokens: null, cachedInputTokens: null, capacity: 0 };
 export const working = (state?: string) => state === 'running' || state === 'queued' || state === 'cancel_requested';
@@ -50,17 +51,22 @@ function attachmentUrl(url?: string) {
   return url && /^\/(?:api\/chat\/conversations\/|api\/browser\/screenshots\/)/.test(url) ? url : undefined;
 }
 
-function message(value: Message, id: string): ChatMessageItem {
+function messageAttachments(value: Message, id: string) {
   const files = (value.attachments ?? []).map(file => ({
     id: file.id, name: file.name, sizeLabel: sizeLabel(file.bytes), url: attachmentUrl(file.url),
-    previewUrl: attachmentUrl(file.previewUrl),
+    previewUrl: attachmentUrl(file.previewUrl), isImage: file.mimeType?.startsWith('image/') ?? false,
   }));
   for (const file of value.deliveries ?? []) {
     if (files.some(item => item.id === file.id)) continue;
     const url = threadPath(id, '/deliveries/' + encodeURIComponent(file.id));
     files.push({ id: file.id, name: file.name, sizeLabel: sizeLabel(file.size), url,
-      previewUrl: file.preview === 'image' ? url + '?preview=1' : undefined });
+      previewUrl: file.preview === 'image' ? url + '?preview=1' : undefined, isImage: file.preview === 'image' });
   }
+  return files;
+}
+
+function message(value: Message, id: string): ChatMessageItem {
+  const files = messageAttachments(value, id);
   return {
     id: value.id, role: value.role === 'user' ? 'user' : 'bot',
     text: value.text,
@@ -118,10 +124,18 @@ export function transcript(snapshot: Snapshot) {
       entries, running: active, elapsedSeconds: Math.max(0, Math.round(((active ? Date.now() : lastActivity) - (entries[0]?.at ?? lastActivity)) / 1000)),
     } });
   };
-  for (const value of snapshot.messages) {
-    if (value.commentary || value.opening) continue;
+  const messages = snapshot.messages.filter(value => !value.commentary && !value.opening);
+  for (const { key, message: value, shares } of imageReplyGroups(messages)) {
     if (value.role !== 'user') appendActivity(value.runId);
-    result.push(message(value, snapshot.conversation.id));
+    const item = message(value, snapshot.conversation.id);
+    if (shares) {
+      item.renderKey = key;
+      item.imageShares = shares.map(share => ({
+        id: share.id,
+        files: share === value ? item.attachments ?? [] : messageAttachments(share, snapshot.conversation.id),
+      }));
+    }
+    result.push(item);
   }
   if (snapshot.run) appendActivity(snapshot.run.id);
   for (const card of snapshot.harnessCards ?? []) {

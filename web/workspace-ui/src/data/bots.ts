@@ -21,8 +21,18 @@ export interface TurnProcessBlock {
   entries: PreservedProcessEntry[];
 }
 
+export interface ChatMessageAttachment {
+  id?: string;
+  name: string;
+  sizeLabel: string;
+  url?: string;
+  previewUrl?: string;
+  isImage?: boolean;
+}
+
 export interface ChatMessageItem {
   id: string;
+  renderKey?: string;
   role: 'user' | 'bot';
   /** Original message source, including Markdown whitespace. */
   text?: string;
@@ -55,7 +65,8 @@ export interface ChatMessageItem {
     text: string;
   };
   /** Optional attached files from /attach */
-  attachments?: Array<{ id?: string; name: string; sizeLabel: string; url?: string; previewUrl?: string }>;
+  attachments?: ChatMessageAttachment[];
+  imageShares?: Array<{ id: string; files: ChatMessageAttachment[] }>;
   /** Optional interactive plan card triggered by /plan */
   planCard?: {
     id: string;

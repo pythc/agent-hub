@@ -6,13 +6,12 @@ import {
   ClipboardList,
   FileCode2,
   FileDiff,
-  FileText,
   FolderOpen,
   Quote,
   TerminalSquare,
   X,
 } from 'lucide-react';
-import { BotProfile, ChatMessageItem, ChoiceOption } from '../data/bots';
+import { BotProfile, ChatMessageItem, ChoiceOption, type ChatMessageAttachment } from '../data/bots';
 import {
   ApprovalMode,
   AttachedFileItem,
@@ -31,6 +30,8 @@ import { InlineChoiceCard } from './InlineChoiceCard';
 import { ChatMarkdown } from './preserved/ChatMarkdown';
 import { CopyButton } from './preserved/CopyButton';
 import { FileMark, type WorkspaceReference } from './preserved/InlineLink';
+import { MessageAttachments } from './preserved/MessageAttachments';
+import { MessageImageViewer } from './preserved/MessageImageViewer';
 import { ThinkingActivityCard } from './preserved/ThinkingActivityCard';
 import { InspectorTabId } from './RightInspector';
 import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
@@ -153,17 +154,6 @@ const STARTER_ACTIONS = [
   },
 ];
 
-function AttachmentLink({ item, style, children }: {
-  item: NonNullable<ChatMessageItem['attachments']>[number];
-  style: React.CSSProperties;
-  children: React.ReactNode;
-}) {
-  const url = item.previewUrl ?? item.url;
-  return url ? <a href={url} style={{ ...style, color: 'inherit', textDecoration: 'none' }}
-    target="_blank" rel="noreferrer" title={item.name}>{children}</a>
-    : <span style={style}>{children}</span>;
-}
-
 function messageText(message: ChatMessageItem) {
   return message.text ?? message.paragraphs?.join('\n\n') ?? '';
 }
@@ -228,6 +218,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   const following = useRef(true);
   const [hoveredMsgId, setHoveredMsgId] = useState<string | null>(null);
   const [previewRef, setPreviewRef] = useState<WorkspaceReference | null>(null);
+  const [imagePreview, setImagePreview] = useState<ChatMessageAttachment>();
 
   const livePreview = useWorkspaceFile(live?.selected, previewRef?.path);
   const isEmpty = messages.length === 0 && !isTyping;
@@ -249,6 +240,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     following.current = true;
     historyAnchor.current = undefined;
     setPreviewRef(null);
+    setImagePreview(undefined);
   }, [bot.id]);
 
   useLayoutEffect(() => {
@@ -566,11 +558,12 @@ export const ChatStage: React.FC<ChatStageProps> = ({
               {messages.map((msg) => {
                 const isUser = msg.role === 'user';
                 const isHovered = hoveredMsgId === msg.id;
-                const text = messageText(msg);
+                const imageOnly = msg.imageShares?.[0]?.id === msg.id;
+                const text = imageOnly ? '' : messageText(msg);
 
                 return (
                   <motion.div
-                    key={msg.id}
+                    key={msg.renderKey ?? msg.id}
                     initial={{ opacity: 0, y: 10, scale: 0.985 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     transition={GROK_SPRING_SNAPPY}
@@ -632,7 +625,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                     )}
 
                     {/* 2. Agent reply on the canvas */}
-                    {!isUser && (!!text || !!msg.attachments?.length) && (
+                    {!isUser && (!!text || !!msg.attachments?.length || !!msg.imageShares?.length) && (
                       <div className="message assistant-message">
                         <div className="assistant-body">
                           <div className="message-line">
@@ -660,34 +653,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                                 </blockquote>
                               )}
 
-                              {msg.attachments && msg.attachments.length > 0 && (
-                                <div
-                                  style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}
-                                >
-                                  {msg.attachments.map((att, aIdx) => (
-                                    <AttachmentLink
-                                      key={att.id ?? aIdx}
-                                      item={att}
-                                      style={{
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: 5,
-                                        padding: '2px 8px',
-                                        borderRadius: 999,
-                                        background: 'var(--c-soft)',
-                                        fontSize: 12,
-                                      }}
-                                    >
-                                      <FileText size={11.5} />
-                                      {att.name}
-                                      <span style={{ opacity: 0.7 }}>
-                                        {att.sizeLabel}
-                                      </span>
-                                    </AttachmentLink>
-                                  ))}
-                                </div>
-                              )}
-
+                              {!imageOnly && <MessageAttachments files={msg.attachments} openImage={setImagePreview} />}
+                              {msg.imageShares?.map(share => <MessageAttachments key={share.id} files={share.files} openImage={setImagePreview} />)}
                               {text && <ChatMarkdown text={text} files={msg.attachments} openReference={setPreviewRef} />}
                             </div>
                           </div>
@@ -704,6 +671,12 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                             </button>
                           </div>
                         </div>
+                      </div>
+                    )}
+
+                    {isUser && !!msg.attachments?.length && (
+                      <div className="user-message-attachments">
+                        <MessageAttachments files={msg.attachments} openImage={setImagePreview} />
                       </div>
                     )}
 
@@ -751,32 +724,6 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                             >
                               {msg.quote.text}
                             </div>
-                          </div>
-                        )}
-
-                        {msg.attachments && msg.attachments.length > 0 && (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                            {msg.attachments.map((att, aIdx) => (
-                              <AttachmentLink
-                                key={att.id ?? aIdx}
-                                item={att}
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 5,
-                                  padding: '2px 8px',
-                                  borderRadius: 999,
-                                  background: 'rgba(255,255,255,0.15)',
-                                  fontSize: 11.5,
-                                }}
-                              >
-                                <FileText size={11.5} />
-                                {att.name}
-                                <span style={{ opacity: 0.7 }}>
-                                  {att.sizeLabel}
-                                </span>
-                              </AttachmentLink>
-                            ))}
                           </div>
                         )}
 
@@ -1197,6 +1144,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
+      {imagePreview && <MessageImageViewer file={imagePreview} onClose={() => setImagePreview(undefined)} />}
     </main>
   );
 };
