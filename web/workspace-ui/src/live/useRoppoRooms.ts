@@ -34,9 +34,9 @@ export function useRoppoRooms(enabled: boolean, upsert: (row: Conversation) => v
     setLoadingEarlier(false);
     setError('');
   }, []);
-  const open = useCallback((id: string) => {
+  const open = useCallback((id: string, inline = false) => {
     activate(id);
-    history.replaceState(null, '', '/chat#roppo-room/' + id);
+    if (!inline) history.replaceState(null, '', '/chat#roppo-room/' + id);
   }, [activate]);
   const close = useCallback((conversationId?: string) => {
     if (!selected.current) return;

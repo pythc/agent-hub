@@ -1,11 +1,11 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ClipboardList, FileDiff, Quote, X } from 'lucide-react';
 import type { ChatMessageAttachment, ChatMessageItem, ChoiceOption } from '../data/bots';
 import type { QuotedMessageRef } from '../data/harness';
 import { useWorkspaceFile } from '../live/workbench';
 import { GrokApprovalCard } from './agent/GrokAgentExecutionUnits';
-import { BlobMascot } from './BlobMascot';
+import { BlobMascot, type MascotVariant } from './BlobMascot';
 import { InlineChoiceCard } from './InlineChoiceCard';
 import { ChatMarkdown } from './preserved/ChatMarkdown';
 import { CopyButton } from './preserved/CopyButton';
@@ -13,6 +13,7 @@ import { FileMark, type WorkspaceReference } from './preserved/InlineLink';
 import { MessageAttachments } from './preserved/MessageAttachments';
 import { MessageImageViewer } from './preserved/MessageImageViewer';
 import { ThinkingActivityCard } from './preserved/ThinkingActivityCard';
+import { PrivateChatNotice } from './RoppoPrivateChat';
 import type { InspectorTabId } from './RightInspector';
 import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
 import './conversation-stage.css';
@@ -24,10 +25,15 @@ interface ConversationStageProps {
   compactHeader?: boolean;
   overlay?: React.ReactNode;
   messages: ChatMessageItem[];
+  leading?: React.ReactNode;
   empty: React.ReactNode;
   composer?: React.ReactNode;
   error?: string;
   isTyping?: boolean;
+  privateNotices?: {
+    open: (roomId: string, trigger: HTMLButtonElement) => void;
+    variant: (peerId: string) => MascotVariant | undefined;
+  };
   history?: {
     canLoad: boolean;
     loading: boolean;
@@ -100,8 +106,9 @@ export function messageReference(message: ChatMessageItem, title: string): Quote
 }
 
 export function ConversationStage({
-  id, title, header, compactHeader, overlay, messages, empty, composer, error, isTyping = false, history, actions,
+  id, title, header, compactHeader, overlay, messages, leading, empty, composer, error, isTyping = false, privateNotices, history, actions,
 }: ConversationStageProps) {
+  const reducedMotion = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement>(null);
   const historyAnchor = useRef<{ conversation: string; height: number; top: number }>();
   const following = useRef(true);
@@ -162,13 +169,19 @@ export function ConversationStage({
             }}
             className="conversation-stage__scroll clean-scroll"
           >
-            <div className="conversation-stage__messages">
+            <motion.div className="conversation-stage__messages"
+              initial={leading && !reducedMotion ? { opacity: 0, y: 6 } : false}
+              animate={leading ? { opacity: 1, y: 0 } : undefined}
+              transition={{ duration: reducedMotion ? 0 : 0.2, delay: reducedMotion ? 0 : 0.035, ease: 'easeOut' }}>
               {error && <div className="conversation-stage__notice" role="alert">{error}</div>}
               {history?.canLoad && history.showButton && (
                 <button type="button" className="conversation-stage__earlier" disabled={history.loading}
                   onClick={loadEarlier}>{history.loading ? '正在读取…' : '更早消息'}</button>
               )}
+              {leading}
               {messages.map((msg) => {
+                if (msg.privateChat && privateNotices) return <PrivateChatNotice key={msg.id}
+                  notice={msg.privateChat} variant={privateNotices.variant(msg.privateChat.peerId)} onOpen={privateNotices.open} />;
                 const isUser = msg.role === 'user';
                 const isHovered = hoveredMsgId === msg.id;
                 const imageOnly = msg.imageShares?.[0]?.id === msg.id;
@@ -177,7 +190,7 @@ export function ConversationStage({
                 return (
                   <motion.div
                     key={msg.renderKey ?? msg.id}
-                    initial={{ opacity: 0, y: 10, scale: 0.985 }}
+                    initial={leading ? false : { opacity: 0, y: 10, scale: 0.985 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     transition={GROK_SPRING_SNAPPY}
                     onMouseEnter={() => setHoveredMsgId(msg.id)}
@@ -657,7 +670,7 @@ export function ConversationStage({
                   <span className="process-sheen">正在思考</span>
                 </div>
               )}
-            </div>
+            </motion.div>
           </div>
         )}
         {composer && <div className="conversation-stage__composer" data-empty={isEmpty}>

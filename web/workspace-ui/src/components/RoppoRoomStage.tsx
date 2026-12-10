@@ -5,6 +5,7 @@ import type { RoppoRoom, RoppoRoomView } from '../live/contracts';
 import { ChatComposerInput, ChatComposerSend, isComposerSend } from './ChatComposer';
 import { ConversationStage } from './ConversationStage';
 import { RoppoRoomTitle } from './RoppoRoomTitle';
+import { ClosePrivateChat, PrivateChatTime, PrivateChatTitle } from './RoppoPrivateChat';
 
 interface Props {
   summary?: RoppoRoom;
@@ -12,6 +13,7 @@ interface Props {
   bots: BotProfile[];
   error: string;
   loadingEarlier: boolean;
+  privateChat?: { conversationId: string; onClose: () => void };
   sendShortcut: SendShortcut;
   onEarlier: () => Promise<void>;
   onSend: (text: string) => Promise<void>;
@@ -22,11 +24,12 @@ interface Props {
 const activeDeliveries = new Set(['pending', 'running', 'background']);
 
 export function RoppoRoomStage({
-  summary, view, bots, error, loadingEarlier, sendShortcut, onEarlier, onSend, onRename, onError,
+  summary, view, bots, error, loadingEarlier, sendShortcut, privateChat, onEarlier, onSend, onRename, onError,
 }: Props) {
   const room = view?.room ?? summary;
   const title = room?.title ?? 'Roppo 会话';
   const isGroup = room?.kind === 'group';
+  const firstMessageAt = view?.messages[0]?.createdAt;
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const sendingNow = useRef(false);
@@ -89,8 +92,10 @@ export function RoppoRoomStage({
       id={room?.id ?? ''}
       title={title}
       compactHeader
-      header={<RoppoRoomTitle title={title} onRename={isGroup ? onRename : undefined} />}
+      header={privateChat ? <PrivateChatTitle room={room} conversationId={privateChat.conversationId} bots={bots} />
+        : <RoppoRoomTitle title={title} onRename={isGroup ? onRename : undefined} />}
       messages={messages}
+      leading={privateChat && firstMessageAt !== undefined ? <PrivateChatTime at={firstMessageAt} /> : undefined}
       empty={<div className="conversation-stage__empty">
         <p className="conversation-stage__notice" role={error ? 'alert' : 'status'}>
           {error || (view ? '暂无消息' : '正在读取会话…')}
@@ -98,7 +103,7 @@ export function RoppoRoomStage({
       </div>}
       error={error}
       history={{ canLoad: !!view?.before, loading: loadingEarlier, load: onEarlier, showButton: true }}
-      composer={composer}
+      composer={privateChat ? <ClosePrivateChat onClose={privateChat.onClose} /> : composer}
     />
   );
 }

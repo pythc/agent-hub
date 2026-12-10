@@ -126,13 +126,18 @@ export class ChatRoppos {
     )
     const rooms=this.rooms(owner,undefined,0,-1).map(room=>{
       let preview=''
+      let privateNotice:{senderId:string;createdAt:number}|undefined
       for(const row of latest.iterate(room.id)){
         const message=JSON.parse(String(row.body)) as RoomMessage
         if(this.host.memory.cleanup.blocked('chat-roppo-message',message.id,message))continue
-        preview=sidebarPreviewText(message.text)
-        if(preview)break
+        if(!preview)preview=sidebarPreviewText(message.text)
+        if(room.kind==='private'&&!message.replyTo&&message.sender){
+          privateNotice={senderId:message.sender.id,createdAt:message.createdAt}
+          break
+        }
+        if(room.kind==='group'&&preview)break
       }
-      return {...this.roomInfo(room,true),preview}
+      return {...this.roomInfo(room,true),preview,...(privateNotice&&{privateNotice})}
     })
     return {rooms,assistants:this.chat.namedRoppos(owner)}
   }

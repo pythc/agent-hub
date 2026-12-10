@@ -6,6 +6,7 @@ import { ComputerPreviewModal } from './components/ComputerPreviewModal';
 import { ElementGallery } from './components/ElementGallery';
 import { DEFAULT_SIDEBAR_WIDTH, LeftSidebar } from './components/LeftSidebar';
 import { RoppoRoomStage } from './components/RoppoRoomStage';
+import { RoppoPrivateChatPane } from './components/RoppoPrivateChat';
 import { NewAssistantModal } from './components/NewAssistantModal';
 import { InspectorTabId, RightInspector } from './components/RightInspector';
 import { WorkspaceModals, type ConversationModalTarget, type SidebarModalKind } from './components/WorkspaceModals';
@@ -17,6 +18,7 @@ import type { GrokBotState } from './engine/grok-player.js';
 import { preferences } from './live/api';
 import { useWorkspace } from './live/useWorkspace';
 import { useRoppoRooms } from './live/useRoppoRooms';
+import { withPrivateChatNotices } from './live/private-chat';
 import { WorkspaceData } from './live/WorkspaceData';
 
 const CHAT_MIN_WIDTH = 460;
@@ -89,6 +91,19 @@ export const App: React.FC = () => {
   };
   const bots = workspace.bots.length ? workspace.bots : [draftBot];
   const activeBot = bots.find(bot => bot.id === workspace.selected) ?? bots[0];
+  const activeRoom = rooms.rooms.find(room => room.id === rooms.roomId) ?? rooms.current?.room;
+  const privateRoom = activeRoom?.kind === 'private' ? activeRoom : undefined;
+  const separateRoom = !!rooms.roomId && !privateRoom;
+  const privateOrigin = useRef<{ trigger: HTMLButtonElement; scroll: HTMLElement | null; top: number }>();
+  const chatReady = workspace.current?.conversation.id === activeBot.id;
+  const chatMessages = useMemo(() => chatReady ? withPrivateChatNotices(activeBot.messages, rooms.rooms, activeBot.id, bots)
+    : activeBot.messages, [chatReady, activeBot.messages, rooms.rooms, activeBot.id, bots]);
+  const selectConversation = workspace.select;
+  useEffect(() => {
+    if (!privateRoom || privateRoom.members.some(member => member.id === activeBot.id)) return;
+    const member = privateRoom.members.find(item => bots.some(bot => bot.id === item.id));
+    if (member) selectConversation(member.id, false);
+  }, [privateRoom, activeBot.id, bots, selectConversation]);
   const computerModalBot = bots.find(bot => bot.id === computerModalBotId) ?? null;
   const backendId = workspace.selectedRow?.backend ?? workspace.modelCatalog[0]?.id ?? '';
   const modelId = workspace.selectedRow?.model ?? workspace.modelCatalog[0]?.defaultModel ?? '';
@@ -100,6 +115,7 @@ export const App: React.FC = () => {
     bot.id === activeBot.id ? currentMascotState : bot.computerStatus === 'running' ? 'working' : 'idle',
   ])) as Record<string, GrokBotState>, [bots, activeBot.id, currentMascotState]);
   const selectBot = (id: string) => {
+    privateOrigin.current = undefined;
     rooms.close(id === draftBot.id ? undefined : id);
     if (id !== draftBot.id) workspace.select(id);
     setRightMaximized(false);
@@ -108,10 +124,31 @@ export const App: React.FC = () => {
     setDraft('');
   };
   const selectRoom = (id: string) => {
+    privateOrigin.current = undefined;
     rooms.open(id);
     setRightMaximized(false);
     setCompanionOpen(false);
   };
+  const openPrivateChat = (id: string, trigger: HTMLButtonElement) => {
+    const scroll = trigger.closest<HTMLElement>('[data-chat-scroll]');
+    privateOrigin.current = { trigger, scroll, top: scroll?.scrollTop ?? 0 };
+    rooms.open(id, true);
+    setCompanionOpen(false);
+  };
+  const closePrivateChat = () => rooms.close(activeBot.id === draftBot.id ? undefined : activeBot.id);
+  const restorePrivateOrigin = () => {
+    if (privateRoom) return;
+    const origin = privateOrigin.current;
+    privateOrigin.current = undefined;
+    if (!origin?.trigger.isConnected) return;
+    if (origin.scroll) origin.scroll.scrollTop = origin.top;
+    origin.trigger.focus({ preventScroll: true });
+  };
+  const roomStage = rooms.roomId && <RoppoRoomStage key={rooms.roomId} summary={activeRoom}
+    view={rooms.current} bots={bots} error={rooms.error} loadingEarlier={rooms.loadingEarlier}
+    privateChat={privateRoom && { conversationId: activeBot.id, onClose: closePrivateChat }}
+    sendShortcut={sendShortcut} onEarlier={rooms.loadEarlier} onSend={rooms.send}
+    onRename={name => rooms.rename(rooms.roomId, name)} onError={report} />;
 
   const openInspectorTab = useCallback((tab: InspectorTabId) => {
     setInspectorOpen(true);
@@ -190,7 +227,7 @@ export const App: React.FC = () => {
   const chatHidden = inspectorOpen && rightMaximized;
   const leftWidthLimit = Math.max(
     LEFT_SIDEBAR_MIN_WIDTH,
-    viewportWidth - CHAT_MIN_WIDTH - (inspectorOpen && !chatHidden && !rooms.roomId ? RIGHT_PANEL_MIN_WIDTH : 0)
+    viewportWidth - CHAT_MIN_WIDTH - (inspectorOpen && !chatHidden && !separateRoom ? RIGHT_PANEL_MIN_WIDTH : 0)
   );
   const effectiveLeftWidth = Math.min(leftWidth, leftWidthLimit);
   const chatAreaWidth = Math.max(0, viewportWidth - (leftSidebarOpen ? effectiveLeftWidth : 0));
@@ -233,9 +270,9 @@ export const App: React.FC = () => {
           onToggle={() => setLeftSidebarOpen(value => !value)}
           bots={bots}
           userName={workspace.user || 'Roppo'}
-          activeBotId={rooms.roomId ? '' : activeBot.id}
+          activeBotId={separateRoom ? '' : activeBot.id}
           rooms={rooms.rooms}
-          activeRoomId={rooms.roomId}
+          activeRoomId={privateRoom ? '' : rooms.roomId}
           onSelectRoom={selectRoom}
           botStates={botStates}
           requestingConversations={workspace.requestingConversations}
@@ -249,17 +286,16 @@ export const App: React.FC = () => {
         />
 
         {/* Center Chat Stage (Hidden when Right Panel is maximized to take over Chat!) */}
-        {rooms.roomId ? <RoppoRoomStage key={rooms.roomId} summary={rooms.rooms.find(room => room.id === rooms.roomId)}
-          view={rooms.current} bots={bots} error={rooms.error}
-          loadingEarlier={rooms.loadingEarlier} sendShortcut={sendShortcut} onEarlier={rooms.loadEarlier}
-          onSend={rooms.send} onRename={name => rooms.rename(rooms.roomId, name)} onError={report} /> :
+        {separateRoom ? roomStage :
         !(inspectorOpen && rightMaximized) && (
+          <RoppoPrivateChatPane detail={privateRoom && { id: privateRoom.id, content: roomStage }}
+            onClose={closePrivateChat} onExitComplete={restorePrivateOrigin}>
           <ChatStage
             bot={activeBot}
             title={activeBot.name}
             mascotVariant={activeBot.variant}
             botState={currentMascotState}
-            messages={activeBot.messages}
+            messages={chatMessages}
             isTyping={isStreaming}
             requesting={workspace.requestingConversations.has(activeBot.id)}
             onStopStreaming={() => void workspace.stop().catch(report)}
@@ -274,6 +310,7 @@ export const App: React.FC = () => {
               setRenameTarget({ id: activeBot.id, title: activeBot.displayTitle || activeBot.name, kind: 'assistant' });
             }}
             onOpenComputer={() => setComputerModalBotId(activeBot.id)}
+            onOpenPrivateChat={openPrivateChat}
             draft={draft}
             onDraftChange={setDraft}
             onComposerListeningChange={setComposerListening}
@@ -312,10 +349,11 @@ export const App: React.FC = () => {
             onResolveApproval={handleResolveApproval}
             onConfirmPlan={handleConfirmPlan}
           />
+          </RoppoPrivateChatPane>
         )}
 
         {/* Right Workbench Panel (Resizable, Maximizable to Full Chat Area, NO 小 Roppo tab!) */}
-        {!rooms.roomId && <RightInspector
+        {!separateRoom && <RightInspector
           open={inspectorOpen}
           width={effectiveRightWidth}
           onWidthChange={setRightWidth}

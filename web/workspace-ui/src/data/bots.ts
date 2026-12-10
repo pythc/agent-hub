@@ -34,6 +34,8 @@ export interface ChatMessageItem {
   id: string;
   renderKey?: string;
   role: 'user' | 'bot';
+  createdAt?: number;
+  privateChat?: { roomId: string; peerId: string; peerName: string; outgoing: boolean; createdAt: number };
   /** Original message source, including Markdown whitespace. */
   text?: string;
   /** Paragraphs used by the bundled demo conversations and cards. */

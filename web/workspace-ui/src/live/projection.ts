@@ -69,7 +69,7 @@ function message(value: Message, id: string): ChatMessageItem {
   const files = messageAttachments(value, id);
   return {
     id: value.id, role: value.role === 'user' ? 'user' : 'bot',
-    text: value.text,
+    text: value.text, createdAt: value.createdAt,
     senderName: value.speaker?.kind === 'worker' ? value.speaker.label : undefined,
     quote: value.quote && {
       speaker: value.quote.speakerId === 'direct' ? agentDisplayName : value.quote.label || value.quote.speaker

@@ -42,6 +42,7 @@ interface ChatStageProps {
   onChangeVariant: (botId: string, variant: MascotVariant) => void;
   onRequestRenameConversation: () => void;
   onOpenComputer: () => void;
+  onOpenPrivateChat?: (roomId: string, trigger: HTMLButtonElement) => void;
   // Composer state & actions
   draft: string;
   onDraftChange: (v: string) => void;
@@ -120,6 +121,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onChangeVariant,
   onRequestRenameConversation,
   onOpenComputer,
+  onOpenPrivateChat,
   draft,
   onDraftChange,
   onComposerListeningChange,
@@ -386,6 +388,10 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       composer={composerElement}
       messages={messages}
       isTyping={isTyping}
+      privateNotices={onOpenPrivateChat && {
+        open: onOpenPrivateChat,
+        variant: peerId => live?.bots.find(item => item.id === peerId)?.variant,
+      }}
       history={live ? {
         canLoad: live.canLoadOlder,
         loading: live.loadingEarlier,

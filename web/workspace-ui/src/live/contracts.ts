@@ -54,6 +54,7 @@ export interface RoppoRoom {
   members: Array<{ id: string; name: string; title?: string; unavailable: boolean }>;
   updatedAt: number;
   preview?: string;
+  privateNotice?: { senderId: string; createdAt: number };
 }
 
 export interface RoppoRoomView {

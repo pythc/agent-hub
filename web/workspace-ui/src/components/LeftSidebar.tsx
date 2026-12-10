@@ -92,7 +92,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       updatedAt: bot.updatedAt ?? 0,
       bot,
     })),
-    ...rooms.map(room => ({
+    ...rooms.filter(room => room.kind === 'group').map(room => ({
       id: room.id,
       title: room.title,
       preview: room.preview ?? '',
@@ -403,7 +403,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       type="button"
                       className="conversation-row__select"
                       aria-current={active ? 'page' : undefined}
-                      aria-label={room ? (room.kind === 'group' ? '群聊 ' : '私信 ') + item.title : item.title}
+                      aria-label={room ? '群聊 ' + item.title : item.title}
                       onClick={() => bot ? onSelectBot(item.id) : onSelectRoom(item.id)}
                     >
                       <span className="conversation-row__avatar" aria-hidden="true">
