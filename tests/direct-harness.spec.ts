@@ -4322,6 +4322,30 @@ it('delegates an assistant-chosen app read through direct_connector_read',async(
   expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('verified')
 })
 
+it('surfaces provider reasons and schema mismatches instead of generic app failures',async()=>{
+  const original=globalThis.fetch
+  globalThis.fetch=async(input)=>{
+    const path=new URL(String(input)).pathname
+    if(path==='/user')return Response.json({login:'octocat'})
+    if(path==='/user/repos')return Response.json([{full_name:'fixture/project'}])
+    if(path==='/repos/fixture/project/issues/7')
+      return Response.json({number:7,title:'Actually a PR',state:'open',html_url:'https://github.com/fixture/project/pull/7'})
+    return Response.json({message:'Not Found'},{status:404})
+  }
+  cleanup.push(()=>{globalThis.fetch=original})
+  const f=fixture(async request=>{
+    const payload=JSON.parse(request.input)
+    if(!payload.connectedApps)return 'before authorization'
+    await expect(use(request,'connector_tool_call',{connection:'app:github',tool:'issue_get',arguments:{repository:'fixture/project',number:7},requestId:'pr-as-issue'})).rejects.toThrow('GitHub returned another resource')
+    await expect(use(request,'connector_tool_call',{connection:'app:github',tool:'pull_get',arguments:{},requestId:'missing-args'})).rejects.toThrow('Arguments do not match the schema')
+    return 'errors surfaced'
+  },{work:{sandboxDriver:'disabled',network:true}})
+  await f.settle(f.send('before'))
+  await connectFixtureGithub(f.h,'test-token')
+  await f.settle(f.send('probe app errors'))
+  expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('errors surfaced')
+})
+
 it('asks once for a connected app write and releases a replay only while the selected repository is still visible',async()=>{
   let posts=0,reads=0,denied=false
   const original=globalThis.fetch

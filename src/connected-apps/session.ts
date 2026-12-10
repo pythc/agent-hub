@@ -150,8 +150,10 @@ export class AppSession {
     const { app, action, readOnly, accepts } = this.prepare(input.connection, input.tool)
     if (Buffer.byteLength(JSON.stringify(input.arguments)) > maxWireBytes)
       throw new ToolNotExecutedError('App arguments exceed the request budget')
-    if (action.revision !== expected || !accepts(input.arguments) || !this.host.direct.valid(owner))
+    if (action.revision !== expected || !this.host.direct.valid(owner))
       throw rejected()
+    if (!accepts(input.arguments))
+      throw new ToolNotExecutedError('Arguments do not match the schema for ' + input.tool + ' on ' + input.connection + '. Re-read its exact schema and retry.')
     const office = app.local && isOfficeConnection(input.connection)
     const officePath = office && typeof input.arguments.filePath==='string'
     if(owner.agentId && (assigned ? !readOnly : !readOnly && !officePath)) throw rejected()
@@ -202,7 +204,7 @@ export class AppSession {
           return {
             failed: true,
             reason:
-              error instanceof ToolNotExecutedError
+              error instanceof Error && error.message
                 ? error.message.slice(0, 220)
                 : 'Provider read failed. Check access and retry.',
           }
