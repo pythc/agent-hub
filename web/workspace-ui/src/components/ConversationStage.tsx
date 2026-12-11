@@ -241,17 +241,14 @@ export function ConversationStage({
                     {/* 1. PRESERVED ORIGINAL Thinking + Tool Execution + Web Search */}
                     {msg.processActivity && (
                       <div
-                        style={{
-                          width: '100%',
-                          maxWidth: 648,
-                          marginBottom: 0,
-                        }}
+                        style={{ width: '100%' }}
                       >
                         <ThinkingActivityCard
                           entries={msg.processActivity.entries}
                           running={msg.processActivity.running}
                           elapsedSeconds={msg.processActivity.elapsedSeconds}
                           openReference={actions ? setPreviewRef : undefined}
+                          openImage={setImagePreview}
                         />
                       </div>
                     )}

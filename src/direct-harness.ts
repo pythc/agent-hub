@@ -1890,6 +1890,8 @@ export class DirectHarness {
       }
       const toolDigest=stableDigest([tools,codeMode])
       const nativeToolsMatch=!input.forkThread && (!previous || previous.toolDigest===toolDigest)
+      for(const skill of input.template?.loadedSkills??[])
+        this.host.chat.preparationActivity(run.id,'chat_skill_load',skill,item.id)
       const request:ModelRequest={
         directTurn: true,
         directCodeMode: codeMode,
@@ -2996,6 +2998,11 @@ export class DirectHarness {
       }
       checkpoint(this.context(id).conversation)
       let observedThread: string | undefined
+      if(!roomTurn){
+        if(active.template)this.host.chat.preparationActivity(id,'chat_team_template',active.template)
+        if(run.skill)this.host.chat.preparationActivity(id,'chat_skill_load',run.skill)
+        for(const skill of teamSkills??[])this.host.chat.preparationActivity(id,'chat_skill_load',skill)
+      }
       const request: ModelRequest = {
         directTurn: true,
         ...this.taskBinding(conversationId, id),

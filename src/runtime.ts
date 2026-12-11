@@ -54,7 +54,7 @@ import { Store, type Run, type Job, type Delivery } from './store.ts'
 import { makePolicy, makeScope } from './policy.ts'
 import { UncertainDelivery, incomingSchema, bodyDigest,stableDigest, type Source, type Incoming, type SourceChange } from './sources.ts'
 import type { Config } from './config.ts'
-import {ChatPermissions,routerRisk,permissionInstructions,nativePermissionInstructions,operationResult,unconfirmedEffectMessage,type ToolResult} from './chat-permissions.ts'
+import {ChatPermissions,chatShellCallKey,routerRisk,permissionInstructions,nativePermissionInstructions,operationResult,unconfirmedEffectMessage,type ToolResult} from './chat-permissions.ts'
 import { Approvals,withinNativeTask } from './approvals.ts'
 import type { NativeControl } from './model.ts'
 import {TransientModelError} from './model.ts'
@@ -286,7 +286,7 @@ export class Runtime {
     try { loadManagedConfig(config);validateBackendSelection(config);this.store = new Store(join(config.stateDir, 'state.sqlite'));try{recoverMarket(this.store,options.pluginActivation);loadMarketConfig(config,options.pluginActivation)}catch(error){this.store.close();throw error} }
     catch (error) { unlinkSync(this.lock); throw error }
     this.apiUsage = new ApiUsage(this.store)
-    this.activity = new ExecutionActivity(this.store)
+    this.activity = new ExecutionActivity(this.store,(id,name,args,items)=>this.chat.toolImages.record(id,name,args,items))
     this.usage = new UsageLedger(this.store,join(this.config.stateDir,'watchdog','state.sqlite'))
     this.approvals = new Approvals(this.store)
     this.permissions=new ChatPermissions(this.store)
@@ -805,7 +805,15 @@ export class Runtime {
       }}
     }
     const onBackend=request.onBackend,onModel=request.onModel,onTool=request.onTool
-    request={...request,onBackend:id=>{this.activity.update(activity,{backend:id});this.usage.update(activity,{backend:id});onBackend?.(id)},onModel:model=>{this.activity.update(activity,{model});this.usage.update(activity,{model});onModel?.(model)},...((role==='router'||request.directTurn)&&onTool?{onTool:(name,args,callId)=>this.activity.tool(name,context,()=>onTool(name,args,callId),activity,chatToolDetails(name,args,callId))}:{})}
+    request={...request,onBackend:id=>{this.activity.update(activity,{backend:id});this.usage.update(activity,{backend:id});onBackend?.(id)},onModel:model=>{this.activity.update(activity,{model});this.usage.update(activity,{model});onModel?.(model)}}
+    if((role==='router'||request.directTurn)&&onTool)request.onTool=(name,args,callId)=>{
+      const shellActor=name==='workspace_shell'&&request.directTurn&&context.triggerId
+        ? this.chat.permissionActor(context.triggerId,undefined,context.agentId) : undefined
+      return this.activity.tool(name,context,()=>onTool(name,args,callId),activity,{
+        ...chatToolDetails(name,args,callId),
+        ...(shellActor && {shellCallKey:chatShellCallKey(shellActor,callId)}),
+      },args)
+    }
     if((fullAccess||request.directTurn)&&request.onTool){
       const invoke=request.onTool,direct=request.directTurn
       request={...request,onTool:async(name,args,id)=>{
@@ -852,7 +860,8 @@ export class Runtime {
         })
       }}
     }
-    if (request.directTurn) request = withDirectToolSurface(request, toolLimit)
+    if (request.directTurn) request = withDirectToolSurface(request,toolLimit,(name,args,run)=>
+      this.activity.tool(name,context,run,activity,chatToolDetails(name,args),args))
     else {
       if(role!=='router')request=withCodeMode(request,toolLimit,true)
       if(request.managed&&(role==='router'||role==='worker')&&this.model instanceof BackendRegistry)request=withProgressiveTools(request)

@@ -27,6 +27,7 @@ export interface ChatMessageAttachment {
   sizeLabel: string;
   url?: string;
   previewUrl?: string;
+  thumbnailUrl?: string;
   isImage?: boolean;
 }
 

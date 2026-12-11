@@ -79,6 +79,7 @@ export interface Attachment {
   bytes: number;
   url: string;
   previewUrl?: string;
+  thumbnailUrl?: string;
 }
 export interface Delivery { id: string; name: string; size: number; preview?: string; mime?: string }
 export interface Choice { id?: string; label?: string; detail?: string; description?: string }
@@ -108,6 +109,7 @@ export interface Message {
   status?: string;
   sequence: number;
   createdAt: number;
+  timelineAt?: number;
   commentary?: boolean;
   opening?: boolean;
   imageShare?: string;
@@ -132,10 +134,13 @@ export interface Run {
 }
 export interface Call extends Omit<LeadCall, 'kind' | 'trace' | 'action'> {
   kind: string;
+  timelineAt?: number;
   usageRevision?: number;
   action?: string;
   target?: string;
   workerName?: string;
+  shellCommand?: string;
+  analysisImages?: Attachment[];
   trace?: PreservedToolCall['trace'];
 }
 export interface Planning {
@@ -162,6 +167,7 @@ export interface Snapshot {
   contextActivity?: { id: string; runId: string; usageRevision?: number };
   reply?: { runId: string; state: string } | null;
   calls: Call[];
+  processImages?: Array<Attachment & { runId: string }>;
   assistants: Assistant[];
   harnessCards: HarnessCard[];
   pendingCards?: Array<{ kind: string; question?: { id: string; question: string; options?: Choice[] }; approval?: Approval }>;

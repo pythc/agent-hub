@@ -1,5 +1,40 @@
 import { expect, it } from 'vitest'
-import { bot, timelineAssistants } from '../src/live/projection.ts'
+import { bot, timelineAssistants, transcript } from '../src/live/projection.ts'
+import { groupProcessEntries } from '../src/components/preserved/process-groups.ts'
+import type { Call, Message, Snapshot } from '../src/live/contracts.ts'
+
+it('groups tool calls at the start of each streamed commentary using the recorded event order', () => {
+  const runId = 'turn'
+  const commentary = (id: string, sequence: number, timelineAt: number): Message => ({
+    id, runId, sequence, timelineAt, createdAt: 150, role: 'assistant',
+    text: id, status: 'streaming', commentary: true,
+  })
+  const tool = (id: string, timelineAt: number): Call => ({
+    id, runId, timelineAt, startedAt: 150, kind: 'tool', name: 'direct_read', state: 'running',
+  })
+  const state: Snapshot = {
+    conversation: { id: 'chat', title: 'Tools', executionMode: 'direct', sequence: 4, createdAt: 100, updatedAt: 150 },
+    messages: [commentary('first commentary', 1, 110)],
+    calls: [tool('read', 120), tool('search', 130)],
+    run: { id: runId, state: 'running', createdAt: 100 },
+    hasMore: false, assistants: [], harnessCards: [], approvals: [], schedules: [], deliveries: [],
+  }
+  const groups = () => groupProcessEntries(transcript(state).at(-1)!.processActivity!.entries)
+    .filter(item => item.kind === 'tools')
+  expect(groups()).toMatchObject([{ key: 'read', secondary: [{ key: 'search' }] }])
+  expect(groups()[0]?.closedBy).toBeUndefined()
+
+  state.messages.push(commentary('next commentary', 2, 140))
+  state.calls.push(tool('edit', 145), tool('verify', 146))
+  expect(groups()).toMatchObject([
+    { key: 'read', closedBy: 'next commentary', secondary: [{ key: 'search' }] },
+    { key: 'edit', secondary: [{ key: 'verify' }] },
+  ])
+  expect(groups()[1]?.closedBy).toBeUndefined()
+
+  state.messages[1] = { ...state.messages[1]!, text: 'The same commentary after another delta' }
+  expect(groups()[0]?.closedBy).toBe('next commentary')
+})
 
 it('supplies a presentation avatar for assistant records returned by Harness', () => {
   const records = [

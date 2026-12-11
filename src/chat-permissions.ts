@@ -85,6 +85,10 @@ export function permissionActionId(actor: PermissionActor, tool: string, args: R
   ])
 }
 
+export function chatShellCallKey(actor: PermissionActor, callId: string) {
+  return stableDigest([actor.conversationId, actor.runId, actor.triggerId, actor.ticketId, actor.workerId, actor.agentId, callId])
+}
+
 /** A decision authorizes one immutable operation at a particular task origin. No effect runs on the HTTP response path. */
 export class ChatPermissions {
   constructor(private store: Store) {
@@ -161,7 +165,7 @@ export class ChatPermissions {
     })
   }
   private shellAction(actor: PermissionActor, baseId: string, callId: string, local: boolean, expectedId?: string) {
-    const key = stableDigest([actor.conversationId, actor.runId, actor.triggerId, actor.ticketId, actor.workerId, actor.agentId, callId])
+    const key = chatShellCallKey(actor, callId)
     const prior = this.store.get<{ baseId: string; id: string }>('chat-shell-call', key)
     if (prior) {
       if (prior.baseId !== baseId) throw Error('Shell call identity was reused with different arguments')

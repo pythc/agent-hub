@@ -153,7 +153,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   }, [restoreTeam]);
   const refresh = useCallback(async (id = selection.current, signal?: AbortSignal) => {
     if (!id) return;
-    const view = await request<Snapshot>(threadPath(id) + '?withPending=1&workspacePreview=1', { signal });
+    const view = await request<Snapshot>(threadPath(id) + '?withPending=1&workspacePreview=1&toolCommands=1', { signal });
     if (signal?.aborted || selection.current !== id) return;
     setSnapshot(view);
     upsert(view.conversation);
@@ -494,7 +494,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     if (!oldest || loadingEarlier || !hasEarlier || (earlier.length === 0 && !current?.hasMore)) return;
     setLoadingEarlier(true);
     try {
-      const data = await request<Snapshot>(threadPath(selected) + '?before=' + oldest.sequence);
+      const data = await request<Snapshot>(threadPath(selected) + '?toolCommands=1&before=' + oldest.sequence);
       if (selection.current === selected) {
         setEarlier(prev => [...data.messages, ...prev.filter(item => !data.messages.some(value => value.id === item.id))]);
         setHasEarlier(data.hasMore);

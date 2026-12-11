@@ -1,9 +1,9 @@
-import { agentDisplayName, type BotProfile, type ChatMessageItem, type ChoiceOption } from '../data/bots';
+import { agentDisplayName, type BotProfile, type ChatMessageAttachment, type ChatMessageItem, type ChoiceOption } from '../data/bots';
 import type { MascotVariant } from '../components/BlobMascot';
 import type { LeadCall, TimelineAssistant } from '../components/preserved/timeline-types';
 import type { PreservedProcessEntry } from '../components/preserved/ThinkingActivityCard';
 import type { CheckpointRecord, ContextUsageSnapshot, ModelConnection, ScheduledTaskItem } from '../data/harness';
-import type { Assistant, Bootstrap, Call, Checkpoints, Conversation, HarnessCard, Message, Schedule, Snapshot, TeamUsage, Usage } from './contracts';
+import type { Assistant, Attachment, Bootstrap, Call, Checkpoints, Conversation, HarnessCard, Message, Schedule, Snapshot, TeamUsage, Usage } from './contracts';
 import { threadPath } from './api';
 import { imageReplyGroups } from './image-replies';
 
@@ -41,10 +41,11 @@ export function timelineCalls(snapshot?: Snapshot): LeadCall[] {
 function toolEntry(call: Call): PreservedProcessEntry {
   const workerName = call.workerName;
   return {
-    key: call.id, kind: 'tool', actorLabel: workerName, at: call.startedAt,
+    key: call.id, kind: 'tool', actorLabel: workerName, at: call.timelineAt ?? call.startedAt,
     call: { id: call.id, name: call.name, kind: call.kind === 'status' ? 'status' : 'tool',
       state: call.state === 'running' || call.state === 'completed' ? call.state : 'failed',
-      target: call.target || call.trace?.label || call.action || call.name, trace: call.trace, workerName },
+      target: call.target || call.trace?.label, action: call.action, trace: call.trace, workerName, shellCommand: call.shellCommand,
+      analysisImages: call.analysisImages?.map(projectAttachment) },
   };
 }
 
@@ -52,11 +53,16 @@ function attachmentUrl(url?: string) {
   return url && /^\/(?:api\/chat\/conversations\/|api\/browser\/screenshots\/)/.test(url) ? url : undefined;
 }
 
-function messageAttachments(value: Message, id: string) {
-  const files = (value.attachments ?? []).map(file => ({
+function projectAttachment(file: Attachment) {
+  return {
     id: file.id, name: file.name, sizeLabel: sizeLabel(file.bytes), url: attachmentUrl(file.url),
-    previewUrl: attachmentUrl(file.previewUrl), isImage: file.mimeType?.startsWith('image/') ?? false,
-  }));
+    previewUrl: attachmentUrl(file.previewUrl), thumbnailUrl: attachmentUrl(file.thumbnailUrl),
+    isImage: file.mimeType?.startsWith('image/') ?? false,
+  };
+}
+
+function messageAttachments(value: Message, id: string) {
+  const files: ChatMessageAttachment[] = (value.attachments ?? []).map(projectAttachment);
   for (const file of value.deliveries ?? []) {
     if (files.some(item => item.id === file.id)) continue;
     const url = threadPath(id, '/deliveries/' + encodeURIComponent(file.id));
@@ -107,18 +113,32 @@ export function transcript(snapshot: Snapshot) {
   for (const value of snapshot.messages) {
     if (value.commentary || value.opening) {
       const entries = activity.get(value.runId) ?? [];
-      if (value.text) entries.push({ key: value.id, kind: 'commentary', at: value.createdAt, text: value.text });
+      if (value.text) entries.push({ key: value.id, kind: 'commentary', at: value.timelineAt ?? value.createdAt, text: value.text });
       activity.set(value.runId, entries);
     }
   }
   const result: ChatMessageItem[] = [];
+  const earlierImages = new Map<string, Attachment[]>();
+  for (const image of snapshot.processImages ?? []) {
+    const group = earlierImages.get(image.runId) ?? [];
+    group.push(image);
+    earlierImages.set(image.runId, group);
+  }
   const emitted = new Set<string>();
   const appendActivity = (id: string) => {
     if (emitted.has(id)) return;
     const entries = [...(activity.get(id) ?? []), ...(calls.get(id) ?? []).map(toolEntry)];
-    if (!entries.length) return;
-    emitted.add(id);
+    const images = earlierImages.get(id);
+    if (!entries.length && !images?.length) return;
     entries.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+    if (images?.length) {
+      const at = entries.at(-1)?.at ?? snapshot.messages.find(message => message.runId === id)?.createdAt;
+      entries.push(...images.map(image => toolEntry({
+        id: 'capture:' + image.id, runId: id, kind: 'tool', name: 'browser_capture', startedAt: at ?? 0,
+        state: 'completed', analysisImages: [image],
+      })));
+    }
+    emitted.add(id);
     const active = snapshot.run?.id === id && working(snapshot.run.state);
     const lastActivity = entries.at(-1)?.at ?? 0;
     result.push({ id: 'activity:' + id, role: 'bot', processActivity: {

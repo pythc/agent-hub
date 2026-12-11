@@ -729,9 +729,14 @@ it('routes approved local desktop input to Cua Driver and withholds it from othe
 
 it('shares workspace images and current browser captures in ordinary Chat exactly once',async()=>{
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE9sAAAAASUVORK5CYII=','base64')
+  let legacyId:string
   const f=fixture(async request=>{
     const id=request.activity!.triggerId!
-    const screenshot=f.h.browser.saveCapture({ticketId:'direct:'+id,assignmentId:id,cwd:request.cwd,sandbox:'read-only',depth:0},'image/png',png)
+    const owner={ticketId:'direct:'+id,assignmentId:id,cwd:request.cwd,sandbox:'read-only' as const,depth:0}
+    const screenshot=f.h.browser.saveCapture(owner,'image/png',png)
+    const {explicitChat,...olderCapture}=f.h.browser.saveCapture(owner,'image/png',png)
+    legacyId=olderCapture.id
+    f.h.store.put('asset',legacyId,olderCapture)
     expect(screenshot.runId).toBe(id)
     const send=(args:unknown)=>request.onTool!('chat_send_images',args,randomUUID())
     const args={requestId:'example',images:['figure.png',screenshot.resource],caption:'Two views'}
@@ -748,13 +753,41 @@ it('shares workspace images and current browser captures in ordinary Chat exactl
   writeFileSync(join(cwd,'figure.png'),png)
   const run=f.send('Send these pictures.')
   await f.settle(run)
-  const published=f.h.chat.view(f.c.id,'owner').messages.filter(message=>message.imageShare)
+  const view=f.h.chat.view(f.c.id,'owner')
+  const published=view.messages.filter(message=>message.imageShare)
+  expect(view.processImages).toContainEqual(expect.objectContaining({runId:run,id:legacyId!,name:'screenshot.png'}))
+  expect(view.messages.filter(message=>!message.imageShare).flatMap(message=>message.attachments??[])).toEqual([])
   expect(published).toMatchObject([{runId:run,text:'Two views',attachments:[
     {name:'figure.png',mimeType:'image/png'}, {name:'screenshot.png',mimeType:'image/png'}
   ]}])
   expect(Buffer.from(f.h.chat.delivery(f.c.id,'owner',published[0]!.attachments![0]!.id).bytes)).toEqual(png)
   const screenshot=f.h.browser.screenshot('owner',published[0]!.attachments![1]!.id)
   expect(readFileSync(screenshot.path)).toEqual(png)
+})
+
+it('retains connector images in their tool process without adding them to the reply',async()=>{
+  const f=fixture(async request=>{
+    const result=await request.onTool!('connector_tool_call',{
+      connection:'docs',tool:'image',arguments:{text:'Preview'},requestId:randomUUID()
+    },randomUUID())
+    expect(result.success,result.contentItems[0]?.text).toBe(true)
+    expect(result.contentItems.some(item=>item.type==='inputImage')).toBe(true)
+    return 'Reviewed the image'
+  },cwd=>{
+    const config=mcpSettings(cwd,['image'])
+    config.toolConnections.docs.allowedTools.push('image')
+    return config
+  })
+  await f.settle(f.send('Review the connector image'))
+  const view=f.h.chat.view(f.c.id,'owner')
+  const images=view.calls.flatMap(call=>call.analysisImages??[])
+  expect(images).toMatchObject([{mimeType:'image/png',name:'工具图片-1.png'}])
+  expect(f.h.chat.processImage(f.c.id,'owner',images[0]!.id)?.mime).toBe('image/png')
+  const other=f.h.chat.create('owner',undefined,'direct')
+  expect(f.h.chat.processImage(other.id,'owner',images[0]!.id)).toBeUndefined()
+  expect(view.messages.flatMap(message=>message.attachments??[])).toEqual([])
+  f.h.chat.delete(f.c.id,'owner')
+  expect(()=>f.h.chat.processImage(f.c.id,'owner',images[0]!.id)).toThrow('Conversation not found.')
 })
 
 it.runIf(Boolean(process.env.ROPPO_TEST_WORD_BINARY))(
@@ -3927,6 +3960,35 @@ it.runIf(process.platform==='darwin')('returns a background job ID and reads its
   } finally { writeFileSync(join(f.cwd,'released'),'go') }
   await f.settle(f.send('read exit'))
   expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('exit 7')
+})
+
+it.skipIf(process.platform==='win32')('projects the original shell command during execution and from older job receipts', async () => {
+  const command = "while [ ! -f release-tool-row ]; do sleep .05; done\nprintf '%s\\n' '" + 'check workspace files '.repeat(20) + "ready'"
+  const f = projectFixture(async request => {
+    const job = await use(request,'workspace_shell',{command,yieldMs:5000})
+    expect(job).toMatchObject({state:'completed',exitCode:0})
+    return 'Checked the workspace'
+  })
+  f.h.chat.setApprovalMode('owner','full')
+  const runId = f.send('Check the workspace')
+  const shellCall = () => f.h.chat.view(f.c.id,'owner',undefined,undefined,undefined,undefined,undefined,false,true)
+    .calls.find(call => call.runId===runId && call.name==='workspace_shell')
+  try {
+    await f.wait(() => shellCall()?.shellCommand===command,3500)
+    expect(shellCall()).toMatchObject({state:'running',shellCommand:command})
+  } finally {
+    writeFileSync(join(f.cwd,'release-tool-row'),'go')
+  }
+  await f.settle(runId)
+  const {shellCommand, shellCallKey, ...record} = shellCall()!
+  expect(shellCommand).toBe(command)
+  expect(shellCallKey).toBeDefined()
+  expect(record.receipt?.kind).toBe('shell')
+  expect(f.h.store.get('chat-call',record.id)).not.toHaveProperty('shellCommand')
+  expect(f.h.chat.view(f.c.id,'owner').calls.find(call=>call.id===record.id)?.shellCommand).toBeUndefined()
+  expect(() => f.h.chat.view(f.c.id,'other',undefined,undefined,undefined,undefined,undefined,false,true)).toThrow('Conversation not found')
+  f.h.store.put('chat-call',record.id,record)
+  expect(shellCall()?.shellCommand).toBe(command)
 })
 
 function mcpSettings(cwd: string, readOnlyTools: string[], env: Record<string,string> = {}) {

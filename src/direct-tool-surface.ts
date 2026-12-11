@@ -15,6 +15,8 @@ import { webReadTools } from './connector-read-grants.ts'
 import { collectDirectAccess, receiptInput, withDirectSignal } from './direct-tool-results.ts'
 
 type Result = Awaited<ReturnType<NonNullable<ModelRequest['onTool']>>>
+type ObserveControl = (name:string,args:unknown,run:()=>Promise<Result>)=>Promise<Result>
+const activityControls = new Set(['tool_search', 'tool_describe', codeTool.name])
 export const defaultDirectToolBudget = 128 * 1024
 const inline = [
   'direct_list',
@@ -52,6 +54,7 @@ const explicitPages = new Set([
 export function withDirectToolSurface(
   request: ModelRequest,
   maxCalls = modelToolCalls.default,
+  observeControl?: ObserveControl,
 ): ModelRequest {
   const { onTool, retainToolResult, tools } = request
   if (!onTool || !tools?.length) return request
@@ -178,7 +181,9 @@ export function withDirectToolSurface(
           view = webView
           args = input
         }
-        const result = await surface.call(name, args, id)
+        const call = () => surface.call(name, args, id)
+        const observed = activityControls.has(name) || !!scopedReader && name===reader
+        const result = await (observeControl && observed ? observeControl(name,args,call) : call())
         if (name === reader) return fitResourcePage(result, Math.min(16 * 1024, budget))
         // A requested page and image are both direct evidence. Their backend wire cap still applies.
         // A delegated batch already consists of bounded report previews. Show

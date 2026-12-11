@@ -51,6 +51,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import {HttpDrain} from './http-drain.ts'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createReadStream, statSync, readFileSync, writeFileSync } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
@@ -1046,6 +1047,30 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         res.writeHead(200,{'content-type':inline || item.mime==='application/pdf'?item.mime:'application/octet-stream','content-length':item.size,'content-disposition':(inline?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(item.name),'content-security-policy':"default-src 'none'; sandbox",'x-content-type-options':'nosniff','cache-control':'private, no-store'})
         res.end(req.method==='HEAD'?undefined:bytes);return
       }
+      const processImage=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/process-images\/([a-f0-9-]{36})$/)
+      if(processImage){
+        if(!['GET','HEAD'].includes(req.method??'')){send(res,405,{code:'method_not_allowed'});return}
+        const [conversationId,imageId]=z.tuple([z.string().uuid(),z.string().uuid()]).parse(processImage.slice(1))
+        const file=runtime.chat.processImage(conversationId,owner,imageId)
+        if(!file){send(res,404,{code:'image_unavailable'});return}
+        const thumb=query.get('thumbnail')==='1'
+        let thumbnail:Buffer|undefined
+        if(thumb){
+          try{
+            const {default:sharp}=await import('sharp')
+            thumbnail=await sharp(file.path,{limitInputPixels:48_000_000}).autoOrient()
+              .resize({width:320,height:240,fit:'inside',withoutEnlargement:true}).webp({quality:76}).toBuffer()
+          }catch{send(res,404,{code:'image_thumbnail_unavailable'});return}
+        }
+        const inline=thumb||query.get('preview')==='1'
+        res.writeHead(200,{'content-type':thumbnail?'image/webp':file.mime,'content-length':thumbnail?.length??file.bytes,
+          'content-disposition':(inline?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(file.name),
+          'cache-control':'private, no-store','content-security-policy':"default-src 'none'; sandbox",'x-content-type-options':'nosniff'})
+        if(req.method==='HEAD'){res.end();return}
+        if(thumbnail){res.end(thumbnail);return}
+        try{await pipeline(createReadStream(file.path),res)}catch(error){res.destroy(error instanceof Error?error:undefined)}
+        return
+      }
       const versionAttachment=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/attachments\/([a-f0-9-]{36})\/versions\/([a-f0-9]{64})$/)
       if(versionAttachment){
         if(!['GET','HEAD'].includes(req.method??'')){send(res,405,{code:'method_not_allowed'});return}
@@ -1180,7 +1205,9 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           const participant=query.has('participant')?z.string().min(1).max(300).parse(query.get('participant')):undefined
           const around=query.has('around')?z.string().min(1).max(500).parse(query.get('around')):undefined
           const decisionsFrom=query.has('decisionsFrom')?z.coerce.number().int().positive().parse(query.get('decisionsFrom')):undefined
-          const view=runtime.chat.view(id,owner,before,participant,around,query.get('run')||undefined,decisionsFrom,query.get('withPending')==='1')
+          const toolCommands=query.get('toolCommands')==='1'
+          if(toolCommands)res.setHeader('cache-control','private, no-store')
+          const view=runtime.chat.view(id,owner,before,participant,around,query.get('run')||undefined,decisionsFrom,query.get('withPending')==='1',toolCommands)
           if(query.get('workspacePreview')==='1')
             send(res,200,{...view,conversation:{...view.conversation,preview:runtime.chat.workspacePreview(id,owner)}})
           else send(res,200,view)

@@ -44,6 +44,7 @@ import type {MessageBatch} from './router-proactive.ts'
 import type {ContextManifest} from './router-memory.ts'
 import {ChatAttachments,chatUploadLimits,type ChatAttachment} from './chat-attachments.ts'
 import {chatScreenshotId,chatSendImagesInput,imagePreviewMime} from './chat-images.ts'
+import {ChatToolImages} from './chat-tool-images.ts'
 import {evidenceBytes} from './goal-artifacts.ts'
 import {ChatDeliveries,routerFileInput,type ChatDelivery} from './chat-deliveries.ts'
 import { parseTeamTemplate, type TeamTemplate } from './direct-team-template.ts'
@@ -166,6 +167,7 @@ interface ReactionChange {messageId:string;before:string[];after:string[]}
 interface PendingReactions {timeZone?:string;id:string;conversationId:string;changes:ReactionChange[];createdAt:number;dueAt:number}
 interface Delegation {ticketId:string; workerId:string; discussion:string; parentTrigger?:string}
 type ChatCall=ExecutionCall&{conversationId:string;runId:string;usageRevision?:number;checkpointAt?:number;timelineAt?:number;foregroundEndedAt?:number}
+type PublicChatCall=ChatCall&{shellCommand?:string;analysisImages?:NonNullable<ReturnType<ChatToolImages['describe']>>[]}
 export type ChatDetailMode='detailed'|'simple'
 export type ChatProgressMode='completion'|'autonomous'
 type ChatSpaceSettings={conversationId?:string;display?:'group'|'agents';detailMode?:ChatDetailMode;progressMode?:ChatProgressMode;nativeId?:string}
@@ -176,10 +178,12 @@ export function chatToolDetails(name:string,args:unknown,callId?:string):Pick<Ex
   if(!args||typeof args!=='object')return {}
   const value=args as Record<string,unknown>
   if(name==='direct_delegate' && callId)return {trace:{kind:'delegate',creationGroup:stableDigest(callId)}}
-  if (name === 'browser_control' || name === 'workspace_browser' || name === 'workspace_terminal') {
+  if (['browser_control','workspace_browser','workspace_terminal','desktop_control','router_memory','router_skill','roppo_manage'].includes(name)) {
     const action = typeof value.action === 'string' && /^[a-z_]{1,30}$/.test(value.action) ? value.action : undefined
     return { action, trace: toolTrace(name,args) }
   }
+  if(name==='tool_describe'&&typeof value.name==='string'&&/^[\w.:/-]{1,100}$/.test(value.name))return {target:value.name}
+  if(name==='connector_tool_search'&&typeof value.connection==='string'&&/^[\w:.-]{1,80}$/.test(value.connection))return {target:value.connection}
   if (name === 'job_control' && typeof value.action === 'string' &&
     ['read','wait','stop','input','report','workspace','integrate','recover'].includes(value.action)) {
     return { action: value.action, trace: toolTrace(name,args) }
@@ -191,6 +195,7 @@ export function chatToolDetails(name:string,args:unknown,callId?:string):Pick<Ex
 /** Authenticated conversation state shared by the web, desktop and terminal clients. */
 export class ChatSessions {
   readonly uploads:ChatAttachments
+  readonly toolImages:ChatToolImages
   readonly roppos:ChatRoppos
   private readonly deliveries:ChatDeliveries
   readonly retained:ChatRetainedArtifacts
@@ -206,6 +211,7 @@ export class ChatSessions {
     this.deliveries=new ChatDeliveries(host)
     this.retained=new ChatRetainedArtifacts(host)
     this.uploads=new ChatAttachments(host,(id,owner)=>this.get(id,owner))
+    this.toolImages=new ChatToolImages(host)
     host.store.db.exec("CREATE INDEX IF NOT EXISTS chat_public_owner ON records(json_extract(body,'$.owner')) WHERE kind='chat-conversation' AND json_extract(body,'$.roppoDelivery') IS NULL")
     host.store.db.exec("CREATE INDEX IF NOT EXISTS chat_message_page ON records(json_extract(body,'$.conversationId'),json_extract(body,'$.sequence')) WHERE kind='chat-message'")
     host.store.db.exec("CREATE INDEX IF NOT EXISTS chat_call_turn ON records(json_extract(body,'$.conversationId'),json_extract(body,'$.runId'),json_extract(body,'$.startedAt')) WHERE kind='chat-call'")
@@ -310,6 +316,33 @@ export class ChatSessions {
     const timelineAt=previous?.timelineAt??(previous||call.endedAt ? call.startedAt : checkpointNow())
     const saved={...call,checkpointAt,timelineAt,usageRevision:previous?.usageRevision,conversationId:previous?.conversationId??run.conversationId,runId:previous?.runId??run.id}
     this.host.store.put('chat-call',call.id,saved);this.changed(saved.conversationId)
+  }
+  preparationActivity(triggerId:string,name:'chat_skill_load'|'chat_team_template',source:{id:string;name:string},agentId?:string){
+    const id='preparation:'+stableDigest([triggerId,agentId,name,source.id])
+    if(this.host.store.get('chat-call',id))return
+    const at=Date.now()
+    this.recordCall({id,kind:'tool',name,target:source.name,triggerId,agentId,startedAt:at,endedAt:at,state:'completed'})
+  }
+  private shellCommand(call:ChatCall){
+    const {store,memory}=this.host
+    if(call.kind!=='tool'||call.name!=='workspace_shell'||call.permission||
+      memory.cleanup.blocked('chat-call',call.id,call))return
+    if(call.receipt?.kind==='shell'){
+      const job=store.get<WorkItem>('work',call.receipt.jobId)
+      if(job?.kind==='shell'&&job.ticketId==='direct:'+call.runId&&job.assignmentId===call.runId&&
+        job.agentId===call.agentId&&!memory.cleanup.blocked('work',job.id,job))return job.command
+      return
+    }
+    // A running invocation may have a claimed action before it returns a job receipt.
+    const key=call.shellCallKey
+    if(!key)return
+    const binding=store.get<{id:string;conversationId:string;runId:string}>('chat-shell-call',key)
+    if(binding?.conversationId!==call.conversationId||binding.runId!==call.runId)return
+    const action=this.host.permissions.get(binding.id)
+    if(action?.tool==='workspace_shell'&&action.actor.conversationId===call.conversationId&&
+      action.actor.runId===call.runId&&action.actor.agentId===call.agentId&&!action.actor.ticketId&&
+      (action.phase==='executing'||action.phase==='complete')&&typeof action.args.command==='string'&&
+      !memory.cleanup.blocked('chat-permission',action.id,action))return action.args.command
   }
   usageChanged(activity:string){
     const call=this.host.store.get<ChatCall>('chat-call',activity)
@@ -687,6 +720,10 @@ export class ChatSessions {
   assertVisibleConversation(id:string,owner:string){
     const c=this.get(id,owner,true)
     if(c.roppoDelivery)throw new ChatError('conversation_missing','Conversation not found.',404)
+  }
+  processImage(id:string,owner:string,imageId:string){
+    this.get(id,owner)
+    return this.toolImages.open(id,imageId)
   }
   roppo(owner:string,id:string){
     const c=this.get(id,owner)
@@ -2751,7 +2788,7 @@ export class ChatSessions {
     }
     return cards.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id))
   }
-  view(id:string,owner:string,before?:number,participant?:string,around?:string,runId?:string,decisionsFrom?:number,withPending=false){
+  view(id:string,owner:string,before?:number,participant?:string,around?:string,runId?:string,decisionsFrom?:number,withPending=false,withToolCommands=false){
     const c=this.get(id,owner),runs=this.rows<ChatRun>('chat-run','conversationId',id)
     const storedPlan=this.planning(id)
     const planning=storedPlan?{id:storedPlan.id,state:storedPlan.state,messageId:storedPlan.messageId,runId:storedPlan.turns.at(-1)!}:null
@@ -2866,9 +2903,22 @@ export class ChatSessions {
     const storedCalls=callRows.map(r=>({call:JSON.parse(String(r.body)) as ChatCall,position:Number(r.position)}))
     if(c.executionMode==='direct')restoreWebActivities(this.host,storedCalls)
     const foregroundEnds=new Map(runs.filter(run=>run.foregroundEndedAt!==undefined).map(run=>[run.id,run.foregroundEndedAt!]))
-    const calls=storedCalls.map(({call})=>{
+    const inspectedImages=new Set<string>()
+    const calls=storedCalls.map(({call}):PublicChatCall=>{
       const foregroundEndedAt=call.kind==='direct'?foregroundEnds.get(call.runId):undefined
-      return foregroundEndedAt===undefined?call:{...call,foregroundEndedAt}
+      const shellCommand=withToolCommands&&c.executionMode==='direct'?this.shellCommand(call):undefined
+      const analysisImages=call.analysisImageIds&&!this.host.memory.cleanup.blocked('chat-call',call.id,call)
+        ? call.analysisImageIds.flatMap(id=>{
+          const key=call.runId+':'+id
+          if(inspectedImages.has(key))return []
+          const image=this.toolImages.describe(c.id,id)
+          if(!image)return []
+          inspectedImages.add(key)
+          return [image]
+        }) : undefined
+      if(foregroundEndedAt===undefined&&!shellCommand&&!analysisImages?.length)return call
+      return {...call,...(foregroundEndedAt!==undefined&&{foregroundEndedAt}),...(shellCommand&&{shellCommand}),
+        ...(analysisImages?.length&&{analysisImages})}
     }).filter(call=>call.permission!=='pending'||!correctedFullRuns.has(call.runId))
     // Context follows the latest execution even while the user is viewing an older page.
     const directContextRow=c.executionMode==='direct' ? this.host.store.db.prepare(`SELECT body FROM records
@@ -2926,12 +2976,19 @@ export class ChatSessions {
     const backgroundTasks = backgroundRuns.map(task => ({...task, assistants: assistantsByRun.get(task.id) ?? []}))
     const wordPreviews=this.latestWordPreviews(runs).map(({edits:_edits,...preview})=>preview)
     const result={backgroundRuns:backgroundTasks,wordPreviews,pausedTasks,handoffs,pendingCards,approvals,plans,publicPlans,sessionRouterPlans,conversation:this.publicConversation(c),messages:page.map(m=>({...m,...(m.role==='user' && assistantsByRun.has(m.runId) ? {assistants:assistantsByRun.get(m.runId)} : {}),text:transcriptText(m.id,m.text),quote:m.quote?this.resolveQuote(c,m.quote):undefined,agentReactions:m.agentReactions?.map(r=>({...r,actor:{...r.actor,label:displaySpeaker(r.actor).label}})),...(m.speaker?{speaker:displaySpeaker(m.speaker)}:{}),...(m.recipient?{recipient:displaySpeaker(m.recipient)}:{})})),hasMore:messages.length>100,hasLater:!!before&&before<=c.sequence,run:last?{id:last.id,state,...directRun,...(pendingWork?{beforeWork:true as const}:{}),...(state==='waiting'&&currentTasks.some(t=>t.state==='waiting')?{waitingOnTask:true as const}:{}),...(heldTargets?.size?{questionTicketIds:runGoals.filter(g=>heldTargets.has(g.id)).flatMap(g=>g.taskIds)}:{}),createdAt:last.createdAt,...(last.recovery?{recovery:last.recovery}:{})}:null,workers,calls,contextActivity,routerId:router.id,participants:agents,readiness:this.readiness(c.executionMode,c.directModel)}
-    // Older captures had no publication event. Keep their historical presentation.
-    const screenshots=this.host.browser.screenshots(id,true)
+    const captures=this.host.browser.screenshots(id)
+    const processImages=captures.flatMap(file=>{
+      if(!file.runId||!pageRuns.has(file.runId)||!file.mimeType.startsWith('image/')||
+        inspectedImages.has(file.runId+':'+file.id)||worker&&!tasks.some(task=>task.workerId===worker&&task.id===file.ticketId))return []
+      const image=this.toolImages.describe(id,file.id)
+      return image?[{...image,runId:file.runId}]:[]
+    })
+    // Older recordings use the existing delivery placement.
+    const recordings=captures.filter(file=>!file.mimeType.startsWith('image/'))
     for(const message of [...result.messages].reverse()){
       if(message.role!=='assistant'||message.opening||message.commentary||message.imageShare||message.status==='streaming')continue
-      const files=screenshots.filter(a=>a.runId===message.runId&&(!participant||a.ticketId===message.ticketId))
-      if(files.length){message.attachments=[...(message.attachments??[]),...files];for(const file of files)screenshots.splice(screenshots.indexOf(file),1)}
+      const files=recordings.filter(a=>a.runId===message.runId&&(!participant||a.ticketId===message.ticketId))
+      if(files.length){message.attachments=[...(message.attachments??[]),...files];for(const file of files)recordings.splice(recordings.indexOf(file),1)}
     }
     const runIds = new Set(result.messages.map(message => message.runId))
     const firstSequence = result.messages[0]?.sequence
@@ -2957,7 +3014,7 @@ export class ChatSessions {
     }
     const decisions = this.businessDecisions(id,owner,{runIds,workerId:participant===router.id?undefined:participant})
     const harnessCards = this.harnessCards(id,owner)
-    return {...result,assistants:last ? assistantsByRun.get(last.id) ?? [] : [],planning,decisions,harnessCards,earlierCards,tasks:runId?currentTasks:tasks,schedulingAvailable:this.host.scopes.enabled()||canBootstrapPersonalChat(this.host),deliveries:this.deliveries.list(id),schedules:this.publicSchedules(c),replyRunIds,reply:replying?{id:String(replying.id),runId:String(replying.runId),state:replying.state==='running'?'running' as const:'queued' as const}:null,browsers:this.host.browser.conversation(owner,id)}
+    return {...result,processImages,assistants:last ? assistantsByRun.get(last.id) ?? [] : [],planning,decisions,harnessCards,earlierCards,tasks:runId?currentTasks:tasks,schedulingAvailable:this.host.scopes.enabled()||canBootstrapPersonalChat(this.host),deliveries:this.deliveries.list(id),schedules:this.publicSchedules(c),replyRunIds,reply:replying?{id:String(replying.id),runId:String(replying.runId),state:replying.state==='running'?'running' as const:'queued' as const}:null,browsers:this.host.browser.conversation(owner,id)}
   }
   private handoffs(id:string){
     const rows=this.host.store.db.prepare(`SELECT body FROM records WHERE kind='chat-message'
@@ -2976,7 +3033,7 @@ export class ChatSessions {
     const cached=this.revisions.get(id)
     if(!store.db.isTransaction&&cached?.owner===owner&&cached.stamp===stamp&&cached.ledger===ledger
       &&now>=cached.at&&now<cached.until&&cached.browser===JSON.stringify(browser.conversation(owner,id)))return cached.revision
-    const state=this.view(id,owner,undefined,undefined,undefined,undefined,undefined,true),hash=createHash('sha256').update(JSON.stringify(state)).digest('hex')
+    const state=this.view(id,owner,undefined,undefined,undefined,undefined,undefined,true,true),hash=createHash('sha256').update(JSON.stringify(state)).digest('hex')
     const previous=store.get<{hash:string;revision:number}>('chat-revision',id)
     const revision=previous?.hash===hash?previous.revision:(previous?.revision??0)+1
     if(previous?.hash!==hash)store.put('chat-revision',id,{hash,revision})

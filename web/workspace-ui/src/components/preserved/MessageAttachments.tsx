@@ -10,7 +10,7 @@ function MessageAttachment({ file, openImage }: {
   openImage: OpenImage;
 }) {
   const [failedPreview, setFailedPreview] = useState<string>();
-  const preview = file.previewUrl;
+  const preview = file.thumbnailUrl ?? file.previewUrl;
   if (file.isImage && preview && failedPreview !== preview) {
     return (
       <button type="button" className="chat-attachment-image" onClick={() => openImage(file)}

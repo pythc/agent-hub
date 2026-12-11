@@ -1207,8 +1207,11 @@ it('captures and shares a browser PNG in ordinary Chat with a current-turn sessi
   };
   await send(inquiry);
   const runId=await send(followup);
-  const messages=host.chat.view(chat.id,'alice').messages.filter(message=>message.imageShare);
+  const view=host.chat.view(chat.id,'alice');
+  const messages=view.messages.filter(message=>message.imageShare);
   expect(messages).toMatchObject([{runId,text:'Page screenshot',attachments:[{id:captureId,name:'screenshot.png',mimeType:'image/png'}]}]);
+  expect(view.calls.flatMap(call=>call.analysisImages??[])).toMatchObject([{id:captureId,name:'screenshot.png'}]);
+  expect(view.messages.filter(message=>!message.imageShare).flatMap(message=>message.attachments??[])).toEqual([]);
   expect(readFileSync(host.browser.screenshot('alice',captureId).path)).toEqual(screenshotBytes);
   const captures=ego.run.mock.calls.filter(([,args])=>args[0]==='screenshot');
   expect(captures).toHaveLength(1);

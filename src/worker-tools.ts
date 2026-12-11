@@ -92,7 +92,7 @@ export class WorkerTools {
   let submitted=false
   const submitting=fromModel&&name==='workspace_shell'?()=>{submitted=true}:undefined
   try{
-   return await this.host.activity.tool(name,{ticketId:owner.ticketId,workerId:run?.workerId,agentId:owner.agentId,sourceId:ticket?.mandate.actor.source,triggerId:ticket?.origin.triggerId},()=>this.invoke(owner,name,value,expectedId,attempt,signal,submitting),undefined,metadata)
+   return await this.host.activity.tool(name,{ticketId:owner.ticketId,workerId:run?.workerId,agentId:owner.agentId,sourceId:ticket?.mandate.actor.source,triggerId:ticket?.origin.triggerId},()=>this.invoke(owner,name,value,expectedId,attempt,signal,submitting),undefined,metadata,value)
   }catch(error){
    if(!submitting||submitted||signal?.aborted||error instanceof ContextBudgetExceeded||
       attempt&&!currentWorkerAttempt(this.host,attempt)||!this.host.validWork(owner))throw error
