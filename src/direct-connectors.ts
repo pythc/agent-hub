@@ -197,7 +197,7 @@ export class DirectConnectors {
     recordWebActivity(input.connection, input.tool, result)
     return result
   }
-  callApp(owner:WorkOwner, input:ConnectorCall, revision:string, signal:AbortSignal, assigned?:JsonObject) {
+  callApp(owner:WorkOwner, input:ConnectorCall, revision:string, signal:AbortSignal, assigned?:DirectAssignedRead['arguments']) {
     return this.apps.call(owner,input,revision,this.context(owner,input.requestId,signal),assigned)
   }
   async assertAccess(proof: ConnectorAccess, observe=true) {
@@ -236,7 +236,7 @@ export class DirectConnectors {
     const ctx = this.context(owner, id, signal)
     const input = { connection: read.connection, tool: read.tool, arguments: argsForTool, requestId: ctx.operationId }
     const result = read.connection.startsWith('app:')
-      ? await this.callApp(owner,input,read.revision,signal,exact)
+      ? await this.callApp(owner,input,read.revision,signal,read.arguments)
       : read.connection === 'github' && read.tool === 'issue_get' && this.github
         ? await this.issue(input.arguments, owner, id, signal, input)
         : await this.callMcp(owner, input, read.revision, signal, exact)

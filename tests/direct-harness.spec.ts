@@ -4309,9 +4309,12 @@ it('delegates an assistant-chosen app read through direct_connector_read',async(
   const f=fixture(async request=>{
     if(request.role==='subagent') {
       expect(JSON.parse(request.input).assignedReads).toMatchObject([{connection:'app:github',tool:'pull_get'}])
+      await expect(use(request,'direct_connector_read',{index:1,arguments:{number:7}})).rejects.toThrow('Read outside assistant grant')
       expect((await use(request,'direct_connector_read',{index:0,arguments:{number:7}})).title).toBe('Release')
       return 'Release'
     }
+    expect(request.instructions).toContain('Discover app reads with connector_tool_search')
+    expect(request.instructions).not.toContain('"connection":"app:github","tool":"pull_get"')
     const [job]=await use(request,'direct_delegate',{tasks:[{task:'verify',connectorReads:[grant]}]})
     expect(job).toMatchObject({state:'completed',result:{report:'Release'}})
     return 'verified'
@@ -4338,6 +4341,13 @@ it('surfaces provider reasons and schema mismatches instead of generic app failu
     if(!payload.connectedApps)return 'before authorization'
     await expect(use(request,'connector_tool_call',{connection:'app:github',tool:'issue_get',arguments:{repository:'fixture/project',number:7},requestId:'pr-as-issue'})).rejects.toThrow('GitHub returned another resource')
     await expect(use(request,'connector_tool_call',{connection:'app:github',tool:'pull_get',arguments:{},requestId:'missing-args'})).rejects.toThrow('Arguments do not match the schema')
+    const providerRead = vi.spyOn(f.h.github,'boundRepositoryRead').mockRejectedValueOnce(Error('Internal adapter diagnostic'))
+    try {
+      const action = {connection:'app:github',tool:'pull_get',arguments:{repository:'fixture/project',number:8},requestId:'unexpected-provider-failure'}
+      await expect(use(request,'connector_tool_call',action)).rejects.toThrow('Provider read failed. Check access and retry.')
+    } finally {
+      providerRead.mockRestore()
+    }
     return 'errors surfaced'
   },{work:{sandboxDriver:'disabled',network:true}})
   await f.settle(f.send('before'))
@@ -4653,6 +4663,62 @@ it.skipIf(process.platform === 'win32')('keeps explicit file grants within scope
   writeFileSync(join(f.cwd,'secret.txt'),'ungranted-content')
   await f.settle(f.send('test',true))
   expect(checked).toBe(true)
+})
+
+it.runIf(process.platform === 'darwin')('runs tests through a project assistant started with the legacy commands flag', async () => {
+  let verified = false
+  const f = projectFixture(async request => {
+    const {task} = JSON.parse(request.input)
+    if (task === 'verify project') {
+      const result = await use(request, 'workspace_shell', {command:'node --test --test-reporter=tap smoke.test.cjs'})
+      expect(result).toMatchObject({state:'completed',exitCode:0})
+      expect(result.output).toContain('# pass 1')
+      verified = true
+      return 'verified'
+    }
+    const [job] = await use(request, 'direct_delegate', {tasks:[
+      request.role === 'subagent' ? {task:'verify project',workspaceTask:'execute'} : {task:'delegate verification',commands:true},
+    ]})
+    expect(job.state, JSON.stringify(job)).toBe('completed')
+    return 'done'
+  })
+  f.h.chat.setApprovalMode('owner','full')
+  writeFileSync(join(f.source,'smoke.test.cjs'), "require('node:test')('works', () => {})\n")
+  await f.settle(f.send('Run the project test with an assistant',true))
+  expect(verified).toBe(true)
+})
+
+it('rejects a project command request when shell access is unavailable', async () => {
+  const f = projectFixture(async request => {
+    expect(request.role).not.toBe('subagent')
+    await expect(use(request, 'direct_delegate', {tasks:[{task:'build',commands:true}]}))
+      .rejects.toThrow('Shell commands are unavailable')
+    return 'blocked'
+  }, {work:{sandboxDriver:'disabled',network:false}})
+  const run = f.send('Build',true)
+  await f.settle(run)
+  expect(f.h.work.list('direct:'+run)).toHaveLength(0)
+})
+
+it('reuses a previously admitted read-only command job on legacy replay', async () => {
+  let starts = 0
+  const f = projectFixture(async request => {
+    if (request.role === 'subagent') {
+      starts++
+      expect(request.tools?.some(tool=>tool.name==='workspace_shell')).toBe(false)
+      return 'read only'
+    }
+    const callId = randomUUID()
+    const task = {task:'verify',commands:true} as const
+    const first = await request.onTool!('direct_delegate',{tasks:[{...task,workspaceTask:'explore'}]},callId)
+    expect(first.success).toBe(true)
+    const replay = await request.onTool!('direct_delegate',{tasks:[task]},callId)
+    expect(replay.success, replay.contentItems[0]?.text).toBe(true)
+    expect(JSON.parse(replay.contentItems[0]!.text!)[0].id).toBe(JSON.parse(first.contentItems[0]!.text!)[0].id)
+    return 'replayed'
+  })
+  await f.settle(f.send('Verify',true))
+  expect(starts).toBe(1)
 })
 
 it.runIf(process.platform === 'darwin')('revokes a stopped assistant’s pending shell approval', async () => {

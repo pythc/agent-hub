@@ -1462,8 +1462,9 @@ export class DirectHarness {
       const connectorOnly = (reads.length || task.sharedWord) && task.startingPaths === undefined &&
         !task.workspaceTask && !task.commands && !task.proposeEdits
       const project = task.files === undefined && !legacyFiles && !connectorOnly
+      const legacyCommandAlias = project && task.commands === true && task.workspaceTask === undefined && !task.proposeEdits
       const files = task.files ?? (connectorOnly ? [] : (legacyFiles ?? []).filter(path => !task.createFiles?.includes(path)))
-      return {...task, connectorReads: reads, explicitConnectorReads: !!task.connectorReads?.length, pinnedReads, project, files}
+      return {...task, connectorReads: reads, explicitConnectorReads: !!task.connectorReads?.length, pinnedReads, project, files, legacyCommandAlias}
     })
     if(readers){
       const [task]=tasks
@@ -1485,7 +1486,9 @@ export class DirectHarness {
       const materials: Materials = []
       let bytes = 0
       const {project, files} = task
-      const execute = task.workspaceTask === 'execute' || (task.proposeEdits && (project || !!legacyFiles && (!actor || !!actor.input.workspaceTask)))
+      const commandsRequested = task.commands === true && project && task.workspaceTask !== 'explore'
+      const execute = task.workspaceTask === 'execute' || commandsRequested ||
+        (task.proposeEdits && (project || !!legacyFiles && (!actor || !!actor.input.workspaceTask)))
       if (execute && owner.sandbox!=='workspace-write')
         throw new ToolNotExecutedError('The primary workspace does not allow writes')
       if (legacyFiles && [...files, ...(task.createFiles ?? [])].some(path => !legacyFiles.includes(path)))
@@ -1515,6 +1518,11 @@ export class DirectHarness {
         throw Error('unknown_template: Omit template for the default assistant, or use an installed ID from assistantTemplates.')
       const template = entry ? await this.role(conversation,task.template!,entry) : undefined
       const toolLimit = intersectTools(actor && [...actor.tools, ...(actor.reads.length ? [readAssigned.name] : [])],template?.tools)
+      if (commandsRequested && (!directHostCommandsAllowed(this.host.config.work, owner.sandbox) ||
+          !this.toolAllowed(owner, shellTool.name) || toolLimit && !toolLimit.includes(shellTool.name)))
+        throw new ToolNotExecutedError('Shell commands are unavailable under this workspace or assistant grant.', {
+          status:'workspace_command_unavailable',retryable:false,
+        })
       if(task.browser&&toolLimit&&!toolLimit.includes(directBrowserTool.name))
         throw new ToolNotExecutedError('Ego Lite is disabled for this assistant role.',{status:'browser_grant_missing',retryable:false})
       const parentBackend=actor?.input.backendId ?? conversation.directSession?.backendId ?? run.router?.backendId
@@ -1574,7 +1582,7 @@ export class DirectHarness {
           ...(tasks[index]?.continueFrom || tasks[index]?.workKey || tasks[index]?.stepBudget || tasks[index]?.reserveForHandoff ? [tasks[index]?.continueFrom,tasks[index]?.workKey,tasks[index]?.stepBudget,...(tasks[index]?.reserveForHandoff ? [tasks[index]?.reserveForHandoff] : [])] : []),
           child.proposeEdits,
           ...(child.project ? ['project',callId,child.startingPaths] : []),
-          ...(child.workspaceTask ? [child.workspaceTask] : []),
+          ...(child.workspaceTask && !tasks[index]?.legacyCommandAlias ? [child.workspaceTask] : []),
           ...(child.commands ? ['snapshot-commands'] : []),
           ...(child.localFileAccess ? ['local-file-access'] : []),
           child.template?.digest, child.backendId, child.forkThread, child.model, child.effort, child.toolLimit,
@@ -1605,6 +1613,14 @@ export class DirectHarness {
     })
     this.assert(owner,signal)
     const reserved=this.host.store.atomic(()=>{
+      // An admitted legacy request may already own a read-only job with this key.
+      for (const [index, request] of requests.entries()) {
+        if (!tasks[index]?.legacyCommandAlias) continue
+        const previous = this.host.work.findRequest(owner,request.requestId)
+        if (!previous?.prompt) continue
+        const {workspaceTask: _mode, ...legacy} = captured[index]!
+        if (previous.prompt === JSON.stringify(legacy)) request.prompt = previous.prompt
+      }
       const entries=this.reserve(owner,requests)
       if(standbyId)this.sessions.bindStandby(standbyId,conversation.id,entries[0]!.item)
       linkDirectTodos(this.host.store,owner,entries.flatMap(({item},index)=>{
@@ -2854,22 +2870,19 @@ export class DirectHarness {
       tools.push(...todos)
       const templates=run.allowSubagents ? this.sessions.roles() : []
       const teamSkills=roomTurn ? undefined : await this.roleSkills(conversation,active.template?.root.skills)
-      const assistantReads = canDelegate && !run.startPlan && this.toolAllowed(owner, 'connector_tool_call')
-        ? [
-            ...mcpConnections.flatMap(connection => {
-              const config = sshWorkspaceConnection(this.host.config, conversation.owner, connection) ?? this.host.config.toolConnections[connection]
-              return (config?.assistantReadTools ?? []).map(tool => ({ connection, tool, arguments: 'assistant' as const }))
-            }),
-            ...(appSession?.entries().flatMap(([connection]) =>
-              [...appSession.catalog(connection).actions.values()]
-                .filter(action => action.definition.effect === 'read')
-                .map(action => ({ connection, tool: action.definition.name, arguments: 'assistant' as const }))) ?? []),
-          ]
+      const canDelegateReads = canDelegate && !run.startPlan && this.toolAllowed(owner, 'connector_tool_call')
+      const assistantReads = canDelegateReads
+        ? mcpConnections.flatMap(connection => {
+            const config = sshWorkspaceConnection(this.host.config, conversation.owner, connection) ?? this.host.config.toolConnections[connection]
+            return (config?.assistantReadTools ?? []).map(tool => ({ connection, tool, arguments: 'assistant' as const }))
+          })
         : []
+      const appAssistantReads = canDelegateReads && !!appSession?.entries().some(([connection]) =>
+        [...appSession.catalog(connection).actions.values()].some(action => action.definition.effect === 'read'))
       const webRequirements = assistantReads.flatMap(grant=>namedWebRead(grant) ?? [])
       if (run.allowSubagents)
         tools.push(
-          delegateTool([...(active.template?.root.children ?? []),...templates], !run.startPlan && (!!active.connectors?.github || !!appSession?.size || mcpConnections.length > 0),undefined,run.startPlan,!!this.host.config.officeCliPath && run.delegationGrant?.scope!=='files',assistantReads.length > 0,!!active.template,egoBrowser),
+          delegateTool([...(active.template?.root.children ?? []),...templates], !run.startPlan && (!!active.connectors?.github || !!appSession?.size || mcpConnections.length > 0),undefined,run.startPlan,!!this.host.config.officeCliPath && run.delegationGrant?.scope!=='files',appAssistantReads || assistantReads.length > 0,!!active.template,egoBrowser),
           readArtifactTool, active.template ? teamMessageTool : messageTool, boardTool,
         )
       if (run.startPlan)
@@ -3001,9 +3014,15 @@ export class DirectHarness {
           assistantReads.some(grant=>!namedWebRead(grant))
             ? 'Use connectorReads for these other source grants: '+JSON.stringify(assistantReads.filter(grant=>!namedWebRead(grant)))
             : undefined,
+          appAssistantReads
+            ? 'Discover app reads with connector_tool_search. To let an assistant supply the arguments, use its connection and tool with arguments="assistant" in connectorReads.'
+            : undefined,
           canDelegate && active.adaptive ? dispatchGuidance : undefined,
           canDelegate ? 'Siblings can ask each other directly with assistant_message(scope=peer). Use team_status for progress. If an assistant fails, report completed findings and mark the remaining gaps.' : undefined,
           run.delegationGrant?.scope==='files' ? 'The user granted only these files to assistants: '+JSON.stringify(run.delegationGrant.paths) : undefined,
+          canDelegate && !run.startPlan && tools.some(tool=>tool.name===shellTool.name)
+            ? 'For builds or tests, delegate with workspaceTask=execute and omit files. The assistant runs commands in a private copy of the current Chat workspace. For an authorized directory outside it, use your own workspace_shell in that directory.'
+            : undefined,
           run.startPlan && canDelegate ? 'Use direct_delegate for requested read-only research. Return the evidence and plan.' : canDelegate
             ? 'For project changes use workspaceTask=execute and integrate the returned changeSetId with job_control and a verification command. For specific file proposals set proposeEdits, review IDs with read_artifact and apply accepted IDs with apply_artifact. For independent checks assign one task per requested assistant.'
             : 'Work on this turn yourself.'

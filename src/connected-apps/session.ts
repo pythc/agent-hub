@@ -16,6 +16,7 @@ import { maxMcpResultBytes, maxWireBytes } from '../execution-limits.ts'
 import type { connectorJournal } from '../connector-records.ts'
 import type { ConnectorAccess, ConnectorCall } from '../direct-mcp.ts'
 import { observeDirectAccess } from '../direct-tool-results.ts'
+import { GithubError } from '../github-errors.ts'
 import { containsAppAccess } from './visibility.ts'
 import { suggestedAppRead } from './resource-hints.ts'
 import { AppThreadEvidence } from './thread-evidence.ts'
@@ -145,7 +146,7 @@ export class AppSession {
     input: ConnectorCall,
     expected: string,
     ctx: ToolContext,
-    assigned?: JsonObject,
+    assigned?: JsonObject | 'assistant',
   ): Promise<ToolResult> {
     const { app, action, readOnly, accepts } = this.prepare(input.connection, input.tool)
     if (Buffer.byteLength(JSON.stringify(input.arguments)) > maxWireBytes)
@@ -156,9 +157,10 @@ export class AppSession {
       throw new ToolNotExecutedError('Arguments do not match the schema for ' + input.tool + ' on ' + input.connection + '. Re-read its exact schema and retry.')
     const office = app.local && isOfficeConnection(input.connection)
     const officePath = office && typeof input.arguments.filePath==='string'
-    if(owner.agentId && (assigned ? !readOnly : !readOnly && !officePath)) throw rejected()
-    const scoped = assigned
-      ? app.scope.narrow([{ connection: app.provider.id, tool: input.tool, where: assigned }])
+    if (owner.agentId && (assigned === undefined ? !officePath : !readOnly)) throw rejected()
+    const fixed = assigned === 'assistant' ? undefined : assigned
+    const scoped = assigned !== undefined
+      ? app.scope.narrow([{ connection: app.provider.id, tool: input.tool, where: fixed }])
       : app.scope
     const alias = app.provider.id + '__' + input.tool.replaceAll('.', '_')
     const fn = scoped.tools.find((t) => t.name === alias)
@@ -193,7 +195,7 @@ export class AppSession {
               live: { owner: ctx.principal, generation: app.generation, args: input.arguments },
             } as JsonObject
           }
-          const context = { ...ctx,signal,...(office && assigned && {taskId:owner.assignmentId}) }
+          const context = { ...ctx,signal,...(office && fixed && {taskId:owner.assignmentId}) }
           const value = await fn.execute(input.arguments, context)
           const resource = app.provider.accessResource?.(input.tool, input.arguments, value, context)
           if (Buffer.byteLength(JSON.stringify(value)) > maxMcpResultBytes)
@@ -204,7 +206,7 @@ export class AppSession {
           return {
             failed: true,
             reason:
-              error instanceof Error && error.message
+              (error instanceof ToolNotExecutedError || error instanceof GithubError) && error.message
                 ? error.message.slice(0, 220)
                 : 'Provider read failed. Check access and retry.',
           }

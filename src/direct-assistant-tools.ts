@@ -41,8 +41,8 @@ export const delegateInput = z
             files: z.array(pathInput).max(24).optional().describe('Exact snapshots. Exclusive with startingPaths.'),
             sharedWord: absoluteFilePath.optional().describe('Exact absolute path returned by word_create_copy. Grants only Word reads and edits on that shared copy.'),
             localFileAccess: z.boolean().optional().describe('Allow reads outside the workspace.'),
-            workspaceTask: z.enum(['explore','execute']).optional().describe('Execute in a private writable copy. Commands require network and write access.'),
-            commands: z.boolean().optional().describe("Prefer workspaceTask=execute."),
+            workspaceTask: z.enum(['explore','execute']).optional().describe('Explore read-only, or execute in a private writable copy. Omit files for project builds and tests.'),
+            commands: z.boolean().optional().describe('Legacy flag for a project execution task. Prefer workspaceTask=execute.'),
             createFiles: z.array(pathInput).max(24).optional(),
             proposeEdits: z.boolean().default(false)
           })
@@ -121,7 +121,8 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
       + (parent ? 'A child inherits permitted web reads when connectorReads is omitted. ' : 'Set background and wakeOnCompletion for later delivery. ')
       + (assistantReads ? 'Set requires to the web tools the task needs. ' : '')
       + (egoBrowser ? 'Set browser=true for a separate Ego Lite Space. ' : '')
-      + 'Use continueFrom to reuse a previous job’s report and budget. Use workspaceTask=execute for isolated edits.'
+      + 'Use continueFrom to reuse a previous job’s report and budget.'
+      + ((!parent || parent.project && parent.writable) ? ' For project edits, builds and tests use workspaceTask=execute and omit files.' : '')
   const roleIds = templates.map(role=>role.id)
   const modelRead = delegatedRead.extend({
     arguments: assistantReads ? z.union([modelReadArguments,z.literal('assistant')]) : modelReadArguments,

@@ -1,5 +1,6 @@
 import type { ConnectorConnection, ConnectorManager } from './manager.js'
 import type { Json, JsonObject, ToolContext } from '../contracts/index.js'
+import { ToolNotExecutedError } from '../contracts/errors.js'
 import { openMcpConnection, type McpConnectionOptions } from './mcp.js'
 
 export interface IssueBinding {
@@ -57,7 +58,7 @@ export function githubIssueConnection(
             typeof issue.title !== 'string' ||
             !['open', 'closed'].includes(String(issue.state))
           )
-            throw new Error('GitHub returned an invalid issue')
+            throw new ToolNotExecutedError('GitHub returned an invalid issue')
           const url = 'https://github.com/' + repository + '/issues/' + number
           for (const target of [issue.html_url, issue.url].filter((value) => typeof value === 'string'))
             if (
@@ -65,7 +66,7 @@ export function githubIssueConnection(
               String(target).toLowerCase() !==
                 'https://api.github.com/repos/' + repository + '/issues/' + number
             )
-              throw new Error('GitHub returned another resource')
+              throw new ToolNotExecutedError('GitHub returned another resource')
           return {
             account,
             repository,
