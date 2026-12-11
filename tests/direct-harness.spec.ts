@@ -4615,6 +4615,77 @@ it('reviews, applies and reads back an assistant proposal after more than 32 con
   expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('proposal applied')
 },25000)
 
+it.each(['synchronous','background','report'] as const)('inherits verified app evidence through %s delivery and preserves independent work',async delivery=>{
+  const sourceTitle='Synthetic connector result'
+  const grant={connection:'app:github',tool:'pull_get',arguments:{number:7}}
+  const releaseIndependent=gateForSibling()
+  let available=true, readerId='', receiverId='', nextId='', independentId=''
+  const original=globalThis.fetch
+  globalThis.fetch=async input=>{
+    expect(new URL(String(input)).pathname).toBe('/repos/fixture/project/pulls/7')
+    return available
+      ? Response.json({number:7,title:sourceTitle,base:{sha:'a'.repeat(40)},head:{sha:'b'.repeat(40)}})
+      : Response.json({message:'Not found'},{status:404})
+  }
+  cleanup.push(()=>{globalThis.fetch=original})
+  async function delegateSummary(request:ModelRequest,report:string) {
+    expect(report).toBe(sourceTitle)
+    const [next]=await use(request,'direct_delegate',{tasks:[{task:'Summarize '+report,files:[]}]})
+    expect(next).toMatchObject({state:'completed',result:{report:'Summarized'}})
+    nextId=next.id
+    return next.result.report
+  }
+  const f=fixture(async request=>{
+    const input=JSON.parse(request.input)
+    if(request.role!=='subagent') {
+      const [independent]=await use(request,'direct_delegate',{background:true,tasks:[{task:'independent',files:[]}]})
+      independentId=independent.id
+      try {
+        const [receiver]=await use(request,'direct_delegate',{tasks:[{task:'receive',files:[],connectorReads:[grant]}]})
+        expect(receiver).toMatchObject({state:'completed',result:{report:'Summarized'}})
+        receiverId=receiver.id
+        available=false
+        const denied=await request.onTool!('job_control',{id:receiver.id,action:'report'},randomUUID())
+        expect(denied.success).toBe(false)
+      } finally {releaseIndependent.resolve()}
+      const unrelated=await use(request,'job_control',{id:independent.id,action:'wait',yieldMs:3000})
+      expect(unrelated).toMatchObject({state:'completed',result:{report:'Independent'}})
+      return 'Checked both results'
+    }
+    if(input.task==='independent') {
+      await releaseIndependent.promise
+      return 'Independent'
+    }
+    if(input.task==='read')return (await use(request,'direct_connector_read',{index:0})).title
+    if(input.completed)return delegateSummary(request,input.completed[0].result.report)
+    if(input.task==='receive') {
+      const [reader]=await use(request,'direct_delegate',{
+        ...(delivery!=='synchronous' && {background:true}),
+        tasks:[{task:'read',files:[],connectorReads:[grant]}],
+      })
+      readerId=reader.id
+      if(delivery==='synchronous')return delegateSummary(request,reader.result.report)
+      if(delivery==='background')return 'Waiting for reader'
+      await vi.waitFor(()=>expect(f.h.store.get<{state:string}>('work',reader.id)?.state).toBe('completed'),{timeout:8000})
+      const resource='job/'+reader.id+'/report'
+      const report=await use(request,'resource_read',{resource})
+      expect((await use(request,'resource_read',{resource})).text).toBe(sourceTitle)
+      return delegateSummary(request,report.text)
+    }
+    expect(input.task).toBe('Summarize '+sourceTitle)
+    return 'Summarized'
+  })
+  disableWorkerToolPath(f.h)
+  await bindTestGithub(f.h)
+  await f.settle(f.send('Check delegated report provenance',true),20000)
+  const evidence=(id:string)=>f.h.store.get<import('../src/work.ts').WorkItem>('work',id)?.appEvidence
+  expect(evidence(readerId)).toHaveLength(1)
+  expect(evidence(receiverId)).toEqual(evidence(readerId))
+  expect(evidence(nextId)).toEqual(evidence(readerId))
+  expect(evidence(independentId)??[]).toEqual([])
+  expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('Checked both results')
+},25000)
+
 it('retains native app pages across Code Mode and denies the retained result after removal',async()=>{
   const original=globalThis.fetch
   const body='release note '.repeat(490)

@@ -241,8 +241,11 @@ export class AppSession {
     if (!relevant.length) return
     const item = this.host.store.get<WorkItem>('work', job)
     if (!item || item.assignmentId !== run || item.kind !== 'agent') throw rejected()
-    const unique = new Map([...(item.appEvidence ?? []), ...relevant].map((p) => [stableDigest(p), p]))
-    this.host.store.put('work', job, { ...item, appEvidence: [...unique.values()] })
+    const previous = item.appEvidence ?? []
+    const unique = new Map(previous.map((proof) => [stableDigest(proof), proof]))
+    const saved = unique.size
+    for (const proof of relevant) unique.set(stableDigest(proof), proof)
+    if (unique.size > saved || saved < previous.length) this.host.store.put('work', job, { ...item, appEvidence: [...unique.values()] })
   }
   async close() {
     await Promise.allSettled([...this.bound.values()].map((app) => app.provider.close?.()))

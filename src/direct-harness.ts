@@ -983,6 +983,21 @@ export class DirectHarness {
       }
     }
   }
+  private async receiveAppEvidence<T>(
+    owner: WorkOwner, signal: AbortSignal, receive: () => Promise<T>, includesReport?: (result: T) => boolean,
+  ): Promise<T> {
+    const agentId = owner.agentId
+    if (!agentId) return receive()
+    return collectDirectAccess(async () => {
+      const result = await receive()
+      const proofs = directAccess()
+      if (proofs.length && (!includesReport || includesReport(result))) {
+        this.assert(owner, signal)
+        this.active.get(owner.assignmentId)!.connectors!.apps.remember(owner.assignmentId, agentId, proofs)
+      }
+      return result
+    })
+  }
   private async savedAssistantReports(owner: WorkOwner, signal: AbortSignal) {
     const items = new Map<string | undefined, WorkItem[]>()
     for(const item of this.host.work.list(owner.ticketId)){
@@ -1081,14 +1096,15 @@ export class DirectHarness {
     const reports = await active.team.waitGroups(parent, batches, signal,
       active.adaptive ? report => report.urgent === true : undefined)
     this.assert(owner, signal)
-    const completed = await Promise.all(reports.map(async report => {
+    const delivered = reports.filter(report=>!this.peerOnlyReceipt(active,String(report.taskId)))
+    const completed = await this.receiveAppEvidence(owner, signal, () => Promise.all(delivered.map(async report => {
       const job = this.host.work.read(owner, String(report.taskId))
       await this.authorizeAssistantOutput(owner, job)
       return this.receipt(owner, job)
-    }))
+    })))
     this.assert(owner, signal)
     active.team.observed(parent, reports)
-    return completed.filter(job=>!this.peerOnlyReceipt(active,job.id))
+    return completed
   }
   private async joinWork(owner: WorkOwner, active: Active, jobs:ReadonlySet<string>, signal: AbortSignal) {
     const ids = active.team.pending(owner.assignmentId).filter(id=>jobs.has(id))
@@ -1877,7 +1893,7 @@ export class DirectHarness {
       const request:ModelRequest={
         directTurn: true,
         directCodeMode: codeMode,
-        readDirectPage: args => this.readReceipt(owner, args),
+        readDirectPage: args => this.receiveAppEvidence(owner, directCallSignal(signal), () => this.readReceipt(owner, args)),
         role: 'subagent',
         objective,
         ...this.taskBinding(conversation.id, run.id, item.id,item.agentId ?? run.id),
@@ -1970,7 +1986,8 @@ export class DirectHarness {
             if (webRead) return await connectors.read(reads,{index:webRead.index,arguments:args},owner,id,callSignal)
             if (name === readAssigned.name && indexed)
               return await connectors.read(reads,args,owner,id,callSignal)
-            if (name === receiptTool.name) return await this.readResource(owner, args, callSignal)
+            if (name === receiptTool.name)
+              return await this.receiveAppEvidence(owner, callSignal, () => this.readResource(owner, args, callSignal))
             if ((input.project || writable) && [listTool,readTool,searchTool].some(tool=>tool.name===name))
               return await this.call(processOwner,name,args,callSignal,id)
             if(writable && name==='file_patch' && this.toolAllowed(owner,name)){
@@ -2526,8 +2543,10 @@ export class DirectHarness {
             const stored=job.kind==='agent' && this.host.store.get<WorkItem>('work',id)
             const saved=stored && !this.host.memory.cleanup.blocked('work',id,stored) && savedWorkReport(stored)
             if (!saved) throw Error('No saved assistant report is available for this job')
-            await this.authorizeAssistantOutput(owner, job)
-            const page = readReportText(saved, offset, limit)
+            const page = await this.receiveAppEvidence(owner, signal, async () => {
+              await this.authorizeAssistantOutput(owner, job)
+              return readReportText(saved, offset, limit)
+            })
             this.observeAssistant(owner,id)
             return response({ id, state: job.state, result: page })
           }
@@ -2547,7 +2566,11 @@ export class DirectHarness {
           if (input.text !== undefined || input.eof !== undefined) throw Error('Use action=input to send stdin.')
           const view = await this.host.work.inspectJob(jobOwner, { ...input, action: input.action })
           const active = this.active.get(owner.assignmentId)!
-          await this.authorizeAssistantOutput(owner, view)
+          const explicitPage = Object.hasOwn(args as object, 'offset') || Object.hasOwn(args as object, 'limit')
+          const receipt = await this.receiveAppEvidence(owner, signal, async () => {
+            await this.authorizeAssistantOutput(owner, view)
+            return this.receipt(jobOwner, view, explicitPage ? 'full' : input.outputMode, input.offset, input.limit)
+          }, receipt => receipt.result !== undefined)
           if (view.state !== 'starting' && view.state !== 'running') {
             if (view.kind === 'shell') active.commands.delete(input.id)
             else {
@@ -2555,8 +2578,7 @@ export class DirectHarness {
               active.team.changed()
             }
           }
-          const explicitPage = Object.hasOwn(args as object, 'offset') || Object.hasOwn(args as object, 'limit')
-          return response(this.receipt(jobOwner, view, explicitPage ? 'full' : input.outputMode, input.offset, input.limit))
+          return response(receipt)
         }
         case 'file_change': {
           if (owner.sandbox !== 'workspace-write') throw Error('This workspace does not allow edits')
