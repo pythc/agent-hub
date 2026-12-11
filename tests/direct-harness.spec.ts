@@ -86,19 +86,20 @@ function fixture(
     h.chat.send(c.id, 'owner', { text, allowSubagents, clientMessageId }).runId
   const state = (id: string) =>
     h.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:' + id)
-  async function wait(condition: () => boolean) {
-    for (let i = 0; i < 700; i++) {
+  async function wait(condition: () => boolean, timeoutMs = 8000) {
+    const deadline = performance.now() + timeoutMs
+    do {
       await h.tick()
       if (condition()) return
       await new Promise((r) => setTimeout(r, 8))
-    }
+    } while (performance.now() < deadline)
     throw Error(
       'Timed out waiting for direct turn: ' +
         JSON.stringify(h.store.db.prepare('SELECT kind,state,error FROM jobs').all())
     )
   }
-  const settle = async (id: string) => {
-    await wait(() => !['running', 'pending', 'background'].includes(String(state(id)?.state)))
+  const settle = async (id: string, timeoutMs?: number) => {
+    await wait(() => !['running', 'pending', 'background'].includes(String(state(id)?.state)), timeoutMs)
     expect(state(id),String(state(id)?.error??'')).toMatchObject({ state: 'done' })
   }
   return { h, c, source:cwd, get cwd(){const path=h.direct.workspaces.manager.path(c.id);return existsSync(path)?path:cwd}, calls, send, settle, wait, state, close }
@@ -1028,9 +1029,10 @@ it('assembles two assistant chapters and builds a downloadable Chinese paper wit
     return 'PDF delivered'
   })
   f.h.chat.setApprovalMode('owner','full')
-  await f.settle(f.send('compile',true))
+  // The first turn starts two assistants and invokes the real compiler twice.
+  await f.settle(f.send('compile',true),20000)
   f.h.config.work.network=false
-  await f.settle(f.send('compile again'))
+  await f.settle(f.send('compile again'),20000)
   expect(created.size).toBe(2)
   expect(builds).toBe(2)
   const {bytes,item}=f.h.chat.delivery(f.c.id,'owner',url.split('/').at(-1)!)

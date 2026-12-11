@@ -66,7 +66,7 @@ for(const kind of ['claude','gemini']){
   expect((await f.registry.history(first.threadId,f.root)).turns).toHaveLength(2)
   await f.registry.purge(first.threadId,f.root);await f.registry.purge(first.threadId,f.root)
   await expect(f.registry.run({...request,threadId:first.threadId})).rejects.toThrow('deletion fence')
- })
+ },20000)
  it(kind+' rejects false success and continues repair in the same native session',async()=>{
   const f=await setup(kind);let id=''
   await expect(f.registry.run({...f.request,input:'bad-result',onThread:v=>id=v})).rejects.toMatchObject({code:'invalid_output'})

@@ -156,12 +156,15 @@ it.skipIf(!supported)('allows only the active nested workspace and an assigned a
  expect(ended.exitCode).toBe(0);expect(readFileSync(join(cwd,'result.txt'),'utf8')).toBe('active-ok');expect(f.manager.read(owner,item.id).output).toContain('assigned-attachment')
 })
 it.skipIf(!supported)('stops command descendants on assignment end with the standalone sandbox',async()=>{
- const f=fixture(),item=await f.manager.shell(f.owner,'printf started > started; sleep 0.4; printf escaped > escaped','one',0)
- for(let n=0;n<100&&!existsSync(join(f.cwd,'started'));n++)await new Promise(r=>setTimeout(r,10))
- expect(existsSync(join(f.cwd,'started'))).toBe(true)
- await f.manager.endAssignment('test','one');await new Promise(r=>setTimeout(r,650))
+ const f=fixture()
+ const command="sh -c 'printf started > started; while [ ! -e release ]; do sleep 0.05; done; printf escaped > escaped' & wait"
+ const item=await f.manager.shell(f.owner,command,'one',0)
+ await expect.poll(()=>existsSync(join(f.cwd,'started')),{timeout:8000}).toBe(true)
+ await f.manager.endAssignment('test','one')
+ writeFileSync(join(f.cwd,'release'),'')
+ await new Promise(r=>setTimeout(r,650))
  expect(existsSync(join(f.cwd,'escaped'))).toBe(false);expect(f.store.get<any>('work',item.id).state).toBe('cancelled')
-})
+},12000)
 it('does not fall back to an unrestricted process when a sandbox is disabled or mismatched',()=>{
  const f=fixture(),spec={...f.config.sources[0]!,codex:'/missing/codex',privateState:f.config.stateDir,network:false,command:'true',scratch:f.cwd}
  expect(()=>sandboxCommand({...spec,sandboxDriver:'disabled'})).toThrow('disabled')

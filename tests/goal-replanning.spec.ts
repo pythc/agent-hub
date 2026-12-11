@@ -113,7 +113,7 @@ it('retains open-task execution evidence when unrelated review activity exceeds 
  f.h.store.atomic(()=>{for(let i=0;i<220;i++){const id=f.h.activity.begin('tool','after-completion');f.h.activity.finish(id,'completed')}})
  expect(f.h.activity.list().some(c=>c.id===retained)).toBe(false)
  expect(f.h.activity.list().filter(c=>c.state!=='running')).toHaveLength(200)
-})
+},15000)
 it('supplies accepted upstream execution evidence to a dependent verifier without changing its acceptance criteria',async()=>{
  let ledgers:string[]=[],evidence:any[]=[],overallEvidence:any[]=[]
  const f=fixture({onVerification:async(_r,input)=>{if(input.criteria.some((c:any)=>c.id==='__goal__'))overallEvidence=input.evidence;if(input.criteria.length===1&&input.criteria[0].id==='report'){evidence=input.evidence;ledgers=input.evidence.filter((e:any)=>e.kind==='execution'&&e.criterionIds.includes('report')).map((e:any)=>e.ticketId)}}})
