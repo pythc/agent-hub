@@ -6,6 +6,7 @@ import {configSchema} from '../src/config.ts'
 import {Store} from '../src/store.ts'
 import {WorkManager,type WorkOwner} from '../src/work.ts'
 import {sandboxCommand,sandboxEnvironment} from '../src/sandbox.ts'
+import {directSandboxCommand} from '../src/direct-sandbox.ts'
 import {prepareWorkspace} from '../src/workspace.ts'
 import {createServer} from 'node:http'
 import {execFileSync} from 'node:child_process'
@@ -34,6 +35,16 @@ async function settle(f:ReturnType<typeof fixture>,id:string,timeoutMs=2000){
  throw Error('Command did not finish: '+f.manager.read(f.owner,id).output)
 }
 const git=(cwd:string,...args:string[])=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+
+it.runIf(process.platform==='linux'&&['arm64','x64'].includes(process.arch))('runs the bundled seccomp helper while the Direct sandbox hides unrelated host files',()=>{
+ const f=fixture(),scratch=join(f.root,'scratch')
+ mkdirSync(scratch)
+ const command=directSandboxCommand({cwd:f.cwd,scratch,privateState:f.config.stateDir,
+  command:'set -e; test ! -r '+JSON.stringify(join(f.config.stateDir,'secret'))+'; printf sandbox-ok'})
+ const result=execFileSync(command.command,command.args,{cwd:f.cwd,env:{...sandboxEnvironment(scratch),TMPDIR:scratch},encoding:'utf8',timeout:20000})
+ expect(result).toBe('sandbox-ok')
+},25000)
+
 function seedRepository(cwd:string){
  git(cwd,'init','-b','main')
  writeFileSync(join(cwd,'version.txt'),'original\n')

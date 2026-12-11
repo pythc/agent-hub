@@ -4524,15 +4524,93 @@ it.each(['app','legacy'] as const)('inherits %s issue evidence in a generated ch
   expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('new context')
 })
 
-it('withholds delegation after the thread exceeds its protected source evidence budget',async()=>{
+it('retains exact, deduplicated app proofs through restart and refuses reuse after a grant revocation',async()=>{
   const {AppThreadEvidence}=await import('../src/connected-apps/thread-evidence.ts')
   const {h}=fixture()
   const thread=new AppThreadEvidence(h.store)
+  h.store.put('direct-app-context','sample',{conversationId:'sample',threadId:'legacy',proofs:[],overflow:true})
+  expect(await thread.resume('sample','legacy',async()=>{})).toBe(false)
   await thread.resume('sample','thread',async()=>{})
-  for (let i=0;i<33;i++) thread.observe({connection:'app:github',tool:'pull_get',revision:'r',resource:String(i)})
-  expect(()=>thread.forDelegation()).toThrow('Too many')
-  expect(await thread.resume('sample','thread',async()=>{})).toBe(false)
-  expect(thread.forDelegation()).toEqual([])
+  for (let i=0;i<65;i++) {
+    const proof={connection:'app:github',tool:'pull_get',revision:'r',resource:String(i)}
+    thread.observe(proof)
+    thread.observe({...proof})
+  }
+  expect(thread.forDelegation()).toHaveLength(65)
+  const reopened=new AppThreadEvidence(h.store)
+  const verified:string[]=[]
+  expect(await reopened.resume('sample','thread',async proof=>{ verified.push(proof.resource!) })).toBe(true)
+  expect(verified).toHaveLength(65)
+  expect(new Set(verified)).toEqual(new Set(Array.from({length:65},(_,i)=>String(i))))
+  expect(await reopened.resume('sample','thread',async proof=>{
+    if (proof.resource==='64') throw Error('Revoked source')
+  })).toBe(false)
+  expect(reopened.forDelegation()).toEqual([])
+})
+
+it('migrates legacy app proofs and keeps a retired thread from overwriting the replacement ledger',async()=>{
+  const {AppThreadEvidence}=await import('../src/connected-apps/thread-evidence.ts')
+  const {planChatHistory}=await import('../src/history-cleanup.ts')
+  const {h}=fixture()
+  const conversationId='sample'
+  const proof={connection:'app:github',tool:'pull_get',revision:'r',resource:'old'}
+  h.store.put('direct-app-context',conversationId,{conversationId,threadId:'old',proofs:[proof]})
+  const retired=new AppThreadEvidence(h.store)
+  expect(await retired.resume(conversationId,'old',async()=>{})).toBe(true)
+  retired.attach('old')
+  expect(h.store.get('direct-app-context',conversationId)).toMatchObject({proofs:[],overflow:true,ledger:{count:1}})
+  const cleanup=planChatHistory(h.store,h.config.stateDir,'owner','cleanup',0,[conversationId])
+  expect(cleanup.records.filter(([kind])=>kind==='direct-app-proof')).toHaveLength(1)
+
+  const current=new AppThreadEvidence(h.store)
+  expect(await current.resume(conversationId,undefined,async()=>{})).toBe(true)
+  current.attach('new')
+  const nextProof={...proof,resource:'new'}
+  current.observe(nextProof)
+  expect(await retired.resumeDetached('old',async value=>{ expect(value).toEqual(proof) })).toBe(true)
+  retired.observe({...proof,resource:'retired'})
+  expect(retired.forDelegation()).toHaveLength(2)
+  expect(await current.resume(conversationId,'new',async value=>{ expect(value).toEqual(nextProof) })).toBe(true)
+  expect(h.store.list('direct-app-proof')).toEqual([{conversationId,proof:nextProof}])
+})
+
+it('reviews, applies and reads back an assistant proposal after more than 32 connected app reads',async()=>{
+  const original=globalThis.fetch
+  globalThis.fetch=async input=>{
+    const path=new URL(String(input)).pathname
+    const match=/^\/repos\/fixture\/project\/pulls\/(\d+)$/.exec(path)
+    expect(match,path).not.toBeNull()
+    const number=Number(match![1])
+    return Response.json({number,title:'Source '+number,base:{sha:'a'.repeat(40)},head:{sha:'b'.repeat(40)}})
+  }
+  cleanup.push(()=>{globalThis.fetch=original})
+  const f=fixture(async r=>{
+    if(r.role==='subagent'){
+      const note=await use(r,'direct_read',{path:'proposal.txt'})
+      await use(r,'file_patch',{path:'proposal.txt',revision:note.revision,edits:[{oldText:'draft',newText:'sources checked'}]})
+      return 'proposed'
+    }
+    for(let number=1;number<=36;number++){
+      const result=await use(r,'connector_tool_call',{connection:'app:github',tool:'pull_get',arguments:{number},requestId:'source-'+number})
+      expect(result.title).toBe('Source '+number)
+    }
+    const [job]=await use(r,'direct_delegate',{tasks:[{task:'Propose an edit to proposal.txt',files:['proposal.txt'],proposeEdits:true}]})
+    expect(job.state,JSON.stringify(job)).toBe('completed')
+    const id=job.result.artifacts[0].id
+    expect(JSON.stringify(await use(r,'read_artifact',{id}))).toContain('sources checked')
+    expect((await use(r,'direct_read',{path:'proposal.txt'})).text).toBe('draft')
+    expect(await use(r,'apply_artifact',{id})).toMatchObject({applied:true,path:'proposal.txt'})
+    expect((await use(r,'direct_read',{path:'proposal.txt'})).text).toBe('sources checked')
+    return 'proposal applied'
+  },{work:{sandboxDriver:'disabled',network:true}})
+  f.h.chat.setApprovalMode('owner','full')
+  await f.h.chat.prepareWorkbench(f.c.id,'owner')
+  writeFileSync(join(f.cwd,'proposal.txt'),'draft')
+  await bindTestGithub(f.h)
+  await f.settle(f.send('Read the sources and apply the assistant’s proposal',true))
+  const items=f.h.store.list<import('../src/work.ts').WorkItem>('work')
+  expect(items.find(item=>item.kind==='agent')?.appEvidence).toHaveLength(36)
+  expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('proposal applied')
 })
 
 it('retains native app pages across Code Mode and denies the retained result after removal',async()=>{

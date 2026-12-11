@@ -1,5 +1,8 @@
+import {egoSnapshotScript} from './ego-snapshot-script.ts'
+
 /** Fixed program for the installed Ego Lite CLI. Only the serialized request varies. */
 export const egoSpaceScript=String.raw`
+${egoSnapshotScript}
 const result = value => console.log('ROPPO_EGO ' + JSON.stringify(value));
 try {
   const {name, id, operation, args, profile, expected, taskScope} = request;
@@ -98,10 +101,9 @@ try {
   switch(operation) {
     case 'open': await page.goto(args[0], {waitUntil:'domcontentloaded'}); break;
     case 'snapshot': {
-      const snapshot = await page.snapshot(snapshotOptions);
-      const {createHash} = await import('node:crypto');
+      const {snapshot,check} = await readSnapshot(page,snapshotOptions);
       value = {snapshot:snapshot.replace(/(\[ref=)(\d+)(?=[,\]])/g,'$1e$2'),
-        check:{target:page.targetId,digest:createHash('sha256').update(snapshot).digest('hex')}};
+        check};
       break;
     }
     case 'screenshot': {
@@ -120,18 +122,27 @@ try {
       break;
     }
     case 'click': case 'fill': case 'press': {
-      const snapshot = await page.snapshot(snapshotOptions);
-      const {createHash} = await import('node:crypto');
-      if (!expected || expected.target !== page.targetId || expected.digest !== createHash('sha256').update(snapshot).digest('hex')) throw Error('browser_stale_snapshot');
+      if (!expected || expected.target !== page.targetId) stale();
+      const {check} = await readSnapshot(page,snapshotOptions);
+      if (check.document !== expected.document) stale();
+      const unchanged = check.digest === expected.digest;
       if (operation === 'press') {
+        if (expected.focus === undefined ? !unchanged : check.focus !== expected.focus) stale();
         await page.keyboard.press(args[0]);
         break;
       }
       const ref = /^@?e(\d+)$/.exec(args[0]);
-      if (!ref) throw Error('browser_stale_snapshot');
-      const target = '@'+ref[1];
-      if (operation === 'click') await page.click(target);
-      else await page.fill(target,args[1]);
+      if (!ref) stale();
+      const binding = expected.controls[ref[1]];
+      const action = operation === 'click' ? target => page.click(target) : target => page.fill(target,args[1]);
+      if (binding) {
+        const matches = Object.values(check.controls).filter(control => control.fingerprint === binding.fingerprint);
+        if (matches.length !== 1) stale();
+        await actOnControl(page,check,matches[0],action);
+      } else {
+        if (!unchanged) stale();
+        await action('@'+ref[1]);
+      }
       break;
     }
     case 'scroll': {

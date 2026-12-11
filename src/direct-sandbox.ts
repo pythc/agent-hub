@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, realpathSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, realpathSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -15,6 +15,17 @@ function literals(paths: string[]): FilesystemPathEntry[] {
 
 export function directSandboxCli() {
   return join(dirname(require.resolve('@anthropic-ai/sandbox-runtime')), 'cli.js')
+}
+
+function linuxSeccompHelper() {
+  if (process.platform !== 'linux' || !['x64', 'arm64'].includes(process.arch)) return
+  const helper = join(dirname(directSandboxCli()), '..', 'vendor', 'seccomp', process.arch, 'apply-seccomp')
+  try {
+    accessSync(helper, constants.R_OK | constants.X_OK)
+    return realpathSync(helper)
+  } catch {
+    throw Error('The bundled Linux sandbox helper is missing or not executable. Reinstall Roppo dependencies.')
+  }
 }
 
 export function directSandboxTempRoot() {
@@ -40,7 +51,10 @@ export function directSandboxCommand(spec: {
   const privatePaths = spec.privatePaths ?? []
   const workspace = canonical(spec.cwd)
   const scratch = canonical(spec.scratch)
-  const readOnly = [dirname(canonical(process.execPath)), ...(spec.attachments ?? []), ...(spec.gitDirectory ? [spec.gitDirectory] : [])]
+  // SRT invokes this executable inside bubblewrap, where the package directory may be hidden.
+  const applySeccomp = linuxSeccompHelper()
+  const readOnly = [dirname(canonical(process.execPath)), ...(applySeccomp ? [applySeccomp] : []),
+    ...(spec.attachments ?? []), ...(spec.gitDirectory ? [spec.gitDirectory] : [])]
   const selection = process.platform==='darwin' && !spec.localFileAccess
     ? spawnSync('/usr/bin/xcode-select',['--print-path'],{encoding:'utf8',env:{},timeout:2000}) : undefined
   const developerDir = selection?.status===0 ? selection.stdout.trim() : undefined
@@ -62,10 +76,11 @@ export function directSandboxCommand(spec: {
       denyRead: literals([...(spec.localFileAccess ? [] : ['/']),spec.privateState,...privatePaths]),
       allowRead: literals([workspace,scratch,...readOnly,...(spec.latexResources ? [spec.latexResources.cache] : []),...(!spec.localFileAccess ? systemReads.filter(existsSync) : [])]),
       allowWrite: literals([workspace,scratch,...(spec.latexResources?.network ? [spec.latexResources.cache] : [])]),
-      denyWrite: literals([...privatePaths,...(spec.attachments ?? [])]),
+      denyWrite: literals([...privatePaths,...(applySeccomp ? [applySeccomp] : []),...(spec.attachments ?? [])]),
     },
     ripgrep: { command: rgPath },
     allowPty: spec.interactive === true,
+    ...(applySeccomp && {seccomp:{applyPath:applySeccomp}}),
   }
   writeFileSync(settings, JSON.stringify(config), { mode: 0o600, flag: 'wx' })
   return { command: process.execPath, args: [directSandboxCli(),'--settings',settings,'-c',command],developerBin }

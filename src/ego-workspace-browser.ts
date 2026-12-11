@@ -12,6 +12,7 @@ import type {CuaDesktop} from './cua-desktop.ts'
 import {computerCommand} from './computer-command.ts'
 import {atomicPrivateFile} from './managed-config.ts'
 import {egoSpaceScript} from './ego-space-script.ts'
+import type {EgoObservation} from './ego-snapshot-script.ts'
 import {abortable} from './abortable.ts'
 
 const exec=promisify(execFile)
@@ -22,7 +23,7 @@ const processes=`ObjC.import('AppKit'); const apps=$.NSRunningApplication.runnin
 type WindowBinding={pid:number;windowId:number}
 export type EgoWorkspace={conversationId:string;user:string;name:string;spaceId?:number;window?:WindowBinding;taskScope?:true;ordinary?:true}
 type Status={id:number;ownership:string}
-type Observation={target:string;digest:string}
+type Observation=EgoObservation
 type Pointer=Extract<BrowserInput,{type:'pointer'}>
 type NativeFrame={frame:BrowserFrame;window:WindowBinding}
 const pidList=z.array(z.number().int().positive())

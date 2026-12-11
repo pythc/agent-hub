@@ -76,6 +76,7 @@ import {
 
 import { changeLocalFile, localFilePath, localFiles, localMutationTarget, parseLocalChange, saveLocalText, withLocalMutation } from './local-files.ts'
 import { sharedWord } from './connected-apps/shared-word.ts'
+import { verifyAppProofs } from './connected-apps/thread-evidence.ts'
 import { isOfficeConnection, officeExtensions, officeKinds } from './connected-apps/office-operations.ts'
 
 
@@ -971,7 +972,7 @@ export class DirectHarness {
     if (job.id) {
       const item=this.host.store.get<WorkItem>('work',job.id)
       if(!continuation && item?.appEvidence?.length && item.assignmentId!==owner.assignmentId) throw new ToolNotExecutedError('Assistant receipt expired')
-      for(const proof of item?.appEvidence??[])await connectors.assertAccess(proof)
+      await verifyAppProofs(item?.appEvidence??[],proof=>connectors.assertAccess(proof))
       const recovery=item && retainedAssistantReport(item)
       if(item && recovery?.partialRecovery)for(const id of recovery.sourceReports ?? []){
         const source=this.host.store.get<WorkItem>('work',id)
@@ -1597,8 +1598,8 @@ export class DirectHarness {
     for (const [index, plan] of plans.entries()) {
       if (plan.after.length) requests[index]!.requestId = stableDigest([requests[index]!.requestId, batchDigest])
     }
-    const parentEvidence=active.connectors!.apps.thread.forDelegation()
     const parent = owner.agentId ? this.host.store.get<WorkItem>('work',owner.agentId) : undefined
+    const parentEvidence=parent ? parent.appEvidence ?? [] : active.connectors!.apps.thread.forDelegation()
     const predecessors = tasks.map(task => {
       if (!task.continueFrom) return
       const source = this.host.store.get<WorkItem>('work',task.continueFrom)
