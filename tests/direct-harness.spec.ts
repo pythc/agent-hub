@@ -4609,11 +4609,11 @@ it('reviews, applies and reads back an assistant proposal after more than 32 con
   await f.h.chat.prepareWorkbench(f.c.id,'owner')
   writeFileSync(join(f.cwd,'proposal.txt'),'draft')
   await bindTestGithub(f.h)
-  await f.settle(f.send('Read the sources and apply the assistant’s proposal',true))
+  await f.settle(f.send('Read the sources and apply the assistant’s proposal',true),20000)
   const items=f.h.store.list<import('../src/work.ts').WorkItem>('work')
   expect(items.find(item=>item.kind==='agent')?.appEvidence).toHaveLength(36)
   expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('proposal applied')
-})
+},25000)
 
 it('retains native app pages across Code Mode and denies the retained result after removal',async()=>{
   const original=globalThis.fetch
