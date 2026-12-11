@@ -5259,14 +5259,19 @@ const readOnlyProject=(cwd:string)=>({sources:[{id:'local',kind:'local',cwd,allo
 
 it('starts blank Direct chats lazily, isolates their files and forks four coding assistants from the dirty session',async()=>{
   const children=['alpha','beta','gamma','delta']
+  async function runShell(request: ModelRequest, command: string) {
+    let job=await use(request,'workspace_shell',{command,yieldMs:0})
+    while (job.state==='starting' || job.state==='running')
+      job=await use(request,'job_control',{action:'wait',id:job.id})
+    expect(job.exitCode,job.output).toBe(0)
+    return job.output
+  }
   const f=fixture(async r=>{
     const input=JSON.parse(r.input)
     if(r.role==='subagent'){
       const name=input.task
       expect(children).toContain(name)
-      const shell=await use(r,'workspace_shell',{command:'git show :parent.txt && cat parent.txt'})
-      expect(shell.exitCode,shell.output).toBe(0)
-      expect(shell.output).toContain('staged\nworking')
+      expect(await runShell(r,'git show :parent.txt && cat parent.txt')).toContain('staged\nworking')
       await use(r,'file_patch',{path:name+'.txt',revision:'new',edits:[{oldText:'',newText:name}]})
       return name
     }
@@ -5274,10 +5279,9 @@ it('starts blank Direct chats lazily, isolates their files and forks four coding
     if(input.message==='other')return JSON.stringify((await use(r,'direct_list',{})).files)
     if(input.message==='resume')return (await use(r,'direct_read',{path:'parent.txt'})).text
     expect((await use(r,'direct_list',{})).files).toEqual([])
-    const init=await use(r,'workspace_shell',{command:'git init -q && printf "staged\\n" > parent.txt && git add parent.txt && printf "working\\n" > parent.txt'})
-    expect(init.exitCode,init.output).toBe(0)
+    await runShell(r,'git init -q && printf "staged\\n" > parent.txt && git add parent.txt && printf "working\\n" > parent.txt')
     const jobs=await use(r,'direct_delegate',{tasks:children.map(task=>({task,workspaceTask:'execute'}))})
-    expect(jobs.map((j:{state:string})=>j.state)).toEqual(children.map(()=>'completed'))
+    expect(jobs.map((j:{state:string})=>j.state),JSON.stringify(jobs)).toEqual(children.map(()=>'completed'))
     return 'built'
   },cwd=>{writeFileSync(join(cwd,'source-only'),'host');return readOnlyProject(cwd)})
   const manager=f.h.direct.workspaces.manager
@@ -5287,7 +5291,8 @@ it('starts blank Direct chats lazily, isolates their files and forks four coding
   expect(f.h.chat.terminalScope(f.c.id,'owner')).toMatchObject({sandbox:'workspace-write',commandMode:'srt',localCommands:true})
   f.h.chat.setApprovalMode('owner','full')
   const run=f.send('build',true)
-  await f.settle(run)
+  // Four real Git snapshots and their sandboxed commands run in this turn.
+  await f.settle(run,30000)
   const jobs=f.h.work.list('direct:'+run).filter(j=>j.kind==='agent')
   const forks=jobs.map(j=>manager.child(f.c.id,j.id))
   expect(forks).toHaveLength(4)
@@ -5306,7 +5311,7 @@ it('starts blank Direct chats lazily, isolates their files and forks four coding
   expect(manager.get(other.id)?.cwd).not.toBe(f.cwd)
   expect(existsSync(join(f.source,'.git'))).toBe(false)
   expect(f.h.chat.skillProject('owner',f.c.id)).toBe(f.cwd)
-},30000)
+},60000)
 
 it.each(['opened project','legacy unselected session'] as const)('keeps a read-only %s within its original source grant',async kind=>{
   const f=fixture(async r=>{
