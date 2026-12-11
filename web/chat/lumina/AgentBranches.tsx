@@ -16,8 +16,7 @@ import { assistantLanes, branchPoints, timelinePeerLinks } from './assistant-lan
 import { PeerHistory, TimelinePeerLinks } from './timeline-peer-links.tsx'
 import './agent-branches.css'
 
-type Team = ReturnType<ChatSessions['teamContext']>
-type ContextReading = Pick<Team[number], 'inputTokens' | 'cachedInputTokens' | 'capacity'>
+type Timeline = ReturnType<ChatSessions['timelineContext']>
 type AgentBranchesProps = {
   assistants: DirectAssistant[]
   target?: { id: string }
@@ -27,8 +26,7 @@ type AgentBranchesProps = {
   end?: number
   running: boolean
   leadRunning: boolean
-  primaryUsage?: ContextReading
-  loadTeam?: (signal: AbortSignal) => Promise<Team>
+  loadTeam?: (signal: AbortSignal) => Promise<Timeline>
   teamRevision?: string
   onStop?: (id: string) => Promise<void>
   L: Localize
@@ -39,7 +37,8 @@ const leadY = laneHeight / 2
 const laneY = (index: number) => leadY + (index + 1) * laneHeight
 const tones = ['teal', 'purple', 'amber', 'emerald', 'rose'] as const
 const clock = (seconds: number) => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
-const compact = (number: number) => number >= 1000 ? (number / 1000).toFixed(number >= 100_000 ? 0 : 1) + 'K' : String(number)
+const compact = (number: number) => number >= 1_000_000 ? (number / 1_000_000).toFixed(2) + 'M'
+  : number >= 1000 ? (number / 1000).toFixed(number >= 100_000 ? 0 : 1) + 'K' : String(number)
 const stageTitle = (stage: AssistantStage, L: Localize) => 'title' in stage ? stage.title : ({
   list: L('List files', '查看目录'), search: L('Search project', '搜索项目'), read: L('Read material', '读取材料'),
   edit: L('Prepare changes', '整理改动'), command: L('Run command', '运行命令'), connector: L('Read connected data', '读取连接数据'),
@@ -82,7 +81,7 @@ function status(assistant: DirectAssistant, L: Localize): { phase: CompanionPhas
   }
 }
 
-export default function AgentBranches({ assistants, target, revealMember, calls, start, end, running, leadRunning, primaryUsage, loadTeam, teamRevision, onStop, L }: AgentBranchesProps) {
+export default function AgentBranches({ assistants, target, revealMember, calls, start, end, running, leadRunning, loadTeam, teamRevision, onStop, L }: AgentBranchesProps) {
   const [width, setWidth] = useState(0)
   const [overviewAt, setOverviewAt] = useState<number>()
   const overview = overviewAt !== undefined
@@ -174,19 +173,12 @@ export default function AgentBranches({ assistants, target, revealMember, calls,
   const ticks = Array.from({ length: windowed ? tickCount * 3 + 1 : tickCount }, (_, index) => firstTick + index * tickStep)
     .filter(seconds => windowed ? visible(earliest + seconds * 1000) : seconds * 1000 < span * 0.8)
   const height = (rows.length + 1) * laneHeight
-  const readings = new Map<string, ContextReading>()
-  for (const reading of team) {
-    if (reading.agentId && !readings.has(reading.agentId)) readings.set(reading.agentId, reading)
-  }
+  const readings = new Map(team?.windows?.map(reading => [reading.agentId, reading]))
+  const primaryUsage = readings.get(null)
   const contexts = [{ id: 'lead', name: rootName, tone: 'blue', usage: primaryUsage },
     ...rows.map(row => ({ ...row, usage: readings.get(row.id) }))]
   const capacities = new Set(contexts.map(item => item.usage?.capacity))
   const capacity = capacities.size === 1 ? primaryUsage?.capacity : undefined
-  const measured = contexts.flatMap(item => item.usage ? [item.usage] : [])
-  const totalInput = measured.reduce((sum, row) => sum + (row.inputTokens ?? 0), 0)
-  const cache = totalInput && measured.length === contexts.length &&
-    measured.every(row => row.inputTokens != null && row.cachedInputTokens != null)
-    ? Math.round(measured.reduce((sum, row) => sum + row.cachedInputTokens!, 0) / totalInput * 100) : undefined
 
   const canStop = selected && onStop && (selected.state === 'starting' || selected.state === 'running')
 
@@ -349,7 +341,6 @@ export default function AgentBranches({ assistants, target, revealMember, calls,
       <div className="rp-branch__ctx-head">
         <span className="rp-branch__ctx-title">{L('Context isolation', '上下文隔离')}</span>
         <span className="rp-branch__ctx-right">
-          {cache !== undefined && <span className="rp-branch__cache-pill">{L('Cache hit', 'Cache 命中')} {cache}%</span>}
           {capacity != null && <span className="rp-branch__ctx-limit">{compact(capacity)} {L('per agent', '窗口/节点')}</span>}
         </span>
       </div>
@@ -368,6 +359,17 @@ export default function AgentBranches({ assistants, target, revealMember, calls,
           </li>
         })}
       </ul>
+      {team?.totalTokens != null && <div className="rp-branch__usage">
+        <span title={team.totalTokens.toLocaleString()}>
+          {team.partial ? L('Reported', '已上报') : L('Run total', '本次累计')} {compact(team.totalTokens)} Token
+        </span>
+        {team.uncachedInputTokens != null && <span title={team.uncachedInputTokens.toLocaleString()}>
+          {L('Uncached input', '未缓存输入')} {compact(team.uncachedInputTokens)}
+        </span>}
+        {team.cachePercent != null && <span className="rp-branch__cache-pill">
+          {L('Cache hit', '缓存命中')} {team.cachePercent.toFixed(2)}%
+        </span>}
+      </div>}
     </footer>
   </section>
 }

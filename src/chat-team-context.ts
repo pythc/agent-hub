@@ -3,6 +3,8 @@ import type { SettingsVersion } from './settings.ts'
 import type { ChatInputSize } from './chat-input.ts'
 import type { Store } from './store.ts'
 import type { UsageRecord } from './usage-ledger.ts'
+import { sumUsage, type ModelUsage } from './model-usage.ts'
+import type { TimelineUsage } from './usage-contract.ts'
 
 interface ConfigurationReceipt {
   sent?: Record<string,unknown>
@@ -36,6 +38,46 @@ export function contextReading(store: Store, usage: UsageRecord | undefined, cal
     capacity: last?.[1].contextWindowTokens ?? (usage && readingAttempt !== undefined
       ? sessionCapacity(store, usage, readingAttempt, usage.backend ?? callBackend) : null),
     reportedAt: last && usage?.latestReading?.key === last[0] ? usage.latestReading.at : null,
+  }
+}
+
+/** Window sizes are snapshots. Run totals include every provider step, including
+ * earlier activations and retries, but never add cached input a second time. */
+export function timelineContext(store: Store, conversationId: string, runId: string): TimelineUsage {
+  const rows = store.db.prepare(`SELECT json_extract(c.body,'$.agentId') AS agentId,
+      json_extract(c.body,'$.kind') AS role, json_extract(c.body,'$.backend') AS backend,
+      json_extract(c.body,'$.state') AS state, u.body AS usage
+    FROM records c LEFT JOIN records u ON u.kind='model-usage' AND u.id=c.id
+    WHERE c.kind='chat-call' AND json_extract(c.body,'$.conversationId')=?
+      AND json_extract(c.body,'$.runId')=? AND json_extract(c.body,'$.kind') IN ('direct','subagent')
+    ORDER BY json_extract(c.body,'$.startedAt') DESC,c.rowid DESC`).all(conversationId, runId)
+  const windows = new Map<string | null, ReturnType<typeof contextReading>>()
+  const steps: ModelUsage[] = []
+  let partial = false
+  for (const row of rows) {
+    const usage: UsageRecord | undefined = row.usage ? JSON.parse(String(row.usage)) : undefined
+    const agentId = row.role === 'direct' ? null : String(row.agentId)
+    if (windows.get(agentId)?.inputTokens == null)
+      windows.set(agentId, contextReading(store, usage, row.backend ? String(row.backend) : undefined))
+    const observed = Object.values(usage?.steps ?? {})
+    if (row.state !== 'running' && !observed.length) partial = true
+    for (const step of observed) {
+      if (step.totalTokens !== undefined) steps.push(step)
+      else if (row.state !== 'running') partial = true
+    }
+  }
+  const totals = sumUsage(steps)
+  const completeCache = !partial && steps.every(s => s.inputTokens !== undefined && s.cachedInputTokens !== undefined)
+  const cached = completeCache ? totals.cachedInputTokens : null
+  const input = totals.inputTokens
+  return {
+    windows: Array.from(windows, ([agentId, reading]) => ({
+      agentId, role: agentId === null ? 'direct' : 'subagent', ...reading,
+    })),
+    totalTokens: totals.totalTokens,
+    uncachedInputTokens: cached !== null && input !== null ? input - cached : null,
+    cachePercent: cached !== null && input ? 100 * cached / input : null,
+    partial,
   }
 }
 

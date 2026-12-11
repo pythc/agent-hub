@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Check, ChevronDown, ListChecks } from 'lucide-react';
+import type { TimelineUsage } from '../../../../../src/usage-contract';
 import { BlobMascot } from '../BlobMascot';
 import { GrokTodoList } from '../GrokTodoList';
 import type { GrokBotState } from '../../engine/grok-player.js';
@@ -24,7 +25,8 @@ const tones = ['teal', 'purple', 'amber', 'emerald', 'rose'] as const;
 const clock = (seconds: number) =>
   Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 const compact = (number: number) =>
-  number >= 1000 ? (number / 1000).toFixed(number >= 100_000 ? 0 : 1) + 'K' : String(number);
+  number >= 1_000_000 ? (number / 1_000_000).toFixed(2) + 'M'
+  : number >= 1000 ? (number / 1000).toFixed(number >= 100_000 ? 0 : 1) + 'K' : String(number);
 const demoRootName = 'Roppo 主控';
 const STAGE_TITLES: Record<StageActivity, string> = {
   list: '查看目录',
@@ -242,6 +244,7 @@ export function AgentBranches({
   leadRunning = false,
   rootName = demoRootName,
   primaryUsage = DEMO_LEAD_USAGE,
+  totals,
 }: {
   assistants?: TimelineAssistant[];
   calls?: readonly LeadCall[];
@@ -251,6 +254,7 @@ export function AgentBranches({
   leadRunning?: boolean;
   rootName?: string;
   primaryUsage?: ContextReading;
+  totals?: TimelineUsage;
 }) {
   const [width, setWidth] = useState(0);
   const [overviewAt, setOverviewAt] = useState<number>();
@@ -376,16 +380,6 @@ export function AgentBranches({
   ];
   const capacities = new Set(contexts.map((item) => item.usage?.capacity));
   const capacity = capacities.size === 1 ? primaryUsage?.capacity : undefined;
-  const measured = contexts.flatMap((item) => (item.usage ? [item.usage] : []));
-  const totalInput = measured.reduce((sum, row) => sum + (row.inputTokens ?? 0), 0);
-  const cache =
-    totalInput &&
-    measured.length === contexts.length &&
-    measured.every((row) => row.inputTokens != null && row.cachedInputTokens != null)
-      ? Math.round(
-          (measured.reduce((sum, row) => sum + row.cachedInputTokens!, 0) / totalInput) * 100
-        )
-      : undefined;
 
   return (
     <section className="rp-branch" aria-label="Agent 协作时间线"
@@ -819,9 +813,6 @@ export function AgentBranches({
         <div className="rp-branch__ctx-head">
           <span className="rp-branch__ctx-title">上下文隔离</span>
           <span className="rp-branch__ctx-right">
-            {cache !== undefined && (
-              <span className="rp-branch__cache-pill">Cache 命中 {cache}%</span>
-            )}
             {capacity != null && (
               <span className="rp-branch__ctx-limit">{compact(capacity)} 窗口/节点</span>
             )}
@@ -857,6 +848,17 @@ export function AgentBranches({
             );
           })}
         </ul>
+        {totals?.totalTokens != null && <div className="rp-branch__usage">
+          <span title={totals.totalTokens.toLocaleString()}>
+            {totals.partial ? '已上报' : '本次累计'} {compact(totals.totalTokens)} Token
+          </span>
+          {totals.uncachedInputTokens != null && <span title={totals.uncachedInputTokens.toLocaleString()}>
+            未缓存输入 {compact(totals.uncachedInputTokens)}
+          </span>}
+          {totals.cachePercent != null && <span className="rp-branch__cache-pill">
+            缓存命中 {totals.cachePercent.toFixed(2)}%
+          </span>}
+        </div>}
       </footer>
     </section>
   );

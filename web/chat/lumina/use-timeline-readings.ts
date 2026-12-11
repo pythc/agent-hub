@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChatSessions } from '../../../src/chat.ts'
 
-type Team = ReturnType<ChatSessions['teamContext']>
+type Timeline = ReturnType<ChatSessions['timelineContext']>
 
 /** Coalesce usage revisions while the panel is visible. The conversation stream supplies the revisions. */
-export function useTimelineReadings(load: ((signal: AbortSignal) => Promise<Team>) | undefined, revision?: string) {
-  const [team, setTeam] = useState<Team>([])
+export function useTimelineReadings(load: ((signal: AbortSignal) => Promise<Timeline>) | undefined, revision?: string) {
+  const [team, setTeam] = useState<Timeline>()
   const refresh = useRef<() => void>(undefined)
   useEffect(() => {
     if (!load) return

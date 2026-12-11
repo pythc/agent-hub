@@ -6,7 +6,7 @@ const programTimeoutMs = 10 * 60_000
 export const codeTool: ToolDefinition = {
   name: 'code_mode',
   description:
-    'Use bounded asynchronous JavaScript to call the available tools, await every call, and return only the JSON needed for this task. Use Promise.all for independent reads.',
+    'Use async JavaScript with await tools.<name>(args). Batch independent reads with Promise.all. Return only needed JSON. Without a return value, text(value) and console.log(value) collect an output array.',
   inputSchema: {
     type: 'object',
     required: ['source'],
@@ -102,9 +102,21 @@ export async function runToolProgram(source: string, options: ProgramOptions): P
       'for(const [alias,name] of ' +
         JSON.stringify(Object.entries(options.aliases ?? {})) +
         ') if(!Object.hasOwn(tools,alias)) Object.defineProperty(tools,alias,{value:tools[name]});',
-      'Object.freeze(tools);return JSON.stringify((await(async()=>{',
+      'Object.freeze(tools);',
+      // Keep emitted values inside QuickJS. No output is written to the host console.
+      'const emitted=[]; let remaining=' + options.outputBytes + ';',
+      'const emit=(...args)=>{',
+      '  const encoded=JSON.stringify((args.length===1 ? args[0] : args) ?? null);',
+      '  remaining-=encoded.length+1;',
+      '  if(remaining<0) throw new RangeError("Output limit exceeded");',
+      '  emitted.push(encoded);',
+      '};',
+      'globalThis.text=emit; globalThis.console=Object.freeze({log:emit});',
+      'const result=await(async()=>{',
       source,
-      '})())??null)})(__invoke)',
+      '})();',
+      'return result===undefined && emitted.length ? "["+emitted.join(",")+"]" : JSON.stringify(result??null)',
+      '})(__invoke)',
     ].join('\n')
     const value = vm.evalCode(program, 'tool-program.js')
     if (value.error) {

@@ -1,14 +1,16 @@
 import type { ToolResult } from '../chat-permissions.ts'
+import { protocolBytes } from '../context-budget.ts'
 import { webIndex } from '../direct-web-results.ts'
 
 export type WebHistoryMode = 'auto' | 'focused' | 'full'
-export type EvidenceEffect = { webEvidence?: 'search' | 'read'; result?: ToolResult }
+export type EvidenceEffect = { webEvidence?: 'search' | 'read'; webPrefixCached?: boolean; result?: ToolResult }
 
 /** Only replace completed web observations, in wire order. A parallel tool
  * batch must be shown to the model at least once before any of it is indexed. */
 export function webHistory(
-  history: { messages: any[]; turns: { wireStart?: number }[]; effects: Record<string, EvidenceEffect> },
+  history: { messages: any[]; turns: { wireStart?: number; responseStarts?: number[] }[]; effects: Record<string, EvidenceEffect> },
   mode?: WebHistoryMode,
+  budgetBytes = Infinity,
 ) {
   const reduced = new Map<string, string>()
   if (!mode || mode === 'full') return reduced
@@ -36,8 +38,10 @@ export function webHistory(
     const index = webIndex(result, kind, id)
     if (index) reduced.set(id, index)
   }
-  // A stable four-result boundary amortizes prefix invalidation. Never move
-  // the boundary on every new message or trade a long prefix for tiny savings.
+  // Use the cache reading captured at the original boundary. A later cache
+  // miss must never bring indexed text back into the prefix. Coalesce at most
+  // two groups on a warm prefix, keeping the newest parallel batch intact.
+  let deferred: { position: number; changes: [string, string][] } | undefined
   for (; cursor + 6 <= items.length && items[cursor + 3]!.position < lastRequest; cursor += 4) {
     const changes: [string, string][] = []
     let saved = 0
@@ -47,7 +51,26 @@ export function webHistory(
       saved += Buffer.byteLength(result.contentItems[0]!.text!) - Buffer.byteLength(index)
       changes.push([id, index])
     }
-    if (saved >= 12 * 1024) for (const [id, index] of changes) reduced.set(id, index)
+    const boundary = items[cursor + 5]!
+    const warm = history.effects[boundary.id]?.webPrefixCached
+    const worthwhile = saved >= 12 * 1024
+    if (deferred) {
+      for (const [id, index] of deferred.changes) reduced.set(id, index)
+      deferred = undefined
+    } else if (warm && worthwhile) {
+      deferred = { position: boundary.position, changes }
+      continue
+    }
+    if (worthwhile) for (const [id, index] of changes) reduced.set(id, index)
+  }
+  // Bound the wait even if the next calls use unrelated tools. Only the last
+  // pending group can expire, so later rounds never unpick a committed pair.
+  if (deferred) {
+    const turn = history.turns.at(-1)
+    const recent = turn?.responseStarts?.at(-4) ?? turn?.wireStart ?? 0
+    if (deferred.position < recent || (Number.isFinite(budgetBytes) && protocolBytes(history.messages) > budgetBytes)) {
+      for (const [id, index] of deferred.changes) reduced.set(id, index)
+    }
   }
   return reduced
 }

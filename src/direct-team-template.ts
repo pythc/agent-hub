@@ -50,7 +50,7 @@ export function parseTeamTemplate(raw: string): TeamTemplate {
 /** Same instructions for every activation. Only the first one needs the seed.
  * A saved board with zero items was deliberately cleared and must stay empty. */
 function promptParts(node: TeamNode | undefined, board: TodoBoard | undefined, hasTodos: boolean) {
-  const guide = hasTodos && 'Maintain your own Todo with todo_write. Use todo_read as needed. Adjust steps and dependencies freely, patch only changes and verify results before marking complete. Todo never gates tools, delegation or handoff.'
+  const guide = hasTodos && 'Maintain your own Todo with todo_write. You can set active items to running on creation, combine status changes and start independent reads in the same reply. Use todo_read as needed. Adjust steps and dependencies freely and verify before completion. Todo never gates tools, delegation or handoff.'
   const progress = !hasTodos ? undefined : board
       ? 'Continue your existing Todo (' + board.items.filter(item => item.status === 'completed').length + '/' +
         board.items.length + ' completed). Do not reinitialize it.'

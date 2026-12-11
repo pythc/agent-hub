@@ -65,7 +65,7 @@ export function withDirectToolSurface(
     if (scopedReader) issued.add(ref)
     return ref
   }
-  const helps = 'Use tools.<name>(args) inside code_mode. Each action returns {success,contentItems}.' +
+  const helps = 'In code_mode, check result.success before parsing result.contentItems[0].text.' +
     (tools.some(t => webViewTools.has(t.name))
       ? ' For known batches you can filter, deduplicate or sort there. Return evidence, exceptions and source links.'
       : '')
@@ -140,8 +140,10 @@ export function withDirectToolSurface(
       )) as Json,
   })
   const guidance = [surface.guidance, surface.tools.some((t) => t.name === codeTool.name) && helps,
+    surface.tools.some(t => t.name === 'direct_delegate') &&
+      'Use sufficient report previews directly. Check missing or conflicting evidence by section offset with job_control(action="report") or the indicated resource_read. Full results remain available via readResult.',
     surface.tools.some(t => t.name === 'todo_write') &&
-      'Add {"items":[{"id":"a","title":"Verify"}]}, patch {"updates":[{"id":"a","status":"running"}]}. Batch Todo changes with independent reads in one reply when useful. Verify before completing.',
+      'Use one todo_write for all current changes, e.g. {"updates":[{"id":"a","status":"completed"},{"id":"b","status":"running"}]}. Pair it with independent tool calls in the same response when useful. Mark complete only after verification.',
   ]
     .filter(Boolean)
     .join(' ')
@@ -179,10 +181,12 @@ export function withDirectToolSurface(
         const result = await surface.call(name, args, id)
         if (name === reader) return fitResourcePage(result, Math.min(16 * 1024, budget))
         // A requested page and image are both direct evidence. Their backend wire cap still applies.
+        // A delegated batch already consists of bounded report previews. Show
+        // several together instead of spending a model turn opening their receipt.
         const limit =
           explicitPages.has(name) || result.contentItems.some((b) => b.type === 'inputImage')
             ? budget
-            : Math.min(3072, budget)
+            : Math.min(name === 'direct_delegate' ? 12 * 1024 : 3072, budget)
         const present = webViewTools.has(name) ? webPreview(result, budget, view) : undefined
         return projectHostedResult(result, limit, (r) => resource(id, r), reader,
           present ? { maxBytes: budget, present } : undefined)

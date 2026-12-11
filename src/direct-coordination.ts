@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { readReportText, type ReportCheckpoint } from '#roppo-harness'
 import type { WorkItem } from './work.ts'
 
 export const dispatchGuidance =
@@ -20,6 +21,37 @@ export interface AssistantReport {
   sourceReports?: string[]
   attention?: 'blocked' | 'conflict' | 'dependency'
   evidence?: AssistantEvidence[]
+}
+
+/** Offsets refer to the same authorized text used by the corresponding reader.
+ * job_control counts Unicode code points, resource_read counts UTF-16 units. */
+export function reportPreview(report: string, reader?: 'job_control' | 'resource_read', checkpoint?: ReportCheckpoint) {
+  const head = readReportText(report, 0, 400)
+  const sections: { title: string; offset: number }[] = []
+  const utf16 = reader === 'resource_read'
+  if (reader && head.nextOffset !== null) {
+    let start = 0
+    let offset = 0
+    for (const match of report.matchAll(/^(?:#{1,4}[ \t]+(.+)|\[Saved checkpoint (\d+)\])$/gm)) {
+      if (match.index < head.text.length) continue
+      offset += utf16 ? match.index - start : Array.from(report.slice(start, match.index)).length
+      start = match.index
+      const title = match[1]?.trim() || 'Checkpoint ' + match[2]
+      sections.push({ title: readReportText(title, 0, 64).text, offset })
+      if (sections.length === 6) break
+    }
+  }
+  const sources = checkpoint?.sources?.filter(source => !head.text.includes(source)).slice(0, 2)
+  const unresolved = checkpoint?.unresolved && !head.text.includes(checkpoint.unresolved)
+    ? readReportText(checkpoint.unresolved, 0, 180).text : undefined
+  return {
+    report: head.text,
+    partial: true,
+    reportCharacters: utf16 ? report.length : head.characters,
+    nextReportOffset: utf16 && head.nextOffset !== null ? head.text.length : head.nextOffset,
+    ...(sections.length && { sections }),
+    ...(sources?.length || unresolved ? { lastCheckpoint: { sources, unresolved } } : {}),
+  }
 }
 
 export function savedReportsText(reports: readonly { title: string; report: string }[], chinese: boolean) {

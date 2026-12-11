@@ -1464,6 +1464,38 @@ it('reads the ordinary chat window and each assistant from its own model call', 
   expect(() => f.h.chat.contextUsage(other.id,'owner',root.activity!)).toThrow('Context record not found')
 })
 
+it('sums each model step once per timeline, keeping latest windows and missing cache telemetry separate', async () => {
+  const f = fixture(async request => {
+    if (JSON.parse(request.input).message === 'Next run') {
+      request.onUsage?.({id:'first',inputTokens:90,outputTokens:9})
+      return 'Another result'
+    }
+    if (request.role === 'subagent') {
+      request.onUsage?.({id:'child',inputTokens:100,cachedInputTokens:20,outputTokens:7})
+      return 'Reviewed'
+    }
+    request.onUsage?.({id:'first',inputTokens:200,cachedInputTokens:50})
+    request.onUsage?.({id:'first',inputTokens:200,cachedInputTokens:50,outputTokens:10})
+    await use(request,'direct_delegate',{tasks:[{task:'Review',files:[]}]})
+    request.onUsage?.({id:'last',inputTokens:700,cachedInputTokens:630,outputTokens:13})
+    return 'Done'
+  })
+  const run = f.send('Ask a reviewer')
+  await f.settle(run)
+  const stats = f.h.chat.timelineContext(f.c.id,'owner',run)
+  expect(stats).toMatchObject({totalTokens:1030,cachePercent:70,uncachedInputTokens:300,partial:false})
+  expect(stats.windows.map(w => w.inputTokens).sort((a,b) => a! - b!)).toEqual([100,700])
+  const next = f.send('Next run')
+  await f.settle(next)
+  expect(f.h.chat.timelineContext(f.c.id,'owner',next)).toMatchObject({
+    totalTokens:99, cachePercent:null, uncachedInputTokens:null, partial:false,
+    windows:[{role:'direct',inputTokens:90}],
+  })
+  expect(f.h.chat.timelineContext(f.c.id,'owner',run)).toEqual(stats)
+  expect(f.h.chat.timelineContext(f.c.id,'owner','another-run')).toMatchObject({windows:[],totalTokens:null,cachePercent:null})
+  expect(() => f.h.chat.timelineContext(f.c.id,'someone-else',run)).toThrow(/not found/i)
+})
+
 it('publishes fresh child context revisions before the team finishes and scopes readings to the selected run', async () => {
   const next=gateForSibling(), finish=gateForSibling()
   const f=fixture(async request=>{
@@ -1893,6 +1925,28 @@ it('gives parallel assistants snapshots of uncommitted files and returns revisio
   expect(f.h.work.list()).toHaveLength(2)
   expect(readFileSync(join(f.cwd, 'dirty.txt'), 'utf8')).toBe('newer version')
 })
+it('delivers a batch of long report previews inline with sources and seekable section offsets', async () => {
+  const report = '结论🍊'.repeat(165) + '\n## 复核依据\n' + '记录'.repeat(700)
+  const f = fixture(async request => {
+    if (request.role === 'subagent') {
+      await use(request, 'report_checkpoint', {report:'核对过原文', sources:['paper#p3'], unresolved:'时间范围'})
+      return report
+    }
+    const jobs = await use(request,'direct_delegate',{tasks:['甲','乙','丙'].map(task=>({task,files:[]}))})
+    expect(jobs).toHaveLength(3)
+    for (const job of jobs) {
+      expect(job.result.lastCheckpoint).toEqual({sources:['paper#p3'],unresolved:'时间范围'})
+      const [section] = job.result.sections
+      expect(section.title).toBe('复核依据')
+      const page = await use(request,'job_control',{action:'report',id:job.id,offset:section.offset,limit:12})
+      expect(page.result.text).toMatch(/^## 复核依据/)
+    }
+    return 'Checked'
+  })
+  await f.settle(f.send('Compare the reports',true))
+  expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('Checked')
+})
+
 it('searches only the assigned snapshot and pages a long assistant report through its original job', async () => {
   const report = 'Finding: timeout is configured here. ' + '观察🍊'.repeat(800) + ' END'
   let originalId: string
@@ -1948,7 +2002,7 @@ it('searches only the assigned snapshot and pages a long assistant report throug
 })
 
 it.each([false, true])('pages a saved grandchild report without another activation (planning=%s)', async startPlan => {
-  const report = 'Research findings\n' + '证据🍊"\n'.repeat(1600) + 'Original citation and conclusion'
+  const report = 'Research findings\n' + '证据🍊"\n'.repeat(1600) + '## Evidence\nOriginal citation and conclusion'
   let grandchildResource = ''
   const f = fixture(async request => {
     const { task } = JSON.parse(request.input)
@@ -1964,6 +2018,12 @@ it.each([false, true])('pages a saved grandchild report without another activati
       const { tool, arguments: args } = job.result.readResult
       grandchildResource = 'job/' + job.id + '/report'
       expect({ tool, arguments: args }).toEqual({ tool: 'resource_read', arguments: { resource: grandchildResource } })
+      expect(job.result.nextReportOffset).toBe(job.result.report.length)
+      expect(job.result.reportCharacters).toBe(report.length)
+      const [section] = job.result.sections
+      expect(section).toEqual({title:'Evidence',offset:report.indexOf('## Evidence')})
+      const evidence = await use(request, tool, { ...args, offset: section.offset, limit: 30 })
+      expect(evidence.text).toMatch(/^## Evidence/)
 
       let original = '', offset: number | null = 0
       while (offset !== null) {

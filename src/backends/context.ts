@@ -9,7 +9,7 @@ export const recallSpec:ToolSpec={type:'function',name:'backend_recall',descript
 interface History {messages:any[];turns:any[];effects:Record<string,EvidenceEffect>}
 /** A wire projection only: canonical messages, original results and tool receipts are never rewritten. */
 export function contextProjection(history:History,budgetBytes:number,query?:string,mode?:WebHistoryMode,boundResponsesTurn=false){
- const indexes = webHistory(history, mode)
+ const indexes = webHistory(history, mode, budgetBytes)
  const inlineBytes=Math.max(1024,Math.floor(budgetBytes/2))
  const clipped=(value:string,callId:string)=>{
   value = indexes.get(callId) ?? value

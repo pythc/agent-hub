@@ -126,8 +126,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 }) => {
   const [launcherQuery, setLauncherQuery] = useState('');
   const live = useWorkspaceData();
-  const liveAssistants = useMemo(() => timelineAssistants(live?.current?.assistants ?? [], live?.teamUsage),
-    [live?.current?.assistants, live?.teamUsage]);
+  const liveAssistants = useMemo(() => timelineAssistants(live?.current?.assistants ?? [], live?.timeline?.windows),
+    [live?.current?.assistants, live?.timeline]);
+  const leadWindow = live?.timeline?.windows.find(reading => reading.role === 'direct');
   const diffs = useMemo(() => suppliedDiffs ?? (live ? snapshotDiffs(live.current) : WORKSPACE_DIFFS), [suppliedDiffs, live?.current, !!live]);
   const [initialFile, setInitialFile] = useState<string>();
   const index = useFileIndex(live?.selected, open && activeTab === 'home' && !!launcherQuery.trim());
@@ -658,10 +659,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       ...(live.current?.messages ?? []).filter(message => message.runId === live.current?.run?.id).map(message => message.createdAt))),
                   running: live.isRunning,
                   leadRunning: live.isRunning,
+                  totals: live.timeline,
                   primaryUsage: {
-                    inputTokens: live.usage.inputTokens ?? undefined,
-                    cachedInputTokens: live.usage.cachedInputTokens ?? undefined,
-                    capacity: live.usage.capacity || undefined,
+                    inputTokens: leadWindow?.inputTokens ?? undefined,
+                    cachedInputTokens: leadWindow?.cachedInputTokens ?? undefined,
+                    capacity: leadWindow?.capacity ?? undefined,
                   },
                 } : {})}
               />}

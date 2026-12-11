@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { TimelineUsage } from '../../../../src/usage-contract';
 import type { MascotVariant } from '../components/BlobMascot';
 import type { ApprovalMode, AttachedFileItem, ChatSkillItem, DirectProject, ModelConnection, QuotedMessageRef, ReasoningEffort } from '../data/harness';
 import type { ChoiceOption } from '../data/bots';
@@ -75,11 +76,15 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     [rootCall?.id, rootCall?.usageRevision, current?.run?.state, selectedRow?.backend, selectedRow?.model].join(':'));
   const teamRun = teamView === 'branches' ? current?.run?.id : undefined;
   const teamPath = selected && teamView && (teamView === 'context' || teamRun)
-    ? threadPath(selected, '/team-context') + (teamRun ? '?run=' + encodeURIComponent(teamRun) : '') : undefined;
+    ? threadPath(selected, '/team-context') + (teamRun ? '?timeline=1&run=' + encodeURIComponent(teamRun) : '') : undefined;
   const teamRevision = useMemo(() => teamPath ? (current?.calls ?? []).filter(call =>
     (call.kind === 'worker' || call.kind === 'subagent' || call.kind === 'router') && (!teamRun || call.runId === teamRun))
     .map(call => [call.id, call.usageRevision, call.state].join(':')).join('|') : '', [current?.calls, teamPath, teamRun]);
-  const { value: team, refresh: refreshTeam } = useContextReading<TeamUsage[]>(teamPath, teamRevision);
+  const revision = teamRun && rootCall?.runId === teamRun
+    ? [teamRevision, rootCall.id, rootCall.usageRevision, current?.run?.state].join('|') : teamRevision;
+  const { value: readings, refresh: refreshTeam } = useContextReading<TeamUsage[] | TimelineUsage>(teamPath, revision);
+  const team = Array.isArray(readings) ? readings : undefined;
+  const timeline = Array.isArray(readings) ? undefined : readings;
   selection.current = selected;
   const isSending = sending === selected && !!selected;
   const isRunning = isSending || working(current?.run?.state) || current?.reply?.state === 'running';
@@ -525,7 +530,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     attachments, upload, removeAttachment, uploading: uploading > 0,
     create, ensureThread, rename, remove, chooseModel, changeApproval, send, stop, answerApproval, answerChoice, confirmPlan, refresh,
     applyVariant, usage: contextUsage(usage, team, current), checkpoints: checkpoints(points, conversations), loadInspector, fork, loadOlder,
-    teamUsage: team,
+    timeline,
     canLoadOlder: hasEarlier && (!!earlier.length || !!current?.hasMore), loadingEarlier,
     schedules: schedulesFor(current), changeSchedule, report,
   };

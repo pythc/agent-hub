@@ -15,6 +15,20 @@ const request=(extra:Partial<ModelRequest>={}):ModelRequest=>({
 })
 const execute=(source:string,extra?:Partial<ModelRequest>)=>withCodeMode(request(extra)).onTool!('code_mode',{source},'fixture')
 
+it('collects logged batch results inside QuickJS and gives explicit returns precedence', async () => {
+  const result = await execute(`
+    const reads = await Promise.all([1, 2].map(n => tools.router_read({n})))
+    console.log(reads[0].contentItems[0].text)
+    text(JSON.parse(reads[1].contentItems[0].text))
+  `)
+  expect(result.success).toBe(true)
+  expect(JSON.parse(result.contentItems[0]!.text!)).toEqual(['{"n":1}', {n:2}])
+  expect((await execute('console.log("progress"); return null')).contentItems[0]!.text).toBe('null')
+  await expect(runToolProgram('text("中文".repeat(10))', {
+    names: [], outputBytes: 32, invoke: async () => null,
+  })).rejects.toThrow('Return a smaller program result')
+})
+
 it('composes host tools with a 32-read window, an exclusive write, and stable call IDs',async()=>{
   const started:{name:string;id:string}[]=[],completed:string[]=[]
   let release!:()=>void,full!:()=>void

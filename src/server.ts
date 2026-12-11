@@ -1106,6 +1106,9 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         }
         if(action==='team-context'&&req.method==='GET'){
           const run=z.string().min(1).max(600).optional().parse(query.get('run')??undefined)
+          if (run && query.get('timeline') === '1') {
+            send(res,200,runtime.chat.timelineContext(id,owner,run));return
+          }
           send(res,200,runtime.chat.teamContext(id,owner,run));return
         }
         if(action==='references'&&req.method==='GET'){

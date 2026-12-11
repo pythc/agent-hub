@@ -1386,8 +1386,14 @@ function Chat(p: ChatProps) {
   const branchAssistants = selectedAssistants || activeAssistants ||
     snapshot?.messages.findLast(message => message.role === 'user' && message.assistants?.length)?.assistants || [];
   const branchRunId = branchAssistants[0]?.runId;
+  const loadTimelineContext = useMemo(() => {
+    if (!id || !branchRunId) return;
+    const path = '/conversations/'+id+'/team-context?'+new URLSearchParams({run:branchRunId,timeline:'1'});
+    return (signal:AbortSignal) => api<ReturnType<ChatSessions['timelineContext']>>(path,undefined,'GET',signal);
+  }, [id,branchRunId]);
   const branchStart = snapshot?.calls.find(call => call.kind === 'direct' && call.runId === branchRunId)?.startedAt;
   const branchCall = snapshot?.calls.findLast(call => call.kind === 'direct' && call.runId === branchRunId);
+  const branchUsage = rootCall?.runId === branchRunId ? rootCall : branchCall;
   const branchLeadRunning = !!branchRunId && (run?.id===branchRunId && running ||
     reply?.runId===branchRunId && reply.state==='running' || branchCall?.state==='running');
   const branchBackgroundRunning = !!snapshot?.backgroundRuns.some(task => task.id===branchRunId && task.jobs>0);
@@ -2465,8 +2471,8 @@ function Chat(p: ChatProps) {
                       revealMember={(runId,id)=>setBranchTarget({runId,id})}
                       start={branchStart} end={branchCall?.endedAt}
                       running={branchRunning} leadRunning={branchLeadRunning}
-                      primaryUsage={rootCall?.runId===branchRunId ? usage.data : undefined}
-                      loadTeam={id ? loadTeamContext : undefined} teamRevision={teamUsageRevision} L={L}
+                      loadTeam={loadTimelineContext}
+                      teamRevision={[teamUsageRevision,branchUsage?.id,branchUsage?.usageRevision,branchRunning].join('|')} L={L}
                       onStop={branchRunId && branchRunning && !readonly && !snapshot?.conversation.archived
                         ?jobId=>stopAssistant(branchRunId,jobId):undefined}/>
                   </Suspense>,

@@ -17,8 +17,9 @@ function assistantName(assistant?: Assistant) {
   return assistant?.name?.trim() || assistant?.title?.trim() || assistant?.template?.trim() || undefined;
 }
 
-export function timelineAssistants(items: readonly Assistant[], team?: readonly TeamUsage[]): TimelineAssistant[] {
-  const readings = new Map<string, TeamUsage>();
+type TimelineWindow = Pick<TeamUsage, 'role' | 'agentId' | 'inputTokens' | 'cachedInputTokens' | 'capacity'>;
+export function timelineAssistants(items: readonly Assistant[], team?: readonly TimelineWindow[]): TimelineAssistant[] {
+  const readings = new Map<string, TimelineWindow>();
   for (const row of team ?? []) {
     if (row.agentId && row.role === 'subagent' && row.inputTokens !== null && !readings.has(row.agentId)) readings.set(row.agentId, row);
   }

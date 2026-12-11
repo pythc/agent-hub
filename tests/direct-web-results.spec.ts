@@ -186,6 +186,35 @@ it('advances the wire index in stable groups, only after first exposure; full re
   }
   expect(indexes(contextProjection(history(10, true), 1e6, '', 'auto').messages)).toEqual([])
 })
+it('coalesces warm prefix changes, honors memory pressure and never expands a committed group on a cache miss', () => {
+  const warm = (count: number) => {
+    const h = history(count)
+    Object.assign(h.effects.c5!, {webPrefixCached: true})
+    return h
+  }
+  expect(indexes(contextProjection(warm(6), 1e6, '', 'auto').messages)).toHaveLength(0)
+  expect(indexes(contextProjection(warm(9), 1e6, '', 'auto').messages)).toHaveLength(0)
+  expect(indexes(contextProjection(warm(10), 1e6, '', 'auto').messages)).toHaveLength(8)
+  expect(indexes(contextProjection(warm(11), 1e6, '', 'auto').messages)).toHaveLength(8)
+  expect(indexes(contextProjection(warm(6), 24000, '', 'auto').messages)).toHaveLength(4)
+  expect(indexes(contextProjection(warm(6), 24000, '', 'full').messages)).toHaveLength(0)
+  const aged = warm(6)
+  const responseStarts: number[] = []
+  Object.assign(aged.turns[0]!, { responseStarts })
+  for (let i = 0; i < 4; i++) {
+    responseStarts.push(aged.messages.length)
+    aged.messages.push({ role: 'assistant', content: 'Checking other sources' })
+  }
+  expect(indexes(contextProjection(aged, 1e6, '', 'auto').messages)).toHaveLength(4)
+  const resumed = warm(6)
+  resumed.turns.push({id:'followup',wireStart:resumed.messages.length})
+  resumed.messages.push({role:'user',content:'Review the findings'})
+  expect(indexes(contextProjection(resumed, 1e6, '', 'auto').messages)).toHaveLength(4)
+  const paired = warm(10)
+  Object.assign(paired.effects.c9!, {webPrefixCached: true})
+  Object.assign(paired.turns[0]!, {responseStarts:[12,14,16,18]})
+  expect(indexes(contextProjection(paired, 1e6, '', 'auto').messages)).toHaveLength(8)
+})
 it('focuses prior observations only and retains pinned details, role messages, citations and error pages', () => {
   const h = history(3)
   h.effects.c0!.webEvidence = 'read'

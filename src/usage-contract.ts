@@ -1,6 +1,20 @@
 /** Browser-safe numeric accounting. No provider payloads, prompts or native history. */
 export type UsageField='inputTokens'|'cachedInputTokens'|'cacheWriteInputTokens'|'outputTokens'|'reasoningOutputTokens'|'totalTokens'
 export type TokenCounts=Record<UsageField,number|null>
+export interface TimelineUsage {
+  windows: Array<{
+    role: 'direct' | 'subagent'
+    agentId: string | null
+    inputTokens: number | null
+    cachedInputTokens: number | null
+    capacity: number | null
+    reportedAt: number | null
+  }>
+  totalTokens: number | null
+  uncachedInputTokens: number | null
+  cachePercent: number | null
+  partial: boolean
+}
 export type UsagePurpose='direct'|'router'|'worker'|'subagent'|'verification'|'replanning'|'plan_review'|'memory'|'auxiliary'|'watchdog'
 export interface UsageGroup {purpose:UsagePurpose;calls:number;reportedCalls:number;unknownCalls:number;partialCalls:number;steps:number;tokens:TokenCounts}
 export interface UsageSummary {since:number|null;calls:number;reportedCalls:number;unknownCalls:number;partialCalls:number;steps:number;tokens:TokenCounts;fieldReported:Record<UsageField,number>;groups:UsageGroup[];legacyUntrackedCalls:number;watchdogUnavailable?:boolean}

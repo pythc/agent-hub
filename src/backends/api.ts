@@ -1,5 +1,6 @@
 import { responsesInstructions } from './direct-instructions.ts'
 import { webEvidenceKind } from '../direct-web-results.ts'
+import type { EvidenceEffect } from './web-history.ts'
 import { ObjectiveBudgetExhausted, reportInstruction } from '#roppo-harness'
 import {HarnessTurnStore, harnessQuestionTimeoutMs, hostArtifactBindings} from './harness-turn-store.ts'
 import {undispatchedToolResult,WorkerToolNotDispatched} from '../worker-tool-dispatch.ts'
@@ -34,7 +35,7 @@ export interface ThreadStore {
 }
 type Call={id:string;name:string;arguments:string;namespace?:string}
 type ToolResult={contentItems:ToolContent[];success:boolean}
-type Effect={call:Call;digest:string;webEvidence?:'search'|'read';state:'started'|'completed';result?:ToolResult}
+type Effect=EvidenceEffect & {call:Call;digest:string;state:'started'|'completed'}
 interface ApiThread {
  format:1;id:string;backendId:string;kind:string;endpoint:string;model:string;cwd:string;messages:any[];turns:any[];effects:Record<string,Effect>;pending?:Call[];geminiHistoryBinding?:string
 }
@@ -544,12 +545,14 @@ export class ApiModel implements Model {
       let presented = new Map<string, ToolResult>()
       let calls = new Map<string, Call>()
       let step = 0
+      let prefixCached = false
       const record = (call: Call, result: ToolResult) => {
+        const webEvidence = r.directTurn && webEvidenceKind(result)
         t.effects[call.id] = {
           call,
           digest: hash(call.name + '\n' + call.arguments),
           state: 'completed',
-          ...(r.directTurn && webEvidenceKind(result) && { webEvidence: webEvidenceKind(result) }),
+          ...(webEvidence && { webEvidence, ...(prefixCached && { webPrefixCached: true }) }),
           result,
         }
         turn.items.push({
@@ -708,6 +711,8 @@ export class ApiModel implements Model {
             r.onUsage?.({ id: usageId, ...(requestInputTokens !== undefined && { requestInputTokens }) })
             const accepted = await this.infer(t, request, admitted, activeSignal, usageId),
               seen = new Set<string>()
+            const usage = accepted.usage
+            prefixCached = !!usage?.inputTokens && (usage.cachedInputTokens ?? 0) >= usage.inputTokens / 2
             if (closing && accepted.calls.length) throw new ObjectiveBudgetExhausted()
             if (
               r.allowPlainTextReply &&
@@ -753,7 +758,7 @@ export class ApiModel implements Model {
                 r.onOutput?.({ id: usageId + ':tools', type: 'start', phase: 'answer' })
               }
             }
-            if(r.directTurn && this.definition.kind==='openai-responses')turn.responseStarts.push(t.messages.length)
+            if (r.directTurn) turn.responseStarts.push(t.messages.length)
             t.messages.push(...accepted.wire)
             turn.items.push(
               ...accepted.calls.map((c) => ({

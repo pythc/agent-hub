@@ -159,7 +159,7 @@ export interface Snapshot {
   messages: Message[];
   hasMore: boolean;
   run: Run | null;
-  contextActivity?: { id: string; usageRevision?: number };
+  contextActivity?: { id: string; runId: string; usageRevision?: number };
   reply?: { runId: string; state: string } | null;
   calls: Call[];
   assistants: Assistant[];

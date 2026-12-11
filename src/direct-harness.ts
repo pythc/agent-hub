@@ -22,7 +22,7 @@ import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
 import type { ModelRequest, ModelResult, ToolSpec } from './model.ts'
 import type { SourceConfig } from './config.ts'
 import { AssistantPartialFailure, directHostCommandsAllowed, jobInput, type WorkItem, type WorkOwner } from './work.ts'
-import { assistantReport, dispatchGuidance, needsParent, reportGuidance, savedReportsText, type AssistantReport } from './direct-coordination.ts'
+import { assistantReport, dispatchGuidance, needsParent, reportGuidance, reportPreview, savedReportsText, type AssistantReport } from './direct-coordination.ts'
 import { ApiNetworkFailure } from './backends/api-failure.ts'
 import { assistantActivity, shortAssistantTitle, type AssistantPeerEvent, type AssistantStage } from './assistant-timeline.ts'
 import { ownedCommandReceipt, commandOutputMode, type CommandOutputMode } from './command-receipt.ts'
@@ -263,7 +263,8 @@ function retainedAssistantReport(job: Pick<WorkItem,'state'|'result'>) {
     ? result : undefined
 }
 
-function assistantResultPage(result: unknown, id: string, full: boolean, offset: number, limit: number, reader?: 'job_control' | 'resource_read') {
+function assistantResultPage(result: unknown, id: string, full: boolean, offset: number, limit: number,
+  reader?: 'job_control' | 'resource_read', checkpoints?: WorkItem['reportCheckpoints']) {
   if (!isAssistantResult(result)) return result
   const workspace='workspace' in result ? result.workspace as {changeSetId?:string}|undefined : undefined
   const projected=!full && workspace?.changeSetId===id ? {...result,workspace:{changeSetId:id}} : result
@@ -271,14 +272,13 @@ function assistantResultPage(result: unknown, id: string, full: boolean, offset:
   // Short results keep their existing contract. Full pages reconstruct the exact stored result.
   if (json.length <= 1200) return projected
   if (full) return { format: 'json', ...textPage(json, offset, limit) }
-  const head = readReportText(result.report, 0, 400)
   const readResult = reader === 'resource_read'
     ? { tool: reader, arguments: { resource: 'job/' + id + '/report' } }
     : reader === 'job_control'
       ? { tool: reader, arguments: { action: 'read', id, offset: 0, limit: 1200 } }
       : undefined
   return {
-    report: head.text, partial: true, reportCharacters: head.characters, nextReportOffset: head.nextOffset,
+    ...reportPreview(result.report, reader, checkpoints?.at(-1)),
     proposedEditCount: result.proposedEdits.length,
     ...('workspace' in projected && {workspace:projected.workspace}),
     ...(result.attention && { attention: result.attention }),
@@ -1041,7 +1041,7 @@ export class DirectHarness {
       } else if (saved && !result && view.state==='failed' && reader) {
         result = {report:saved,partialRecovery:true,proposedEdits:[]}
       }
-      result = assistantResultPage(result, job.id, mode === 'full', offset, limit, reader)
+      result = assistantResultPage(result, job.id, mode === 'full', offset, limit, reader, stored?.reportCheckpoints)
       if (reader && stored?.objectiveId && ['completed','failed','interrupted'].includes(stored.state) && saved)
         handoff={resource:'job/'+stored.id+'/report',remainingSteps:this.objectives.state(stored)?.remaining}
     }
@@ -1931,6 +1931,7 @@ export class DirectHarness {
           (tools.some(tool=>tool.name==='direct_read') ? ' If a displayed read is truncated, search for the requested fact or read narrower lines before answering.' : '') +
           (roster.length ? ' '+peerInstructions : '') +
           (!template && allowedTools.has('todo_write') ? ' Your optional todo_write checklist is private to this task.' : '') +
+          ' For long reports, lead with a self-contained finding, decisive source references and any remaining gap in the first 400 characters. Use headings for details.' +
           (input.adaptive ? ' ' + reportGuidance : '') +
           (allowedTools.has('report_checkpoint') ? ' Save substantive findings, source locations and open questions with report_checkpoint before further exploration or delegation. Read priorReports or resource_read work/reports as needed. Cover only the outstanding question. Deliver by returning a report as text.' : '') +
           (input.template?.loadedSkills?.map(skill=>'\n'+skill.name+'\n'+skill.instructions).join('') ?? ''),

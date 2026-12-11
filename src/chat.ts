@@ -12,7 +12,7 @@ import type {InquiryTask,StatusQuestion} from './router-inquiry-context.ts'
 import {resourcePage} from './execution-limits.ts'
 import {chatScheduleCards,type ChatScheduleChange} from './chat-schedules.ts'
 import {workspaceSidebarPreviews} from './chat-sidebar.ts'
-import {teamContext,contextReading} from './chat-team-context.ts'
+import {teamContext,contextReading,timelineContext} from './chat-team-context.ts'
 import {realpathSync,statSync} from 'node:fs'
 import {z} from 'zod'
 import {businessDecision,assertBusinessDecision,decisionActorMatches,hasOutstandingQuestion,isRuntimeRecoveryQuestion,runtimeRecoveryQuestions,type BusinessDecisionView} from './business-decisions.ts'
@@ -1299,6 +1299,10 @@ export class ChatSessions {
   teamContext(id:string,owner:string,runId?:string){
     this.get(id,owner)
     return teamContext(this.host.store,id,runId)
+  }
+  timelineContext(id:string,owner:string,runId:string){
+    this.get(id,owner)
+    return timelineContext(this.host.store,id,runId)
   }
   contextUsage(id:string,owner:string,selected?:string){
     const conversation=this.get(id,owner)
