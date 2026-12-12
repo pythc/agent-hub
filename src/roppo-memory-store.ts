@@ -7,7 +7,7 @@ export type Reference = {id:string;roomId?:string;span?:[number,number]}
 export type MemoryType = 'fact'|'rule'|'profile'|'work'|'candidate'
 export type Entry = Reference & {
   botId:string; key:string; digest:string; revision:number; at:number; kind:MemoryType
-  personal?:true; inferred?:true; expires?:number; evidence?:Reference[]; field?:string; label?:(Reference & {digest:string})
+  personal?:true; inferred?:true; expires?:number; evidence?:Reference[]; calls?:string[]; field?:string; label?:(Reference & {digest:string})
 }
 export type Notebook = {items:Entry[];revision:number;epoch?:number;floor?:number;mode?:'auto'|'adaptive'|'explicit_only'}
 export type Retraction = {

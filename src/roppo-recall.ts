@@ -44,7 +44,11 @@ export function rank(facts:Fact[],question:string,scores:Scores=new Map(),browse
     if(body.includes(q))score+=5
     if(score>0)lex.push({f,score:score+lexicalScore(query,f.text)})
     const sim=scores.get(factId(f))??0
-    if(sim>=.53)dense.push({f,score:sim})
+    // A modest similarity between two Latin-script sentences can reflect
+    // the language alone with a Chinese encoder. Without any matching word,
+    // require a stronger signal before supplying the sentence as evidence.
+    const unanchoredLatin=!score&&/\p{Script=Latin}/u.test(query)&&!/\p{Script=Han}/u.test(query)
+    if(sim>=(unanchoredLatin ? .60 : .53))dense.push({f,score:sim})
   }
   const newest=(a:Fact,b:Fact)=>b.at-a.at||b.revision-a.revision
   const order=(a:{f:Fact;score:number},b:{f:Fact;score:number})=>b.score-a.score||newest(a.f,b.f)

@@ -1,5 +1,6 @@
 import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
 import { ChatError } from './chat-errors.ts'
+import type {ExecutionCall} from './execution-activity.ts'
 import type { Runtime } from './runtime.ts'
 import { stableDigest } from './sources.ts'
 import { attribute,decide,safe,shareable,topic,untag } from './roppo-learning.ts'
@@ -13,6 +14,9 @@ type Witness = {text:string;createdAt:number;sequence?:number}
 type Receipt={learning?:Notebook['mode'];status:'configured'|'saved'|'updated'|'forgotten'|'restricted'|'missing'|'ambiguous'|'reset'|'pending'|'skipped';scope?:Fact['scope'];count?:number}
 type Hit = {entry:Entry;book:string;text:string}
 type Target={roomId?:string;exclude?:string;inRoom:boolean}
+type ToolCall=ExecutionCall & {runId:string;conversationId:string}
+const workTools=new Set(['workspace_shell','workspace_terminal','file_patch','file_change','direct_edit',
+  'apply_artifact','latex_build','direct_delegate','connector_tool_call','web_search','web_read'])
 const empty=():Notebook=>({revision:0,items:[]})
 const days=(n:number)=>86400000*n
 const isPersonal=(bot:ChatConversation)=>bot.executionMode==='direct'&&!bot.roppoDelivery&&!bot.archived&&bot.deletedAt===undefined
@@ -375,6 +379,14 @@ export class RoppoMemory {
     return {facts,receipt,validate,epoch}
   }
 
+  private outcome(bot:ChatConversation,runId:string,id:string){
+    const call=this.store.get<ToolCall>('chat-call',id)
+    if(!call||call.kind!=='tool'||call.conversationId!==bot.id||call.runId!==runId||
+      !workTools.has(call.name)||call.permission||!call.endedAt||!['completed','failed'].includes(call.state)||
+      this.host.memory.cleanup.blocked('chat-call',id,call))return
+    return call.name+' '+call.state
+  }
+
   // A completed turn is not proof of the model's claims. Index the owner's
   // request and link the actual transfer receipt or a user-confirmed outcome.
   recordWork(run:ChatRun){
@@ -388,7 +400,13 @@ export class RoppoMemory {
     if(this.settings?.workLog===false&&mode!=='auto')return
     const confirmed=/^(?:我(?:已|已经)?确认|最终决定|确定采用|验收通过|已确认|I (?:have )?confirm(?:ed)?\b|we decided\b)/iu.test(source.text)
     const receipts=this.store.db.prepare("SELECT id FROM records WHERE kind='chat-message' AND id LIKE 'direct-file:%' AND json_extract(body,'$.runId')=? LIMIT 4").all(run.id)
-    if(!confirmed&&!receipts.length){
+    // Use only host-recorded outcomes, never tool inputs, responses, shell
+    // commands or credentials. A tool completion does not certify the goal.
+    const calls=this.store.db.prepare("SELECT id FROM records WHERE kind='chat-call' "+
+      "AND json_extract(body,'$.conversationId')=? AND json_extract(body,'$.runId')=? "+
+      "AND json_extract(body,'$.kind')='tool' ORDER BY rowid DESC LIMIT 32").all(bot.id,run.id)
+      .map(x=>String(x.id)).filter(key=>this.outcome(bot,run.id,key)).slice(0,8).reverse()
+    if(!confirmed&&!receipts.length&&!calls.length){
       if(mode==='auto'&&!readBook(this.store,bot.id)?.items.some(e=>e.id===id))
         this.extraction.enqueue(bot,run,source.text,this.epoch(bot))
       return
@@ -398,7 +416,7 @@ export class RoppoMemory {
     if(index.items.some(e=>e.id===id))return
     index.items.push({id,botId:bot.id,key:stableDigest(['work',run.id]),at:source.createdAt,digest:digest(source),
       span:[0,Math.min(240,source.text.length)],kind:'work',personal:true,revision:++index.revision,
-      evidence:receipts.map(r=>({id:String(r.id)})),expires:Date.now()+days(365)})
+      ...(calls.length&&{calls}),evidence:receipts.map(r=>({id:String(r.id)})),expires:Date.now()+days(365)})
     putBook(this.store,bot.id,index)
   }
   private workEvidence(bot:ChatConversation,entry:Entry){
@@ -417,7 +435,11 @@ export class RoppoMemory {
         files.push(live.name.slice(0,120)+' (/api/chat/conversations/'+bot.id+'/deliveries/'+file.id+')')
       }
     }
-    return new Date(entry.at).toISOString().slice(0,10)+' '+(files.length?'Delivered '+files.join(', '):'User confirmed')
+    const outcomes=(entry.calls??[]).map(id=>this.outcome(bot,runId,id))
+    if(outcomes.some(x=>!x))return
+    const status=[...(files.length?['Delivered '+files.join(', ')]:[]),
+      ...(outcomes.length?['Tool status only, goal unverified: '+outcomes.join(', ')]:[])]
+    return new Date(entry.at).toISOString().slice(0,10)+' '+(status.join('. ')||'User confirmed')
   }
 
   // Extractive, short-lived summary. Rebuild from eligible sources rather

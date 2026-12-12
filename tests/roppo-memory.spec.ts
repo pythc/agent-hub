@@ -268,3 +268,27 @@ it('separates fresh profile fields after a full account history reset',()=>{
   say(fresh,'我叫什么来着')
   expect(ask(fresh,'我叫')).toEqual(['我叫雪晴'])
 })
+
+it('abstains on weak same-language similarity but accepts strong paraphrases and lexical evidence',()=>{
+  const fact:Fact={id:'instruments',revision:7,at:1,text:'The violin lessons take place on Fridays',scope:'bot',kind:'fact'}
+  const modest=new Map([['instruments#7',.57]])
+  expect(rank([fact],'Who won the World Cup?',modest)).toEqual([])
+  expect(rank([fact],'When is my violin class?',modest)).toEqual([fact])
+  expect(rank([fact],'Which day do I learn strings?',new Map([['instruments#7',.75]]))).toEqual([fact])
+})
+
+it('journals verified tool failures without command arguments, invented results or stale status',()=>{
+  const {a,say,host,memory}=fixture()
+  const runId=say(a,'核对工程依赖').slice(5),id=randomUUID()
+  host.store.put('chat-call',id,{id,kind:'tool',state:'failed',name:'workspace_shell',runId,
+    conversationId:a.id,endedAt:Date.now(),target:'arbitrary-input-do-not-copy'})
+  host.store.enqueue('direct:'+runId,'direct',{})
+  host.store.jobState('direct:'+runId,'done')
+  memory.recordWork({id:runId,conversationId:a.id} as ChatRun)
+  const item=memory.review(a).items[0]
+  expect(item).toMatchObject({scope:'private',kind:'work'})
+  expect(item?.text).toContain('workspace_shell failed')
+  expect(item?.text).not.toMatch(/arbitrary|User confirmed/)
+  host.store.db.prepare("DELETE FROM records WHERE kind='chat-call' AND id=?").run(id)
+  expect(memory.review(a).total).toBe(0)
+})
