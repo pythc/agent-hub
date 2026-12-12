@@ -6146,7 +6146,7 @@ it('keeps Roppo private replies private and forwards only requested current file
     if(d.attachments){
       expect(await send(outside,d.attachments[0].id)).toBe(false)
       expect(await send(peer,randomUUID())).toBe(false)
-      expect(await send(peer,d.attachments[0].id)).toBe(message==='请私信转发文件给同事')
+      expect(await send(peer,d.attachments[0].id)).toBe(message==='请私信转发文件给同事，要求它读取附件并在私信中回复序号。')
       return 'ok'
     }
     if(message==='请给我发一条私信，不要在群里复述私信。'||message==='走指定渠道'){
@@ -6176,7 +6176,7 @@ it('keeps Roppo private replies private and forwards only requested current file
   await f.settle(store.get<any>('chat-roppo-message',manually.messageId).runs[0].runId)
   expect(chat.view(f.c.id,'owner').messages.filter(m=>m.text==='private follow-up')).toHaveLength(2)
   expect(rooms.view('owner',room.id).messages).toHaveLength(3)
-  for(const text of ['不要转发文件','请私信转发文件给同事']){
+  for(const text of ['不要转发文件','请私信转发文件给同事，要求它读取附件并在私信中回复序号。']){
     const file=await rooms.uploads.upload(room.id,'owner',randomUUID(),{name:'note.txt',mimeType:'text/plain'},(async function*(){yield Buffer.from('sample 42')})())
     const r=await post(text,[file.id])
     expect(rooms.uploads.roomRead(room.id,'owner',r.messageId,file.id,0)).toMatchObject({text:'sample 42'})

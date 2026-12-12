@@ -65,7 +65,9 @@ function wantsPrivateReply(text:string){
   let requested=false
   for(const part of text.split(/[。！？!?,，；;\n]/u)){
     if(/(?:只|就)在群(?:里|内)|(?:only|stay) in (?:the )?group/iu.test(part))requested=false
-    const intent=/(?:给我|向我|对我|和我)(?:发(?:一条)?|用)?(?:私信|私聊)|(?:私信|私聊|私发|私下|单独)(?:里|中)?(?:发给|告诉|回复|回|联系|通知|给)?我|(?:私信|私聊|私下)(?:里|中)?(?:回复|回我|答复)|\bsend_user\b|\bdm me\b|\b(?:send|tell|message|reply|respond)\b.{0,28}\b(?:private(?:ly)?|via dm)\b/iu.exec(part)
+    // "Ask the other bot to reply in private" describes a peer handoff.
+    // Require a first-person recipient or a standalone imperative.
+    const intent=/(?:给我|向我|对我|和我)(?:发(?:一条)?|用)?(?:私信|私聊)|(?:私信|私聊|私发|私下|单独)(?:里|中)?(?:发给|告诉|回复|回|联系|通知|给)?我|(?:^|\s)(?:请(?:你)?|麻烦你|用|在)?(?:私信|私聊|私下)(?:里|中)?(?:回复|答复)(?:$|[：:\s])|\bsend_user\b|\bdm me\b|\b(?:send|tell|message|reply to)\s+me\b.{0,28}\b(?:private(?:ly)?|via dm)\b|^\s*(?:please )?(?:respond|reply) (?:privately|via dm)\b/iu.exec(part)
     if(intent)requested=!/(?:不要|别|不许|不用|禁止|不得|do not|don['’]t|never).{0,14}$/iu.test(part.slice(0,intent.index))
   }
   return requested
