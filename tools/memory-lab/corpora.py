@@ -25,13 +25,14 @@ class Block:
     docs: List[str]
     queries: List[Question]
     language: str = 'en'
+    starts: tuple = (0,)
 
 
-MEMORY = ['lme', 'locomo', 'timl-zh', 'timl-en', 'perlt-dialogue']
-DOCUMENT = ['scifact', 'nfcorpus', 'arguana', 'scidocs']
+MEMORY = ['lme', 'locomo', 'timl-zh', 'timl-en', 'perlt-dialogue', 'qmsum']
+DOCUMENT = ['scifact', 'nfcorpus', 'arguana', 'scidocs', 'fiqa']
 
 
-def assemble(key, docs, questions, counts, language='en', omit_self=False):
+def assemble(key, docs, questions, counts, language='en', omit_self=False, starts=(0,)):
     positions = {uid: i for i, (uid, _) in enumerate(docs)}
     if len(positions) != len(docs):
         raise ValueError('ambiguous document IDs')
@@ -51,7 +52,7 @@ def assemble(key, docs, questions, counts, language='en', omit_self=False):
     if len(set(r.key for r in rows)) != len(rows):
         raise ValueError('ambiguous question IDs')
     counts['scored'] += len(rows)
-    return Block(key, [text for _, text in docs], rows, language)
+    return Block(key, [text for _, text in docs], rows, language, tuple(starts))
 
 
 def longmem(path, counts):
@@ -84,7 +85,9 @@ def locomo(path, counts):
             # Strict evaluation: do not guess at damaged evidence labels.
             queries.append((j, q['question'], q['category'],
                             dict.fromkeys(q.get('evidence', []), 1), reason))
-        yield assemble(str(i), docs, queries, counts)
+        starts = [j for j, (uid, _) in enumerate(docs) if not j or
+                  uid.split(':')[0] != docs[j-1][0].split(':')[0]]
+        yield assemble(str(i), docs, queries, counts, starts=starts)
 
 
 def timl(path, counts, lang):
@@ -95,7 +98,9 @@ def timl(path, counts, lang):
             with archive.open(fname) as f:
                 yield from map(json.loads, f)
         pool = collections.defaultdict(list)
+        starts = collections.defaultdict(list)
         for s in read('sessions'):
+            starts[s['world_id']].append(len(pool[s['world_id']]))
             for t in s['turns']:
                 pool[s['world_id']].append((t['turn_id'], t['speaker_id'] + ': ' + t['text']))
         queries = collections.defaultdict(list)
@@ -104,7 +109,7 @@ def timl(path, counts, lang):
                 j, q['prompt'], q['question_type'], dict.fromkeys(q['evidence_turn_ids'], 1),
                 'abstention' if q['unanswerable'] else None))
         for i, (world, qs) in enumerate(queries.items()):
-            yield assemble(str(i), pool[world], qs, counts, lang)
+            yield assemble(str(i), pool[world], qs, counts, lang, starts=starts[world])
 
 
 def lines(tree):
@@ -149,6 +154,24 @@ def perlt(path, counts):
                 yield assemble(f'{i}.{j}', docs, rows, counts, 'zh')
 
 
+def qmsum(path, counts):
+    with zipfile.ZipFile(path / 'QMSum.zip') as archive:
+        files = sorted(k for k in archive.namelist()
+                       if '/data/ALL/test/' in k and k.endswith('.json'))
+        for i, key in enumerate(files):
+            data = json.loads(archive.read(key))
+            docs = [(j, str(t['speaker']) + ': ' + t['content'])
+                    for j, t in enumerate(data['meeting_transcripts'])]
+            rows = []
+            for j, q in enumerate(data['specific_query_list']):
+                refs = {t: 1 for left, right in q.get('relevant_text_span', [])
+                        for t in range(int(left), int(right) + 1)}
+                rows.append((j, q['query'], 'specific', refs, None))
+            for j, q in enumerate(data['general_query_list']):
+                rows.append(('g' + str(j), q['query'], 'general', {}, 'general'))
+            yield assemble(str(i), docs, rows, counts)
+
+
 def beir(path, counts, name):
     with zipfile.ZipFile(path / (name + '.zip')) as z:
         refs = collections.defaultdict(dict)
@@ -177,7 +200,7 @@ def load(path, name):
     elif name in ('timl-zh', 'timl-en'):
         source = timl(path, counts, name[-2:])
     else:
-        source = {'lme': longmem, 'locomo': locomo, 'perlt-dialogue': perlt}[name](path, counts)
+        source = {'lme': longmem, 'locomo': locomo, 'perlt-dialogue': perlt, 'qmsum': qmsum}[name](path, counts)
     blocks = [b for b in source if b.queries]
     if not blocks or counts['total'] != sum(v for k, v in counts.items() if k != 'total'):
         raise ValueError(f'{name}: no scored questions or inconsistent counts: {counts}')

@@ -175,3 +175,56 @@ class VectorIndex:
                 residual -= (residual @ winner) * winner
             scores = matrix @ residual
         return result
+
+
+# Causal turn representation experiments. A turn has only one indexed vector.
+TURN = ('turn', 'pair', 'fixed', 'placebo', 'carry')
+
+
+def unit(x):
+    return x / max(float(np.linalg.norm(x)), 1e-9)
+
+
+def turn_vectors(chunks, lengths, starts, method):
+    """One pass in temporal order, explicitly reset on raw session boundaries."""
+    if method not in TURN:
+        raise ValueError(method)
+    if (not starts or starts[0] != 0 or list(starts) != sorted(set(starts))
+            or starts[-1] >= len(lengths) or sum(lengths) != len(chunks)):
+        raise ValueError('invalid turns')
+    sums = np.add.reduceat(chunks, np.cumsum(lengths)-lengths, axis=0)
+    raw = sums / np.maximum(np.linalg.norm(sums, axis=1, keepdims=True), 1e-9)
+    if method == 'turn':
+        return raw
+    output = np.empty_like(raw)
+    rng = np.random.default_rng(7191)
+    boundaries = set(starts)
+    for i, x in enumerate(raw):
+        if i in boundaries:
+            begin = i
+            state = x
+        elif method == 'pair':
+            state = x + raw[i-1]
+        else:
+            if method == 'fixed':
+                a = .5
+            elif method == 'placebo':
+                a = rng.random()
+            else:
+                similarities = raw[begin:i] @ x
+                previous, controls = similarities[-1], similarities[:-1]
+                a = (1. + (controls < previous).sum() + .5 * (controls == previous).sum()) / (
+                    2. + len(controls))
+            state = x + a * state
+        output[i] = unit(state)
+    return output
+
+
+class TurnIndex:
+    def __init__(self, chunks, lengths, starts, method):
+        self.matrix = turn_vectors(chunks, lengths, starts, method)
+
+    def search(self, query, k=10, excluded=-1):
+        if excluded >= 0:
+            raise ValueError('prepare only the permitted session first')
+        return best(self.matrix @ query, k)

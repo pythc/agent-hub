@@ -7,7 +7,11 @@ from time import perf_counter
 
 import numpy as np
 from corpora import MEMORY, DOCUMENT, load, signature
-from retrievers import ALL, VECTOR, TextIndex, VectorIndex
+from retrievers import ALL, VECTOR, TURN, TextIndex, TurnIndex, VectorIndex
+
+
+ENCODED = VECTOR + TURN
+DIALOGUES = ('locomo', 'timl-zh', 'timl-en', 'qmsum')
 
 
 def metrics(ranking, gold):
@@ -30,21 +34,24 @@ def metrics(ranking, gold):
 
 def evaluate(name, blocks, method, cache=None):
     doc_offset = chunk_offset = q_offset = 0
-    if method in VECTOR:
+    if method in ENCODED:
         if str(cache['signature']) != signature(blocks):
             raise ValueError('different corpus order or text')
         docs, sizes, queries = cache['docs'], cache['lengths'], cache['queries']
     for block in blocks:
-        if method in VECTOR:
+        if method in ENCODED:
             lengths = sizes[doc_offset:doc_offset+len(block.docs)]
             end = chunk_offset + lengths.sum()
-            index = VectorIndex(docs[chunk_offset:end], lengths, method)
+            if method in TURN:
+                index = TurnIndex(docs[chunk_offset:end], lengths, block.starts, method)
+            else:
+                index = VectorIndex(docs[chunk_offset:end], lengths, method)
             chunk_offset = end
             doc_offset += len(block.docs)
         else:
             index = TextIndex(block.docs, method)
         for q in block.queries:
-            x = queries[q_offset] if method in VECTOR else q.text
+            x = queries[q_offset] if method in ENCODED else q.text
             q_offset += 1
             t = perf_counter()
             ranking = index.search(x, k=10, excluded=q.excluded)
@@ -54,22 +61,24 @@ def evaluate(name, blocks, method, cache=None):
             yield {'block': block.key, 'qid': q.key, 'kind': q.kind, 'gold_n': len(q.gold),
                    'pool': len(block.docs) - int(q.excluded >= 0), 'order': ranking,
                    'us': round(1e6 * elapsed, 1), **metrics(ranking, q.gold)}
-    if method in VECTOR:
+    if method in ENCODED:
         assert (doc_offset, chunk_offset, q_offset) == (len(sizes), len(docs), len(queries))
 
 
 def run(args, name):
     blocks, counts = load(args.data, name)
-    targets = args.methods or list(ALL)
+    targets = args.methods or list(ALL + TURN)
     output = args.output / name
     output.mkdir(exist_ok=True, parents=True)
     (output / 'counts.json').write_text(json.dumps(counts))
     for method in targets:
-        if method == 'recent' and name not in ['lme', 'locomo', 'timl-zh', 'timl-en']:
+        if method in TURN and name not in DIALOGUES:
+            continue
+        if method == 'recent' and name not in DIALOGUES + ('lme',):
             continue
         start = perf_counter()
         cache = None
-        if method in VECTOR:
+        if method in ENCODED:
             cache = np.load(args.cache / (name + '.npz'), allow_pickle=False)
         rows = list(evaluate(name, blocks, method, cache))
         info = {'dataset': name, 'method': method, 'seconds': perf_counter()-start}
@@ -89,7 +98,7 @@ if __name__ == '__main__':
     p.add_argument('--data', type=Path, required=True)
     p.add_argument('--cache', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--methods', nargs='+', choices=ALL)
+    p.add_argument('--methods', nargs='+', choices=ALL + TURN)
     p.add_argument('datasets', nargs='+', choices=DOCUMENT + MEMORY)
     args = p.parse_args()
     for dataset in args.datasets:
