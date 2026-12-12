@@ -1,14 +1,16 @@
 import {execFileSync} from 'node:child_process'
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {afterEach, expect, it} from 'vitest'
+import {afterEach, expect, it, vi} from 'vitest'
 import {configSchema, loadConfig} from '../src/config.ts'
 import {clientConfig, installClient} from '../src/clients.ts'
 import {personalDirectory} from '../src/product-paths.ts'
 import {branchKey, canPublishBranch, isDeliveryBranch, managedBranch, matchesTaskBranch} from '../src/delivery-branch.ts'
 import {managedWorkspacePath, prepareWorkspace} from '../src/workspace.ts'
 import {Store} from '../src/store.ts'
+import {Settings} from '../src/settings.ts'
+import {prepareGitHome} from '../src/git-identity.ts'
 
 const roots:string[] = []
 function fixture() {
@@ -50,12 +52,39 @@ it('keeps configuration and MCP credentials in the same installation and respect
   expect(loadConfig(file).stateDir).toBe(join(root,'custom'))
 })
 
-it('updates only the old stock commit identity when loading saved settings', () => {
-  const defaults={commitName:'Super-agent',commitEmail:'superagent@localhost.invalid'}
-  const parse=(delivery:object)=>configSchema.shape.delivery.parse(delivery)
-  expect(parse(defaults)).toMatchObject({commitName:'Roppo',commitEmail:'roppo@localhost.invalid'})
-  const custom={...defaults,commitEmail:'author@example.org'}
-  expect(parse(custom)).toMatchObject(custom)
+it.each([
+  {commitName:'Super-agent',commitEmail:'superagent@localhost.invalid'},
+  {commitName:'Roppo',commitEmail:'roppo@localhost.invalid'}
+])('drops only the complete $commitName placeholder on startup and supports restoring Git defaults', defaults => {
+  const root=fixture(), store=new Store(join(root,'state.db'))
+  const config=configSchema.parse({stateDir:root,sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]})
+  const original={...config.delivery,branchPrefix:'my-team/'}
+  try {
+    store.put('settings','current',{revision:4,config:{...config,delivery:{...original,...defaults}}})
+    const settings=new Settings(store,config)
+    expect(settings.current().config.delivery).toEqual(original)
+    const custom={...original,...defaults,commitEmail:'author@example.org'}
+    expect(settings.save(4,{delivery:custom}).config.delivery).toEqual(custom)
+    expect(settings.save(5,{delivery:original}).config.delivery).toEqual(original)
+    expect(new Settings(store,config).current().config.delivery).toEqual(original)
+  } finally {store.close()}
+})
+
+it('keeps Git defaults separate from the application checkout, and carries only identity fields into a temporary HOME',()=>{
+  const root=fixture(), file=join(root,'global-config'), home=fixture(), custom=fixture()
+  vi.stubEnv('GIT_CONFIG_GLOBAL',file)
+  try {
+    prepareGitHome(root,{})
+    expect(existsSync(join(root,'.gitconfig'))).toBe(false)
+    const raw='[user]\nname = Global Owner\nemail = owner@example.test\n[credential]\nhelper = private-helper\n'
+    writeFileSync(file,raw)
+    prepareGitHome(home,{})
+    prepareGitHome(custom,{commitEmail:'override@example.test'})
+    const read=(dir:string)=>execFileSync('git',['config','--file',join(dir,'.gitconfig'),'--list'],{encoding:'utf8'}).trim()
+    expect(read(home)).toBe('user.name=Global Owner\nuser.email=owner@example.test')
+    expect(read(custom)).toBe('user.name=Global Owner\nuser.email=override@example.test')
+    expect(readFileSync(file,'utf8')).toBe(raw)
+  } finally {vi.unstubAllEnvs()}
 })
 
 it('does not add a duplicate MCP server for a client with an earlier installation', () => {
@@ -85,7 +114,8 @@ it('creates real worktrees under the active prefix and keeps old and pinned bran
   try {
     const branch=managedBranch('a')
     expect(branch).toMatch(/^roppo\/[a-f0-9]{20}$/)
-    expect(config.delivery).toMatchObject({commitName:'Roppo',commitEmail:'roppo@localhost.invalid'})
+    expect(config.delivery).not.toHaveProperty('commitName')
+    expect(config.delivery).not.toHaveProperty('commitEmail')
     expect(git(await prepareWorkspace(config,config.sources[0]!,'a'),'branch','--show-current')).toBe(branch)
     config.delivery.branchPrefix='feature_2/'
     const next=managedBranch('b',config.delivery.branchPrefix)

@@ -43,7 +43,10 @@ async function draft(runtime:Runtime,id:string,sourceId:string,title:string,body
       const stats=await git('diff','--cached','--numstat')
       const lines=stats.split('\n').reduce((sum,line)=>sum+line.split('\t').slice(0,2).reduce((n,v)=>n+(v==='-'?10000:Number(v)),0),0)
       if(lines>runtime.config.delivery.maxDraftLines)throw Error('Draft delivery exceeds configured changed-line limit')
-      await git('-c','user.name='+runtime.config.delivery.commitName,'-c','user.email='+runtime.config.delivery.commitEmail,'-c','commit.gpgsign=false','commit','-m',commitSubject(title,runtime.config.delivery.commitStyle))
+      const {commitName,commitEmail,commitStyle}=runtime.config.delivery
+      await git(...(commitName ? ['-c','user.name='+commitName] : []),
+        ...(commitEmail ? ['-c','user.email='+commitEmail] : []),
+        '-c','commit.gpgsign=false','commit','-m',commitSubject(title,commitStyle))
     }
     assertLive()
     const sha=await git('rev-parse','HEAD')

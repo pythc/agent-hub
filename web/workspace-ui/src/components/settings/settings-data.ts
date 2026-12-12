@@ -15,8 +15,8 @@ export interface DeliverySettings {
   authorization: 'per-head' | 'policy';
   autoMerge: boolean;
   method: 'squash' | 'merge' | 'rebase';
-  commitName: string;
-  commitEmail: string;
+  commitName?: string;
+  commitEmail?: string;
   requireChecks: boolean;
   requiredReviewers: string[];
   maxChangedLines: number;

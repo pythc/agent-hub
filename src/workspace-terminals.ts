@@ -7,6 +7,7 @@ import { hostPrivateFiles } from './private-files.ts'
 import { hostShellCommand, sandboxCommand, sandboxEnvironment } from '#roppo-harness'
 import { directSandboxCommand, directSandboxTempRoot } from './direct-sandbox.ts'
 import { linkedGitDirectory } from './work.ts'
+import { prepareGitHome } from './git-identity.ts'
 export type { TerminalScope } from '#roppo-harness'
 function terminalDescendants(pid:number) {
   const table=execFileSync('/bin/ps',['-A','-o','pid=,ppid=,comm='],{encoding:'utf8',timeout:1000,maxBuffer:4*1024*1024})
@@ -32,7 +33,8 @@ function endShell(pty: TerminalProcess) {
 
 export class WorkspaceTerminals extends TerminalSessions {
   get sandboxedEnabled() { return this.enabled && this.config.work.sandboxDriver!=='disabled' }
-  constructor(private config: Config, current:(scope:TerminalScope)=>TerminalScope, enabled:boolean) {
+  constructor(private config: Config, current:(scope:TerminalScope)=>TerminalScope, enabled:boolean,
+    gitSource?:(conversation:string)=>string|undefined) {
     const require = createRequire(import.meta.url)
     super({
       screen(cols,rows) {
@@ -62,6 +64,8 @@ export class WorkspaceTerminals extends TerminalSessions {
         const command = 'exec ' + shell + (isZsh ? ' -d' : isBash ? ' --noprofile --rcfile "$HOME/.bashrc"' : '') + ' -i'
         if (scope.localCommands !== undefined && (!scope.localCommands || !network || !config.work.network))
           throw new ChatError('terminal_unavailable', 'Host terminals require a writable, network-enabled workspace.',403)
+        if (scope.localCommands && scope.sandbox==='workspace-write')
+          prepareGitHome(scratch,{source:gitSource?.(scope.conversation),...config.delivery})
         const launch: ReturnType<typeof sandboxCommand> = scope.commandMode==='srt'
           ? directSandboxCommand({cwd:scope.cwd,scratch,command,interactive:true,privateState:config.stateDir,
               localFileAccess:!scope.taskId || scope.localFileAccess, privatePaths:hostPrivateFiles(),

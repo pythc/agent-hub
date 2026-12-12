@@ -161,6 +161,7 @@ realSandbox('hands off actual commits, repairs a merge and failed clean test, an
   const bundle=await fetch(server.url+path+'/bundle',{headers:auth}),file=join(f.repo,'candidate.bundle')
   writeFileSync(file,Buffer.from(await bundle.arrayBuffer()))
   git(f.repo,'fetch',file,'refs/heads/commits/'+second.head)
+  expect(git(f.repo,'log','-1','--format=%an <%ae>|%cn <%ce>','FETCH_HEAD')).toBe('Project <project@example.com>|Project <project@example.com>')
   expect(git(f.repo,'show','FETCH_HEAD:mode.txt')).toBe('both')
   expect(git(f.repo,'show','FETCH_HEAD:release-note')).toBe('reviewed')
   const signup=await fetch(server.url+'/account/setup',{method:'POST',headers:{...auth,origin:server.url,'content-type':'application/json'},body:JSON.stringify({username:'project-owner',displayName:'Owner',password:'project review fixture password'})})

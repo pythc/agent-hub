@@ -54,6 +54,8 @@ function seedRepository(cwd:string){
 }
 it.skipIf(!supported)('prepares one Git checkout per ticket and lets the offline Worker review and commit its fix',async()=>{
  const f=fixture(),base=seedRepository(f.cwd),source=f.config.sources[0]!
+ git(f.cwd,'config','user.name','Project Owner')
+ git(f.cwd,'config','user.email','owner@example.test')
  source.sandbox='workspace-write'
  source.workspace={mode:'directory',prepare:{command:'/bin/sh',args:[fileURLToPath(new URL('../examples/prepare-git-repo.sh',import.meta.url))]}}
  const cwd=await prepareWorkspace(f.config,source,f.owner.ticketId),owner={...f.owner,cwd}
@@ -64,6 +66,7 @@ it.skipIf(!supported)('prepares one Git checkout per ticket and lets the offline
  const ended=await settle(f,job.id),output=f.manager.read(owner,job.id).output
  expect(ended.exitCode,output).toBe(0)
  const repo=join(cwd,'repo'),head=git(repo,'rev-parse','HEAD')
+ expect(git(repo,'log','-1','--format=%an <%ae>')).toBe('Project Owner <owner@example.test>')
  expect(output).toContain(base);expect(output).toContain('+patched');expect(output).toContain(head);expect(output).not.toContain('xcrun_db')
  expect(git(repo,'rev-parse','HEAD^')).toBe(base)
  expect(git(repo,'status','--porcelain')).toBe('')

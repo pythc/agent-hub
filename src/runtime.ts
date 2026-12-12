@@ -374,13 +374,21 @@ export class Runtime {
     this.manager=new WorkerManager(this)
     this.subscriptions=new SubscriptionAccounts(config.stateDir)
     this.chat=new ChatSessions(this)
+    const gitSource=(conversation:string)=>{
+      const workspace=this.direct.workspaces.manager.get(conversation)
+      return workspace && workspace.source!==workspace.cwd ? workspace.source : undefined
+    }
     this.terminals=new WorkspaceTerminals(config,s=>s.taskId ? this.direct.taskTerminalScope(s.taskId) : this.chat.terminalScope(s.conversation,s.owner),
-      options.workspaceTerminals!==false && process.platform!=='win32')
+      options.workspaceTerminals!==false && process.platform!=='win32',gitSource)
     this.direct=new DirectHarness(this,request=>this.runModel(request),connectorJournal(this.store))
     this.heartbeat=new Heartbeat(this,this.clock)
     this.browser=new BrowserManager(this,options.browserDriver)
     this.desktop=new CuaDesktop(this)
     this.work=new WorkManager(this.store,config,{valid:owner=>this.validWork(owner),
+      directGitSource:owner=>{
+        const run=this.store.get<ChatRun>('chat-run',owner.assignmentId)
+        return run && gitSource(run.conversationId)
+      },
       agentChanged:item=>this.direct.assistantChanged(item),
       directApprovalMode:owner=>this.chat.permissionActor(owner.assignmentId)?.mode,validChildCommandMount:(owner,tool)=>this.direct.validChildCommandMount(owner,tool),attachmentPaths:owner=>isDirectWork(owner.ticketId)?this.direct.attachmentPaths(owner):[],canReadInput:(file,owner)=>this.chat.retained.canReadInput(file,owner),
       capturePatches:owner=>isDirectWork(owner.ticketId)?this.direct.capturePatches(owner):this.chat.canDeliverWorkerFiles(owner.ticketId),

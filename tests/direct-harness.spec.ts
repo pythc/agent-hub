@@ -5174,22 +5174,48 @@ it('keeps project exploration read-only through scoped file tools', async () => 
   expect(readFileSync(join(f.cwd,'related.txt'),'utf8')).toBe('work in progress')
 })
 
+it('uses the selected project Git identity for Direct commits without copying other settings',async()=>{
+  const f=projectFixture(async r=>{
+    const run=await use(r,'workspace_shell',{command:[
+      'set -e',
+      'if git config --global --get credential.helper >/dev/null; then exit 1; fi',
+      'git commit -q --allow-empty -m test',
+      'git show -s --format="%an <%ae>|%cn <%ce>"'
+    ].join('\n')})
+    expect(run.exitCode,run.output).toBe(0)
+    expect(run.output).toContain('Dev "A" Team <dev@example.test>|Dev "A" Team <dev@example.test>')
+    return 'done'
+  })
+  const git=(...args:string[])=>execFileSync('git',args,{cwd:f.source,encoding:'utf8'}).trim()
+  git('init','-q')
+  git('config','user.name','Dev "A" Team')
+  git('config','user.email','dev@example.test')
+  git('config','credential.helper','private-fixture')
+  git('-c','commit.gpgsign=false','commit','--allow-empty','-qm','initial')
+  const before=readFileSync(join(f.source,'.git/config'),'utf8')
+  f.h.chat.setApprovalMode('owner','full')
+  await f.settle(f.send('commit'))
+  expect(git('log','-1','--format=%s')).toBe('initial')
+  expect(readFileSync(join(f.source,'.git/config'),'utf8')).toBe(before)
+})
+
 it.runIf(process.platform==='darwin')('forks the dirty project and Git index, edits and builds privately and returns its outputs',async()=>{
   const git=(...args:string[])=>execFileSync('git',args,{cwd:f.cwd,encoding:'utf8'}).trim()
   let checked=false
   const f=projectFixture(async r=>{
     if(r.role==='subagent'){
-      const run=await use(r,'workspace_shell',{command:'git status --porcelain && git show :entry.ts && cat entry.ts && cat new.txt > output.txt && test ! -e gone'})
+      const run=await use(r,'workspace_shell',{command:'git var GIT_AUTHOR_IDENT && git status --porcelain && git show :entry.ts && cat entry.ts && cat new.txt > output.txt && test ! -e gone'})
       expect(run.exitCode,run.output).toBe(0)
+      expect(run.output).toContain('Project Owner <dev@example.test>')
       for(const text of ['MM entry.ts',' D gone','?? new.txt','staged','working'])expect(run.output).toContain(text)
       const opened=await use(r,'workspace_terminal',{action:'open',label:'private'})
-      await use(r,'workspace_terminal',{action:'run',sessionId:opened.id,command:'echo built > from-terminal.txt'})
+      await use(r,'workspace_terminal',{action:'run',sessionId:opened.id,command:'who=$(git var GIT_COMMITTER_IDENT) && echo "$who" > from-terminal.txt'})
       for(let i=0;i<35;i++){
         const value=await r.onTool!('direct_read',{path:'from-terminal.txt'},randomUUID())
         if(value.success)break
         await new Promise(done=>setTimeout(done,50))
       }
-      expect((await use(r,'direct_read',{path:'from-terminal.txt'})).text).toContain('built')
+      expect((await use(r,'direct_read',{path:'from-terminal.txt'})).text).toContain('Project Owner <dev@example.test>')
       const source=await use(r,'direct_read',{path:'entry.ts'})
       await use(r,'file_patch',{path:'entry.ts',revision:source.revision,edits:[{oldText:'working',newText:'private'}]})
       expect((await use(r,'direct_read',{path:'entry.ts'})).text).toBe('private')
@@ -5207,6 +5233,8 @@ it.runIf(process.platform==='darwin')('forks the dirty project and Git index, ed
   })
   f.h.chat.setApprovalMode('owner','full')
   git('init','-q')
+  git('config','user.name','Project Owner')
+  git('config','user.email','dev@example.test')
   writeFileSync(join(f.cwd,'entry.ts'),'base')
   writeFileSync(join(f.cwd,'gone'),'removed')
   git('add','.')

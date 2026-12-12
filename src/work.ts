@@ -85,6 +85,7 @@ export interface WorkItem extends WorkOwner {
 }
 export interface WorkHooks {
  agentChanged?(item:WorkItem):void
+ directGitSource?(owner:WorkOwner):string|undefined
  directApprovalMode?(owner:WorkOwner):import('./chat-permissions.ts').ApprovalMode|undefined
  validChildCommandMount?(owner:WorkOwner,tool:ShellTool):boolean
  valid(owner:WorkOwner):boolean
@@ -312,7 +313,10 @@ export class WorkManager {
    const spec=join(this.directory,item.id+'.spec.json')
    const gitDirectory=owner.cwd===projectWorkspace(this.config.stateDir,owner.ticketId)?undefined:linkedGitDirectory(owner.cwd)
    const attachments=scopedChild ? [] : this.store.list<any>('asset').filter(a=>a.ticketId===owner.ticketId&&(a.kind!=='chat-artifact-input'||this.hooks.canReadInput?.(a,owner))).map(a=>a.path).concat(this.hooks.attachmentPaths?.(owner)??[])
-   writeFileSync(spec,JSON.stringify({id:item.id,latex,inputMode,patchRoots:patchRoots.map(root=>({root,index:roots.indexOf(root)})),command,cwd:owner.cwd,sandbox:owner.sandbox,codex:this.config.codex,hostExecution,commandSandbox,localFileAccess:hostExecution && (!scopedChild || localFileAccess),sandboxDriver:this.config.work.sandboxDriver,network:this.config.work.network&&(owner.network??true),privateState:this.config.stateDir,privatePaths:hostPrivateFiles(),gitDirectory,attachments,writablePaths,hostPid:process.pid,hostLock:join(this.config.stateDir,'host.lock'),directory:this.directory,maxOutputBytes:this.config.work.maxOutputBytes}),{mode:0o600,flag:'wx'})
+   const {commitName,commitEmail}=this.config.delivery
+   const gitProfile=hostExecution && shellTool==='workspace_shell' && !latex
+    ? {source:this.hooks.directGitSource?.(owner),commitName,commitEmail} : undefined
+   writeFileSync(spec,JSON.stringify({id:item.id,latex,inputMode,gitProfile,patchRoots:patchRoots.map(root=>({root,index:roots.indexOf(root)})),command,cwd:owner.cwd,sandbox:owner.sandbox,codex:this.config.codex,hostExecution,commandSandbox,localFileAccess:hostExecution && (!scopedChild || localFileAccess),sandboxDriver:this.config.work.sandboxDriver,network:this.config.work.network&&(owner.network??true),privateState:this.config.stateDir,privatePaths:hostPrivateFiles(),gitDirectory,attachments,writablePaths,hostPid:process.pid,hostLock:join(this.config.stateDir,'host.lock'),directory:this.directory,maxOutputBytes:this.config.work.maxOutputBytes}),{mode:0o600,flag:'wx'})
    try{
     const child=startSandboxRunner(spec,!!inputMode)
     this.runners.set(item.id,child)

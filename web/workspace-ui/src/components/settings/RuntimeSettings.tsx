@@ -128,8 +128,9 @@ export function GitSettings() {
             <SettingsSegments label="发布授权" value={delivery.authorization} choices={[[ 'per-head', '逐提交'], ['policy', '按策略']]}
               disabled={action.busy || !delivery.workerPublish} onChange={authorization => save({ authorization })} />
           </SettingsRow>
-          <SettingsDisclosure title="提交身份" description={delivery.commitName + ' · ' + delivery.commitEmail}>
-            <CommitIdentity delivery={delivery} save={save} saving={action.busy} />
+          <SettingsDisclosure title="提交身份" description={delivery.commitName || delivery.commitEmail
+            ? [delivery.commitName ?? 'Git 用户名', delivery.commitEmail ?? 'Git 邮箱'].join(' · ') : '跟随 Git 配置'}>
+            <CommitIdentity key={current.revision} delivery={delivery} save={save} saving={action.busy} />
           </SettingsDisclosure>
         </>}
       </SettingsSection>
@@ -191,15 +192,22 @@ function BranchPreferences({ delivery, saving, save }: DeliveryFormProps) {
 }
 
 function CommitIdentity({ delivery, save, saving }: DeliveryFormProps) {
-  const [name, setName] = useState(delivery.commitName);
-  const [email, setEmail] = useState(delivery.commitEmail);
+  const [name, setName] = useState(delivery.commitName ?? '');
+  const [email, setEmail] = useState(delivery.commitEmail ?? '');
+  const commitName = name.trim() || undefined;
+  const commitEmail = email.trim() || undefined;
+  const unchanged = commitName === delivery.commitName && commitEmail === delivery.commitEmail;
   return <form className="settings-form" onSubmit={event => {
     event.preventDefault();
-    save({ commitName: name.trim(), commitEmail: email.trim() });
+    save({ commitName, commitEmail });
   }}>
-    <SettingsField label="作者名称"><SettingsInput label="作者名称" value={name} onChange={setName} /></SettingsField>
-    <SettingsField label="提交邮箱"><SettingsInput label="提交邮箱" value={email} onChange={setEmail} /></SettingsField>
-    <div className="settings-form-footer"><SettingsButton type="submit" disabled={saving || !name.trim() || !email.includes('@')}>保存提交身份</SettingsButton></div>
+    <SettingsField label="作者名称"><SettingsInput label="作者名称" placeholder="跟随 Git 配置" value={name} onChange={setName} /></SettingsField>
+    <SettingsField label="提交邮箱"><SettingsInput label="提交邮箱" placeholder="跟随 Git 配置" value={email} onChange={setEmail} /></SettingsField>
+    <div className="settings-form-footer">
+      {(delivery.commitName || delivery.commitEmail) && <SettingsButton type="button" disabled={saving}
+        onClick={() => save({ commitName: undefined, commitEmail: undefined })}>恢复默认</SettingsButton>}
+      <SettingsButton type="submit" disabled={saving || unchanged || (!!commitEmail && !commitEmail.includes('@'))}>保存提交身份</SettingsButton>
+    </div>
   </form>;
 }
 interface DeliveryFormProps { delivery: DeliverySettings; save: (patch: Partial<DeliverySettings>) => void; saving: boolean }

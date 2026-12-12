@@ -8,6 +8,7 @@ import {hostShellCommand,sandboxCommand,sandboxEnvironment} from '#roppo-harness
 import {directSandboxCommand,directSandboxTempRoot} from './direct-sandbox.ts'
 import {stopWindowsProcessTree} from './sandbox.ts'
 import {beginWorkPatch} from './work-patch-capture.ts'
+import {prepareGitHome} from './git-identity.ts'
 const spec=JSON.parse(readFileSync(process.argv[2]!,'utf8'))
 const output=openSync(join(spec.directory,spec.id+'.output'),'a',0o600)
 let bytes=0,droppedBytes=0,stopping=false,killTimer:ReturnType<typeof setTimeout>|undefined
@@ -19,6 +20,7 @@ function publishResult(exitCode:number|null,signal:NodeJS.Signals|null,error?:st
  renameSync(temporary,destination)
 }
 try{
+ if(spec.gitProfile)prepareGitHome(scratch,spec.gitProfile)
  launch=spec.latex ? latexCommand({...spec,scratch})
   : spec.commandSandbox ? directSandboxCommand({...spec,scratch,interactive:spec.inputMode==='terminal'})
   : spec.hostExecution ? hostShellCommand(spec.command) : sandboxCommand({...spec,scratch})

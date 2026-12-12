@@ -113,11 +113,15 @@ export const configSchema = z.object({
     branchPrefix:z.string().regex(/^[a-z][a-z0-9_-]{0,31}\/$/).optional(),
     protectedBranches:z.array(z.string().regex(/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\/\*)?$/).max(100)).max(64).optional(),
     commitStyle:z.enum(['conventional','chinese','plain']).optional(),
-    workerPublish:z.boolean().default(false),authorization:z.enum(['per-head','policy']).default('per-head'),maxDraftLines:z.number().int().min(1).default(100000),commitName:z.string().min(1).default('Roppo'),commitEmail:z.string().email().default('roppo@localhost.invalid'),automatedReviewers:z.array(z.string()).default([]),maxReviewRounds:z.number().int().min(1).max(10).default(3),autoMerge:z.boolean().default(false),mergeGh:z.string().optional(),requiredReviewers:z.array(z.string()).default([]),maxChangedLines:z.number().int().min(1).default(200),requireChecks:z.boolean().default(true),method:z.enum(['squash','merge','rebase']).default('squash')}).strict()
-    // Previous installs serialized both defaults into the live settings snapshot.
-    // Do not rewrite a user-supplied identity or an existing task's branch.
-    .overwrite(delivery=>delivery.commitName==='Super-agent' && delivery.commitEmail==='superagent@localhost.invalid'
-      ? {...delivery,commitName:'Roppo',commitEmail:'roppo@localhost.invalid'} : delivery)
+    commitName:z.string().min(1).optional(),
+    commitEmail:z.string().email().optional(),
+    workerPublish:z.boolean().default(false),authorization:z.enum(['per-head','policy']).default('per-head'),maxDraftLines:z.number().int().min(1).default(100000),automatedReviewers:z.array(z.string()).default([]),maxReviewRounds:z.number().int().min(1).max(10).default(3),autoMerge:z.boolean().default(false),mergeGh:z.string().optional(),requiredReviewers:z.array(z.string()).default([]),maxChangedLines:z.number().int().min(1).default(200),requireChecks:z.boolean().default(true),method:z.enum(['squash','merge','rebase']).default('squash')}).strict()
+    // Older versions persisted these complete placeholder pairs in settings/current.
+    .overwrite(delivery=>{
+      const {commitName,commitEmail,...rest}=delivery
+      return (commitName==='Super-agent' && commitEmail==='superagent@localhost.invalid') ||
+        (commitName==='Roppo' && commitEmail==='roppo@localhost.invalid') ? rest : delivery
+    })
     .prefault({}),
   watchdog: watchdogConfigSchema,
   prompts: z.object({ shared:z.string().default(''), router:z.string().default(''), worker:z.string().default(''), delivery:z.string().default(''),
