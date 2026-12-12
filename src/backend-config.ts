@@ -16,7 +16,7 @@ const apiBase=z.string().url().superRefine((s,ctx)=>{
 export const parametersSchema=z.record(z.string(),z.unknown()).superRefine((p,ctx)=>{
  const reserved=['model','messages','input','instructions','system','tools','tool_choice','stream','store','previous_response_id','conversation','include','response_format','n','max_tokens','max_completion_tokens','max_output_tokens']
  if(Object.keys(p).some(k=>reserved.includes(k)))ctx.addIssue({code:'custom',message:'Provider parameters cannot replace managed model, history, tools or output configuration'})
- for(const key of ['output_config','text'])if(key in p){const value=p[key];if(!value||typeof value!=='object'||Array.isArray(value)||'format'in value)ctx.addIssue({code:'custom',message:key+' accepts provider options but its format is managed by AgentHub'})}
+ for(const key of ['output_config','text'])if(key in p){const value=p[key];if(!value||typeof value!=='object'||Array.isArray(value)||'format'in value)ctx.addIssue({code:'custom',message:key+' accepts provider options but its format is managed by Roppo'})}
 })
 export const effortSchema=z.enum(reasoningEfforts)
 export const agentOptionsSchema=z.object({

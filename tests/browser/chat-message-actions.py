@@ -20,9 +20,9 @@ def open_chat(browser, width, touch=False, dark=False):
     ctx = browser.new_context(viewport={'width': width, 'height': 900}, has_touch=touch,
                               is_mobile=touch, reduced_motion='reduce', timezone_id='Asia/Shanghai')
     ctx.add_cookies([{'name': name, 'value': value, 'url': base}])
-    ctx.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN')")
+    ctx.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN')")
     if dark:
-        ctx.add_init_script("localStorage.setItem('agenthub.configuration.theme','dark')")
+        ctx.add_init_script("localStorage.setItem('roppo.configuration.theme','dark')")
     page = ctx.new_page()
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.goto(base + '/chat', wait_until='networkidle')

@@ -10,7 +10,7 @@ import {BackendRegistry} from '../src/backends/registry.ts'
 import {activateBackendPackages,buildBackendPackage} from '../src/backends/plugin-package.ts'
 const [file,destination]=process.argv.slice(2)
 if(!file||!destination)throw Error('Use execution-plugin-lifecycle-smoke.ts <dedicated-codex-plugin-config.json> <new-private-output-directory>')
-const root=resolve(destination),phase=process.env.AGENTHUB_EXECUTION_PHASE
+const root=resolve(destination),phase=process.env.ROPPO_EXECUTION_PHASE
 if(phase===undefined){
  if(existsSync(root))throw Error('Use a fresh evidence directory')
  mkdirSync(join(root,'workspace'),{recursive:true,mode:0o700})
@@ -19,7 +19,7 @@ if(phase===undefined){
  const v1=await buildBackendPackage(entry,manifest,join(root,'v1')),v2=await buildBackendPackage(entry,{...manifest,version:'1.0.1'},join(root,'v2'))
  writeFileSync(join(root,'plan.json'),JSON.stringify({v1,v2,first:randomUUID(),second:randomUUID()}),{mode:0o600})
  for(let n=0;n<3;n++)await new Promise<void>((ok,fail)=>{
-  const child=spawn(process.execPath,['--import','tsx',fileURLToPath(import.meta.url),file,root],{env:{...process.env,AGENTHUB_EXECUTION_PHASE:String(n)},stdio:'inherit'})
+  const child=spawn(process.execPath,['--import','tsx',fileURLToPath(import.meta.url),file,root],{env:{...process.env,ROPPO_EXECUTION_PHASE:String(n)},stdio:'inherit'})
   child.on('error',fail);child.on('exit',code=>code===0?ok():fail(Error('Lifecycle phase '+n+' failed: '+code)))
  })
  const phases=[0,1,2].map(n=>JSON.parse(readFileSync(join(root,n+'.json'),'utf8')))

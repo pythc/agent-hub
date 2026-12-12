@@ -15,24 +15,24 @@ import type {Trigger} from '../plugins/sdk.ts'
 
 const phase=process.argv[2],out=resolve(process.argv[3]??'.local/plugin-slack-live')
 assert(['listen','resume'].includes(phase??''),'Use listen or resume')
-assert.equal(process.env.AGENTHUB_LIVE_SEND,'1','Explicit live-send opt-in is required')
-const channel=process.env.AGENTHUB_TEST_SLACK_CHANNEL??'',team=process.env.AGENTHUB_TEST_SLACK_TEAM??''
+assert.equal(process.env.ROPPO_LIVE_SEND,'1','Explicit live-send opt-in is required')
+const channel=process.env.ROPPO_TEST_SLACK_CHANNEL??'',team=process.env.ROPPO_TEST_SLACK_TEAM??''
 assert(/^[CG][A-Z0-9]+$/.test(channel)&&/^T[A-Z0-9]+$/.test(team),'Explicit authorized channel and workspace are required')
-assert(process.env.AGENTHUB_SLACK_BOT_TOKEN&&process.env.AGENTHUB_SLACK_APP_TOKEN,'Bot and Socket Mode credentials are required')
+assert(process.env.ROPPO_SLACK_BOT_TOKEN&&process.env.ROPPO_SLACK_APP_TOKEN,'Bot and Socket Mode credentials are required')
 mkdirSync(out,{recursive:true,mode:0o700})
 const write=(name:string,data:unknown)=>writeFileSync(join(out,name+'.json'),JSON.stringify(data,null,2)+'\n',{mode:0o600})
 const read=(name:string)=>JSON.parse(readFileSync(join(out,name+'.json'),'utf8'))
 const root=fileURLToPath(new URL('../',import.meta.url)),pkgDir=join(out,'package')
 const pkg=existsSync(pkgDir)?readPluginPackage(pkgDir):await buildPluginPackage(join(root,'plugins/slack/index.ts'),JSON.parse(readFileSync(join(root,'plugins/slack/manifest.json'),'utf8')),pkgDir)
 const run=createHash('sha256').update(out+pkg.digest).digest('hex').slice(0,12)
-const marker=(stage:string)=>'[AgentHub Slack validation '+run+' '+stage+']'
-const config=configSchema.parse({stateDir:join(out,'state'),work:{sandboxDriver:'seatbelt'},sourcePlugins:[{directory:pkg.directory,digest:pkg.digest}],sources:[{id:'slack-live',kind:'slack',cwd:out,allowedActors:[],options:{channels:[channel],teamId:team,tokenEnv:'AGENTHUB_SLACK_BOT_TOKEN',appTokenEnv:'AGENTHUB_SLACK_APP_TOKEN'}}]})
+const marker=(stage:string)=>'[Roppo Slack validation '+run+' '+stage+']'
+const config=configSchema.parse({stateDir:join(out,'state'),work:{sandboxDriver:'seatbelt'},sourcePlugins:[{directory:pkg.directory,digest:pkg.digest}],sources:[{id:'slack-live',kind:'slack',cwd:out,allowedActors:[],options:{channels:[channel],teamId:team,tokenEnv:'ROPPO_SLACK_BOT_TOKEN',appTokenEnv:'ROPPO_SLACK_APP_TOKEN'}}]})
 const store=new Store(join(config.stateDir,'live.sqlite')),source=(await SourceRegistry.load(config)).create(config.sources[0]!) as ProcessSource
 source.attach(store)
 const context:SourceContext={store,receive(t){store.triggers.save(t)},change(e){store.put('acceptance-change',e.id,e)},bind(){throw Error('Unexpected binding request')},closed(){throw Error('Unexpected close request')}}
 const api=async(operation:string,input:Record<string,unknown>)=>{
  const url=new URL(operation,'https://slack.com/api/');for(const [k,v] of Object.entries(input))url.searchParams.set(k,String(v))
- const response=await fetch(url,{headers:{authorization:'Bearer '+process.env.AGENTHUB_SLACK_BOT_TOKEN},redirect:'error',signal:AbortSignal.timeout(15000)})
+ const response=await fetch(url,{headers:{authorization:'Bearer '+process.env.ROPPO_SLACK_BOT_TOKEN},redirect:'error',signal:AbortSignal.timeout(15000)})
  const data=await response.json() as any
  assert(response.ok&&data.ok,'Independent Slack readback failed: '+String(data.error??response.status))
  return data

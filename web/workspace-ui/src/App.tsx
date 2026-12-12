@@ -16,7 +16,7 @@ import { agentDisplayName, type BotProfile, type ChoiceOption } from './data/bot
 import type { AttachedFileItem, ChatSkillItem, CheckpointRecord, DirectProject, QuotedMessageRef } from './data/harness';
 import { clearChatDrafts, read, workerDiffStorageKey, write } from '../../chat/chat-preference-storage';
 import { parseSendShortcut, sendModifier, sendShortcutStorageKey, type SendShortcut } from '../../chat/send-shortcut';
-import type { GrokBotState } from './engine/grok-player.js';
+import type { RoppoBotState } from './engine/roppo-player.js';
 import { preferences } from './live/api';
 import { useAppearance } from '../../chat/appearance-store';
 import { useWorkspaceReminders } from './live/interfacePreferences';
@@ -160,10 +160,10 @@ export const App: React.FC = () => {
   const effort = workspace.selectedRow?.effort ?? null;
   const { approvalMode, attachments, checkpoints: currentCheckpoints, usage: currentUsage, schedules, connectors } = workspace;
   const isStreaming = workspace.isRunning;
-  const currentMascotState: GrokBotState = isStreaming ? 'thinking' : composerListening ? 'listening' : 'idle';
+  const currentMascotState: RoppoBotState = isStreaming ? 'thinking' : composerListening ? 'listening' : 'idle';
   const botStates = useMemo(() => Object.fromEntries(bots.map(bot => [bot.id,
     bot.id === activeBot.id ? currentMascotState : bot.computerStatus === 'running' ? 'working' : 'idle',
-  ])) as Record<string, GrokBotState>, [bots, activeBot.id, currentMascotState]);
+  ])) as Record<string, RoppoBotState>, [bots, activeBot.id, currentMascotState]);
   const selectBot = (id: string) => {
     privateOrigin.current = undefined;
     rooms.close(id === draftBot.id ? undefined : id);
@@ -314,7 +314,7 @@ export const App: React.FC = () => {
             }).catch(report);
           }}
         />
-        {/* Left Sidebar: Pure Grok Resizable & Collapsible Rail */}
+        {/* Left Sidebar: Pure Roppo Resizable & Collapsible Rail */}
         <LeftSidebar
           open={leftSidebarOpen}
           width={effectiveLeftWidth}
@@ -513,7 +513,7 @@ export const App: React.FC = () => {
           }}
         />
 
-        {/* Floating Grok Monochrome Toast */}
+        {/* Floating Roppo Monochrome Toast */}
         <AnimatePresence>
           {toast && (
             <motion.div

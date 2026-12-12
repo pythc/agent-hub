@@ -83,7 +83,7 @@ function guideBrand() {
   return add(
     el('div', 'guide-brand'),
     add(el('span', 'brand-mark'), icon('brand')),
-    el('span', '', 'AgentHub')
+    el('span', '', 'Roppo')
   )
 }
 function guideHeader() {
@@ -177,8 +177,8 @@ function serviceFields() {
         'codex',
         L('Use my Codex sign-in', '使用已有的 Codex 登录'),
         L(
-          'Choose this if you already use Codex on the computer running AgentHub.',
-          '如果已在运行 AgentHub 的电脑上使用 Codex，请选这一项。'
+          'Choose this if you already use Codex on the computer running Roppo.',
+          '如果已在运行 Roppo 的电脑上使用 Codex，请选这一项。'
         )
       ),
       guideRadio(
@@ -199,7 +199,7 @@ function serviceFields() {
         'mode',
         'existing',
         L('Use a saved connection', '使用已保存的连接'),
-        L('Keep a service already set up on this AgentHub.', '使用当前 AgentHub 已配置的服务。')
+        L('Keep a service already set up on this Roppo.', '使用当前 Roppo 已配置的服务。')
       )
     )
   }
@@ -225,8 +225,8 @@ function serviceFields() {
             'p',
             '',
             L(
-              'On the computer running AgentHub, open a terminal and run the command below. Follow the sign-in instructions, then return here.',
-              '在运行 AgentHub 的电脑上打开终端，运行下方命令，按提示登录后返回这里。'
+              'On the computer running Roppo, open a terminal and run the command below. Follow the sign-in instructions, then return here.',
+              '在运行 Roppo 的电脑上打开终端，运行下方命令，按提示登录后返回这里。'
             )
           ),
           raw('codex login'),
@@ -285,8 +285,8 @@ function folderFields() {
         L('Use the suggested folder', '使用建议的专用文件夹'),
         suggestion ||
           L(
-            'AgentHub supplies a path on its computer when connected.',
-            '连接后将显示 AgentHub 所在电脑上的建议路径。'
+            'Roppo supplies a path on its computer when connected.',
+            '连接后将显示 Roppo 所在电脑上的建议路径。'
           )
       ),
       guideRadio(
@@ -294,8 +294,8 @@ function folderFields() {
         'custom',
         L('Enter another folder', '指定其他文件夹'),
         L(
-          'Use a dedicated folder on the computer running AgentHub.',
-          '使用运行 AgentHub 的电脑上的专用文件夹。'
+          'Use a dedicated folder on the computer running Roppo.',
+          '使用运行 Roppo 的电脑上的专用文件夹。'
         )
       )
     )
@@ -309,7 +309,7 @@ function folderFields() {
           'Copy its path from your file manager. Choose a folder for this assistant, separate from personal files.',
           '从文件管理器复制路径。请选择供助手专用的文件夹，与个人文件分开。'
         ),
-        { placeholder: L('Example: /Users/me/AgentHub-work', '例如 /Users/me/AgentHub-work') }
+        { placeholder: L('Example: /Users/me/Roppo-work', '例如 /Users/me/Roppo-work') }
       )
     )
   fields.push(
@@ -361,14 +361,14 @@ function renderGuide() {
     L('Review your first setup', '确认你的首次设置')
   ]
   const subtitles = [
-    L('Choose how AgentHub will answer your first request.', '选择 AgentHub 用来处理第一条请求的服务。'),
+    L('Choose how Roppo will answer your first request.', '选择 Roppo 用来处理第一条请求的服务。'),
     L(
       'You can try one request here before connecting a team chat.',
       '可以先在这里试一条请求，再连接团队聊天。'
     ),
     L(
-      'Give the assistant a folder of its own on the computer running AgentHub.',
-      '在运行 AgentHub 的电脑上，为助手指定一个专用文件夹。'
+      'Give the assistant a folder of its own on the computer running Roppo.',
+      '在运行 Roppo 的电脑上，为助手指定一个专用文件夹。'
     ),
     L(
       'Check your choices, save the setup, then try a small task.',
@@ -385,7 +385,7 @@ function renderGuide() {
   const skip = el('a', 'skip', L('Skip to setup', '跳至当前步骤'))
   skip.href = '#main'
   document.documentElement.lang = lang
-  document.title = (inInbox ? L('Task inbox', '任务收件箱') : L('Get started', '开始使用')) + ' · AgentHub'
+  document.title = (inInbox ? L('Task inbox', '任务收件箱') : L('Get started', '开始使用')) + ' · Roppo'
   const intro = add(
     el('div', 'guide-intro'),
     el(
@@ -434,8 +434,8 @@ function renderGuide() {
             'p',
             '',
             L(
-              'AgentHub is unreachable. You can keep choosing options here and reconnect before saving.',
-              '暂时连不上 AgentHub。可以继续选择，保存前再重新连接。'
+              'Roppo is unreachable. You can keep choosing options here and reconnect before saving.',
+              '暂时连不上 Roppo。可以继续选择，保存前再重新连接。'
             )
           ),
           action(
@@ -567,8 +567,8 @@ function apiServiceFields() {
             '预览时可留空。不会联系实际服务。'
           )
         : L(
-            'Create or copy a key from your provider’s API keys page. AgentHub saves it privately on its computer when you apply the setup.',
-            '在服务商的 API 密钥页面创建或复制密钥。应用设置时，AgentHub 会在自己的电脑上私密保存。'
+            'Create or copy a key from your provider’s API keys page. Roppo saves it privately on its computer when you apply the setup.',
+            '在服务商的 API 密钥页面创建或复制密钥。应用设置时，Roppo 会在自己的电脑上私密保存。'
           ),
       { type: 'password' }
     )

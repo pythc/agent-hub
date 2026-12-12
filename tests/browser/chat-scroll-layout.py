@@ -14,7 +14,7 @@ with sync_playwright() as pw:
     context = browser.new_context(viewport={'width': 1280, 'height': 820}, reduced_motion='reduce')
     name, value = info['cookie'].split('=', 1)
     context.add_cookies([{'name': name, 'value': value, 'url': info['base']}])
-    context.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN')")
+    context.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN')")
     page = context.new_page()
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))

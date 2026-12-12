@@ -549,7 +549,7 @@ function App() {
   const [navExpanded, setNavExpanded] = useState(read("roppo.navigation.expanded") !== "false");
   useEffect(() => write("roppo.navigation.expanded", String(navExpanded)), [navExpanded]);
   const [lang, setLang] = useState<Language>(
-      read("agenthub.configuration.language") === "en" ? "en" : "zh-CN",
+      read("roppo.configuration.language") === "en" ? "en" : "zh-CN",
     );
   const [sendShortcut, setSendShortcut] = useState(() => parseSendShortcut(read(sendShortcutStorageKey)));
   const saveSendShortcut = (value: SendShortcut) => {
@@ -791,11 +791,11 @@ function App() {
   }, [refreshList, refreshReady]);
   useEffect(() => {
     document.documentElement.lang = lang;
-    write("agenthub.configuration.language", lang);
+    write("roppo.configuration.language", lang);
   }, [lang, L]);
   useEffect(() => {
     const storage = (e: StorageEvent) => {
-      if (e.key === "agenthub.configuration.language")
+      if (e.key === "roppo.configuration.language")
         setLang(e.newValue === "zh-CN" ? "zh-CN" : "en");
       if (e.key === sendShortcutStorageKey || e.key === null)
         setSendShortcut(parseSendShortcut(e.newValue));

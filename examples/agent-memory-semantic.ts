@@ -31,7 +31,7 @@ const corpus=[
  {key:'design',subject:'界面风格',content:'管理后台默认采用暗色主题。',query:'控制面板的默认外观是深色还是浅色？'},
 ]
 const negatives=['火星表面平均温度是多少？','唐代诗人李白出生在哪一年？','怎么制作草莓蛋糕？','量子纠缠的贝尔不等式是什么？']
-const root=process.env.MEMORY_SEMANTIC_DIR??'/tmp/agenthub-memory-semantic-'+Date.now()
+const root=process.env.MEMORY_SEMANTIC_DIR??'/tmp/roppo-memory-semantic-'+Date.now()
 const modelName=process.env.MEMORY_EMBEDDING_MODEL??'minishlab/potion-multilingual-128M'
 const phase=process.env.MEMORY_SEMANTIC_PHASE
 const report=(name:string,value:unknown)=>writeFileSync(join(root,name+'.json'),JSON.stringify(value,null,2))

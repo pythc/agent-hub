@@ -1,6 +1,6 @@
 # 执行后端
 
-AgentHub 的客户端入口、任务来源和执行后端独立。MCP 客户端调用操作员工具；执行后端承担路由、主代理和子代理的模型推理。接入 Cursor、Codex 桌面或 Claude 客户端，并不会自动取得其订阅对应的 API 凭据。
+Roppo 的客户端入口、任务来源和执行后端独立。MCP 客户端调用操作员工具；执行后端承担路由、主代理和子代理的模型推理。接入 Cursor、Codex 桌面或 Claude 客户端，并不会自动取得其订阅对应的 API 凭据。
 
 内置执行后端支持以下连接。
 
@@ -27,7 +27,7 @@ API 连接通过独立 TypeScript Harness 管理回合，由配置的模型端�
 ./start.sh serve examples/config.backends.json
 ```
 
-模板使用独立状态目录 `.agenthub-api`、端口 4330，默认选择 Responses，并关闭 shell。密钥值仅由宿主进程环境读取；配置文件只保存 `apiKeyEnv` 名称。常驻服务必须在其进程环境中注入对应变量，终端中已设置不意味着 LaunchAgent 已获得它。不要把密钥写进 URL、`parameters`、配置或聊天。
+模板使用独立状态目录 `.roppo-api`、端口 4330，默认选择 Responses，并关闭 shell。密钥值仅由宿主进程环境读取；配置文件只保存 `apiKeyEnv` 名称。常驻服务必须在其进程环境中注入对应变量，终端中已设置不意味着 LaunchAgent 已获得它。不要把密钥写进 URL、`parameters`、配置或聊天。
 
 ```json
 {

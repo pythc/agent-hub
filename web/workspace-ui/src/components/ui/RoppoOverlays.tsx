@@ -8,12 +8,12 @@ import {
   X,
 } from 'lucide-react';
 import { BlobMascot, MascotVariant } from '../BlobMascot';
-import { GROK_SPRING_GLIDE, GROK_SPRING_SNAPPY, GrokButton } from './GrokPrimitives';
+import { ROPPO_SPRING_GLIDE, ROPPO_SPRING_SNAPPY, RoppoButton } from './RoppoPrimitives';
 
 /* ============================================================================
  * 1. Stacked Spring Toast System (Collapsed Deck -> Fan-Out on Hover)
  * ========================================================================== */
-export interface GrokToastItem {
+export interface RoppoToastItem {
   id: string;
   title: string;
   description?: string;
@@ -23,8 +23,8 @@ export interface GrokToastItem {
   onAction?: () => void;
 }
 
-export const GrokToastViewport: React.FC<{
-  toasts: GrokToastItem[];
+export const RoppoToastViewport: React.FC<{
+  toasts: RoppoToastItem[];
   onDismiss: (id: string) => void;
 }> = ({ toasts, onDismiss }) => {
   const [expanded, setExpanded] = useState(false);
@@ -70,7 +70,7 @@ export const GrokToastViewport: React.FC<{
                   zIndex: 40 - depth,
                 }}
                 exit={{ opacity: 0, y: 14, scale: 0.92 }}
-                transition={GROK_SPRING_GLIDE}
+                transition={ROPPO_SPRING_GLIDE}
                 style={{
                   position: 'absolute',
                   left: 0,
@@ -232,7 +232,7 @@ export const GrokToastViewport: React.FC<{
 };
 
 /* ============================================================================
- * 2. GrokCommandPalette — Spotlight `⌘K` Modal with Sliding Selection Pill
+ * 2. RoppoCommandPalette — Spotlight `⌘K` Modal with Sliding Selection Pill
  * ========================================================================== */
 export interface CommandEntry {
   id: string;
@@ -243,7 +243,7 @@ export interface CommandEntry {
   onSelect: () => void;
 }
 
-export const GrokCommandPalette: React.FC<{
+export const RoppoCommandPalette: React.FC<{
   open: boolean;
   onClose: () => void;
   commands: CommandEntry[];
@@ -314,7 +314,7 @@ export const GrokCommandPalette: React.FC<{
             initial={{ opacity: 0, scale: 0.95, y: -10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: -8 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
@@ -498,9 +498,9 @@ export const GrokCommandPalette: React.FC<{
 };
 
 /* ============================================================================
- * 3. GrokModal — Minimalist Squircle Dialog with Tactile Footer
+ * 3. RoppoModal — Minimalist Squircle Dialog with Tactile Footer
  * ========================================================================== */
-export const GrokModal: React.FC<{
+export const RoppoModal: React.FC<{
   open: boolean;
   onClose: () => void;
   title: string;
@@ -543,7 +543,7 @@ export const GrokModal: React.FC<{
             initial={{ opacity: 0, scale: 0.93, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 8 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
@@ -606,10 +606,10 @@ export const GrokModal: React.FC<{
                 gap: 8,
               }}
             >
-              <GrokButton variant="secondary" onClick={onClose}>
+              <RoppoButton variant="secondary" onClick={onClose}>
                 取消
-              </GrokButton>
-              <GrokButton
+              </RoppoButton>
+              <RoppoButton
                 variant="primary"
                 onClick={() => {
                   onConfirm?.();
@@ -617,7 +617,7 @@ export const GrokModal: React.FC<{
                 }}
               >
                 {confirmLabel}
-              </GrokButton>
+              </RoppoButton>
             </div>
           </motion.div>
         </motion.div>
@@ -627,9 +627,9 @@ export const GrokModal: React.FC<{
 };
 
 /* ============================================================================
- * 4. GrokHoverCard — Cross-Pane Speech Bubble Popover (Alex Style)
+ * 4. RoppoHoverCard — Cross-Pane Speech Bubble Popover (Alex Style)
  * ========================================================================== */
-export const GrokHoverCard: React.FC<{
+export const RoppoHoverCard: React.FC<{
   trigger: React.ReactNode;
   botName: string;
   botVariant: MascotVariant;
@@ -650,7 +650,7 @@ export const GrokHoverCard: React.FC<{
             initial={{ opacity: 0, y: 6, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 4, scale: 0.97 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             style={{
               position: 'absolute',
               left: 0,

@@ -4,7 +4,7 @@ import { ClipboardList, FileDiff, Quote, X } from 'lucide-react';
 import type { ChatMessageAttachment, ChatMessageItem, ChoiceOption } from '../data/bots';
 import type { QuotedMessageRef } from '../data/harness';
 import { useWorkspaceFile } from '../live/workbench';
-import { GrokApprovalCard } from './agent/GrokAgentExecutionUnits';
+import { RoppoApprovalCard } from './agent/RoppoAgentExecutionUnits';
 import { BlobMascot, type MascotVariant } from './BlobMascot';
 import { QuestionForm } from './QuestionForm';
 import { InlineChoiceCard } from './InlineChoiceCard';
@@ -16,7 +16,7 @@ import { MessageImageViewer } from './preserved/MessageImageViewer';
 import { ThinkingActivityCard } from './preserved/ThinkingActivityCard';
 import { PrivateChatNotice } from './RoppoPrivateChat';
 import type { InspectorTabId } from './RightInspector';
-import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
+import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
 import './conversation-stage.css';
 
 interface ConversationStageProps {
@@ -195,7 +195,7 @@ export function ConversationStage({
                     key={msg.renderKey ?? msg.id}
                     initial={leading ? false : { opacity: 0, y: 10, scale: 0.985 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={GROK_SPRING_SNAPPY}
+                    transition={ROPPO_SPRING_SNAPPY}
                     onMouseEnter={() => setHoveredMsgId(msg.id)}
                     onMouseLeave={() => setHoveredMsgId(null)}
                     style={{
@@ -421,7 +421,7 @@ export function ConversationStage({
                       </div>
                     )}
 
-                    {/* 3. Grok Inline Choice Card */}
+                    {/* 3. Roppo Inline Choice Card */}
                     {actions?.live && msg.questionCard && <QuestionForm card={msg.questionCard} />}
                     {actions && msg.choiceCard && (
                       <div style={{ width: '100%', maxWidth: 520, marginBottom: 12 }}>
@@ -439,7 +439,7 @@ export function ConversationStage({
                     {/* 4. Interactive Approval Gate Card */}
                     {msg.approvalCard && (
                       <div style={{ width: '100%', maxWidth: 540, marginBottom: 12 }}>
-                        <GrokApprovalCard
+                        <RoppoApprovalCard
                           onceOnly={actions?.live}
                           blocked={msg.approvalCard.blocked}
                           title={msg.approvalCard.title}
@@ -455,7 +455,7 @@ export function ConversationStage({
                       </div>
                     )}
 
-                    {/* 5. Pure Grok Monochrome /plan Card */}
+                    {/* 5. Pure Roppo Monochrome /plan Card */}
                     {msg.planCard && (
                       <div
                         style={{
@@ -715,7 +715,7 @@ export function ConversationStage({
               initial={{ opacity: 0, scale: 0.96, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              transition={GROK_SPRING_SNAPPY}
+              transition={ROPPO_SPRING_SNAPPY}
               onClick={(e) => e.stopPropagation()}
               style={{
                 width: '100%',

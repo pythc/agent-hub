@@ -27,7 +27,7 @@ export function larkRequest(binary:string):FeishuRequest {
       const payload=body as any,messageId=url.pathname.split('/').at(-2)!
       args=['im','+messages-reply','--message-id',decodeURIComponent(messageId),'--text',JSON.parse(payload.content).text,'--reply-in-thread','--idempotency-key',payload.uuid]
     }else if(method==='GET'&&/^\/im\/v1\/messages\/om_[A-Za-z0-9_-]+\/resources\/[A-Za-z0-9_-]+$/.test(url.pathname)){
-      downloadDirectory=mkdtempSync(join(tmpdir(),'superagent-resource-'))
+      downloadDirectory=mkdtempSync(join(tmpdir(),'roppo-resource-'))
       const parts=url.pathname.split('/')
       args=['im','+messages-resources-download','--message-id',parts[4]!,'--file-key',parts[6]!,'--type',params.get('type')??'image','--output','resource']
     }else if(method==='GET'&&/^\/im\/v1\/messages\/om_[A-Za-z0-9_-]+$/.test(url.pathname)){

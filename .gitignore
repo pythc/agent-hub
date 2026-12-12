@@ -1,5 +1,7 @@
 node_modules
+.roppo/
 .superagent/
+.roppo-api/
 .agenthub-api/
 coverage/
 *.log

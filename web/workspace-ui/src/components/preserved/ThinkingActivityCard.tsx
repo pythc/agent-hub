@@ -513,7 +513,7 @@ export function ThinkingActivityCard({
   openReference?: OpenWorkspaceReference;
   openImage?: (file: ChatMessageAttachment) => void;
 }) {
-  // Mirrors agent-hub: expanded while the run is live, collapsed once it ends,
+  // Roppo behavior: expanded while the run is live, collapsed once it ends,
   // unless the reader has made an explicit choice for the current state.
   const [choice, setChoice] = useState<{ running: boolean; open: boolean }>();
   const [openStepKey, setOpenStepKey] = useState<string | undefined>(undefined);

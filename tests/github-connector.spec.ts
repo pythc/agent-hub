@@ -433,7 +433,7 @@ it('reads the public tree and links a commit-pinned excerpt when anonymous API q
 
 it('recovers interrupted connector setup and keeps committed GitHub tokens out of the host environment',async()=>{
  const host=hostFor({async run(){throw Error('Model unused')}}),state=host.config.stateDir
- const name='AGENTHUB_SETUP_GITHUB_ACCESS_FIXTURE'
+ const name='ROPPO_SETUP_GITHUB_ACCESS_FIXTURE'
  const credentials={[name]:token}
  prepareManagedConfig(state,'abandoned-github-connection',managedConnections(state),credentials,true)
  expect(managedSecrets(state)).toEqual(credentials)

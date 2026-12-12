@@ -759,7 +759,7 @@
 .rp-branch__details .rp-branch__peer-history { padding-inline-start: 0; list-style: none; }
 .rp-branch__peer-history time { margin-inline-end: 6px; font-family: var(--font-mono); color: var(--rpb-muted); }
 
-.rp-branch__details > .grok-todo {
+.rp-branch__details > .roppo-todo {
   --todo-list-height: min(28vh, 180px);
   margin: 7px 0 0;
   padding-block-start: 4px;

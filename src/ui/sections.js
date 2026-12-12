@@ -321,7 +321,7 @@ function accessPanel() {
       if (selected.size > 32768) throw Error()
       const data = JSON.parse(await selected.text())
       if (
-        data.application !== 'agent-hub' ||
+        !['roppo','agent-hub'].includes(data.application) ||
         data.version !== 1 ||
         typeof data.accessToken !== 'string' ||
         !data.accessToken.trim()
@@ -330,8 +330,8 @@ function accessPanel() {
       if (data.url !== location.origin) {
         setNotice(
           'error',
-          'This file belongs to another AgentHub address. Choose the file for this page.',
-          '此文件属于其他 AgentHub 地址。请选择当前页面对应的连接文件。'
+          'This file belongs to another Roppo address. Choose the file for this page.',
+          '此文件属于其他 Roppo 地址。请选择当前页面对应的连接文件。'
         )
         render()
         revealRecovery()
@@ -341,8 +341,8 @@ function accessPanel() {
     } catch {
       setNotice(
         'error',
-        'Choose the connection.json created by AgentHub on this computer.',
-        '请选择 AgentHub 在这台电脑上生成的 connection.json。'
+        'Choose the connection.json created by Roppo on this computer.',
+        '请选择 Roppo 在这台电脑上生成的 connection.json。'
       )
       render()
       revealRecovery()
@@ -402,13 +402,13 @@ function accessPanel() {
   const manual = detail(L('Use an access token instead', '改用访问令牌'), form)
   return add(
     el('section', 'panel access'),
-    el('h2', '', L('Connect this browser to AgentHub', '让此浏览器连接 AgentHub')),
+    el('h2', '', L('Connect this browser to Roppo', '让此浏览器连接 Roppo')),
     el(
       'p',
       'hint',
       L(
-        'Choose the connection file that AgentHub created at startup. It gives this tab permission to apply your setup.',
-        '选择 AgentHub 启动时生成的连接文件，授权当前标签页应用设置。'
+        'Choose the connection file that Roppo created at startup. It gives this tab permission to apply your setup.',
+        '选择 Roppo 启动时生成的连接文件，授权当前标签页应用设置。'
       )
     ),
     path

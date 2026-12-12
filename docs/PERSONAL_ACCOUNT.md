@@ -15,7 +15,7 @@ npm ci
 
 `./start.sh`、`npm start` 与 `./start.sh setup` 都使用个人启动流程。再次运行会复用已有宿主，并重新打开入口，不会重建账号或覆盖配置。源码运行仍要求安装 Node 22.19+ 并先执行 `npm ci`。
 
-个人安装目录默认是 `~/.agent-hub`，也可使用 `./start.sh setup /path/to/private-directory`。已有配置继续使用 `./start.sh serve /path/to/config.json`，不会迁移任务或改写模型配置。
+个人安装目录默认是 `~/.roppo`，也可使用 `./start.sh setup /path/to/private-directory`。已有配置继续使用 `./start.sh serve /path/to/config.json`，不会迁移任务或改写模型配置。
 
 首次初始化授权由启动器自动传入浏览器，页面随后移除 URL 中的一次性凭据，正常使用不需要手动复制配对链接。设置过期时，再次运行原启动命令。自定义部署可用以下命令自动打开入口：
 

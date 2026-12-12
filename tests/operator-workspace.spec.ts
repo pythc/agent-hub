@@ -13,7 +13,7 @@ import {planHistory} from '../src/history-cleanup.ts'
 const roots:string[]=[],hosts:Runtime[]=[],servers:(()=>Promise<void>)[]=[]
 afterEach(async()=>{for(const close of servers.splice(0))await close();for(const host of hosts.splice(0))await host.close();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true})})
 function fixture(question=false){
- const root=mkdtempSync(join(tmpdir(),'agenthub-workspace-'));roots.push(root)
+ const root=mkdtempSync(join(tmpdir(),'roppo-workspace-'));roots.push(root)
  const config=configSchema.parse({stateDir:join(root,'state'),port:0,work:{sandboxDriver:'disabled'},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]})
  const host=new Runtime(config,{model:{async run(r){const output=r.ephemeral?{action:'accept',title:'Workspace test',scope:'Reply to this request',reason:'Explicit request',rules:[],ruleAssessments:[],targetTicketId:null}:{state:question?'blocked':'ready',summary:'Actual task summary',reply:question?'':'Actual task reply',question:question?'Which document?':null,handbacks:[]};return {threadId:r.threadId??randomUUID(),turnId:randomUUID(),text:JSON.stringify(output)}}}});hosts.push(host);return host
 }

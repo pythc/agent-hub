@@ -2,8 +2,8 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties }
 import { Check, ChevronDown, ListChecks } from 'lucide-react';
 import type { TimelineUsage } from '../../../../../src/usage-contract';
 import { BlobMascot } from '../BlobMascot';
-import { GrokTodoList } from '../GrokTodoList';
-import type { GrokBotState } from '../../engine/grok-player.js';
+import { RoppoTodoList } from '../RoppoTodoList';
+import type { RoppoBotState } from '../../engine/roppo-player.js';
 import { timelineWindowMs, useTimelineMotion, useTimelineViewport } from './use-timeline-viewport';
 import { TimelineTrack } from './timeline-track';
 import { leadTimeline, type LeadPeriod } from './lead-timeline';
@@ -218,7 +218,7 @@ function assignmentOverview(task: string, title: string) {
   return characters.length <= 180 ? text : characters.slice(0, 179).join('') + '…';
 }
 
-function status(assistant: TimelineAssistant): { mascot: GrokBotState; label: string } {
+function status(assistant: TimelineAssistant): { mascot: RoppoBotState; label: string } {
   switch (assistant.state) {
     case 'starting':
       return { mascot: 'waiting', label: '等待中' };
@@ -805,7 +805,7 @@ export function AgentBranches({
           )}
           {selected.error && <p>{selected.error}</p>}
           {!!selected.todo?.steps.length && (
-            <GrokTodoList key={selected.todo.id} todo={selected.todo} label="子智能体清单" initiallyOpen />
+            <RoppoTodoList key={selected.todo.id} todo={selected.todo} label="子智能体清单" initiallyOpen />
           )}
         </div>
       )}

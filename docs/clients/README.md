@@ -1,12 +1,14 @@
 # 客户端接入
 
-AgentHub 是独立后台宿主，客户端通过 stdio MCP 桥访问它。关闭客户端不会关闭宿主。执行任务的后端可选择原生 Codex、OpenAI 两种协议或 Anthropic Messages；客户端自己的聊天模型负责调用操作员工具，二者独立。见 [后端配置](../BACKENDS.md)。
+Roppo 是独立后台宿主，客户端通过 stdio MCP 桥访问它。关闭客户端不会关闭宿主。执行任务的后端可选择原生 Codex、OpenAI 两种协议或 Anthropic Messages；客户端自己的聊天模型负责调用操作员工具，二者独立。见 [后端配置](../BACKENDS.md)。
 
 先安装 Node 22.19+，在源码根目录运行 `npm ci`，再运行 `./start.sh setup`。打开终端输出的一次性管理链接，选择“部署或管理助手”，选 Codex、Cursor、VS Code 或 WorkBuddy。页面检查现有配置、保存命名 MCP 条目，再指引你回到对应软件完成真实请求与回复验收；缺少执行模型时在同页配置。
 
 这是宿主电脑上个人使用的操作员连接，不能把管理令牌分给普通员工。团队成员优先通过部署者授权的飞书、企微或 GitHub 入口使用。复制出的使用说明不含令牌；localhost 指引链接只适合同机或安全隧道。
 
-已有部署可继续 `./start.sh serve examples/config.json`。该示例默认 URL 为 `http://127.0.0.1:4319`，令牌文件为 `.superagent/access-token`；个人 setup 自动分配并保存端口。多个实例必须使用不同端口与状态目录。
+已有部署可继续 `./start.sh serve examples/config.json`。该示例默认 URL 为 `http://127.0.0.1:4319`，令牌文件为 `.roppo/access-token`；个人 setup 自动分配并保存端口。多个实例必须使用不同端口与状态目录。
+
+从旧版本升级时，请先核对当前实例的 `stateDir`。如果此前直接运行仓库自带的示例，并且数据仍在 `.superagent/`，请在自己的配置副本中显式指定原状态目录的绝对路径，客户端也继续使用该目录下的 `access-token`。已有配置没有设置 `stateDir` 时，若同级只有旧目录，Roppo 会沿用该目录。已有客户端使用旧名称且启动命令和参数一致时，无须再添加一个 MCP 服务。
 
 ## 生成、安装和回退
 
@@ -18,7 +20,7 @@ AgentHub 是独立后台宿主，客户端通过 stdio MCP 桥访问它。关闭
 ./start.sh clients install gemini --workspace /absolute/path/to/project
 ```
 
-`--url` 和 `--token-file` 指向另一实例；`--name agent-hub-test` 生成独立条目。配置生成器只输出路径，不读取或打印令牌。命令和每个参数分别保存，中文与空格路径无须拼接 shell 字符串。
+`--url` 和 `--token-file` 指向另一实例；`--name roppo-test` 生成独立条目。配置生成器只输出路径，不读取或打印令牌。命令和每个参数分别保存，中文与空格路径无须拼接 shell 字符串。
 
 安装器只修改选中的服务条目，保留其他条目、设置和 JSONC 注释。同名不同配置必须明确 `--replace`，不隐式覆盖。返回的 `backupDir`、`backupId` 用于回退：
 
@@ -55,11 +57,11 @@ CLI 的通用配置生成器为 Codex 输出 TOML 模板；新版配置页的安
 
 ## 界面接入步骤
 
-Cursor：Customize → MCPs，应看到 `agent-hub` 和 21 tools enabled。打开独立测试目录，在聊天中实际调用 `agent_status`、`agent_read(resource="catalog")`，再发出 `agent_request(text=...)`，按返回的 discussion/requestId 查询后台结果。
+Cursor：Customize → MCPs，应看到 `roppo` 和 21 tools enabled。打开独立测试目录，在聊天中实际调用 `agent_status`、`agent_read(resource="catalog")`，再发出 `agent_request(text=...)`，按返回的 discussion/requestId 查询后台结果。
 
-VS Code：只信任自己的测试目录。命令面板运行 MCP: List Servers，选择 agent-hub → Start Server；输出应显示运行和工具发现。聊天的写工具确认独立于服务启动，按实际请求批准。本轮实测使用原生 `servers` 格式；不要将通用 `mcpServers` 根字段直接复制进原生文件。
+VS Code：只信任自己的测试目录。命令面板运行 MCP: List Servers，选择 roppo → Start Server；输出应显示运行和工具发现。聊天的写工具确认独立于服务启动，按实际请求批准。本轮实测使用原生 `servers` 格式；不要将通用 `mcpServers` 根字段直接复制进原生文件。
 
-WorkBuddy：专家·技能·连接器 → 连接器 → 自定义连接器，搜索 agent-hub。首次连接必须在管理器中点击“信任”；仅写 JSON 或重启不会代替信任。确认启用和工具可见，再回到新建的合成工作区聊天调用。客户端可能缓存工具列表；修改配置后重新启动或新开会话。
+WorkBuddy：专家·技能·连接器 → 连接器 → 自定义连接器，搜索 roppo。首次连接必须在管理器中点击“信任”；仅写 JSON 或重启不会代替信任。确认启用和工具可见，再回到新建的合成工作区聊天调用。客户端可能缓存工具列表；修改配置后重新启动或新开会话。
 
 未安装的客户端完成配置适配不等于产品实测。安装后先检查 MCP 状态，再在界面发送真实请求、等后台结束、读回结果。本轮 Codex、Cursor、VS Code、WorkBuddy 实机均取回并显示了真实后台回复；完整路径、首次失败和修复见 [0.10 验收记录](../ACCEPTANCE_0.10.md)。
 
@@ -69,7 +71,7 @@ WorkBuddy：专家·技能·连接器 → 连接器 → 自定义连接器，搜
 
 - 工具不可见：检查实际配置文件、根字段、首次信任、客户端重启及 allow/exclude 设置；不要据此直接判定宿主失败。
 - MCP 已连接但任务失败：读 `agent_status` 的 decisions、原生历史及 attention。接收成功仅表示已入库，不能当作执行成功。
-- App Server `invalid transport`：不要给不存在的 MCP 服务只写 `enabled=false`。AgentHub 现在只在 managed thread 内关闭实际配置中的服务器。
+- App Server `invalid transport`：不要给不存在的 MCP 服务只写 `enabled=false`。Roppo 现在只在 managed thread 内关闭实际配置中的服务器。
 - 原生 writer 冲突：结束人工接管会话，或在 Codex 桌面归档该 worker 后再重试，保留原 thread ID。
 
 配置/协议复验：`node --import tsx examples/client-profile-acceptance.ts HOST_URL TOKEN_FILE`。报告仅标识 stdio 协议结果，界面验收单独记录。

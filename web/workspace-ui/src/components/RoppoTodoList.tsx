@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from 'react';
 import { Check, ChevronDown, Circle, CirclePause, GitFork, ListChecks, LoaderCircle } from 'lucide-react';
 import { todoLevels, type TodoPlan } from '../../../chat/todo-model';
-import './grok-todo-list.css';
+import './roppo-todo-list.css';
 
 const status = {
   pending: { icon: Circle, label: '待执行' },
@@ -31,7 +31,7 @@ function describeProgress(todo: TodoPlan) {
   return { count: completed.size, running: false, text, detail: text };
 }
 
-export function GrokTodoList({ todo, label = '任务清单', initiallyOpen = false }: {
+export function RoppoTodoList({ todo, label = '任务清单', initiallyOpen = false }: {
   todo: TodoPlan;
   label?: string;
   initiallyOpen?: boolean;
@@ -48,42 +48,42 @@ export function GrokTodoList({ todo, label = '任务清单', initiallyOpen = fal
     const { icon: Icon, label } = status[state];
     const dependencies = step.after?.flatMap(id => titles.get(id) ?? []);
     return (
-      <li className="grok-todo__item" key={step.id} data-state={state}>
-        <span className="grok-todo__status-icon" aria-hidden="true"><Icon className={state === 'running' ? 'grok-todo__spinner' : undefined} size={13} strokeWidth={2} /></span>
-        <span className="grok-todo__task" title={dependencies?.length ? '前置任务 · ' + dependencies.join('、') : undefined}>
+      <li className="roppo-todo__item" key={step.id} data-state={state}>
+        <span className="roppo-todo__status-icon" aria-hidden="true"><Icon className={state === 'running' ? 'roppo-todo__spinner' : undefined} size={13} strokeWidth={2} /></span>
+        <span className="roppo-todo__task" title={dependencies?.length ? '前置任务 · ' + dependencies.join('、') : undefined}>
           {step.title}
         </span>
-        <span className="grok-todo__state">{label}</span>
+        <span className="roppo-todo__state">{label}</span>
       </li>
     );
   };
 
   return (
-    <section className="grok-todo" aria-label={label}>
+    <section className="roppo-todo" aria-label={label}>
       <button
-        className="grok-todo__header"
+        className="roppo-todo__header"
         type="button"
         aria-label={`${label}，已完成 ${progress.count} 项，共 ${total} 项${open ? '' : '，' + progress.detail}`}
         aria-expanded={open}
         aria-controls={listId}
         onClick={() => setOpen(value => !value)}
       >
-        <ListChecks size={13} className="grok-todo__list-icon" aria-hidden="true" />
-        <span className="grok-todo__title">{label}</span>
-        <span className="grok-todo__summary" title={open ? undefined : progress.detail} aria-hidden="true">
-          {progress.running && <LoaderCircle size={12} className="grok-todo__spinner" />}
+        <ListChecks size={13} className="roppo-todo__list-icon" aria-hidden="true" />
+        <span className="roppo-todo__title">{label}</span>
+        <span className="roppo-todo__summary" title={open ? undefined : progress.detail} aria-hidden="true">
+          {progress.running && <LoaderCircle size={12} className="roppo-todo__spinner" />}
           <span>{progress.text}</span>
         </span>
-        <span className="grok-todo__count">{progress.count}/{total}</span>
-        <ChevronDown className="grok-todo__chevron" size={13} aria-hidden="true" />
+        <span className="roppo-todo__count">{progress.count}/{total}</span>
+        <ChevronDown className="roppo-todo__chevron" size={13} aria-hidden="true" />
       </button>
-      <div id={listId} className="grok-todo__disclosure" data-open={open} aria-hidden={!open}>
-        <div className="grok-todo__clip">
-          <ol className="grok-todo__items clean-scroll">
+      <div id={listId} className="roppo-todo__disclosure" data-open={open} aria-hidden={!open}>
+        <div className="roppo-todo__clip">
+          <ol className="roppo-todo__items clean-scroll">
             {levels.map(level => level.length === 1 ? renderStep(level[0]!) : (
-              <li className="grok-todo__parallel" key={'parallel:' + level[0]!.id}>
-                <div className="grok-todo__parallel-label"><GitFork size={12} aria-hidden="true" />可并行</div>
-                <ol className="grok-todo__parallel-items">{level.map(renderStep)}</ol>
+              <li className="roppo-todo__parallel" key={'parallel:' + level[0]!.id}>
+                <div className="roppo-todo__parallel-label"><GitFork size={12} aria-hidden="true" />可并行</div>
+                <ol className="roppo-todo__parallel-items">{level.map(renderStep)}</ol>
               </li>
             ))}
           </ol>

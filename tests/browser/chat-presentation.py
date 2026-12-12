@@ -22,7 +22,7 @@ with sync_playwright() as playwright:
         name, value = fixture['cookie'].split('=', 1)
         context.add_cookies([{'name': name, 'value': value, 'url': base}])
         context.add_init_script("""
-            localStorage.setItem('agenthub.configuration.language', 'zh-CN');
+            localStorage.setItem('roppo.configuration.language', 'zh-CN');
             window.processArrivals = [];
             window.processFolds = [];
             document.addEventListener('animationstart', event => {

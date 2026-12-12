@@ -18,7 +18,7 @@ with sync_playwright() as playwright:
                                       has_touch=mobile, is_mobile=mobile)
         name, value = fixture['cookie'].split('=', 1)
         context.add_cookies([{'name': name, 'value': value, 'url': fixture['base']}])
-        context.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN')")
+        context.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN')")
         page = context.new_page()
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))

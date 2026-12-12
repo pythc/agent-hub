@@ -13,15 +13,15 @@ import {
   X,
 } from 'lucide-react';
 
-// Shared Grok Bot spring presets
-export const GROK_SPRING_SNAPPY = {
+// Shared Roppo Bot spring presets
+export const ROPPO_SPRING_SNAPPY = {
   type: 'spring' as const,
   stiffness: 520,
   damping: 30,
   mass: 0.7,
 };
 
-export const GROK_SPRING_GLIDE = {
+export const ROPPO_SPRING_GLIDE = {
   type: 'spring' as const,
   stiffness: 460,
   damping: 34,
@@ -29,21 +29,21 @@ export const GROK_SPRING_GLIDE = {
 };
 
 /* ============================================================================
- * 1. GrokButton — Monochromatic Capsule & Squircle Buttons with Tactile Rebound
+ * 1. RoppoButton — Monochromatic Capsule & Squircle Buttons with Tactile Rebound
  * ========================================================================== */
-export type GrokButtonVariant =
+export type RoppoButtonVariant =
   | 'primary'
   | 'secondary'
   | 'outline'
   | 'ghost'
   | 'danger';
 
-export type GrokButtonSize = 'sm' | 'md' | 'lg' | 'icon';
+export type RoppoButtonSize = 'sm' | 'md' | 'lg' | 'icon';
 
-interface GrokButtonProps {
+interface RoppoButtonProps {
   'aria-expanded'?: boolean;
-  variant?: GrokButtonVariant;
-  size?: GrokButtonSize;
+  variant?: RoppoButtonVariant;
+  size?: RoppoButtonSize;
   disabled?: boolean;
   icon?: React.ReactNode;
   children?: React.ReactNode;
@@ -53,7 +53,7 @@ interface GrokButtonProps {
   style?: MotionStyle;
 }
 
-export const GrokButton: React.FC<GrokButtonProps> = ({
+export const RoppoButton: React.FC<RoppoButtonProps> = ({
   'aria-expanded': expanded,
   variant = 'primary',
   size = 'md',
@@ -66,7 +66,7 @@ export const GrokButton: React.FC<GrokButtonProps> = ({
   style,
 }) => {
   const palette: Record<
-    GrokButtonVariant,
+    RoppoButtonVariant,
     { bg: string; hoverBg: string; color: string; border: string }
   > = {
     primary: {
@@ -102,7 +102,7 @@ export const GrokButton: React.FC<GrokButtonProps> = ({
   };
 
   const sizeMap: Record<
-    GrokButtonSize,
+    RoppoButtonSize,
     { height: number; padding: string; fontSize: number; width?: number }
   > = {
     sm: { height: 28, padding: '0 11px', fontSize: 12 },
@@ -137,7 +137,7 @@ export const GrokButton: React.FC<GrokButtonProps> = ({
               y: 0.5,
             }
       }
-      transition={GROK_SPRING_SNAPPY}
+      transition={ROPPO_SPRING_SNAPPY}
       style={{
         height: sz.height,
         width: sz.width,
@@ -201,7 +201,7 @@ export const MorphActionButton: React.FC<{
       onClick={trigger}
       whileHover={phase === 'idle' ? { scale: 1.02 } : undefined}
       whileTap={phase === 'idle' ? { scale: 0.955 } : undefined}
-      transition={{ layout: GROK_SPRING_GLIDE, ...GROK_SPRING_SNAPPY }}
+      transition={{ layout: ROPPO_SPRING_GLIDE, ...ROPPO_SPRING_SNAPPY }}
       style={{
         height: 34,
         padding: '0 16px',
@@ -270,7 +270,7 @@ export const MorphActionButton: React.FC<{
             initial={{ opacity: 0, scale: 0.82, filter: 'blur(3px)' }}
             animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
             exit={{ opacity: 0, scale: 0.85, filter: 'blur(3px)' }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
             <Check size={14} strokeWidth={2.5} />
@@ -286,7 +286,7 @@ export const MorphActionButton: React.FC<{
  * 3. CopyPillButton — Icon & Label Blur-Morph Copy Feedback
  * ========================================================================== */
 export const CopyPillButton: React.FC<{ textToCopy?: string; label?: string }> = ({
-  textToCopy = 'https://grok.bot/share/slack-manager',
+  textToCopy = 'https://roppo.bot/share/slack-manager',
   label = '分享链接',
 }) => {
   const [copied, setCopied] = useState(false);
@@ -303,7 +303,7 @@ export const CopyPillButton: React.FC<{ textToCopy?: string; label?: string }> =
       onClick={handleCopy}
       whileHover={{ backgroundColor: '#E9E9EE' }}
       whileTap={{ scale: 0.94 }}
-      transition={GROK_SPRING_SNAPPY}
+      transition={ROPPO_SPRING_SNAPPY}
       style={{
         height: 34,
         padding: '0 14px',
@@ -324,7 +324,7 @@ export const CopyPillButton: React.FC<{ textToCopy?: string; label?: string }> =
             initial={{ opacity: 0, scale: 0.5, rotate: -25 }}
             animate={{ opacity: 1, scale: 1, rotate: 0 }}
             exit={{ opacity: 0, scale: 0.5 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
             <Check size={13.5} strokeWidth={2.4} />
@@ -336,7 +336,7 @@ export const CopyPillButton: React.FC<{ textToCopy?: string; label?: string }> =
             initial={{ opacity: 0, scale: 0.7 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.7 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
           >
             <Copy size={13} />
@@ -401,7 +401,7 @@ export const HoldConfirmButton: React.FC<{
       onPointerUp={cancelHold}
       onPointerLeave={cancelHold}
       animate={{ scale: holding ? 0.965 : confirmed ? [1.05, 1] : 1 }}
-      transition={GROK_SPRING_SNAPPY}
+      transition={ROPPO_SPRING_SNAPPY}
       style={{
         position: 'relative',
         height: 34,
@@ -454,9 +454,9 @@ export const HoldConfirmButton: React.FC<{
 };
 
 /* ============================================================================
- * 5. GrokInput & SearchInput — Crisp Hairline + Soft Focus Halo + Clear Morph
+ * 5. RoppoInput & SearchInput — Crisp Hairline + Soft Focus Halo + Clear Morph
  * ========================================================================== */
-interface GrokInputProps {
+interface RoppoInputProps {
   value: string;
   onChange: (val: string) => void;
   placeholder?: string;
@@ -468,7 +468,7 @@ interface GrokInputProps {
   inputProps?: Pick<React.InputHTMLAttributes<HTMLInputElement>, 'aria-label' | 'autoComplete' | 'disabled' | 'maxLength' | 'required' | 'id' | 'inputMode'>;
 }
 
-export const GrokInput: React.FC<GrokInputProps> = ({
+export const RoppoInput: React.FC<RoppoInputProps> = ({
   value,
   onChange,
   placeholder = '输入内容...',
@@ -487,7 +487,7 @@ export const GrokInput: React.FC<GrokInputProps> = ({
   return (
     <motion.div
       animate={{
-        borderColor: focused ? 'var(--grok-ink, #18181B)' : 'var(--grok-line, #E5E5EA)',
+        borderColor: focused ? 'var(--roppo-ink, #18181B)' : 'var(--roppo-line, #E5E5EA)',
         boxShadow: focused
           ? '0 0 0 3.5px rgba(24, 24, 27, 0.065)'
           : '0 1px 2px rgba(0, 0, 0, 0.015)',
@@ -496,8 +496,8 @@ export const GrokInput: React.FC<GrokInputProps> = ({
       style={{
         height: 38,
         borderRadius: pill ? 999 : 13,
-        background: 'var(--grok-surface, #FFFFFF)',
-        border: '1px solid var(--grok-line, #E5E5EA)',
+        background: 'var(--roppo-surface, #FFFFFF)',
+        border: '1px solid var(--roppo-line, #E5E5EA)',
         padding: '0 11px',
         display: 'flex',
         alignItems: 'center',
@@ -530,7 +530,7 @@ export const GrokInput: React.FC<GrokInputProps> = ({
           flex: 1,
           minWidth: 0,
           fontSize: 13,
-          color: 'var(--grok-ink, #18181B)',
+          color: 'var(--roppo-ink, #18181B)',
         }}
       />
 
@@ -561,7 +561,7 @@ export const GrokInput: React.FC<GrokInputProps> = ({
             exit={{ opacity: 0, scale: 0.6 }}
             whileHover={{ backgroundColor: '#E5E5EA' }}
             whileTap={{ scale: 0.86 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             aria-label="清空输入"
             onClick={() => onChange('')}
             style={{
@@ -627,7 +627,7 @@ export const TagTokenInput: React.FC<{
   return (
     <motion.div
       animate={{
-        borderColor: focused ? 'var(--grok-ink, #18181B)' : 'var(--grok-line, #E5E5EA)',
+        borderColor: focused ? 'var(--roppo-ink, #18181B)' : 'var(--roppo-line, #E5E5EA)',
         boxShadow: focused
           ? '0 0 0 3.5px rgba(24, 24, 27, 0.065)'
           : 'none',
@@ -635,7 +635,7 @@ export const TagTokenInput: React.FC<{
       style={{
         minHeight: 40,
         borderRadius: 14,
-        background: 'var(--grok-surface, #FFFFFF)',
+        background: 'var(--roppo-surface, #FFFFFF)',
         border: '1px solid #E5E5EA',
         padding: '5px 9px',
         display: 'flex',
@@ -652,15 +652,15 @@ export const TagTokenInput: React.FC<{
             initial={{ opacity: 0, scale: 0.78 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.75 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: 4,
               padding: '3px 8px',
               borderRadius: 8,
-              background: 'var(--grok-track, #F3F3F5)',
-              color: 'var(--grok-ink, #1E1E22)',
+              background: 'var(--roppo-track, #F3F3F5)',
+              color: 'var(--roppo-ink, #1E1E22)',
               fontSize: 12.2,
               fontFamily: 'SF Mono, ui-monospace, monospace',
               fontWeight: 500,
@@ -704,7 +704,7 @@ export const TagTokenInput: React.FC<{
           flex: 1,
           minWidth: 110,
           fontSize: 12.8,
-          color: 'var(--grok-ink, #18181B)',
+          color: 'var(--roppo-ink, #18181B)',
           padding: '3px 2px',
         }}
       />
@@ -751,16 +751,16 @@ export const RollingStepper: React.FC<{
         height: 34,
         padding: 3,
         borderRadius: 999,
-        background: 'var(--grok-track, #F3F3F5)',
+        background: 'var(--roppo-track, #F3F3F5)',
         gap: 4,
       }}
     >
       <motion.button
         type="button"
         aria-label="减少" disabled={value <= min}
-        whileHover={value > min ? { backgroundColor: 'var(--grok-surface, #FFFFFF)' } : undefined}
+        whileHover={value > min ? { backgroundColor: 'var(--roppo-surface, #FFFFFF)' } : undefined}
         whileTap={value > min ? { scale: 0.88 } : undefined}
-        transition={GROK_SPRING_SNAPPY}
+        transition={ROPPO_SPRING_SNAPPY}
         onClick={() => adjust(-step)}
         style={{
           width: 28,
@@ -769,7 +769,7 @@ export const RollingStepper: React.FC<{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: value <= min ? '#C0C0C8' : 'var(--grok-ink, #18181B)',
+          color: value <= min ? '#C0C0C8' : 'var(--roppo-ink, #18181B)',
         }}
       >
         <Minus size={13.5} strokeWidth={2.2} />
@@ -787,7 +787,7 @@ export const RollingStepper: React.FC<{
           fontVariantNumeric: 'tabular-nums',
           fontSize: 13,
           fontWeight: 600,
-          color: 'var(--grok-ink, #18181B)',
+          color: 'var(--roppo-ink, #18181B)',
         }}
       >
         <AnimatePresence mode="popLayout" initial={false} custom={dir}>
@@ -796,7 +796,7 @@ export const RollingStepper: React.FC<{
             initial={{ opacity: 0, y: dir * 13, filter: 'blur(2px)' }}
             animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
             exit={{ opacity: 0, y: -dir * 13, filter: 'blur(2px)' }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
           >
             {value.toFixed(decimals)}
             {suffix}
@@ -807,9 +807,9 @@ export const RollingStepper: React.FC<{
       <motion.button
         type="button"
         aria-label="增加" disabled={value >= max}
-        whileHover={value < max ? { backgroundColor: 'var(--grok-surface, #FFFFFF)' } : undefined}
+        whileHover={value < max ? { backgroundColor: 'var(--roppo-surface, #FFFFFF)' } : undefined}
         whileTap={value < max ? { scale: 0.88 } : undefined}
-        transition={GROK_SPRING_SNAPPY}
+        transition={ROPPO_SPRING_SNAPPY}
         onClick={() => adjust(step)}
         style={{
           width: 28,
@@ -818,7 +818,7 @@ export const RollingStepper: React.FC<{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: value >= max ? '#C0C0C8' : 'var(--grok-ink, #18181B)',
+          color: value >= max ? '#C0C0C8' : 'var(--roppo-ink, #18181B)',
         }}
       >
         <Plus size={13.5} strokeWidth={2.2} />
@@ -828,9 +828,9 @@ export const RollingStepper: React.FC<{
 };
 
 /* ============================================================================
- * 8. GrokSwitch — Liquid Thumb Squash-Stretch Tactile Toggle Switch
+ * 8. RoppoSwitch — Liquid Thumb Squash-Stretch Tactile Toggle Switch
  * ========================================================================== */
-export const GrokSwitch: React.FC<{
+export const RoppoSwitch: React.FC<{
   checked: boolean;
   onChange: (checked: boolean) => void;
   label?: string;
@@ -840,7 +840,7 @@ export const GrokSwitch: React.FC<{
   accent?: 'ink' | 'green';
 }> = ({ checked, onChange, label, description, ariaLabel, disabled, accent = 'ink' }) => {
   const [pressed, setPressed] = useState(false);
-  const activeBg = accent === 'green' ? '#22C55E' : 'var(--grok-active, #18181B)';
+  const activeBg = accent === 'green' ? '#22C55E' : 'var(--roppo-active, #18181B)';
 
   const switchEl = (
     <button
@@ -858,7 +858,7 @@ export const GrokSwitch: React.FC<{
         height: 22,
         borderRadius: 999,
         padding: 2,
-        backgroundColor: checked ? activeBg : 'var(--grok-switch-track, #E5E5EA)',
+        backgroundColor: checked ? activeBg : 'var(--roppo-switch-track, #E5E5EA)',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: checked ? 'flex-end' : 'flex-start',
@@ -876,7 +876,7 @@ export const GrokSwitch: React.FC<{
         style={{
           height: 18,
           borderRadius: 999,
-          background: checked && accent !== 'green' ? 'var(--grok-on-active, #FFFFFF)' : '#FFFFFF',
+          background: checked && accent !== 'green' ? 'var(--roppo-on-active, #FFFFFF)' : '#FFFFFF',
           boxShadow: '0 1px 3px rgba(0, 0, 0, 0.18)',
           display: 'block',
         }}
@@ -914,9 +914,9 @@ export const GrokSwitch: React.FC<{
 };
 
 /* ============================================================================
- * 9. GrokCheckbox — Animated SVG Stroke-Draw Squircle Checkbox
+ * 9. RoppoCheckbox — Animated SVG Stroke-Draw Squircle Checkbox
  * ========================================================================== */
-export const GrokCheckbox: React.FC<{
+export const RoppoCheckbox: React.FC<{
   checked: boolean;
   indeterminate?: boolean;
   onChange: (checked: boolean) => void;
@@ -948,7 +948,7 @@ export const GrokCheckbox: React.FC<{
           backgroundColor: active ? '#18181B' : '#FFFFFF',
           borderColor: active ? '#18181B' : '#D6D6DE',
         }}
-        transition={GROK_SPRING_SNAPPY}
+        transition={ROPPO_SPRING_SNAPPY}
         style={{
           width: 19,
           height: 19,
@@ -996,7 +996,7 @@ export const GrokCheckbox: React.FC<{
         <span
           style={{
             fontSize: 13,
-            color: checked ? 'var(--grok-ink, #18181B)' : 'var(--grok-muted, #3A3A42)',
+            color: checked ? 'var(--roppo-ink, #18181B)' : 'var(--roppo-muted, #3A3A42)',
             fontWeight: checked ? 500 : 400,
           }}
         >
@@ -1008,17 +1008,17 @@ export const GrokCheckbox: React.FC<{
 };
 
 /* ============================================================================
- * 10. GrokRadioCards — Signature [A] / [B] / [C] Keycap Radio Group
+ * 10. RoppoRadioCards — Signature [A] / [B] / [C] Keycap Radio Group
  * ========================================================================== */
-export interface GrokRadioOption {
+export interface RoppoRadioOption {
   value: string;
   keycap: string;
   title: string;
   desc?: string;
 }
 
-export const GrokRadioCards: React.FC<{
-  options: GrokRadioOption[];
+export const RoppoRadioCards: React.FC<{
+  options: RoppoRadioOption[];
   value: string;
   onChange: (val: string) => void;
 }> = ({ options, value, onChange }) => {
@@ -1037,7 +1037,7 @@ export const GrokRadioCards: React.FC<{
               borderColor: selected ? '#18181B' : '#EAEAEF',
               backgroundColor: selected ? '#FAFAFC' : '#FFFFFF',
             }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             style={{
               width: '100%',
               padding: '10px 12px',
@@ -1108,9 +1108,9 @@ export const GrokRadioCards: React.FC<{
 };
 
 /* ============================================================================
- * 11. GrokSlider — Elastic Thumb + Floating Value Capsule
+ * 11. RoppoSlider — Elastic Thumb + Floating Value Capsule
  * ========================================================================== */
-export const GrokSlider: React.FC<{
+export const RoppoSlider: React.FC<{
   value: number;
   min?: number;
   max?: number;
@@ -1197,7 +1197,7 @@ export const GrokSlider: React.FC<{
               ? '0 4px 14px rgba(0,0,0,0.22)'
               : '0 1px 4px rgba(0,0,0,0.16)',
           }}
-          transition={GROK_SPRING_SNAPPY}
+          transition={ROPPO_SPRING_SNAPPY}
           style={{
             position: 'absolute',
             left: `calc(${pct}% - 9px)`,
@@ -1236,7 +1236,7 @@ export const GrokSlider: React.FC<{
 };
 
 /* ============================================================================
- * 12. GrokSegmented — Tracked OR Borderless Floating Pill Tabs (`layoutId`)
+ * 12. RoppoSegmented — Tracked OR Borderless Floating Pill Tabs (`layoutId`)
  * ========================================================================== */
 export interface SegmentedItem {
   value: string;
@@ -1244,7 +1244,7 @@ export interface SegmentedItem {
   badge?: string;
 }
 
-export const GrokSegmented: React.FC<{
+export const RoppoSegmented: React.FC<{
   id: string;
   items: SegmentedItem[];
   value: string;
@@ -1263,7 +1263,7 @@ export const GrokSegmented: React.FC<{
         padding: variant === 'track' ? 3 : 0,
         gap: variant === 'underline' ? 16 : 3,
         borderRadius: variant === 'track' ? 999 : 0,
-        background: variant === 'track' ? 'var(--grok-track, #F2F2F5)' : 'transparent',
+        background: variant === 'track' ? 'var(--roppo-track, #F2F2F5)' : 'transparent',
         borderBottom:
           variant === 'underline' ? '1px solid #ECECEF' : undefined,
       }}
@@ -1285,7 +1285,7 @@ export const GrokSegmented: React.FC<{
               borderRadius: variant === 'underline' ? 0 : 999,
               fontSize: 12.5,
               fontWeight: active ? 600 : 500,
-              color: active ? 'var(--grok-ink, #161618)' : 'var(--grok-muted, #7C7C85)',
+              color: active ? 'var(--roppo-ink, #161618)' : 'var(--roppo-muted, #7C7C85)',
               display: 'inline-flex',
               alignItems: 'center',
               gap: 5,
@@ -1295,12 +1295,12 @@ export const GrokSegmented: React.FC<{
             {active && variant !== 'underline' && (
               <motion.span
                 layoutId={`seg-pill-${id}`}
-                transition={GROK_SPRING_GLIDE}
+                transition={ROPPO_SPRING_GLIDE}
                 style={{
                   position: 'absolute',
                   inset: 0,
                   borderRadius: 999,
-                  background: variant === 'track' ? 'var(--grok-hover, #FFFFFF)' : 'var(--grok-hover, #EFEFF2)',
+                  background: variant === 'track' ? 'var(--roppo-hover, #FFFFFF)' : 'var(--roppo-hover, #EFEFF2)',
                   boxShadow:
                     variant === 'track'
                       ? '0 1px 4px rgba(0, 0, 0, 0.07)'
@@ -1313,7 +1313,7 @@ export const GrokSegmented: React.FC<{
             {active && variant === 'underline' && (
               <motion.span
                 layoutId={`seg-line-${id}`}
-                transition={GROK_SPRING_GLIDE}
+                transition={ROPPO_SPRING_GLIDE}
                 style={{
                   position: 'absolute',
                   left: 0,
@@ -1352,16 +1352,16 @@ export const GrokSegmented: React.FC<{
 };
 
 /* ============================================================================
- * 13. GrokSelect — Elevated Floating Menu with Sliding Hover Highlight
+ * 13. RoppoSelect — Elevated Floating Menu with Sliding Hover Highlight
  * ========================================================================== */
-export interface GrokSelectOption {
+export interface RoppoSelectOption {
   value: string;
   label: string;
   hint?: string;
 }
 
-export const GrokSelect: React.FC<{
-  options: GrokSelectOption[];
+export const RoppoSelect: React.FC<{
+  options: RoppoSelectOption[];
   value: string;
   onChange: (val: string) => void;
   prefixLabel?: string;
@@ -1453,12 +1453,12 @@ export const GrokSelect: React.FC<{
             initial={{ opacity: 0, y: -6, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.97 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             onMouseLeave={() => setHoveredVal(null)}
             style={{
               ...(dialog && placement ? placement : { position: 'absolute', left: 0, right: 0, top: 'calc(100% + 6px)', maxHeight: 'min(36vh, 240px)' }),
-              background: 'var(--grok-surface, #FFFFFF)',
-              border: '1px solid var(--grok-line, rgba(0, 0, 0, 0.085))',
+              background: 'var(--roppo-surface, #FFFFFF)',
+              border: '1px solid var(--roppo-line, rgba(0, 0, 0, 0.085))',
               borderRadius: 15,
               padding: 5,
               overflowY: 'auto',
@@ -1493,7 +1493,7 @@ export const GrokSelect: React.FC<{
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     fontSize: 12.8,
-                    color: 'var(--grok-ink, #18181B)',
+                    color: 'var(--roppo-ink, #18181B)',
                     textAlign: 'left',
                   }}
                 >
@@ -1509,7 +1509,7 @@ export const GrokSelect: React.FC<{
                         position: 'absolute',
                         inset: 0,
                         borderRadius: 10,
-                        background: 'var(--grok-hover, #F3F3F6)',
+                        background: 'var(--roppo-hover, #F3F3F6)',
                         zIndex: 0,
                       }}
                     />
@@ -1527,7 +1527,7 @@ export const GrokSelect: React.FC<{
                         style={{
                           marginLeft: 6,
                           fontSize: 11.5,
-                          color: 'var(--grok-muted, #8E8E96)',
+                          color: 'var(--roppo-muted, #8E8E96)',
                           fontWeight: 400,
                         }}
                       >
@@ -1550,7 +1550,7 @@ export const GrokSelect: React.FC<{
   );
 
   return (
-    <div ref={containerRef} className="grok-select" data-expanded={open || undefined}
+    <div ref={containerRef} className="roppo-select" data-expanded={open || undefined}
       style={{ position: 'relative', width: '100%' }}
       onKeyDown={event => {
         if (event.key === 'Escape' && open) {
@@ -1575,16 +1575,16 @@ export const GrokSelect: React.FC<{
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((o) => !o)}
-        whileHover={disabled ? undefined : { borderColor: 'var(--grok-line, #D6D6DF)' }}
+        whileHover={disabled ? undefined : { borderColor: 'var(--roppo-line, #D6D6DF)' }}
         whileTap={{ scale: 0.985 }}
-        transition={GROK_SPRING_SNAPPY}
+        transition={ROPPO_SPRING_SNAPPY}
         style={{
           width: '100%',
           minHeight: 38,
           padding: '0 12px',
           borderRadius: 13,
-          background: 'var(--grok-surface, #FFFFFF)',
-          border: open ? '1px solid var(--grok-ink, #18181B)' : '1px solid var(--grok-line, #E5E5EA)',
+          background: 'var(--roppo-surface, #FFFFFF)',
+          border: open ? '1px solid var(--roppo-ink, #18181B)' : '1px solid var(--roppo-line, #E5E5EA)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -1592,13 +1592,13 @@ export const GrokSelect: React.FC<{
           fontSize: 13,
         }}
       >
-        <span style={{ color: 'var(--grok-ink, #18181B)', fontWeight: 500 }}>
+        <span style={{ color: 'var(--roppo-ink, #18181B)', fontWeight: 500 }}>
           {prefixLabel ? `${prefixLabel}：` : ''}
           {current?.label}
         </span>
         <motion.span
           animate={{ rotate: open ? 180 : 0 }}
-          transition={GROK_SPRING_SNAPPY}
+          transition={ROPPO_SPRING_SNAPPY}
           style={{ display: 'inline-flex', color: '#787880' }}
         >
           <ChevronDown size={14} />
@@ -1611,7 +1611,7 @@ export const GrokSelect: React.FC<{
 };
 
 /* ============================================================================
- * 14. GrokAccordion — Smooth Progressive Disclosure Group
+ * 14. RoppoAccordion — Smooth Progressive Disclosure Group
  * ========================================================================== */
 export interface AccordionEntry {
   id: string;
@@ -1624,7 +1624,7 @@ export interface AccordionEntry {
   additionalAction?: React.ReactNode;
 }
 
-export const GrokAccordion: React.FC<{ items: AccordionEntry[]; initialOpen?: boolean; inset?: boolean }> = ({
+export const RoppoAccordion: React.FC<{ items: AccordionEntry[]; initialOpen?: boolean; inset?: boolean }> = ({
   items, initialOpen = true, inset = false,
 }) => {
   const [openId, setOpenId] = useState<string | null>(initialOpen ? items[0]?.id ?? null : null);
@@ -1633,9 +1633,9 @@ export const GrokAccordion: React.FC<{ items: AccordionEntry[]; initialOpen?: bo
   return (
     <div
       style={{
-        border: inset ? undefined : '1px solid var(--grok-line, #ECECEF)',
+        border: inset ? undefined : '1px solid var(--roppo-line, #ECECEF)',
         borderRadius: 16,
-        background: 'var(--grok-surface, #FFFFFF)',
+        background: 'var(--roppo-surface, #FFFFFF)',
         overflow: inset ? 'visible' : 'hidden',
       }}
     >
@@ -1645,10 +1645,10 @@ export const GrokAccordion: React.FC<{ items: AccordionEntry[]; initialOpen?: bo
           <div
             key={item.id}
             style={{
-              borderTop: idx > 0 ? '1px solid var(--grok-line, #F1F1F4)' : undefined,
+              borderTop: idx > 0 ? '1px solid var(--roppo-line, #F1F1F4)' : undefined,
             }}
           >
-            <div className={inset ? 'grok-accordion-row' : undefined}>
+            <div className={inset ? 'roppo-accordion-row' : undefined}>
               <motion.button
                 type="button"
                 aria-label={item.actionLabel ? item.actionLabel + ' ' + item.title : undefined}
@@ -1668,16 +1668,16 @@ export const GrokAccordion: React.FC<{ items: AccordionEntry[]; initialOpen?: bo
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  {item.icon && <span className="grok-accordion-icon" aria-hidden="true">{item.icon}</span>}
+                  {item.icon && <span className="roppo-accordion-icon" aria-hidden="true">{item.icon}</span>}
                   <span
                     style={{
                       fontSize: 13,
                       fontWeight: 550,
-                      color: 'var(--grok-ink, #18181B)',
+                      color: 'var(--roppo-ink, #18181B)',
                     }}
                   >
                     {item.title}
-                    {item.description && <span className="grok-accordion-description">{item.description}</span>}
+                    {item.description && <span className="roppo-accordion-description">{item.description}</span>}
                   </span>
                   {item.meta && (
                     <span
@@ -1685,8 +1685,8 @@ export const GrokAccordion: React.FC<{ items: AccordionEntry[]; initialOpen?: bo
                         fontSize: 11,
                         padding: '1px 6.5px',
                         borderRadius: 999,
-                        background: 'var(--grok-track, #F3F3F5)',
-                        color: 'var(--grok-muted, #787880)',
+                        background: 'var(--roppo-track, #F3F3F5)',
+                        color: 'var(--roppo-muted, #787880)',
                       }}
                     >
                       {item.meta}
@@ -1694,18 +1694,18 @@ export const GrokAccordion: React.FC<{ items: AccordionEntry[]; initialOpen?: bo
                   )}
                 </div>
 
-                <span className="grok-accordion-action">
+                <span className="roppo-accordion-action">
                 {item.actionLabel && <span>{item.actionLabel}</span>}
                 <motion.span
                   animate={{ rotate: isOpen ? 180 : 0 }}
-                  transition={GROK_SPRING_SNAPPY}
+                  transition={ROPPO_SPRING_SNAPPY}
                   style={{ color: '#8E8E96', display: 'inline-flex' }}
                 >
                   <ChevronDown size={15} />
                 </motion.span>
                 </span>
               </motion.button>
-              {item.additionalAction && <div className="grok-accordion-extra">{item.additionalAction}</div>}
+              {item.additionalAction && <div className="roppo-accordion-extra">{item.additionalAction}</div>}
             </div>
 
             <AnimatePresence initial={false}>
@@ -1725,7 +1725,7 @@ export const GrokAccordion: React.FC<{ items: AccordionEntry[]; initialOpen?: bo
                       padding: inset ? 0 : '0 15px 13px',
                       fontSize: 12.8,
                       lineHeight: 1.58,
-                      color: 'var(--grok-muted, #5E5E68)',
+                      color: 'var(--roppo-muted, #5E5E68)',
                     }}
                   >
                     {item.content}
@@ -1741,9 +1741,9 @@ export const GrokAccordion: React.FC<{ items: AccordionEntry[]; initialOpen?: bo
 };
 
 /* ============================================================================
- * 15. GrokBadge — Status Pills with Optional Live Breathing Dot
+ * 15. RoppoBadge — Status Pills with Optional Live Breathing Dot
  * ========================================================================== */
-export const GrokBadge: React.FC<{
+export const RoppoBadge: React.FC<{
   tone?: 'neutral' | 'running' | 'blue' | 'amber' | 'danger' | 'ink';
   dot?: boolean;
   children: React.ReactNode;

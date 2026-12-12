@@ -78,9 +78,9 @@ function executionRoute(edge,rects,bounds){
   const bus=pool.left-bounds.left-18
   return executionPath(vertical?[[queue.x,queue.bottom],[queue.x,pool.top-bounds.top-20],[bus,pool.top-bounds.top-20],[bus,to.y],[to.left,to.y]]:[[from.right,from.y],[bus,from.y],[bus,to.y],[to.left,to.y]])
  }
- if(edge.id.startsWith('app:')&&vertical)return AgentHubMotion.roundedConnector({x:(sources.left+sources.right)/2-bounds.left,y:sources.bottom-bounds.top},{x:to.x,y:to.top},{axis:'y'})
- if(edge.id.startsWith('app:'))return AgentHubMotion.roundedConnector({x:from.right,y:from.y},{x:to.left,y:to.y})
- if(edge.id==='router-queue')return AgentHubMotion.roundedConnector(vertical?{x:from.x,y:from.bottom}:{x:from.right,y:from.y},vertical?{x:to.x,y:to.top}:{x:to.left,y:to.y},{axis:vertical?'y':'x'})
+ if(edge.id.startsWith('app:')&&vertical)return RoppoMotion.roundedConnector({x:(sources.left+sources.right)/2-bounds.left,y:sources.bottom-bounds.top},{x:to.x,y:to.top},{axis:'y'})
+ if(edge.id.startsWith('app:'))return RoppoMotion.roundedConnector({x:from.right,y:from.y},{x:to.left,y:to.y})
+ if(edge.id==='router-queue')return RoppoMotion.roundedConnector(vertical?{x:from.x,y:from.bottom}:{x:from.right,y:from.y},vertical?{x:to.x,y:to.top}:{x:to.left,y:to.y},{axis:vertical?'y':'x'})
  if(edge.id.startsWith('tool:')&&b.left<pool.right)return ''
  if(edge.id.startsWith('tool:')&&edge.from==='router'){
   const bus=pool.left-bounds.left-18,right=to.left-18,top=-20
@@ -101,7 +101,7 @@ function executionMount(root){
  if(!root.isConnected)return
  executionUnmount();executionView.root=root
  if(root.querySelector('.execution-call-overview'))executionMountCallMap()
- else{executionView.motion=AgentHubMotion.createFlowMotion({root:root.querySelector('.execution-graph'),svg:root.querySelector('.execution-wires'),pathForEdge:executionRoute});executionSelectTools()}
+ else{executionView.motion=RoppoMotion.createFlowMotion({root:root.querySelector('.execution-graph'),svg:root.querySelector('.execution-wires'),pathForEdge:executionRoute});executionSelectTools()}
  const instructions=root.querySelector('#execution-instructions');if(instructions&&!instructions.open)instructions.showModal()
  const calls=root.querySelector('#execution-call-dialog');if(calls&&!calls.open){calls.showModal();executionView.motion.details(calls);calls.querySelector('.execution-detail-close').focus()}
 }

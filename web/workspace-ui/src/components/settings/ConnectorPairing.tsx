@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { connectorQr } from '../../../../chat/connector-qr';
 import { command, request } from '../../live/api';
-import { CopyPillButton, GrokCheckbox } from '../ui/GrokPrimitives';
+import { CopyPillButton, RoppoCheckbox } from '../ui/RoppoPrimitives';
 import { SettingsButton, SettingsNotice } from './SettingsControls';
 import { useSettingsAction } from './settings-data';
 
@@ -67,7 +67,7 @@ export function ConnectorPairing({ kind, sourceId, onClose, onConnected }: {
     </div>}
     {view.stage === 'groups' && <>
       {view.code && <p>向已加入群聊的机器人发送确认码 <code>{view.code}</code> <CopyPillButton textToCopy={view.code} label="复制确认码" /></p>}
-      <div className="connector-group-options">{view.groups.map(group => <GrokCheckbox key={group.id} label={group.label} checked={selected.includes(group.id)}
+      <div className="connector-group-options">{view.groups.map(group => <RoppoCheckbox key={group.id} label={group.label} checked={selected.includes(group.id)}
         onChange={value => setSelected(previous => value && previous.length < 50 ? [...previous, group.id] : previous.filter(id => id !== group.id))} />)}</div>
       <div className="settings-form-footer">
         {kind === 'feishu' && !selected.length && <SettingsButton disabled={action.busy} onClick={() => apply(view.id, true)}>仅连接文档</SettingsButton>}

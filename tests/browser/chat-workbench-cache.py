@@ -14,7 +14,7 @@ with sync_playwright() as playwright:
     context = browser.new_context(viewport={'width': 1365, 'height': 850})
     name, value = fixture['cookie'].split('=', 1)
     context.add_cookies([{'name': name, 'value': value, 'url': base}])
-    context.add_init_script("if (window===window.top) localStorage.setItem('agenthub.configuration.language','zh-CN')")
+    context.add_init_script("if (window===window.top) localStorage.setItem('roppo.configuration.language','zh-CN')")
     page = context.new_page()
     documents, file_index, errors = [], [], []
     def observe_request(request):

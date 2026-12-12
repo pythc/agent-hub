@@ -1,6 +1,6 @@
 import { useUiText } from '../../live/interfaceText';
 import { useId, type ComponentProps, type ReactNode } from 'react';
-import { GrokAccordion, GrokButton, GrokInput, GrokSegmented, GrokSelect, GrokSwitch } from '../ui/GrokPrimitives';
+import { RoppoAccordion, RoppoButton, RoppoInput, RoppoSegmented, RoppoSelect, RoppoSwitch } from '../ui/RoppoPrimitives';
 
 export function SettingsSection({ title, children, hint, actions }: { title: string; children: ReactNode; hint?: ReactNode; actions?: ReactNode }) {
   const id = useId();
@@ -29,8 +29,8 @@ export function SettingsRow({ title, description, icon, children, danger }: {
   );
 }
 
-export function SettingsSelect(props: ComponentProps<typeof GrokSelect>) {
-  return <div className="settings-select"><GrokSelect {...props} fitDialog /></div>;
+export function SettingsSelect(props: ComponentProps<typeof RoppoSelect>) {
+  return <div className="settings-select"><RoppoSelect {...props} fitDialog /></div>;
 }
 
 export function SettingsSegments<T extends string | number>({ label, choices, value, onChange, disabled }: {
@@ -38,7 +38,7 @@ export function SettingsSegments<T extends string | number>({ label, choices, va
 }) {
   const id = useId();
   const t = useUiText();
-  return <GrokSegmented id={id} ariaLabel={label} value={String(value)} disabled={disabled}
+  return <RoppoSegmented id={id} ariaLabel={label} value={String(value)} disabled={disabled}
     items={choices.map(([choice, text]) => ({ value: String(choice), label: t(text) }))}
     onChange={selected => {
       const choice = choices.find(([key]) => String(key) === selected);
@@ -46,8 +46,8 @@ export function SettingsSegments<T extends string | number>({ label, choices, va
     }} />;
 }
 
-export function SettingsSwitch({ label, ...props }: { label: string } & Pick<ComponentProps<typeof GrokSwitch>, 'checked' | 'onChange' | 'disabled'>) {
-  return <GrokSwitch {...props} ariaLabel={label} />;
+export function SettingsSwitch({ label, ...props }: { label: string } & Pick<ComponentProps<typeof RoppoSwitch>, 'checked' | 'onChange' | 'disabled'>) {
+  return <RoppoSwitch {...props} ariaLabel={label} />;
 }
 
 export function SettingsField({ label, children }: { label: string; children: ReactNode }) {
@@ -55,16 +55,16 @@ export function SettingsField({ label, children }: { label: string; children: Re
 }
 
 export function SettingsInput({ label, type, autoComplete, disabled, maxLength, ...props }:
-  Pick<ComponentProps<typeof GrokInput>, 'value' | 'onChange' | 'placeholder' | 'type'> & {
+  Pick<ComponentProps<typeof RoppoInput>, 'value' | 'onChange' | 'placeholder' | 'type'> & {
     label: string; disabled?: boolean; maxLength?: number; autoComplete?: string;
   }) {
-  return <GrokInput {...props} type={type} clearable={false}
+  return <RoppoInput {...props} type={type} clearable={false}
     inputProps={{ 'aria-label': label, autoComplete: autoComplete ?? 'off', disabled, maxLength }} />;
 }
 
-export function SettingsButton(props: ComponentProps<typeof GrokButton>) {
+export function SettingsButton(props: ComponentProps<typeof RoppoButton>) {
   const t = useUiText();
-  return <GrokButton size="sm" variant="outline" {...props}>{typeof props.children === 'string' ? t(props.children) : props.children}</GrokButton>;
+  return <RoppoButton size="sm" variant="outline" {...props}>{typeof props.children === 'string' ? t(props.children) : props.children}</RoppoButton>;
 }
 
 export function SettingsDisclosure({ title, description, icon, actionLabel, additionalAction, children }: {
@@ -72,7 +72,7 @@ export function SettingsDisclosure({ title, description, icon, actionLabel, addi
 }) {
   const id = useId();
   const t = useUiText();
-  return <GrokAccordion inset initialOpen={false}
+  return <RoppoAccordion inset initialOpen={false}
     items={[{ id, title: t(title), description: description && t(description), icon, actionLabel, additionalAction, content: <div className="settings-drawer">{children}</div> }]} />;
 }
 

@@ -92,7 +92,7 @@ export async function runWatchdog(configFile:string,once=false,options:WatchdogD
     if(monitorEnabled&&now-failureSince>=staleMs)health({kind:'watchdog.host_unresponsive',since:failureSince})
     const message=String(error).slice(0,500)
     store.put('watchdog-health','daemon',{at:now,state:'error',since:failureSince,error:message})
-    if(message!==lastError){console.error('AgentHub watchdog: '+message);lastError=message}
+    if(message!==lastError){console.error('Roppo watchdog: '+message);lastError=message}
    }
    if(!once&&!stop.signal.aborted)await delay(interval,undefined,{signal:stop.signal}).catch(()=>{})
   }while(!once&&!stop.signal.aborted)

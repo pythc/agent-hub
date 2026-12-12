@@ -11,7 +11,7 @@ import './app-brand.css'
 
 const logos:Record<string,string>={feishu,wecom,dingtalk,notion,slack,linear,github}
 export function AppBrand({id,kind,category,size}:{id?:string;kind?:string;category?:string;size:number}){
-  const key=kind??id?.replace(/^agenthub-/,''),src=key&&logos[key]
+  const key=kind??id?.replace(/^(?:roppo|agenthub)-/,''),src=key&&logos[key]
   if(category==='source'&&src)return <span className="market-app-brand" style={{width:size,height:size}} aria-hidden="true"><img className={key==='github'?'market-brand-light':undefined} src={src} alt=""/>{key==='github'?<img className="market-brand-dark" src={githubDark} alt=""/>:null}</span>
   const Icon=category==='source'?Plug:LayoutDashboard
   return <Icon size={size} aria-hidden="true"/>

@@ -8,7 +8,7 @@ import type { Config, SourceConfig } from './config.ts'
 import type { ChatConversation } from './chat.ts'
 import { hostPrivateFiles } from './private-files.ts'
 import { setupWorkspace } from './onboarding.ts'
-import { retainedWorkspace } from './workspace.ts'
+import { prepareEnvironment, retainedWorkspace } from './workspace.ts'
 
 const execute=promisify(execFile)
 export interface DirectWorkspaceBinding {
@@ -77,7 +77,7 @@ export class DirectWorkspaces {
         const temp=await mkdtemp(join(realpathSync(this.config.stateDir),'prepare-'))
         try{
           await execute(hook.command,hook.args,{cwd:temp,signal,timeout:600000,
-            env:{...process.env,SUPERAGENT_SOURCE_DIR:root,SUPERAGENT_TICKET_ID:ticket}})
+            env:prepareEnvironment(root,ticket)})
           return await manager.gitFor(conversation.id).capture(temp,signal)
         }finally{await rm(temp,{recursive:true,force:true})}
       }

@@ -78,7 +78,7 @@ The built-in Chat lets the Router use this exact tab on request. Each Router
 turn can read one snapshot and perform one short action. Workers use their
 task browsers for longer browsing. Taking control suspends Router input.
 Returning control after a requested takeover continues the original conversation
-in the same tab. An AgentHub restart reconnects to the external browser.
+in the same tab. A Roppo restart reconnects to the external browser.
 Before stopping the external service, close Chromium gracefully so it can flush
 recent login data. Sites determine the lifetime of their sessions.
 

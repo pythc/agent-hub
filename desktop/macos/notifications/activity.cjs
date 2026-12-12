@@ -1,4 +1,4 @@
-// Project existing, authenticated AgentHub views. Only identifiers and states enter the checkpoint.
+// Project existing, authenticated Roppo views. Only identifiers and states enter the checkpoint.
 const activeRuns = new Set(['queued', 'running', 'waiting', 'cancel_requested'])
 const runKinds = { completed: 'done', failed: 'failed', cancelled: 'stopped', waiting: 'waiting' }
 const attentionKinds = {

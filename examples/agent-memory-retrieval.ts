@@ -16,7 +16,7 @@ const root=process.env.MEMORY_RETRIEVAL_DIR??'/tmp/memory-retrieval-'+Date.now()
 assert(!existsSync(join(root,'state')),'Fresh state directory required');mkdirSync(root,{recursive:true})
 const report=(name:string,value:unknown)=>writeFileSync(join(root,name+'.json'),JSON.stringify(value,null,2))
 report('fixture',{dataset,sha256:createHash('sha256').update(bytes).digest('hex'),mode,checkout,pid:process.pid})
-const config=configSchema.parse({stateDir:join(root,'state'),port:0,codex:process.env.AGENTHUB_CODEX??'codex',acceptMode:'auto',work:{sandboxDriver:'disabled'},execution:{router:{mode:'host',model:'gpt-6.1-terra',effort:'low'},management:{enabled:true},workers:[{id:'one',backend:'codex'}]},sources:[{id:'local',kind:'local',cwd:root,workspace:{mode:'source'},allowedActors:['alice','bob']}]})
+const config=configSchema.parse({stateDir:join(root,'state'),port:0,codex:process.env.ROPPO_CODEX??'codex',acceptMode:'auto',work:{sandboxDriver:'disabled'},execution:{router:{mode:'host',model:'gpt-6.1-terra',effort:'low'},management:{enabled:true},workers:[{id:'one',backend:'codex'}]},sources:[{id:'local',kind:'local',cwd:root,workspace:{mode:'source'},allowedActors:['alice','bob']}]})
 const modelCalls:any[]=[]
 function open(){const runtime=new Runtime(config);if(mode==='verified'){const run=runtime.model.run.bind(runtime.model);runtime.model.run=async(r:any)=>{const start=Date.now();try{const result=await run(r);modelCalls.push({input:JSON.parse(r.input),output:JSON.parse(result.text),threadId:result.threadId,ms:Date.now()-start});return result}catch(error){modelCalls.push({input:JSON.parse(r.input),error:String(error),ms:Date.now()-start});throw error}finally{report('model-calls',{modelCalls})}}}return runtime}
 let h=open(),seq=0

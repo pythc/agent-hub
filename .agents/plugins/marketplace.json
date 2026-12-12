@@ -1,7 +1,7 @@
 {
-  "name": "agent-hub-local",
+  "name": "roppo-local",
   "plugins": [{
-    "name": "agent-hub",
+    "name": "roppo",
     "source": {"source": "local", "path": "./plugins/codex"},
     "policy": {"installation": "AVAILABLE", "authentication": "ON_USE"},
     "category": "Productivity"

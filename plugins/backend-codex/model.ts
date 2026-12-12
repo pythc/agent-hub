@@ -49,7 +49,7 @@ export const nativeContextProfile=1
 export async function probeCodexAccount(binary:string,args:string[]=[]){
  const client=new AppServer(binary,args,process.cwd())
  const timer=setTimeout(()=>client.fail(new BackendAdapterError('transient',{operation:'probe',reason:'timeout'})),60000)
- try{await client.call('initialize',{clientInfo:{name:'agent-hub',version:'0.10.0'}});client.notify('initialized');return await client.call('account/read',{refreshToken:false})}
+ try{await client.call('initialize',{clientInfo:{name:'roppo',version:'0.10.0'}});client.notify('initialized');return await client.call('account/read',{refreshToken:false})}
  finally{clearTimeout(timer);await client.close()}
 }
 
@@ -69,7 +69,7 @@ export class CodexModel implements Model {
     const client=new AppServer(this.config.codex,this.extraArgs,cwd,undefined,undefined,undefined,this.environment)
     const timer=setTimeout(()=>client.fail(Error('Expose deadline exceeded')),20000)
     try{
-      await client.call('initialize',{clientInfo:{name:'agent-hub',version:'0.10.0'}})
+      await client.call('initialize',{clientInfo:{name:'roppo',version:'0.10.0'}})
       client.notify('initialized')
       await client.call('thread/unarchive',{threadId})
     }finally{clearTimeout(timer);await client.close()}
@@ -77,14 +77,14 @@ export class CodexModel implements Model {
   async history(threadId:string,cwd:string):Promise<any>{
     const client=new AppServer(this.config.codex,this.extraArgs,cwd,undefined,undefined,undefined,this.environment)
     const timer=setTimeout(()=>client.fail(Error('History deadline exceeded')),20000)
-    try{await client.call('initialize',{clientInfo:{name:'agent-hub',version:'0.10.0'}});client.notify('initialized');return (await client.call('thread/read',{threadId,includeTurns:true})).thread}
+    try{await client.call('initialize',{clientInfo:{name:'roppo',version:'0.10.0'}});client.notify('initialized');return (await client.call('thread/read',{threadId,includeTurns:true})).thread}
     finally{clearTimeout(timer);await client.close()}
   }
   async purge(threadId:string,cwd:string){
     const client=new AppServer(this.config.codex,this.extraArgs,cwd,undefined,undefined,undefined,this.environment)
     const timer=setTimeout(()=>client.fail(Error('History deletion deadline exceeded')),20000)
     try{
-      await client.call('initialize',{clientInfo:{name:'agent-hub',version:'0.10.0'},capabilities:{experimentalApi:true}});client.notify('initialized')
+      await client.call('initialize',{clientInfo:{name:'roppo',version:'0.10.0'},capabilities:{experimentalApi:true}});client.notify('initialized')
       let path:string|undefined
       try{path=(await client.call('thread/read',{threadId,includeTurns:false})).thread.path}catch(error){if(!/not found|no rollout|does not exist|thread not loaded/i.test(String(error)))throw error}
       try{await client.call('thread/delete',{threadId})}catch(error){if(path||!/no rollout found for thread id|thread not found/i.test(String(error)))throw error}
@@ -99,7 +99,7 @@ export class CodexModel implements Model {
     const client=new AppServer(this.config.codex,this.extraArgs,process.cwd(),undefined,undefined,undefined,this.environment)
     const timer=setTimeout(()=>client.fail(Error('Model catalog deadline exceeded')),20000)
     try{
-      await client.call('initialize',{clientInfo:{name:'agent-hub',version:'0.10.0'}});client.notify('initialized')
+      await client.call('initialize',{clientInfo:{name:'roppo',version:'0.10.0'}});client.notify('initialized')
       const current=(await client.call('config/read',{includeLayers:false})).config.model_provider??'openai'
       if(provider&&!['codex',current].includes(provider))throw Error('Only the configured Codex provider catalog is available: '+current)
       return {...await client.call('model/list',{}),provider:current}
@@ -168,7 +168,7 @@ export class CodexModel implements Model {
       if (request.signal?.aborted) throw new Error('Cancelled')
       if(request.contextBudget&&request.workerMcp)throw Error('Legacy MCP history cannot enforce the complete context budget; explicitly rebuild the Worker with host tools')
       check('initial')
-      await client.call('initialize', { clientInfo: { name: 'agent-hub', version: '0.10.0' },capabilities:{experimentalApi:true} })
+      await client.call('initialize', { clientInfo: { name: 'roppo', version: '0.10.0' },capabilities:{experimentalApi:true} })
       client.notify('initialized')
       const options=request.options??{},custom=options.parameters??{}
       for(const key of Object.keys(custom))if(!['thread','turn','config'].includes(key))throw Error('Codex parameters require thread, turn or config namespaces: '+key)
@@ -200,7 +200,7 @@ export class CodexModel implements Model {
         if(request.privateState)filesystem[request.privateState]='deny'
         for(const path of request.attachments??[])filesystem[path]='read'
         for(const path of hostPrivateFiles())filesystem[path]='deny'
-        isolated={...managedContext,...(request.directTurn&&request.role==='subagent'?{project_doc_max_bytes:0}:{}),web_search:search,mcp_servers:mcp,plugins:Object.fromEntries(Object.keys(effective.plugins??{}).map(name=>[name,{enabled:false}])),features:managedFeatures,default_permissions:'superagent-managed',permissions:{'superagent-managed':{extends:request.sandbox==='workspace-write'?':workspace':':read-only',filesystem,network:{enabled:false}}}}
+        isolated={...managedContext,...(request.directTurn&&request.role==='subagent'?{project_doc_max_bytes:0}:{}),web_search:search,mcp_servers:mcp,plugins:Object.fromEntries(Object.keys(effective.plugins??{}).map(name=>[name,{enabled:false}])),features:managedFeatures,default_permissions:'roppo-managed',permissions:{'roppo-managed':{extends:request.sandbox==='workspace-write'?':workspace':':read-only',filesystem,network:{enabled:false}}}}
       }
       // Codex can expose either an orchestration cell or flat tools for the same CLI.
       // Keep the choice conditional on the surface the model actually received.
@@ -214,7 +214,7 @@ export class CodexModel implements Model {
         ...threadOptions,
         ...(request.contextBudget&&!request.threadId?{experimentalRawEvents:true,historyMode:'legacy'}:{}),
         ...(request.managed?{baseInstructions:request.directTurn?managedDirectBase:managedBase}:{}),
-        cwd: request.cwd, approvalPolicy: request.onHumanRequest||request.operator?'on-request':'never', ...(request.managed?{permissions:'superagent-managed'}:{sandbox:request.sandbox??'read-only'}),
+        cwd: request.cwd, approvalPolicy: request.onHumanRequest||request.operator?'on-request':'never', ...(request.managed?{permissions:'roppo-managed'}:{sandbox:request.sandbox??'read-only'}),
         ...((request.model||(!request.threadId?this.config.model:undefined))?{model:request.model||this.config.model}:{}),
         developerInstructions,
         ...((isolated||Object.keys(configOptions).length)?{config:{...configOptions,...isolated}}:{}),
@@ -257,7 +257,7 @@ export class CodexModel implements Model {
       inferenceStarted=true
       const started = await client.call('turn/start', {
         ...turnOptions,threadId, input: [{ type: 'text', text: request.input }],
-        ...(!request.operator?{disabledPluginIds:['agent-hub@agent-hub-local','codex-superagent@codex-superagent-local']}:{}),
+        ...(!request.operator?{disabledPluginIds:['roppo@roppo-local','agent-hub@agent-hub-local','codex-superagent@codex-superagent-local']}:{}),
         effort,...(Object.keys(request.schema).length?{outputSchema:request.schema}:{}),
       })
       client.turnId = started.turn.id

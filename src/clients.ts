@@ -1,3 +1,4 @@
+import {defaultStateDirectory} from './product-paths.ts'
 import {homedir} from 'node:os'
 import {dirname,join,resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -28,8 +29,8 @@ export function clientConfig(o:ClientOptions){
  if(!clientIds.includes(o.client))throw Error('Unknown client')
  const root=resolve(o.root??fileURLToPath(new URL('..',import.meta.url))),url=new URL(o.url??'http://127.0.0.1:4319')
  if(url.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(url.hostname)||url.pathname!=='/'||url.search||url.hash||url.username||url.password)throw Error('Use a loopback host origin')
- const name=o.name??'agent-hub';if(!/^[a-z][a-z0-9_-]{0,63}$/.test(name))throw Error('Invalid server name')
- const server={command:o.node??process.execPath,args:['--import',join(root,'node_modules/tsx/dist/loader.mjs'),join(root,'src/cli.ts'),'mcp',url.origin,resolve(o.tokenFile??join(root,'.superagent/access-token'))]}
+ const name=o.name??'roppo';if(!/^[a-z][a-z0-9_-]{0,63}$/.test(name))throw Error('Invalid server name')
+ const server={command:o.node??process.execPath,args:['--import',join(root,'node_modules/tsx/dist/loader.mjs'),join(root,'src/cli.ts'),'mcp',url.origin,resolve(o.tokenFile??join(defaultStateDirectory(root),'access-token'))]}
  if(o.tagged)server.args.push('--client',o.client)
  const info=clientInfo[o.client]
  const definition=o.client==='opencode'?{type:'local',command:[server.command,...server.args],enabled:true}:['vscode','claude-code','copilot','workbuddy'].includes(o.client)?{type:'stdio',...server}:server
@@ -53,6 +54,10 @@ export function installClient(o:ClientOptions&{replace?:boolean;file?:string;bac
  if(errors.length||!current||typeof current!=='object'||Array.isArray(current))throw Error('Existing client configuration is not a JSON/JSONC object')
  const group=current[c.info.root]
  if(group!==undefined&&(!group||typeof group!=='object'||Array.isArray(group)))throw Error('Existing server container is not an object')
+ if(group&&c.name==='roppo'&&!Object.hasOwn(group,c.name)&&Object.hasOwn(group,'agent-hub')){
+  if(isDeepStrictEqual(group['agent-hub'],c.definition))return {path,changed:false,name:'agent-hub'}
+  throw Error('An earlier Roppo server entry exists. Inspect it before adding another entry.')
+ }
  const existing=group?.[c.name]
  if(group&&Object.hasOwn(group,c.name)&&isDeepStrictEqual(existing,c.definition))return {path,changed:false,name:c.name}
  if(group&&Object.hasOwn(group,c.name)&&!o.replace)throw Error('Server name already exists. Inspect it and explicitly replace only this entry.')
@@ -61,7 +66,7 @@ export function installClient(o:ClientOptions&{replace?:boolean;file?:string;bac
  const id=randomUUID(),record={id,path,before:sha(original),after:sha(next),existed:initial.existed,mode:initial.mode,at:new Date().toISOString()}
  writeFileSync(join(backupRoot,id+'.before'),original,{mode:0o600,flag:'wx'})
  writeFileSync(join(backupRoot,id+'.json'),JSON.stringify(record),{mode:0o600,flag:'wx'})
- mkdirSync(dirname(path),{recursive:true});const temp=path+'.agenthub-'+id
+ mkdirSync(dirname(path),{recursive:true});const temp=path+'.roppo-'+id
  try{writeFileSync(temp,next,{mode:initial.mode,flag:'wx'});chmodSync(temp,initial.mode);const latest=snapshot(path);if(latest.existed!==initial.existed||sha(latest.text)!==record.before)throw Error('Configuration changed while preparing install');renameSync(temp,path)}finally{if(existsSync(temp))unlinkSync(temp)}
  return {path,changed:true,name:c.name,backupId:id,backupDir:backupRoot}
 }

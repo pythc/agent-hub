@@ -4,7 +4,7 @@ import { Check, Download, LockKeyhole, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { useWorkspaceData } from '../../live/WorkspaceData';
 import { command } from '../../live/api';
-import { GROK_SPRING_GLIDE, RollingStepper, TagTokenInput } from '../ui/GrokPrimitives';
+import { ROPPO_SPRING_GLIDE, RollingStepper, TagTokenInput } from '../ui/RoppoPrimitives';
 import { SettingsButton, SettingsDisclosure, SettingsField, SettingsInput, SettingsNotice, SettingsRow, SettingsSection, SettingsSegments, SettingsSelect, SettingsSwitch } from './SettingsControls';
 import { type DeliverySettings, type MemoryView, type WorkSettings, saveConfiguration, useConfiguration, useSettingsAction, useSettingsResource } from './settings-data';
 
@@ -35,7 +35,7 @@ export function SafetySettings() {
           {approvalOptions.map(({ value, label, description }) => {
             const active = workspace?.approvalMode === value;
             return <motion.button key={value} type="button" aria-pressed={active} disabled={!workspace || action.busy}
-              whileTap={reduced ? undefined : { scale: 0.985 }} transition={GROK_SPRING_GLIDE}
+              whileTap={reduced ? undefined : { scale: 0.985 }} transition={ROPPO_SPRING_GLIDE}
               onClick={() => { if (workspace && !active) void action.run(() => workspace.changeApproval(value)); }}>
               <span><strong>{t(label)}</strong><small>{description}</small></span>
               <span className="settings-radio" aria-hidden="true" />
@@ -156,7 +156,7 @@ export function GitSettings() {
   );
 }
 function BranchPreferences({ delivery, saving, save }: DeliveryFormProps) {
-  const current = delivery.branchPrefix ?? 'superagent/';
+  const current = delivery.branchPrefix ?? 'roppo/';
   const [prefix, edit] = useState(current);
   const branches = delivery.protectedBranches ?? [];
   const [rules, setRules] = useState(branches);
@@ -170,7 +170,7 @@ function BranchPreferences({ delivery, saving, save }: DeliveryFormProps) {
         </form>
       </SettingsRow>
       <div className="settings-chips"><span>快捷预设</span>
-        {['roppo/', 'codex/', 'feat/', 'fix/', 'agent/'].map(value =>
+        {['roppo/', 'feat/', 'fix/', 'chore/'].map(value =>
           <button type="button" key={value} aria-pressed={current === value} disabled={saving} onClick={() => {
             edit(value);
             if (current !== value) save({ branchPrefix: value });

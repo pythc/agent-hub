@@ -8,7 +8,7 @@ checks=[];errors=[]
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=True)
     context=browser.new_context(viewport={'width':1440,'height':1000})
-    context.add_init_script("if(window===window.top&&!localStorage.getItem('agenthub.configuration.language'))localStorage.setItem('agenthub.configuration.language','en')")
+    context.add_init_script("if(window===window.top&&!localStorage.getItem('roppo.configuration.language'))localStorage.setItem('roppo.configuration.language','en')")
     name,value=info['cookie'].split('=',1);context.add_cookies([{'name':name,'value':value,'url':info['base']}])
     page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
     def preference(label):

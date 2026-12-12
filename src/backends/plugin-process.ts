@@ -141,7 +141,7 @@ export class ProcessBackend implements Model {
   try{return healthSchema.parse(await transport.call('probe',{args:[]}))}finally{await transport.close()}
  }
  private async launch(pkg:BackendPackage,cwd:string,request?:ModelRequest,record?:PluginThread){
-  const scratch=mkdtempSync(join(tmpdir(),'agenthub-backend-'))
+  const scratch=mkdtempSync(join(tmpdir(),'roppo-backend-'))
   const dataDirectory=join(this.config.stateDir,'backend-plugin-data',this.id,this.sessionIdentity)
   mkdirSync(dataDirectory,{recursive:true,mode:0o700})
   let child:ChildProcessWithoutNullStreams|undefined,closed=false,sequence=0,toolCalls=0,lastBudget:BudgetReceipt|undefined,buffer=''

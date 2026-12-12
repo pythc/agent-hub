@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { questionCommand, type QuestionCard } from '../live/request-cards';
 import { useWorkspaceData } from '../live/WorkspaceData';
-import { GrokButton } from './ui/GrokPrimitives';
+import { RoppoButton } from './ui/RoppoPrimitives';
 
 export function QuestionForm({ card }: { card: QuestionCard }) {
   const live = useWorkspaceData();
@@ -66,7 +66,7 @@ export function QuestionForm({ card }: { card: QuestionCard }) {
         );
       })}
       {(expired || error) && <span role="alert">{expired ? '问题已过期。' : error}</span>}
-      <GrokButton type="submit" size="sm" variant="primary" disabled={!ready}>提交答复</GrokButton>
+      <RoppoButton type="submit" size="sm" variant="primary" disabled={!ready}>提交答复</RoppoButton>
     </form>
   );
 }

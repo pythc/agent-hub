@@ -23,13 +23,13 @@ import {
 } from 'lucide-react';
 import { BlobMascot } from '../BlobMascot';
 import {
-  GROK_SPRING_GLIDE,
-  GROK_SPRING_SNAPPY,
-  GrokCheckbox,
-} from '../ui/GrokPrimitives';
+  ROPPO_SPRING_GLIDE,
+  ROPPO_SPRING_SNAPPY,
+  RoppoCheckbox,
+} from '../ui/RoppoPrimitives';
 
 /* ============================================================================
- * 1. GrokAgentComposer — Rich Agent Composer (`/commands`, `@refs`, attachments, model pill)
+ * 1. RoppoAgentComposer — Rich Agent Composer (`/commands`, `@refs`, attachments, model pill)
  * ========================================================================== */
 const SLASH_COMMANDS = [
   { cmd: '/plan', desc: '先拆解执行步骤再动手' },
@@ -51,7 +51,7 @@ const STARTER_PROMPTS = [
   '压缩上下文并提炼本周长期记忆',
 ];
 
-export const GrokAgentComposer: React.FC<{
+export const RoppoAgentComposer: React.FC<{
   onSend?: (payload: { text: string; refs: string[]; files: string[] }) => void;
 }> = ({ onSend }) => {
   const [text, setText] = useState('');
@@ -94,7 +94,7 @@ export const GrokAgentComposer: React.FC<{
             type="button"
             whileHover={{ y: -1, backgroundColor: '#EFEFF3' }}
             whileTap={{ scale: 0.96 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             onClick={() => setText(p)}
             style={{
               padding: '5.5px 11px',
@@ -116,7 +116,7 @@ export const GrokAgentComposer: React.FC<{
             initial={{ opacity: 0, y: 8, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.97 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             style={{
               background: '#FFFFFF',
               border: '1px solid rgba(0,0,0,0.085)',
@@ -183,7 +183,7 @@ export const GrokAgentComposer: React.FC<{
                     {active && (
                       <motion.span
                         layoutId="composer-menu-glide"
-                        transition={GROK_SPRING_GLIDE}
+                        transition={ROPPO_SPRING_GLIDE}
                         style={{
                           position: 'absolute',
                           inset: 0,
@@ -231,7 +231,7 @@ export const GrokAgentComposer: React.FC<{
             ? '0 6px 24px rgba(0,0,0,0.06), 0 0 0 3px rgba(24,24,27,0.05)'
             : 'var(--shadow-composer)',
         }}
-        transition={{ layout: GROK_SPRING_GLIDE, duration: 0.16 }}
+        transition={{ layout: ROPPO_SPRING_GLIDE, duration: 0.16 }}
         style={{
           borderRadius: 22,
           background: '#FFFFFF',
@@ -263,7 +263,7 @@ export const GrokAgentComposer: React.FC<{
                   initial={{ opacity: 0, scale: 0.8 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.78 }}
-                  transition={GROK_SPRING_SNAPPY}
+                  transition={ROPPO_SPRING_SNAPPY}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -295,7 +295,7 @@ export const GrokAgentComposer: React.FC<{
                   initial={{ opacity: 0, scale: 0.8 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.78 }}
-                  transition={GROK_SPRING_SNAPPY}
+                  transition={ROPPO_SPRING_SNAPPY}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -450,7 +450,7 @@ export const GrokAgentComposer: React.FC<{
                 size={11.5}
                 color={modelMode === 'Reasoning' ? '#248BF5' : '#8E8E96'}
               />
-              <span>Grok 4 · {modelMode}</span>
+              <span>Roppo 4 · {modelMode}</span>
             </motion.button>
 
             {/* Morphing Voice <-> Send Button */}
@@ -458,7 +458,7 @@ export const GrokAgentComposer: React.FC<{
               type="button"
               whileHover={{ scale: 1.06 }}
               whileTap={{ scale: 0.9 }}
-              transition={GROK_SPRING_SNAPPY}
+              transition={ROPPO_SPRING_SNAPPY}
               onClick={submit}
               style={{
                 width: 30,
@@ -478,7 +478,7 @@ export const GrokAgentComposer: React.FC<{
                     initial={{ opacity: 0, scale: 0.5, rotate: -30 }}
                     animate={{ opacity: 1, scale: 1, rotate: 0 }}
                     exit={{ opacity: 0, scale: 0.5 }}
-                    transition={GROK_SPRING_SNAPPY}
+                    transition={ROPPO_SPRING_SNAPPY}
                     style={{ display: 'flex' }}
                   >
                     <ArrowUp size={15.5} strokeWidth={2.4} />
@@ -515,9 +515,9 @@ export const GrokAgentComposer: React.FC<{
 };
 
 /* ============================================================================
- * 2. GrokMessageUnit — Hover Floating Micro-Toolbar + Inline Citation Links
+ * 2. RoppoMessageUnit — Hover Floating Micro-Toolbar + Inline Citation Links
  * ========================================================================== */
-export const GrokMessageUnit: React.FC<{
+export const RoppoMessageUnit: React.FC<{
   onBranch?: () => void;
   onRetry?: () => void;
 }> = ({ onBranch, onRetry }) => {
@@ -577,7 +577,7 @@ export const GrokMessageUnit: React.FC<{
                 initial={{ opacity: 0, y: 4, scale: 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 3, scale: 0.96 }}
-                transition={GROK_SPRING_SNAPPY}
+                transition={ROPPO_SPRING_SNAPPY}
                 style={{
                   position: 'absolute',
                   left: 0,
@@ -614,7 +614,7 @@ export const GrokMessageUnit: React.FC<{
             initial={{ opacity: 0, y: 4, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 3, scale: 0.96 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             style={{
               position: 'absolute',
               left: 10,
@@ -738,9 +738,9 @@ export const GrokMessageUnit: React.FC<{
 };
 
 /* ============================================================================
- * 3. GrokThinkingCard — Minimalist Collapsible Reasoning Trace
+ * 3. RoppoThinkingCard — Minimalist Collapsible Reasoning Trace
  * ========================================================================== */
-export const GrokThinkingCard: React.FC<{
+export const RoppoThinkingCard: React.FC<{
   active?: boolean;
   durationLabel?: string;
   steps?: string[];
@@ -764,7 +764,7 @@ export const GrokThinkingCard: React.FC<{
         onClick={() => setExpanded((e) => !e)}
         whileHover={{ backgroundColor: '#EFEFF3' }}
         whileTap={{ scale: 0.97 }}
-        transition={GROK_SPRING_SNAPPY}
+        transition={ROPPO_SPRING_SNAPPY}
         style={{
           height: 30,
           padding: '0 11px 0 8px',
@@ -787,7 +787,7 @@ export const GrokThinkingCard: React.FC<{
         <span>{active ? '正在推演最优监听路径...' : durationLabel}</span>
         <motion.span
           animate={{ rotate: expanded ? 90 : 0 }}
-          transition={GROK_SPRING_SNAPPY}
+          transition={ROPPO_SPRING_SNAPPY}
           style={{ display: 'inline-flex', color: '#8E8E96' }}
         >
           <ChevronRight size={13.5} />
@@ -801,7 +801,7 @@ export const GrokThinkingCard: React.FC<{
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
             transition={{
-              height: GROK_SPRING_GLIDE,
+              height: ROPPO_SPRING_GLIDE,
               opacity: { duration: 0.16 },
             }}
             style={{ overflow: 'hidden', width: '100%', maxWidth: 510 }}
@@ -841,7 +841,7 @@ export const GrokThinkingCard: React.FC<{
 };
 
 /* ============================================================================
- * 4. GrokToolTrace — Grouped / Expandable Tool Execution & Web Search Trace
+ * 4. RoppoToolTrace — Grouped / Expandable Tool Execution & Web Search Trace
  * ========================================================================== */
 export interface ToolCallStep {
   id: string;
@@ -883,7 +883,7 @@ const DEFAULT_TOOLS: ToolCallStep[] = [
   },
 ];
 
-export const GrokToolTrace: React.FC<{ steps?: ToolCallStep[] }> = ({
+export const RoppoToolTrace: React.FC<{ steps?: ToolCallStep[] }> = ({
   steps = DEFAULT_TOOLS,
 }) => {
   const [openId, setOpenId] = useState<string | null>(null);
@@ -997,7 +997,7 @@ export const GrokToolTrace: React.FC<{ steps?: ToolCallStep[] }> = ({
                 )}
                 <motion.span
                   animate={{ rotate: expanded ? 180 : 0 }}
-                  transition={GROK_SPRING_SNAPPY}
+                  transition={ROPPO_SPRING_SNAPPY}
                   style={{ display: 'inline-flex', color: '#9A9AA2' }}
                 >
                   <ChevronDown size={13} />
@@ -1012,7 +1012,7 @@ export const GrokToolTrace: React.FC<{ steps?: ToolCallStep[] }> = ({
                   animate={{ height: 'auto', opacity: 1 }}
                   exit={{ height: 0, opacity: 0 }}
                   transition={{
-                    height: GROK_SPRING_GLIDE,
+                    height: ROPPO_SPRING_GLIDE,
                     opacity: { duration: 0.15 },
                   }}
                   style={{ overflow: 'hidden' }}
@@ -1042,7 +1042,7 @@ export const GrokToolTrace: React.FC<{ steps?: ToolCallStep[] }> = ({
 };
 
 /* ============================================================================
- * 5. GrokPlanChecklist — Live Agent Execution Plan & Interactive Todo Card
+ * 5. RoppoPlanChecklist — Live Agent Execution Plan & Interactive Todo Card
  * ========================================================================== */
 export interface PlanTaskItem {
   id: string;
@@ -1077,7 +1077,7 @@ const INITIAL_PLAN: PlanTaskItem[] = [
   },
 ];
 
-export const GrokPlanChecklist: React.FC = () => {
+export const RoppoPlanChecklist: React.FC = () => {
   const [tasks, setTasks] = useState<PlanTaskItem[]>(INITIAL_PLAN);
 
   const doneCount = tasks.filter((t) => t.status === 'done').length;
@@ -1158,7 +1158,7 @@ export const GrokPlanChecklist: React.FC = () => {
       >
         <motion.div
           animate={{ width: `${pct}%` }}
-          transition={GROK_SPRING_GLIDE}
+          transition={ROPPO_SPRING_GLIDE}
           style={{
             height: '100%',
             borderRadius: 999,
@@ -1192,7 +1192,7 @@ export const GrokPlanChecklist: React.FC = () => {
                 onClick={(e) => e.stopPropagation()}
                 style={{ marginTop: 1 }}
               >
-                <GrokCheckbox
+                <RoppoCheckbox
                   checked={isDone}
                   indeterminate={isRunning}
                   onChange={() => cycleTask(task.id)}

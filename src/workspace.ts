@@ -1,3 +1,4 @@
+import {managedBranch} from './delivery-branch.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { existsSync, lstatSync, realpathSync, mkdirSync,writeFileSync } from 'node:fs'
@@ -28,14 +29,20 @@ export function boundRetainedWorkspace(stateDir:string,id:string,cwd:string){
   return join(realpathSync(stateDir),'work',basename(expected))
 }
 
+// Existing user-supplied prepare scripts can still read their original environment.
+export function prepareEnvironment(sourceDir:string,ticketId:string) {
+  return {...process.env, ROPPO_SOURCE_DIR:sourceDir, ROPPO_TICKET_ID:ticketId,
+    SUPERAGENT_SOURCE_DIR:sourceDir, SUPERAGENT_TICKET_ID:ticketId}
+}
+
 export async function prepareWorkspace(config: Config, source: SourceConfig, ticketId: string,signal?:AbortSignal,workspaceId=ticketId,head='HEAD'): Promise<string> {
   if (usesSourceWorkspace(source)) return realpathSync(source.cwd)
   const directory=managedWorkspacePath(config.stateDir,workspaceId)
   if(source.workspace?.mode==='directory'||!source.workspace&&source.kind!=='github'&&!source.repository){
     mkdirSync(directory,{recursive:true})
-    const prepared=join(directory,'.superagent-prepared')
-    if(!existsSync(prepared)){
-      if(source.workspace?.prepare)await exec(source.workspace.prepare.command,source.workspace.prepare.args,{cwd:directory,signal,timeout:600000,env:{...process.env,SUPERAGENT_TICKET_ID:ticketId,SUPERAGENT_SOURCE_DIR:source.cwd}})
+    const prepared=join(directory,'.roppo-prepared')
+    if(!existsSync(prepared)&&!existsSync(join(directory,'.superagent-prepared'))){
+      if(source.workspace?.prepare)await exec(source.workspace.prepare.command,source.workspace.prepare.args,{cwd:directory,signal,timeout:600000,env:prepareEnvironment(source.cwd,ticketId)})
       writeFileSync(prepared,'prepared\n',{mode:0o600})
     }
     return directory
@@ -43,7 +50,7 @@ export async function prepareWorkspace(config: Config, source: SourceConfig, tic
   if (existsSync(directory)) return directory
   const root = (await exec('git', ['rev-parse', '--show-toplevel'], { cwd: source.cwd, encoding: 'utf8',signal,timeout:10000 })).stdout.trim()
   if (realpathSync(root) !== realpathSync(source.cwd)) throw new Error('Writable Git source cwd must be the repository root; use workspace.mode=directory for non-Git tasks')
-  await exec('git', ['worktree', 'add', '-b', (config.delivery?.branchPrefix ?? 'superagent/') + basename(directory), directory, head], { cwd: root,signal,timeout:60000 })
+  await exec('git', ['worktree', 'add', '-b', managedBranch(workspaceId, config.delivery?.branchPrefix), directory, head], { cwd: root,signal,timeout:60000 })
   return directory
 }
 

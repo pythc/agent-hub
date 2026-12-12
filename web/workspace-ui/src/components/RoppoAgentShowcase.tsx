@@ -7,38 +7,38 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { GrokBotState } from '../engine/grok-player.js';
+import { RoppoBotState } from '../engine/roppo-player.js';
 import { BlobMascot } from './BlobMascot';
 import {
-  GrokApprovalCard,
-  GrokBrowserAndTerminalCard,
-  GrokFileDiffCard,
-  GrokHandoffSequence,
-  GrokTaskTreeAndBranches,
-  GrokWorkInboxCard,
-} from './agent/GrokAgentExecutionUnits';
+  RoppoApprovalCard,
+  RoppoBrowserAndTerminalCard,
+  RoppoFileDiffCard,
+  RoppoHandoffSequence,
+  RoppoTaskTreeAndBranches,
+  RoppoWorkInboxCard,
+} from './agent/RoppoAgentExecutionUnits';
 import {
-  GrokAgentComposer,
-  GrokMessageUnit,
-  GrokPlanChecklist,
-  GrokThinkingCard,
-  GrokToolTrace,
-} from './agent/GrokAgentStreamUnits';
+  RoppoAgentComposer,
+  RoppoMessageUnit,
+  RoppoPlanChecklist,
+  RoppoThinkingCard,
+  RoppoToolTrace,
+} from './agent/RoppoAgentStreamUnits';
 import {
-  GrokContextInspector,
-  GrokDeliveryArtifacts,
-  GrokMemoryAndConnectors,
-} from './agent/GrokAgentSystemUnits';
-import { GrokToastItem, GrokToastViewport } from './ui/GrokOverlays';
+  RoppoContextInspector,
+  RoppoDeliveryArtifacts,
+  RoppoMemoryAndConnectors,
+} from './agent/RoppoAgentSystemUnits';
+import { RoppoToastItem, RoppoToastViewport } from './ui/RoppoOverlays';
 import {
-  GROK_SPRING_GLIDE,
-  GROK_SPRING_SNAPPY,
-  GrokButton,
-} from './ui/GrokPrimitives';
+  ROPPO_SPRING_GLIDE,
+  ROPPO_SPRING_SNAPPY,
+  RoppoButton,
+} from './ui/RoppoPrimitives';
 
 export type AppViewMode = 'agent' | 'components' | 'workspace';
 
-interface GrokAgentShowcaseProps {
+interface RoppoAgentShowcaseProps {
   onChangeView: (mode: AppViewMode) => void;
   slowMotion: boolean;
   onToggleSlowMotion: () => void;
@@ -144,14 +144,14 @@ const GroupHeading: React.FC<{
   </div>
 );
 
-export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
+export const RoppoAgentShowcase: React.FC<RoppoAgentShowcaseProps> = ({
   onChangeView,
   slowMotion,
   onToggleSlowMotion,
 }) => {
   const [activeSec, setActiveSec] = useState('live-run');
   const [filterText, setFilterText] = useState('');
-  const [toasts, setToasts] = useState<GrokToastItem[]>([]);
+  const [toasts, setToasts] = useState<RoppoToastItem[]>([]);
 
   // Live replay state (`0..5` steps visible, default `5` = all visible so page loads rich & complete!)
   const [replayStep, setReplayStep] = useState<number>(5);
@@ -187,7 +187,7 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
     });
   };
 
-  const liveBotState: GrokBotState = !replaying
+  const liveBotState: RoppoBotState = !replaying
     ? 'working'
     : replayStep === 1
       ? 'thinking'
@@ -199,7 +199,7 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
             ? 'writing'
             : 'celebrate';
 
-  const pushToast = (t: Omit<GrokToastItem, 'id'>) => {
+  const pushToast = (t: Omit<RoppoToastItem, 'id'>) => {
     const id = `at-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     setToasts((prev) => [...prev, { ...t, id }]);
   };
@@ -324,7 +324,7 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
               color: '#161618',
             }}
           >
-            Grok Agent Kit
+            Roppo Agent Kit
           </span>
           <span style={{ fontSize: 11.2, color: '#8E8E96', marginTop: 1 }}>
             全套智能体对话组件重构
@@ -397,7 +397,7 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
                 {active && (
                   <motion.span
                     layoutId="agentkit-sidebar-pill"
-                    transition={GROK_SPRING_GLIDE}
+                    transition={ROPPO_SPRING_GLIDE}
                     style={{
                       position: 'absolute',
                       inset: 0,
@@ -527,7 +527,7 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
               slowMotion={slowMotion}
             />
             <span style={{ fontSize: 12.8, fontWeight: 600, color: '#161618' }}>
-              Grok Bot · Agent 组件系统
+              Roppo Bot · Agent 组件系统
             </span>
           </div>
         </div>
@@ -642,14 +642,14 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
                       Slack 经理 · 单轮多步执行现场
                     </span>
                   </div>
-                  <GrokButton
+                  <RoppoButton
                     size="sm"
                     variant="secondary"
                     icon={<Play size={11.5} fill="#18181B" />}
                     onClick={startLiveReplay}
                   >
                     重新播放执行流
-                  </GrokButton>
+                  </RoppoButton>
                 </div>
 
                 {/* User Prompt Bubble (Right-aligned Ink Capsule) */}
@@ -677,9 +677,9 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
                       key="st-1"
                       initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
-                      transition={GROK_SPRING_SNAPPY}
+                      transition={ROPPO_SPRING_SNAPPY}
                     >
-                      <GrokThinkingCard active={replaying && replayStep === 1} />
+                      <RoppoThinkingCard active={replaying && replayStep === 1} />
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -691,9 +691,9 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
                       key="st-2"
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
-                      transition={GROK_SPRING_SNAPPY}
+                      transition={ROPPO_SPRING_SNAPPY}
                     >
-                      <GrokToolTrace />
+                      <RoppoToolTrace />
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -705,9 +705,9 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
                       key="st-3"
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
-                      transition={GROK_SPRING_SNAPPY}
+                      transition={ROPPO_SPRING_SNAPPY}
                     >
-                      <GrokApprovalCard
+                      <RoppoApprovalCard
                         onDecision={(d) =>
                           pushToast({
                             tone: d === 'deny' ? 'danger' : 'bot',
@@ -730,9 +730,9 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
                       key="st-5"
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
-                      transition={GROK_SPRING_SNAPPY}
+                      transition={ROPPO_SPRING_SNAPPY}
                     >
-                      <GrokMessageUnit
+                      <RoppoMessageUnit
                         onBranch={() =>
                           pushToast({
                             tone: 'default',
@@ -759,9 +759,9 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
                 <ModuleCard
                   fullWidth
                   title="全功能悬浮输入器（点击「/ 指令」或「@ 引用」，输入文字观察右下语音波形旋转变为发送箭头）"
-                  tag="GrokAgentComposer"
+                  tag="RoppoAgentComposer"
                 >
-                  <GrokAgentComposer
+                  <RoppoAgentComposer
                     onSend={({ text, refs }) =>
                       pushToast({
                         tone: 'bot',
@@ -777,9 +777,9 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
                 <ModuleCard
                   fullWidth
                   title="对话消息单元（悬停代码胶囊看源码浮窗，悬停气泡底边浮出极简操作条）"
-                  tag="GrokMessageUnit"
+                  tag="RoppoMessageUnit"
                 >
-                  <GrokMessageUnit
+                  <RoppoMessageUnit
                     onBranch={() =>
                       pushToast({
                         tone: 'default',
@@ -815,13 +815,13 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
               >
                 <ModuleCard title="折叠推理胶囊 & 多工具执行轨迹" tag="Thinking + ToolTrace">
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <GrokThinkingCard defaultExpanded />
-                    <GrokToolTrace />
+                    <RoppoThinkingCard defaultExpanded />
+                    <RoppoToolTrace />
                   </div>
                 </ModuleCard>
 
-                <ModuleCard title="实时步骤计划与进度清单（点击行切换完成态）" tag="GrokPlanChecklist">
-                  <GrokPlanChecklist />
+                <ModuleCard title="实时步骤计划与进度清单（点击行切换完成态）" tag="RoppoPlanChecklist">
+                  <RoppoPlanChecklist />
                 </ModuleCard>
               </div>
             </section>
@@ -841,12 +841,12 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
                   gap: 14,
                 }}
               >
-                <ModuleCard title="选定即收敛的权限门禁卡（授权后可点重审回放）" tag="GrokApprovalCard">
-                  <GrokApprovalCard />
+                <ModuleCard title="选定即收敛的权限门禁卡（授权后可点重审回放）" tag="RoppoApprovalCard">
+                  <RoppoApprovalCard />
                 </ModuleCard>
 
-                <ModuleCard title="多分身待拍板收件箱（点击 A/B 体验滑出消隐）" tag="GrokWorkInboxCard">
-                  <GrokWorkInboxCard />
+                <ModuleCard title="多分身待拍板收件箱（点击 A/B 体验滑出消隐）" tag="RoppoWorkInboxCard">
+                  <RoppoWorkInboxCard />
                 </ModuleCard>
               </div>
             </section>
@@ -863,17 +863,17 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
                 <ModuleCard
                   fullWidth
                   title="主理人路由与分身交接序列（点击右侧不同分身切换查看交接指令）"
-                  tag="GrokHandoffSequence"
+                  tag="RoppoHandoffSequence"
                 >
-                  <GrokHandoffSequence slowMotion={slowMotion} />
+                  <RoppoHandoffSequence slowMotion={slowMotion} />
                 </ModuleCard>
 
                 <ModuleCard
                   fullWidth
                   title="检查点分支切换器 & 并行子任务树"
-                  tag="GrokTaskTreeAndBranches"
+                  tag="RoppoTaskTreeAndBranches"
                 >
-                  <GrokTaskTreeAndBranches />
+                  <RoppoTaskTreeAndBranches />
                 </ModuleCard>
               </div>
             </section>
@@ -893,12 +893,12 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
                   gap: 14,
                 }}
               >
-                <ModuleCard title="分身代码变更审查卡（支持仅看新增与采纳反馈）" tag="GrokFileDiffCard">
-                  <GrokFileDiffCard />
+                <ModuleCard title="分身代码变更审查卡（支持仅看新增与采纳反馈）" tag="RoppoFileDiffCard">
+                  <RoppoFileDiffCard />
                 </ModuleCard>
 
                 <ModuleCard title="内嵌 Agent 浏览器与沙盒终端工作台" tag="Browser + Terminal">
-                  <GrokBrowserAndTerminalCard />
+                  <RoppoBrowserAndTerminalCard />
                 </ModuleCard>
               </div>
             </section>
@@ -915,27 +915,27 @@ export const GrokAgentShowcase: React.FC<GrokAgentShowcaseProps> = ({
                 <ModuleCard
                   fullWidth
                   title="交付产物卡片与内联文档预览工作台（点击不同文件切换预览）"
-                  tag="GrokDeliveryArtifacts"
+                  tag="RoppoDeliveryArtifacts"
                 >
-                  <GrokDeliveryArtifacts />
+                  <RoppoDeliveryArtifacts />
                 </ModuleCard>
 
                 <ModuleCard
                   fullWidth
                   title="上下文 Token 占用分析与一键压缩器（悬停色段看明细，点击压缩观察弹簧回缩）"
-                  tag="GrokContextInspector"
+                  tag="RoppoContextInspector"
                 >
-                  <GrokContextInspector />
+                  <RoppoContextInspector />
                 </ModuleCard>
 
-                <GrokMemoryAndConnectors />
+                <RoppoMemoryAndConnectors />
               </div>
             </section>
           </div>
         </div>
       </main>
 
-      <GrokToastViewport
+      <RoppoToastViewport
         toasts={toasts}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />

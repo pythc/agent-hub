@@ -7,7 +7,7 @@ def passed(s):
  checks.append(s);print('PASS '+s,flush=True)
 with sync_playwright() as p:
  browser=p.chromium.launch();context=browser.new_context(viewport={'width':1440,'height':960},reduced_motion='reduce');name,value=f['cookie'].split('=',1);context.add_cookies([{'name':name,'value':value,'url':f['url']}]);page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
- page.goto(f['url']+'/chat');page.evaluate("localStorage.setItem('agenthub.configuration.language','zh-CN');localStorage.setItem('agenthub.configuration.theme','light')");page.reload();page.wait_for_load_state('networkidle')
+ page.goto(f['url']+'/chat');page.evaluate("localStorage.setItem('roppo.configuration.language','zh-CN');localStorage.setItem('roppo.configuration.theme','light')");page.reload();page.wait_for_load_state('networkidle')
  expect(page.get_by_role('button',name='新建会话',exact=True)).to_have_count(0);expect(page.locator('.conversation-sidebar')).to_have_count(0)
  composer=page.get_by_role('textbox',name='向 Roppo 发送消息',exact=True);composer.fill('论文摘要遇到 emoji 会被截坏，帮我修复并验证一下。');page.get_by_role('button',name='发送消息',exact=True).click()
  if os.environ.get('CHAT_BROWSER_WAIT_FOR_HANDOFF')=='1':

@@ -234,8 +234,8 @@ it('exposes scoped host publication receipts to independent acceptance without t
  const seen:any[]=[]
  const f=fixture(r=>{
   const id=r.activity!.ticketId!;writeFileSync(join(r.cwd,'result.json'),'{"total":42}')
-  f.h.store.put('pr-delivery',id+':superagent/owned',{phase:'draft',ticketId:id,sourceId:'local',repository:'owner/repo',number:7,url:'https://github.com/owner/repo/pull/7',sha:'a'.repeat(40),draft:true,confirmedAt:42,secret:'must never be exposed'})
-  f.h.store.put('pr-delivery','other:superagent/foreign',{phase:'draft',number:999})
+  f.h.store.put('pr-delivery',id+':roppo/owned',{phase:'draft',ticketId:id,sourceId:'local',repository:'owner/repo',number:7,url:'https://github.com/owner/repo/pull/7',sha:'a'.repeat(40),draft:true,confirmedAt:42,secret:'must never be exposed'})
+  f.h.store.put('pr-delivery','other:roppo/foreign',{phase:'draft',number:999})
   return ready()
  },async(r,input)=>{
   for(const e of input.evidence){const value:any=await r.onTool!('goal_evidence',{id:e.id},e.id);if(e.kind==='execution'){const envelope=JSON.parse(value.contentItems[0].text);seen.push(JSON.parse(envelope.content))}}

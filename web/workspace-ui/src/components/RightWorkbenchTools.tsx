@@ -53,7 +53,7 @@ import {
 // ============================================================================
 // 1. FILE MANAGER (workbench-files.tsx — Nested Folder Tree + Split Code Reader)
 // ============================================================================
-export const GrokFileManagerView: React.FC<{
+export const RoppoFileManagerView: React.FC<{
   wide: boolean;
   initialFile?: string;
   onInsertReference: (text: string) => void;
@@ -415,7 +415,7 @@ const RECORDED_JOBS = [
   },
   {
     id: 'job-2',
-    command: 'git diff --stat codex/harness-tools-dev',
+    command: 'git diff --stat roppo/harness-tools-dev',
     exitCode: 0,
     output:
       ' src/listeners/slackSocket.ts | 6 ++++--\n src/transport/reconnect.ts   | 4 +++-\n 2 files changed, 7 insertions(+), 3 deletions(-)',
@@ -428,7 +428,7 @@ const RECORDED_JOBS = [
   },
 ];
 
-export const GrokTerminalView: React.FC<{
+export const RoppoTerminalView: React.FC<{
   onInsertReference: (text: string) => void;
 }> = ({ onInsertReference }) => {
   const live = useWorkspaceData();
@@ -441,7 +441,7 @@ export const GrokTerminalView: React.FC<{
         {
           id: 'l-1',
           cmd: 'git status -sb',
-          out: '## codex/harness-tools-dev...origin/codex/harness-tools-dev\n M src/listeners/slackSocket.ts\n M src/transport/reconnect.ts',
+          out: '## roppo/harness-tools-dev...origin/roppo/harness-tools-dev\n M src/listeners/slackSocket.ts\n M src/transport/reconnect.ts',
         },
       ],
     },
@@ -499,7 +499,7 @@ export const GrokTerminalView: React.FC<{
         id,
         label: `终端 ${nextNum}`,
         author: 'user',
-        lines: [{ id: `w-${Date.now()}`, out: '~/workspace/agent-hub — zsh ready' }],
+        lines: [{ id: `w-${Date.now()}`, out: '~/workspace/roppo — zsh ready' }],
       },
     ]);
     setActiveId(id);
@@ -537,11 +537,11 @@ export const GrokTerminalView: React.FC<{
     let out = '';
     if (cmd.startsWith('git status')) {
       out =
-        'On branch codex/harness-tools-dev\n  modified:   src/listeners/slackSocket.ts\n  modified:   src/transport/reconnect.ts';
+        'On branch roppo/harness-tools-dev\n  modified:   src/listeners/slackSocket.ts\n  modified:   src/transport/reconnect.ts';
     } else if (cmd.startsWith('ls')) {
       out = WORKSPACE_FILES.map((f) => f.path).join('\n');
     } else if (cmd === 'pwd') {
-      out = '/Users/alex/workspace/agent-hub';
+      out = '/Users/alex/workspace/roppo';
     } else if (cmd.startsWith('npm test') || cmd.startsWith('vitest')) {
       out =
         '✓ src/listeners/slackSocket.test.ts (4 tests) 22ms\n✓ src/transport/reconnect.test.ts (3 tests) 18ms\nTests  7 passed (7)';
@@ -601,7 +601,7 @@ export const GrokTerminalView: React.FC<{
           }}
         >
           <Folder size={13.5} />
-          <span>{live ? (terminal.listing?.directory ?? live.selectedRow?.project ?? '工作区').split('/').at(-1) : 'agent-hub'}</span>
+          <span>{live ? (terminal.listing?.directory ?? live.selectedRow?.project ?? '工作区').split('/').at(-1) : 'roppo'}</span>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -1006,7 +1006,7 @@ export const GrokTerminalView: React.FC<{
 // ============================================================================
 // 3. FILE DIFFS (WorkerFileDiffCard.tsx — Unified & Split 2-Col + Versions + Copy Patch)
 // ============================================================================
-export const GrokFileDiffView: React.FC<{
+export const RoppoFileDiffView: React.FC<{
   diffs?: FileDiffSummary[];
   onInsertReference: (text: string) => void;
 }> = ({ diffs = WORKSPACE_DIFFS, onInsertReference }) => {
@@ -1348,8 +1348,8 @@ const BROWSER_PAGES: Record<
     ],
     links: [
       {
-        label: '查看 agent-hub 分支源码',
-        url: 'https://github.com/pythc/agent-hub/tree/codex/harness-tools-dev',
+        label: '查看 Roppo 分支源码',
+        url: 'https://github.com/pythc/agent-hub',
       },
       {
         label: '查看 WebSocket 心跳重连规范',
@@ -1357,8 +1357,8 @@ const BROWSER_PAGES: Record<
       },
     ],
   },
-  'https://github.com/pythc/agent-hub/tree/codex/harness-tools-dev': {
-    title: 'pythc/agent-hub · codex/harness-tools-dev',
+  'https://github.com/pythc/agent-hub': {
+    title: 'Roppo · roppo/harness-tools-dev',
     summary:
       '包含 Roppo 工作台侧栏、检查点分叉轨道、多智能体协作时间线、上下文用量与 Slash 命令面板的完整实现。',
     bullets: [
@@ -1383,14 +1383,14 @@ const BROWSER_PAGES: Record<
     ],
     links: [
       {
-        label: '前往 agent-hub 仓库',
-        url: 'https://github.com/pythc/agent-hub/tree/codex/harness-tools-dev',
+        label: '前往 Roppo 仓库',
+        url: 'https://github.com/pythc/agent-hub',
       },
     ],
   },
 };
 
-export const GrokBrowserView: React.FC<{
+export const RoppoBrowserView: React.FC<{
   onInsertReference: (text: string) => void;
 }> = ({ onInsertReference }) => {
   const live = useWorkspaceData();
@@ -1541,7 +1541,7 @@ export const GrokBrowserView: React.FC<{
               return;
             }
             const id = `bp-${Date.now()}`;
-            const url = 'https://github.com/pythc/agent-hub/tree/codex/harness-tools-dev';
+            const url = 'https://github.com/pythc/agent-hub';
             setPages((prev) => [...prev, { id, history: [url], idx: 0 }]);
             setActiveId(id);
             setUrlDraft(url);
@@ -1784,7 +1784,7 @@ export const GrokBrowserView: React.FC<{
 // ============================================================================
 // 5. CHECKPOINTS (AgentCheckpoints.tsx — Real SVG Branch Rail + Fork Links)
 // ============================================================================
-export const GrokCheckpointsView: React.FC<{
+export const RoppoCheckpointsView: React.FC<{
   checkpoints: CheckpointRecord[];
   onForkFromCheckpoint: (cp: CheckpointRecord) => void;
   onSelectAssistant?: (id: string) => void;
@@ -2056,7 +2056,7 @@ export const GrokCheckpointsView: React.FC<{
 // ============================================================================
 // 6. CONTEXT USAGE (ContextUsageInspector.tsx — Full Composition + Host Budget)
 // ============================================================================
-export const GrokContextUsageView: React.FC<{
+export const RoppoContextUsageView: React.FC<{
   usage: ContextUsageSnapshot;
   onCompactContext: () => void;
 }> = ({ usage, onCompactContext }) => {
@@ -2342,12 +2342,12 @@ export const GrokContextUsageView: React.FC<{
 // ============================================================================
 // 7. COMMIT TRAIL (commit-trail-panel.tsx — Repo/Branch + SVG Commit Graph)
 // ============================================================================
-export const GrokCommitTrailView: React.FC = () => {
+export const RoppoCommitTrailView: React.FC = () => {
   const live = useWorkspaceData();
   const history = useCommitTrail(live?.selected);
-  const [selectedRepo, setSelectedRepo] = useState('agent-hub');
+  const [selectedRepo, setSelectedRepo] = useState('roppo');
   const [selectedBranch, setSelectedBranch] = useState(
-    'codex/harness-tools-dev'
+    'roppo/harness-tools-dev'
   );
   const [expandedHash, setExpandedHash] = useState<string | null>('a4f92c1');
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
@@ -2597,4 +2597,4 @@ export const GrokCommitTrailView: React.FC = () => {
 // ============================================================================
 // 8. COLLABORATION TIMELINE (AgentBranches.tsx — branch rp-branch layout)
 // ============================================================================
-export { AgentBranches as GrokCollabTimelineView } from './preserved/AgentBranches';
+export { AgentBranches as RoppoCollabTimelineView } from './preserved/AgentBranches';

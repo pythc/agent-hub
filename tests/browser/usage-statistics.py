@@ -28,7 +28,7 @@ async def verify(entry, origin):
     async with async_playwright() as p:
         browser = await p.chromium.launch(channel='chrome', headless=True)
         context = await browser.new_context(viewport={'width': 1360, 'height': 900})
-        await context.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN')")
+        await context.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN')")
         page = await context.new_page()
         pending = asyncio.Queue()
         errors = []

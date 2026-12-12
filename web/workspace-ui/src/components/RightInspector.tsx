@@ -31,16 +31,16 @@ import {
   WORKSPACE_FILES,
 } from '../data/harness';
 import {
-  GrokBrowserView,
-  GrokCheckpointsView,
-  GrokCollabTimelineView,
-  GrokCommitTrailView,
-  GrokContextUsageView,
-  GrokFileDiffView,
-  GrokFileManagerView,
-  GrokTerminalView,
+  RoppoBrowserView,
+  RoppoCheckpointsView,
+  RoppoCollabTimelineView,
+  RoppoCommitTrailView,
+  RoppoContextUsageView,
+  RoppoFileDiffView,
+  RoppoFileManagerView,
+  RoppoTerminalView,
 } from './RightWorkbenchTools';
-import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
+import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
 import { SidebarToggle } from './SidebarToggle';
 
 export type InspectorTabId =
@@ -213,7 +213,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       <AnimatePresence initial={false}>
       {open && (
         <motion.aside
-          key="grok-right-workbench"
+          key="roppo-right-workbench"
           id="workspace-right-inspector"
           initial={maximized ? { opacity: 0 } : { width: 0, opacity: 0 }}
           animate={
@@ -288,7 +288,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               overflow: 'hidden',
             }}
           >
-            {/* Pure Grok Pill Multi-Tab Strip (NO 小 Roppo tab here!) */}
+            {/* Pure Roppo Pill Multi-Tab Strip (NO 小 Roppo tab here!) */}
             <div
               style={{
                 display: 'flex',
@@ -337,7 +337,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     >
                       {active && (
                         <motion.span
-                          layoutId="grok-right-active-tab"
+                          layoutId="roppo-right-active-tab"
                           transition={{
                             type: 'spring',
                             stiffness: 480,
@@ -443,7 +443,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 padding: activeTab === 'home' ? '20px 18px 24px' : '14px 16px 24px',
               }}
             >
-              {/* Initial Page: Branch Search + 8 Tool Cards + Recent Changes (Pure Grok Style) */}
+              {/* Initial Page: Branch Search + 8 Tool Cards + Recent Changes (Pure Roppo Style) */}
               {activeTab === 'home' && (
                 <div
                   style={{
@@ -539,7 +539,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                                 boxShadow: '0 6px 18px rgba(0, 0, 0, 0.045)',
                               }}
                               whileTap={{ scale: 0.965 }}
-                              transition={GROK_SPRING_SNAPPY}
+                              transition={ROPPO_SPRING_SNAPPY}
                               onClick={() => onOpenTab(tileId)}
                               style={{
                                 padding: '13px 11px 12px',
@@ -616,7 +616,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               )}
 
               {activeTab === 'files' && (
-                <GrokFileManagerView
+                <RoppoFileManagerView
                   key={live?.selected}
                   wide={isWide}
                   initialFile={initialFile}
@@ -624,32 +624,32 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 />
               )}
               {activeTab === 'terminal' && (
-                <GrokTerminalView key={live?.selected} onInsertReference={onInsertReference} />
+                <RoppoTerminalView key={live?.selected} onInsertReference={onInsertReference} />
               )}
               {activeTab === 'diff' && (
-                <GrokFileDiffView
+                <RoppoFileDiffView
                   diffs={diffs}
                   onInsertReference={onInsertReference}
                 />
               )}
               {activeTab === 'browser' && (
-                <GrokBrowserView key={live?.selected} onInsertReference={onInsertReference} />
+                <RoppoBrowserView key={live?.selected} onInsertReference={onInsertReference} />
               )}
               {activeTab === 'checkpoints' && (
-                <GrokCheckpointsView
+                <RoppoCheckpointsView
                   checkpoints={checkpoints}
                   onForkFromCheckpoint={onForkFromCheckpoint}
                   onSelectAssistant={onSelectAssistant}
                 />
               )}
               {activeTab === 'context' && (
-                <GrokContextUsageView
+                <RoppoContextUsageView
                   usage={usage}
                   onCompactContext={onCompactContext}
                 />
               )}
-              {activeTab === 'commits' && <GrokCommitTrailView key={live?.selected} />}
-              {activeTab === 'branches' && <GrokCollabTimelineView
+              {activeTab === 'commits' && <RoppoCommitTrailView key={live?.selected} />}
+              {activeTab === 'branches' && <RoppoCollabTimelineView
                 key={(live?.selected ?? 'demo') + ':' + (live?.current?.run?.id ?? '')}
                 {...(live ? {
                   assistants: liveAssistants,

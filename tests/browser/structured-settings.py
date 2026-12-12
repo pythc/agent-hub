@@ -16,7 +16,7 @@ base = f'{url.scheme}://{url.netloc}'
 with sync_playwright() as p:
     browser = p.chromium.launch(channel='chrome', headless=True)
     context = browser.new_context(viewport={'width': 1440, 'height': 960})
-    context.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN')")
+    context.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN')")
     page = context.new_page()
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -188,8 +188,8 @@ with sync_playwright() as p:
     context.close()
 
     mobile = browser.new_context(viewport={'width': 390, 'height': 820}, reduced_motion='reduce')
-    mobile.add_init_script("""localStorage.setItem('agenthub.configuration.language','zh-CN');
-    localStorage.setItem('agenthub.configuration.theme','dark');""")
+    mobile.add_init_script("""localStorage.setItem('roppo.configuration.language','zh-CN');
+    localStorage.setItem('roppo.configuration.theme','dark');""")
     page = mobile.new_page()
     page.goto(entry, wait_until='domcontentloaded')
     navigate('team')

@@ -12,7 +12,7 @@ mkdirSync(cwd,{recursive:true,mode:0o700})
 const config=configSchema.parse({
  stateDir:join(root,'state'),port:4335,codex:'/preview-not-installed/codex',execution:{backend:'preview-responses'},
  backends:{
-  'preview-responses':{kind:'openai-responses',baseUrl:'http://127.0.0.1:9/v1',model:'preview-model',apiKeyEnv:'AGENTHUB_PREVIEW_UNUSED_KEY'},
+  'preview-responses':{kind:'openai-responses',baseUrl:'http://127.0.0.1:9/v1',model:'preview-model',apiKeyEnv:'ROPPO_PREVIEW_UNUSED_KEY'},
   'preview-chat':{kind:'openai-chat',baseUrl:'http://127.0.0.1:9/v1',model:'preview-chat-model'},
   'preview-anthropic':{kind:'anthropic',baseUrl:'http://127.0.0.1:9/v1',model:'preview-anthropic-model'},
  },
@@ -20,7 +20,7 @@ const config=configSchema.parse({
  sources:[
   {id:'local',kind:'local',cwd,allowedActors:['preview-operator']},
   {id:'feishu',kind:'feishu',enabled:false,cwd,allowedActors:[],feishu:{cli:'lark-cli',chats:['preview-chat-only'],liveEvents:true}},
-  {id:'wecom',kind:'wecom',enabled:false,cwd,allowedActors:[],wecom:{botIdEnv:'AGENTHUB_PREVIEW_UNUSED_BOT_ID',secretEnv:'AGENTHUB_PREVIEW_UNUSED_BOT_SECRET'}},
+  {id:'wecom',kind:'wecom',enabled:false,cwd,allowedActors:[],wecom:{botIdEnv:'ROPPO_PREVIEW_UNUSED_BOT_ID',secretEnv:'ROPPO_PREVIEW_UNUSED_BOT_SECRET'}},
  ],
 })
 class PreviewSource extends MessageSource {

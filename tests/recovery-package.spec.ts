@@ -38,7 +38,7 @@ it('runs the standalone verifier with a broken environment-file setting and crea
  const root=mkdtempSync(join(tmpdir(),'offline-recovery-'));roots.push(root)
  const file=join(root,'diagnostic.json');writeFileSync(file,JSON.stringify(sample()))
  const script=resolve('src/recovery-package-cli.ts'),tsx=resolve('node_modules/tsx/dist/esm/index.mjs')
- const {stdout}=await promisify(execFile)(process.execPath,['--import',tsx,script,file],{cwd:root,env:{...process.env,AGENTHUB_ENV_FILE:join(root,'DO_NOT_READ_ENV'),HOME:root},timeout:20000})
+ const {stdout}=await promisify(execFile)(process.execPath,['--import',tsx,script,file],{cwd:root,env:{...process.env,ROPPO_ENV_FILE:join(root,'DO_NOT_READ_ENV'),HOME:root},timeout:20000})
  expect(JSON.parse(stdout)).toMatchObject({valid:true,restorationSupported:false,authenticity:'not_verified'})
  expect(readdirSync(root)).toEqual(['diagnostic.json'])
 })

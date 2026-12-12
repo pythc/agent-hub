@@ -7,7 +7,7 @@ import type { ChatPreferences } from '../../live/contracts';
 import { command } from '../../live/api';
 import { useWorkspaceData } from '../../live/WorkspaceData';
 import { BlobMascot, MASCOT_SKIN_OPTIONS, roppoSkinFor } from '../BlobMascot';
-import { CopyPillButton, HoldConfirmButton } from '../ui/GrokPrimitives';
+import { CopyPillButton, HoldConfirmButton } from '../ui/RoppoPrimitives';
 import { SettingsButton, SettingsDisclosure, SettingsField, SettingsInput, SettingsNotice, SettingsRow, SettingsSection, SettingsSegments, SettingsSwitch } from './SettingsControls';
 import { type AccountStatus, type ChatSpaceSettings, savePersonalization, useSettingsAction, useSettingsResource } from './settings-data';
 

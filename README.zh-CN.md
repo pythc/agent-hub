@@ -105,7 +105,7 @@ npm ci
 ./start.sh
 ```
 
-创建账号后即可进入**对话**。新的个人工作区使用本机已登录的 Codex CLI，默认模型为 `gpt-6.2-sol`，思考程度中等。任务默认可联网，助手可直接分工。在**设置 → 连接器 → GitHub** 跳转 GitHub 官方页面授权后，普通会话即可访问该账号获准使用的仓库。写文件、推送和提 PR 时可在网页批准。个人安装保存在 `~/.agent-hub`。
+创建账号后即可进入**对话**。新的个人工作区使用本机已登录的 Codex CLI，默认模型为 `gpt-6.2-sol`，思考程度中等。任务默认可联网，助手可直接分工。在**设置 → 连接器 → GitHub** 跳转 GitHub 官方页面授权后，普通会话即可访问该账号获准使用的仓库。写文件、推送和提 PR 时可在网页批准。个人安装保存在 `~/.roppo`。
 
 使用 Docker？启动 Docker 和 Compose 后执行：
 
@@ -155,4 +155,4 @@ Roppo 基于 [DeepSeek Super Agent](https://github.com/deepseek-ai/dsh-superagen
 
 项目采用 [Apache-2.0](LICENSE) 许可证。第三方组件保留各自许可证，包括采用 MIT 的 DeepSeek 核心。感谢 [assistant-ui](https://github.com/assistant-ui/assistant-ui)、[agent-browser](https://github.com/vercel-labs/agent-browser)、React、Vite 和 MCP SDK。[NOTICE](NOTICE) · [第三方许可证](THIRD_PARTY.md)
 
-仓库和 CLI 继续使用 `agent-hub` 名称。
+命令行工具使用 `roppo`。已有安装继续使用 `~/.agent-hub` 中的配置和数据。GitHub 仓库保留 `pythc/agent-hub`。

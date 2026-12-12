@@ -103,7 +103,7 @@ npm ci
 ./start.sh
 ```
 
-Create your account to open **Conversations**. A new personal workspace uses your signed-in local Codex CLI with `gpt-6.2-sol` and medium reasoning. Task networking and Worker assignments are enabled. Under **Settings → Connectors → GitHub**, authorize Roppo on GitHub. Normal chats can then use repositories available to the authorized account. Approve file writes, pushes and pull requests in the chat. The launcher keeps your installation in `~/.agent-hub`.
+Create your account to open **Conversations**. A new personal workspace uses your signed-in local Codex CLI with `gpt-6.2-sol` and medium reasoning. Task networking and Worker assignments are enabled. Under **Settings → Connectors → GitHub**, authorize Roppo on GitHub. Normal chats can then use repositories available to the authorized account. Approve file writes, pushes and pull requests in the chat. The launcher keeps your installation in `~/.roppo`.
 
 Prefer Docker? With Docker and Compose running:
 
@@ -153,4 +153,4 @@ Roppo builds on the domain core of [DeepSeek Super Agent](https://github.com/dee
 
 Licensed under [Apache-2.0](LICENSE). Third-party components retain their licenses, including the DeepSeek core under MIT. Thanks to [assistant-ui](https://github.com/assistant-ui/assistant-ui), [agent-browser](https://github.com/vercel-labs/agent-browser), React, Vite and the MCP SDK. [NOTICE](NOTICE) · [Third-party licenses](THIRD_PARTY.md)
 
-The repository and CLI retain the name `agent-hub`.
+The CLI is `roppo`. Existing installations with a configuration in `~/.agent-hub` keep their data there. The GitHub repository remains `pythc/agent-hub`.

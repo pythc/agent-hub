@@ -99,7 +99,7 @@ export function AppBrand({
   category?: string;
   size: number;
 }) {
-  const key = kind ?? id?.replace(/^agenthub-/, '');
+  const key = kind ?? id?.replace(/^(?:roppo|agenthub)-/, '');
   const src = key && brandLogos[key];
   if (category === 'source' && src) {
     return (
@@ -207,7 +207,7 @@ function LinkContents({
 }
 
 /**
- * Preserved InlineLink from agent-hub (codex/harness-tools-dev):
+ * Preserved InlineLink from Roppo:
  * Renders workspace file references (with extension mark & line range) and website references (with brand icon).
  */
 export function InlineLink({

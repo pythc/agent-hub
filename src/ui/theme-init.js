@@ -2,7 +2,19 @@
 (() => {
   if (window.roppoAppearance) return
 
-  const storageKey = 'agenthub.configuration.appearance'
+  // Copy preferences once, leaving the old keys available for rollback. Never migrate credentials.
+  function inheritPreference(storage, key) {
+    if (storage.getItem('roppo.' + key) !== null) return
+    const value = storage.getItem('agenthub.' + key)
+    if (value !== null) storage.setItem('roppo.' + key, value)
+  }
+  try {
+    for (const key of ['configuration.appearance', 'configuration.appearance-skins', 'configuration.theme', 'configuration.language', 'entry.role'])
+      inheritPreference(localStorage, key)
+    inheritPreference(sessionStorage, 'entry.guide')
+  } catch { /* Browser storage may be unavailable. */ }
+
+  const storageKey = 'roppo.configuration.appearance'
   const eventName = 'roppo:appearancechange'
   const root = document.documentElement
   const settingsOnly = document.currentScript?.dataset.appearanceScope === 'settings'
@@ -64,7 +76,7 @@
       const value = JSON.parse(stored)
       if (validSettings(value)) settings = value
     } else {
-      const legacy = localStorage.getItem('agenthub.configuration.theme')
+      const legacy = localStorage.getItem('roppo.configuration.theme')
       if (legacy === 'light' || legacy === 'dark') {
         settings.mode = legacy
         migrated = true

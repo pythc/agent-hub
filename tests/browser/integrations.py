@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright, expect
 
 output = Path('.local/integration-browser-evidence'); output.mkdir(parents=True, exist_ok=True)
 checks = []; errors = []; writes = []; reads = []
-with tempfile.TemporaryDirectory(prefix='agenthub-integration-ui-') as root:
+with tempfile.TemporaryDirectory(prefix='roppo-integration-ui-') as root:
     server = subprocess.Popen(['node', '--import', 'tsx', 'examples/frontend-integrated-preview.ts', root, '0'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         line = server.stdout.readline()
@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix='agenthub-integration-ui-') as root:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             context = browser.new_context(viewport={'width': 1440, 'height': 1000})
-            context.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN');localStorage.setItem('agenthub.entry.role','operator');")
+            context.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN');localStorage.setItem('roppo.entry.role','operator');")
             page = context.new_page(); page.on('pageerror', lambda e: errors.append(str(e)))
             page.on('request', lambda r: writes.append({'path': r.url.removeprefix(base), 'data': r.post_data_json}) if r.method == 'POST' and r.url.startswith(base) else None)
             page.goto(info['url']); page.wait_for_load_state('networkidle')

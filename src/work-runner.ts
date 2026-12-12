@@ -11,7 +11,7 @@ import {beginWorkPatch} from './work-patch-capture.ts'
 const spec=JSON.parse(readFileSync(process.argv[2]!,'utf8'))
 const output=openSync(join(spec.directory,spec.id+'.output'),'a',0o600)
 let bytes=0,droppedBytes=0,stopping=false,killTimer:ReturnType<typeof setTimeout>|undefined
-const scratch=mkdtempSync(join(spec.commandSandbox ? directSandboxTempRoot() : tmpdir(),'agenthub-job-'))
+const scratch=mkdtempSync(join(spec.commandSandbox ? directSandboxTempRoot() : tmpdir(),'roppo-job-'))
 let launch:ReturnType<typeof sandboxCommand>
 function publishResult(exitCode:number|null,signal:NodeJS.Signals|null,error?:string) {
  const destination=join(spec.directory,spec.id+'.result.json'),temporary=destination+'.new'

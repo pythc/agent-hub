@@ -204,7 +204,7 @@ export class OfficeBotPairing {
     } else {
       const pending = attempt.pending
       if (!pending || pending.expiresAt <= Date.now()) throw failure('office_pairing_missing')
-      const env = 'AGENTHUB_SETUP_' + id.replaceAll('-', '').toUpperCase()
+      const env = 'ROPPO_SETUP_' + id.replaceAll('-', '').toUpperCase()
       const source = configSchema.shape.sources.element.parse({
         id: sourceId, kind, label: labels[kind], tokenEnv: env + '_EVENTS',
         options: {

@@ -30,7 +30,7 @@ const entryState = {
   polls: 0
 }
 try {
-  entryState.role = localStorage.getItem('agenthub.entry.role') || ''
+  entryState.role = localStorage.getItem('roppo.entry.role') || ''
 } catch {}
 let entryPairCode = ''
 function consumeEntryFragment() {
@@ -44,7 +44,7 @@ function consumeEntryFragment() {
   entryState.sharedGuide = null
   entryState.role = code ? 'operator' : 'user'
   try {
-    localStorage.setItem('agenthub.entry.role', entryState.role)
+    localStorage.setItem('roppo.entry.role', entryState.role)
   } catch {}
   S.surface = 'entries'
   return true
@@ -203,7 +203,7 @@ function chooseEntryRole(role) {
   entryState.share = null
   S.surface = 'entries'
   try {
-    localStorage.setItem('agenthub.entry.role', role)
+    localStorage.setItem('roppo.entry.role', role)
   } catch {}
   render(true)
   if (role === 'operator') {
@@ -266,8 +266,8 @@ function entryError(error) {
       '此管理链接已过期或已使用，请打开宿主提供的新链接。'
     ],
     client_conflict: [
-      'This client already has an AgentHub connection. Review its configuration before replacing it.',
-      '此客户端已有 AgentHub 连接，请先核对现有配置。'
+      'This client already has a Roppo connection. Review its configuration before replacing it.',
+      '此客户端已有 Roppo 连接，请先核对现有配置。'
     ],
     runtime_busy: [
       'Work is still running. Wait for it to finish, then apply again.',
@@ -400,7 +400,7 @@ async function acceptEntryInvite() {
         throw Error('Invalid usage invitation')
       entryState.sharedGuide = data
       try {
-        sessionStorage.setItem('agenthub.entry.guide', JSON.stringify(data))
+        sessionStorage.setItem('roppo.entry.guide', JSON.stringify(data))
       } catch {}
       entryState.invite = ''
     },
@@ -415,7 +415,7 @@ async function startEntrySession() {
   entryState.error = null
   if (!entryState.sharedGuide && !entryState.invite && entryState.role === 'user') {
     try {
-      const cached = JSON.parse(sessionStorage.getItem('agenthub.entry.guide') || 'null')
+      const cached = JSON.parse(sessionStorage.getItem('roppo.entry.guide') || 'null')
       if (cached?.operator === false && Array.isArray(cached.entries))
         entryState.sharedGuide = cached
     } catch {}

@@ -1,8 +1,8 @@
-# AgentHub entry management
+# Roppo entry management
 
 The current product positioning is defined in [the product overview](../PRODUCT.md): one local personal account per deployment, with a Router coordinating Workers. Organization identity and tenant isolation remain future work. This document retains the conversation-entry behavior and acceptance boundaries that still apply within each workspace.
 
-AgentHub is a resident, general-purpose assistant connected to existing work software. It receives work from conversations or client tools and returns results there.
+Roppo is a resident, general-purpose assistant connected to existing work software. It receives work from conversations or client tools and returns results there.
 
 The configuration website serves two audiences. Ordinary users follow plain-text instructions shared in their existing team conversation to find the enabled bot or client; the local Web guide is optional. Operators manage connections and respond to work needing human input. The default experience must not require ordinary users to understand models, credentials, JSON or source identifiers.
 

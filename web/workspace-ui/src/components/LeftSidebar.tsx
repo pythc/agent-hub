@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BotProfile } from '../data/bots';
-import { GrokBotState } from '../engine/grok-player.js';
+import { RoppoBotState } from '../engine/roppo-player.js';
 import { BlobMascot, RoppoAvatarGroup } from './BlobMascot';
 import { RoppoRequestAvatar } from './RoppoRequestAvatar';
 import { SidebarToggle } from './SidebarToggle';
@@ -35,7 +35,7 @@ interface LeftSidebarProps {
   rooms: RoppoRoom[];
   activeRoomId: string;
   onSelectRoom: (id: string) => void;
-  botStates: Record<string, GrokBotState>;
+  botStates: Record<string, RoppoBotState>;
   requestingConversations: ReadonlySet<string>;
   onSelectBot: (id: string) => void;
   onNewAssistant: () => void;
@@ -173,7 +173,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     <AnimatePresence initial={false}>
       {open && (
         <motion.aside
-          key="grok-left-sidebar"
+          key="roppo-left-sidebar"
           id="workspace-left-sidebar"
           className="conversation-sidebar"
           initial={{ width: 0, opacity: 0 }}

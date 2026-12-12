@@ -1,6 +1,6 @@
 import { z } from 'zod'
 export const validRetainedPath=(path:string)=>path.length<=1000&&path.split('/').every(
-  part=>part!==''&&part!=='.'&&part!=='..'&&!/[\\:\x00-\x1f\x7f]/.test(part)&&!/^\.(git|env(?:\..*)?|ssh|aws|superagent(?:-.*)?)$/i.test(part)
+  part=>part!==''&&part!=='.'&&part!=='..'&&!/[\\:\x00-\x1f\x7f]/.test(part)&&!/^\.(git|env(?:\..*)?|ssh|aws|agent-hub|(?:roppo|superagent)(?:-.*)?)$/i.test(part)
 )
 export const pathSchema = z.string().refine(validRetainedPath, 'Choose a relative workspace file')
 const directoryInput = z.string().default('').describe('Workspace directory. Omit for the root. Prefer workspace-relative paths.')

@@ -129,7 +129,7 @@ it('serves workspace metadata only to the operator, resolves real content and ke
     expect((await fetch(endpoint)).status).toBe(401)
     const snapshot=await (await fetch(endpoint,{headers})).json()
     expect(JSON.stringify(snapshot)).not.toMatch(/private-header|Use verified totals/)
-    expect(snapshot.items.some((i:any)=>i.name==='AgentHub MCP'&&i.tools.some((t:any)=>t.name==='worker_manage'))).toBe(true)
+    expect(snapshot.items.some((i:any)=>i.name==='Roppo MCP'&&i.tools.some((t:any)=>t.name==='worker_manage'))).toBe(true)
     const docs=snapshot.items.find((i:any)=>i.name==='docs')
     expect(docs).toMatchObject({roles:['Direct'],tools:[{name:'echo'}]})
     const inspected=await (await fetch(endpoint+'?id='+docs.id+'&inspect=1',{headers})).json()

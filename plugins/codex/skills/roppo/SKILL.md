@@ -1,6 +1,6 @@
 ---
-name: superagent
-description: Use when the user asks the background Super-agent to carry work forward, follow an earlier request, inspect its progress, stop it, or take over its native Codex session.
+name: roppo
+description: Use when the user asks Roppo to carry work forward, follow an earlier request, inspect its progress, stop it, or take over its native Codex session.
 ---
 
 Use agent_send for authorized requests to the configured local source.

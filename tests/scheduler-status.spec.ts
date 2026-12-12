@@ -11,7 +11,7 @@ import type {Model} from '../src/model.ts'
 const roots:string[]=[],hosts:Runtime[]=[],releases:(()=>void)[]=[],servers:Awaited<ReturnType<typeof serve>>[]=[]
 afterEach(async()=>{releases.splice(0).forEach(r=>r());for(const s of servers.splice(0))await new Promise<void>(r=>s.server.close(()=>r()));for(const h of hosts.splice(0))await h.close();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true});vi.restoreAllMocks()})
 function fixture(explicit=true,model?:Model){
- const root=mkdtempSync(join(tmpdir(),'agenthub-scheduler-'));roots.push(root)
+ const root=mkdtempSync(join(tmpdir(),'roppo-scheduler-'));roots.push(root)
  const config=configSchema.parse({port:0,stateDir:join(root,'state'),concurrency:2,execution:explicit?{workers:[{id:'one',backend:'codex'},{id:'two',backend:'codex'}]}:{},work:{sandboxDriver:'disabled',autoRecover:false},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]})
  const host=new Runtime(config,{model:model??{async run(){throw Error('No provider call authorized')}}});hosts.push(host);return host
 }

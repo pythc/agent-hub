@@ -1,4 +1,4 @@
-.grok-markdown {
+.roppo-markdown {
   --markdown-line: var(--border-card);
   --markdown-surface: var(--bg-sidebar);
   --markdown-muted: var(--text-secondary);
@@ -8,86 +8,86 @@
   white-space: normal;
 }
 
-.user-bubble .grok-markdown {
+.user-bubble .roppo-markdown {
   --markdown-line: rgb(255 255 255 / 22%);
   --markdown-surface: rgb(255 255 255 / 10%);
   --markdown-muted: rgb(255 255 255 / 78%);
 }
 
-.user-bubble .grok-markdown p,
-.roppo-room__text .grok-markdown p {
+.user-bubble .roppo-markdown p,
+.roppo-room__text .roppo-markdown p {
   white-space: pre-line;
 }
 
-.grok-markdown > * + * {
+.roppo-markdown > * + * {
   margin-block-start: 0.72em;
 }
 
-.grok-markdown :is(h1, h2, h3, h4, h5, h6) {
+.roppo-markdown :is(h1, h2, h3, h4, h5, h6) {
   font-weight: 650;
   line-height: 1.35;
   letter-spacing: -0.015em;
 }
 
-.grok-markdown :is(h1, h2, h3, h4, h5, h6):not(:first-child) {
+.roppo-markdown :is(h1, h2, h3, h4, h5, h6):not(:first-child) {
   margin-block-start: 1em;
 }
 
-.grok-markdown :is(h1, h2, h3, h4, h5, h6) + * {
+.roppo-markdown :is(h1, h2, h3, h4, h5, h6) + * {
   margin-block-start: 0.42em;
 }
 
-.grok-markdown h1 { font-size: 1.34em; }
-.grok-markdown h2 { font-size: 1.2em; }
-.grok-markdown h3 { font-size: 1.08em; }
-.grok-markdown :is(h4, h5, h6) { font-size: 1em; }
-.grok-markdown strong { font-weight: 650; }
+.roppo-markdown h1 { font-size: 1.34em; }
+.roppo-markdown h2 { font-size: 1.2em; }
+.roppo-markdown h3 { font-size: 1.08em; }
+.roppo-markdown :is(h4, h5, h6) { font-size: 1em; }
+.roppo-markdown strong { font-weight: 650; }
 
-.grok-markdown :is(ul, ol) {
+.roppo-markdown :is(ul, ol) {
   padding-inline-start: 1.45em;
 }
 
-.grok-markdown li + li {
+.roppo-markdown li + li {
   margin-block-start: 0.16em;
 }
 
-.grok-markdown li > * + * {
+.roppo-markdown li > * + * {
   margin-block-start: 0.3em;
 }
 
-.grok-markdown .task-list-item {
+.roppo-markdown .task-list-item {
   list-style: none;
 }
 
-.grok-markdown .task-list-item > input,
-.grok-markdown .task-list-item > p > input {
+.roppo-markdown .task-list-item > input,
+.roppo-markdown .task-list-item > p > input {
   margin-inline-start: -1.25em;
   margin-inline-end: 0.32em;
   vertical-align: -0.05em;
   accent-color: var(--text-primary);
 }
 
-.grok-markdown blockquote {
+.roppo-markdown blockquote {
   padding-inline-start: 0.8em;
   border-inline-start: 2px solid var(--markdown-line);
   color: var(--markdown-muted);
 }
 
-.grok-markdown blockquote > * + * {
+.roppo-markdown blockquote > * + * {
   margin-block-start: 0.55em;
 }
 
-.grok-markdown hr {
+.roppo-markdown hr {
   border: 0;
   border-block-start: 1px solid var(--markdown-line);
 }
 
-.grok-markdown code {
+.roppo-markdown code {
   font: 0.88em/1.6 var(--roppo-font-mono);
   letter-spacing: 0;
 }
 
-.grok-markdown :not(pre) > code {
+.roppo-markdown :not(pre) > code {
   padding: 0.08em 0.32em;
   border-radius: 4px;
   background: var(--markdown-surface);
@@ -95,17 +95,17 @@
   -webkit-box-decoration-break: clone;
 }
 
-.grok-markdown :is(.grok-markdown__code, .grok-markdown__table) {
+.roppo-markdown :is(.roppo-markdown__code, .roppo-markdown__table) {
   max-inline-size: 100%;
   border: 1px solid var(--markdown-line);
   border-radius: 9px;
 }
 
-.grok-markdown__code {
+.roppo-markdown__code {
   background: var(--markdown-surface);
 }
 
-.grok-markdown__code-header {
+.roppo-markdown__code-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -117,38 +117,38 @@
   font-size: 11px;
 }
 
-.grok-markdown__code-header .copy-button {
+.roppo-markdown__code-header .copy-button {
   flex: none;
 }
 
-.user-bubble .grok-markdown__code-header .copy-button[data-state='idle'] {
+.user-bubble .roppo-markdown__code-header .copy-button[data-state='idle'] {
   color: var(--markdown-muted);
 }
 
-.user-bubble .grok-markdown__code-header .copy-button:hover {
+.user-bubble .roppo-markdown__code-header .copy-button:hover {
   background: var(--markdown-surface);
 }
 
-.grok-markdown pre {
+.roppo-markdown pre {
   padding: 9px 12px;
   white-space: pre;
   overflow-wrap: normal;
   line-height: 1.6;
 }
 
-.grok-markdown :is(pre, .grok-markdown__table, .katex-display) {
+.roppo-markdown :is(pre, .roppo-markdown__table, .katex-display) {
   max-inline-size: 100%;
   overflow-x: auto;
   scrollbar-width: thin;
 }
 
-.grok-markdown :is(pre, .grok-markdown__table, .copy-button):focus-visible {
+.roppo-markdown :is(pre, .roppo-markdown__table, .copy-button):focus-visible {
   outline: 2px solid var(--accent-blue);
   outline-offset: -2px;
   border-radius: 6px;
 }
 
-.grok-markdown table {
+.roppo-markdown table {
   inline-size: max-content;
   min-inline-size: 100%;
   border-collapse: collapse;
@@ -158,36 +158,36 @@
   font-variant-numeric: tabular-nums;
 }
 
-.grok-markdown th,
-.grok-markdown td {
+.roppo-markdown th,
+.roppo-markdown td {
   max-inline-size: 28ch;
   padding: 0.5em 0.8em;
   border-block-end: 1px solid var(--markdown-line);
   vertical-align: top;
 }
 
-.grok-markdown th {
+.roppo-markdown th {
   font-weight: 650;
   background: var(--markdown-surface);
   text-align: inherit;
 }
 
-.grok-markdown tbody tr:last-child td {
+.roppo-markdown tbody tr:last-child td {
   border-block-end: 0;
 }
 
-.grok-markdown .katex-display {
+.roppo-markdown .katex-display {
   margin-block: 0.55em;
   padding-block: 0.2em;
   overflow-y: hidden;
 }
 
-.grok-markdown .katex-display > .katex {
+.roppo-markdown .katex-display > .katex {
   inline-size: max-content;
   min-inline-size: 100%;
 }
 
-.grok-markdown__image {
+.roppo-markdown__image {
   max-inline-size: 100%;
   block-size: auto;
   border-radius: 8px;

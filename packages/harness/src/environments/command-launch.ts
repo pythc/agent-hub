@@ -25,7 +25,7 @@ export function sandboxCommand(s:CommandSpec,platform=process.platform):{command
  const developerRoot=developerDir?.endsWith('/Contents/Developer')?dirname(developerDir):developerDir
  const developerReads=developerRoot?[developerRoot,'/Library/Preferences/com.apple.dt.Xcode.plist']:[]
  if(driver==='codex'){
-  const profile='superagent-managed',entries:Record<string,string>={':root':'deny',':minimal':'read','/opt/homebrew':'read',':tmpdir':'write',':slash_tmp':'write',[s.cwd]:s.sandbox==='read-only'?'read':'write'}
+  const profile='roppo-managed',entries:Record<string,string>={':root':'deny',':minimal':'read','/opt/homebrew':'read',':tmpdir':'write',':slash_tmp':'write',[s.cwd]:s.sandbox==='read-only'?'read':'write'}
   for(const path of developerReads)entries[path]='read'
   if(s.privateState)entries[s.privateState]='deny';if(s.gitDirectory)entries[s.gitDirectory]='read';for(const p of s.attachments??[])entries[p]='read';for(const p of s.writablePaths??[])entries[p]='write'
   for(const p of s.privatePaths??[])entries[p]='deny'

@@ -31,7 +31,7 @@ async function fixture(kind='github'){
   else if(path.startsWith('/repos/owner/repo/issues/comments?'))value=emptyHistory?[]:[{id:2,issue_url:'https://api.github.com/repos/owner/repo/issues/7',body:'Also handle empty input',updated_at:new Date().toISOString(),user:{login:'alice',type:'User'}}]
   else if(path.startsWith('/repos/owner/repo/issues?'))value=emptyHistory?[]:[{id:1,number:7,title:'Parser',body:'/agent fix parser',state:'open',user:{login:'alice',type:'User'}}]
   else if(path==='/repos/owner/repo/issues/7')value={id:1,number:7,title:'Parser',body:edited?'Changed request':'/agent fix parser',state:'open',pull_request:{},user:{login:'alice',type:'User'}}
-  else if(path==='/repos/owner/repo/pulls/7')value={number:7,title:'Parser',state:'open',draft:false,merged:false,mergeable:true,additions:1,deletions:1,head:{sha:'a'.repeat(40),ref:'superagent/test',repo:{full_name:'owner/repo'}},base:{ref:'main',repo:{full_name:'owner/repo'}}}
+  else if(path==='/repos/owner/repo/pulls/7')value={number:7,title:'Parser',state:'open',draft:false,merged:false,mergeable:true,additions:1,deletions:1,head:{sha:'a'.repeat(40),ref:'roppo/test',repo:{full_name:'owner/repo'}},base:{ref:'main',repo:{full_name:'owner/repo'}}}
   else if(path.startsWith('/repos/owner/repo/pulls/7/files?')){
    const query=new URL(path,'https://github.test').searchParams,count=Number(query.get('per_page')),first=(Number(query.get('page'))-1)*count
    value=Array.from({length:Math.max(0,Math.min(145-first,count))},(_,i)=>({filename:'file-'+(first+i)}))
@@ -83,15 +83,18 @@ it('uses generic repository methods for third-party kinds and rechecks authority
  const snapshot=await f.source.mergeSnapshot(7);expect(snapshot.actor).toBe('agent');expect(snapshot.checks.statuses[0].state).toBe('failure')
  expect(await f.source.mergeIdentity()).toEqual({login:'merger'})
  let allowed=true;f.setBeforeWrite(()=>{allowed=false})
- await expect(f.source.draft('superagent/test','Test','Body',()=>allowed)).rejects.toThrow('failed')
+ await expect(f.source.draft('roppo/test','Test','Body',()=>allowed)).rejects.toThrow('failed')
  expect(f.calls.some(c=>c.method==='POST'&&c.path==='/repos/owner/repo/pulls')).toBe(false)
  f.setBeforeWrite(()=>{});allowed=true
- expect(await f.source.draft('superagent/test','Test','Body',()=>allowed)).toMatchObject({number:8})
+ const head='feature_2/0123456789abcdefabcd'
+ expect(await f.source.draft(head,'Test','Body',()=>allowed)).toMatchObject({number:8})
+ expect(f.calls.find(c=>c.method==='POST'&&c.path==='/repos/owner/repo/pulls')?.body)
+  .toMatchObject({head,body:'Body\n\n<!-- roppo:branch:'+head+' -->'})
  await f.source.resolveReview(7,'THREAD',()=>true)
  expect(await f.source.merge(7,'a'.repeat(40),'squash',undefined,()=>true)).toMatchObject({merged:true})
  expect(f.calls.find(c=>c.method==='PUT')).toMatchObject({actor:'merger',body:{sha:'a'.repeat(40),merge_method:'squash'}})
  f.config.sources[0]!.capabilities.replies=false
- await expect(f.source.draft('superagent/test','Test','Body')).rejects.toThrow('revoked')
+ await expect(f.source.draft('roppo/test','Test','Body')).rejects.toThrow('revoked')
 })
 it('upgrades and rolls back the real GitHub package while retaining identity and cursor state',async()=>{
  const f=await fixture(),v2=await pack(f.root,'1.1.0');await f.source.close();sources.splice(sources.indexOf(f.source),1)

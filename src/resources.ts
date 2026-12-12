@@ -54,7 +54,7 @@ function attachmentName(value:unknown){
 /** The resource grammar is shared by native tools, MCP, HTTP and the panel. */
 export class Resources {
  workspacePath(cwd:string,relativePath:string){
-  if(relativePath.split('/').some(x=>['.git','.superagent','node_modules'].includes(x)))throw Error('Private local directory')
+  if(relativePath.split('/').some(x=>['.git','.roppo','.superagent','.agent-hub','node_modules'].includes(x)))throw Error('Private local directory')
   const root=realpathSync(cwd),path=realpathSync(resolve(root,relativePath)),state=realpathSync(this.host.config.stateDir)
   if(isHostPrivateFile(path))throw Error('Host credentials are private')
   if(!inside(root,path)||inside(state,path)&&!inside(state,root))throw Error('Path is outside this task directory')
@@ -364,7 +364,7 @@ export class Resources {
    if(!p.ticketId)throw Error('Local filesystem resources require an explicit task scope')
    const t=this.ticket(p),run=store.get<Run>('run',t.id);if(!run)throw Error('Work directory is not prepared')
    const path=this.workspacePath(run.cwd,parts.slice(1).join('/'))
-   if(head==='directory')return readdirSync(path,{withFileTypes:true}).filter(e=>!['.git','.superagent','node_modules'].includes(e.name)).map(e=>({name:e.name,directory:e.isDirectory()}))
+   if(head==='directory')return readdirSync(path,{withFileTypes:true}).filter(e=>!['.git','.roppo','.superagent','.agent-hub','node_modules'].includes(e.name)).map(e=>({name:e.name,directory:e.isDirectory()}))
    if(statSync(path).size>maxResourceBytes)throw Error('File exceeds 64 MiB resource limit')
    const data=readFileSync(path)
    if(head==='image')return imageResource(data)

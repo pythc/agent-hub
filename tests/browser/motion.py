@@ -7,14 +7,14 @@ from playwright.sync_api import sync_playwright, expect
 
 output=Path('.local/motion-browser-evidence');output.mkdir(parents=True,exist_ok=True)
 checks=[];errors=[];writes=[]
-with tempfile.TemporaryDirectory(prefix='agenthub-motion-') as root:
+with tempfile.TemporaryDirectory(prefix='roppo-motion-') as root:
     server=subprocess.Popen(['node','--import','tsx','examples/frontend-preview.ts',root,'0'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
     try:
         base=json.loads(server.stdout.readline())['url']
         with sync_playwright() as p:
             browser=p.chromium.launch(headless=True)
             context=browser.new_context(viewport={'width':1440,'height':1000})
-            context.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN');localStorage.setItem('agenthub.entry.role','operator');window.motionRejections=[];addEventListener('unhandledrejection',e=>motionRejections.push(String(e.reason)));")
+            context.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN');localStorage.setItem('roppo.entry.role','operator');window.motionRejections=[];addEventListener('unhandledrejection',e=>motionRejections.push(String(e.reason)));")
             page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
             page.on('request',lambda r:writes.append(r.url) if r.method=='POST' else None)
             def go(route='execution/configuration'):

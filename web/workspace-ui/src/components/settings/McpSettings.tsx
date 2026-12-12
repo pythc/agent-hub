@@ -10,16 +10,16 @@ import {
   X,
 } from 'lucide-react';
 import {
-  GROK_SPRING_SNAPPY,
-  GrokBadge,
-  GrokButton,
-  GrokInput,
-  GrokSelect,
-  GrokSwitch,
-} from '../ui/GrokPrimitives';
+  ROPPO_SPRING_SNAPPY,
+  RoppoBadge,
+  RoppoButton,
+  RoppoInput,
+  RoppoSelect,
+  RoppoSwitch,
+} from '../ui/RoppoPrimitives';
 
 import { command } from '../../live/api';
-import { TagTokenInput } from '../ui/GrokPrimitives';
+import { TagTokenInput } from '../ui/RoppoPrimitives';
 import { SettingsButton, SettingsDisclosure, SettingsField, SettingsInput, SettingsNotice, SettingsRow, SettingsSwitch } from './SettingsControls';
 import { type ConnectionSettings, useConfiguration, useSettingsAction } from './settings-data';
 
@@ -170,7 +170,7 @@ export function McpSettings({addSearch}: {addSearch: boolean}) {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <GrokButton
+          <RoppoButton
             variant="outline"
             size="sm"
             icon={
@@ -182,15 +182,15 @@ export function McpSettings({addSearch}: {addSearch: boolean}) {
             disabled={action.busy} onClick={()=>reconnect('all')}
           >
             全部刷新
-          </GrokButton>
-          <GrokButton
+          </RoppoButton>
+          <RoppoButton
             variant="primary"
             size="sm"
             icon={adding ? <X size={12.5} /> : <Plus size={12.5} />}
             aria-expanded={adding} disabled={action.busy || !snapshot} onClick={() => {reset();setWebSearch(false);setNewName('');setNewEndpoint('');setAdding(v=>!v);}}
           >
             {adding ? '收起' : '添加 MCP'}
-          </GrokButton>
+          </RoppoButton>
         </div>
       </div>
 
@@ -225,12 +225,12 @@ export function McpSettings({addSearch}: {addSearch: boolean}) {
                   gap: 8,
                 }}
               >
-                <GrokInput
+                <RoppoInput
                   inputProps={{'aria-label':'MCP 服务名称',disabled:action.busy,maxLength:100}} value={newName}
                   onChange={setNewName}
                   placeholder="服务名称（如 github-mcp）"
                 />
-                <GrokSelect
+                <RoppoSelect
                   fitDialog disabled={action.busy} ariaLabel="MCP 传输方式" value={newTransport}
                   onChange={(v) => {reset();setNewEndpoint('');setNewTransport(v as 'stdio' | 'http');}}
                   options={[
@@ -241,7 +241,7 @@ export function McpSettings({addSearch}: {addSearch: boolean}) {
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <div style={{ flex: 1 }}>
-                  <GrokInput
+                  <RoppoInput
                     inputProps={{'aria-label':newTransport==='stdio'?'MCP 启动命令':'MCP 服务地址',disabled:action.busy}} value={newEndpoint}
                     onChange={value=>{reset();setNewEndpoint(value);}}
                     placeholder={
@@ -251,9 +251,9 @@ export function McpSettings({addSearch}: {addSearch: boolean}) {
                     }
                   />
                 </div>
-                <GrokButton type="submit" variant="primary" size="md" disabled={action.busy||!newName.trim()||!newEndpoint.trim()||!!catalog.length&&!grants.length}>
+                <RoppoButton type="submit" variant="primary" size="md" disabled={action.busy||!newName.trim()||!newEndpoint.trim()||!!catalog.length&&!grants.length}>
                   {action.busy?'处理中…':catalog.length?'确认添加':'连接并加载'}
-                </GrokButton>
+                </RoppoButton>
               </div>
 
               {catalog.length>0 && <div className="settings-tool-chips">{catalog.map(name=><button key={name} type="button"
@@ -357,9 +357,9 @@ export function McpSettings({addSearch}: {addSearch: boolean}) {
                         >
                           {m.name}
                         </span>
-                        <GrokBadge tone={m.enabled ? 'running' : 'neutral'} dot={m.enabled}>
+                        <RoppoBadge tone={m.enabled ? 'running' : 'neutral'} dot={m.enabled}>
                           {m.enabled ? '已启用' : '已停用'}
-                        </GrokBadge>
+                        </RoppoBadge>
                         <span
                           style={{
                             fontSize: 11,
@@ -397,7 +397,7 @@ export function McpSettings({addSearch}: {addSearch: boolean}) {
                     }}
                   >
                     {tools.length > 0 && (
-                      <GrokButton
+                      <RoppoButton
                         variant={isExpanded ? 'secondary' : 'ghost'} aria-expanded={isExpanded}
                         size="sm"
                         onClick={() =>
@@ -407,14 +407,14 @@ export function McpSettings({addSearch}: {addSearch: boolean}) {
                         <span>工具</span>
                         <motion.span
                           animate={{ rotate: isExpanded ? 180 : 0 }}
-                          transition={GROK_SPRING_SNAPPY}
+                          transition={ROPPO_SPRING_SNAPPY}
                           style={{ display: 'inline-flex' }}
                         >
                           <ChevronDown size={12.5} />
                         </motion.span>
-                      </GrokButton>
+                      </RoppoButton>
                     )}
-                    <GrokButton
+                    <RoppoButton
                       variant="outline"
                       size="icon"
                       title="重新连接并刷新工具"
@@ -425,8 +425,8 @@ export function McpSettings({addSearch}: {addSearch: boolean}) {
                         size={12}
                         className={isReloading ? 'animate-spin' : undefined}
                       />
-                    </GrokButton>
-                    <GrokSwitch
+                    </RoppoButton>
+                    <RoppoSwitch
                       checked={m.enabled}
                       ariaLabel={'启用 '+m.name} disabled={action.busy} onChange={val=>edit(m,val)}
                     />
@@ -470,8 +470,8 @@ export function McpSettings({addSearch}: {addSearch: boolean}) {
                           >
                             单工具启停授权（点击胶囊快速开关）
                           </span>
-                          {m.editable && <GrokButton variant="ghost" size="sm" icon={<Trash2 size={11.5} />}
-                            disabled={action.busy} onClick={()=>remove(m.id)}>{removing===m.id?'确认移除':'移除服务'}</GrokButton>}
+                          {m.editable && <RoppoButton variant="ghost" size="sm" icon={<Trash2 size={11.5} />}
+                            disabled={action.busy} onClick={()=>remove(m.id)}>{removing===m.id?'确认移除':'移除服务'}</RoppoButton>}
                           {removing===m.id && <SettingsButton onClick={()=>setRemoving('')}>取消</SettingsButton>}
                         </div>
 

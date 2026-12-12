@@ -9,7 +9,7 @@ import {configSchema} from '../src/config.ts'
 import {operatorWorkspace} from '../src/operator-workspace.ts'
 
 it('keeps concurrent calls separate, retains active calls, and never rolls a terminal call back',async()=>{
- const root=mkdtempSync(join(tmpdir(),'agenthub-activity-')),store=new Store(join(root,'state.sqlite')),activity=new ExecutionActivity(store)
+ const root=mkdtempSync(join(tmpdir(),'roppo-activity-')),store=new Store(join(root,'state.sqlite')),activity=new ExecutionActivity(store)
  const clock=vi.spyOn(Date,'now').mockReturnValue(1000)
  try{
   const context={ticketId:'ticket',workerId:'w1'},parent=activity.begin('worker','worker',context)
@@ -29,7 +29,7 @@ it('keeps concurrent calls separate, retains active calls, and never rolls a ter
  }finally{clock.mockRestore();store.close();rmSync(root,{recursive:true,force:true})}
 })
 it('marks retained calls interrupted after a restart without replaying operations',()=>{
- const root=mkdtempSync(join(tmpdir(),'agenthub-activity-restart-'))
+ const root=mkdtempSync(join(tmpdir(),'roppo-activity-restart-'))
  let store=new Store(join(root,'state.sqlite'))
  try{
   const id=new ExecutionActivity(store).begin('tool','workspace_shell',{ticketId:'task'});store.close();store=new Store(join(root,'state.sqlite'))
@@ -37,7 +37,7 @@ it('marks retained calls interrupted after a restart without replaying operation
  }finally{store.close();rmSync(root,{recursive:true,force:true})}
 })
 it('projects actual Router, Worker and tool execution without prompts, inputs, output, or credentials',async()=>{
- const root=mkdtempSync(join(tmpdir(),'agenthub-activity-runtime-')),secret='sensitive-tool-argument-and-model-output'
+ const root=mkdtempSync(join(tmpdir(),'roppo-activity-runtime-')),secret='sensitive-tool-argument-and-model-output'
  const config=configSchema.parse({stateDir:join(root,'state'),work:{sandboxDriver:'disabled'},execution:{workers:[{id:'worker-1',backend:'codex'}]},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]})
  const host=new Runtime(config,{model:{async run(r){
   r.onBackend?.('codex');r.onModel?.('actual-model');r.onThread?.(r.ephemeral?'router-thread':'worker-thread');r.onTurn?.('turn')

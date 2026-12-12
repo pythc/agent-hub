@@ -62,3 +62,7 @@ components under their respective licenses. The TeX Live macros and Fandol fonts
 downloaded from the Tectonic bundle retain their respective licenses. Fandol is
 available with source and license information at https://ctan.org/pkg/fandol.
 Upstream https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0
+
+## Workspace avatar engine
+
+The original implementation notes identify the Grok Bot renderer as the reference for the avatar playback logic and motion data in `web/workspace-ui/src/engine/`. The Roppo filenames and API names are local to this project.

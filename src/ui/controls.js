@@ -1,6 +1,6 @@
 let lang = 'en'
 try {
-  if (localStorage.getItem('agenthub.configuration.language') === 'zh-CN') lang = 'zh-CN'
+  if (localStorage.getItem('roppo.configuration.language') === 'zh-CN') lang = 'zh-CN'
 } catch {}
 const L = (en, zh) => (lang === 'en' ? en : zh)
 const el = (tag, className, text) => {

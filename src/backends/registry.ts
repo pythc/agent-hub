@@ -309,7 +309,7 @@ export class BackendRegistry implements Model {
   this.store.put('backend-deleted',threadId,{threadId,at:Date.now()})
   return result
  }
- async expose(threadId:string,cwd:string){const model=this.model(this.forThread(threadId));if(!model.describe?.().nativeTakeover)throw Error('This backend has no native desktop chat; inspect its history in the AgentHub resource panel');await model.expose!(threadId,cwd)}
+ async expose(threadId:string,cwd:string){const model=this.model(this.forThread(threadId));if(!model.describe?.().nativeTakeover)throw Error('This backend has no native desktop chat; inspect its history in the Roppo resource panel');await model.expose!(threadId,cwd)}
  async catalog(provider?:string){
   // Preserve the pre-registry models/<native-provider> resource in Codex setups.
   const legacy=provider&&provider!=='codex'&&!this.config.backends[provider]&&this.definition(this.selected()).kind==='codex'

@@ -2,19 +2,19 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Clock, FileText, X } from 'lucide-react';
 import { BotProfile } from '../data/bots';
-import { GrokBotState } from '../engine/grok-player.js';
+import { RoppoBotState } from '../engine/roppo-player.js';
 import {
   BlobMascot,
   MASCOT_SKIN_OPTIONS,
   MascotVariant,
 } from './BlobMascot';
-import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
+import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
 
 interface CompanionPopoverProps {
   open: boolean;
   onClose: () => void;
   bot: BotProfile;
-  botState: GrokBotState;
+  botState: RoppoBotState;
   onToggleRoutine: (botId: string, routineId: string) => void;
   onChangeVariant: (botId: string, variant: MascotVariant) => void;
   onRequestRenameConversation: () => void;
@@ -70,7 +70,7 @@ export const CompanionPopover: React.FC<CompanionPopoverProps> = ({
           initial={{ opacity: 0, y: -10, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -8, scale: 0.97 }}
-          transition={GROK_SPRING_SNAPPY}
+          transition={ROPPO_SPRING_SNAPPY}
           style={{
             position: 'absolute',
             top: 116,

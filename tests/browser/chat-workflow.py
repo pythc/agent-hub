@@ -22,7 +22,7 @@ info = json.loads((root / 'browser.json').read_text())
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel='msedge')
     context = browser.new_context(viewport={'width': 1400, 'height': 940})
-    context.add_init_script("localStorage.setItem('roppo.chat.surface','team'); if (!localStorage.getItem('agenthub.configuration.language')) localStorage.setItem('agenthub.configuration.language','en')")
+    context.add_init_script("localStorage.setItem('roppo.chat.surface','team'); if (!localStorage.getItem('roppo.configuration.language')) localStorage.setItem('roppo.configuration.language','en')")
     name, value = info['cookie'].split('=', 1)
     context.add_cookies([{'name': name, 'value': value, 'url': info['base']}])
     page = context.new_page()

@@ -12,7 +12,7 @@ with sync_playwright() as p:
     page = browser.new_page(viewport={'width': 1440, 'height': 1000}, device_scale_factor=1)
     key, value = info['cookie'].split('=', 1)
     page.context.add_cookies([{'name': key, 'value': value, 'url': info['base']}])
-    page.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN')")
+    page.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN')")
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.on('request', lambda r: external.append(r.url) if r.url.startswith(('https://','http://')) and not r.url.startswith(info['base']) else None)
 

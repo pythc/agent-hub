@@ -135,14 +135,14 @@ it.each(['host','gemini'] as const)('uses Streamable HTTP with %s credential ref
     res.on('close',()=>{void mcp.close()})
   })
   await new Promise<void>(r=>http.listen(0,'127.0.0.1',r))
-  process.env.AGENTHUB_MCP_FIXTURE_AUTH='Bearer fixture-only'
-  closers.push(async()=>{delete process.env.AGENTHUB_MCP_FIXTURE_AUTH;await Promise.allSettled(instances.map(s=>s.close()));http.closeAllConnections();await new Promise<void>(r=>http.close(()=>r()))})
+  process.env.ROPPO_MCP_FIXTURE_AUTH='Bearer fixture-only'
+  closers.push(async()=>{delete process.env.ROPPO_MCP_FIXTURE_AUTH;await Promise.allSettled(instances.map(s=>s.close()));http.closeAllConnections();await new Promise<void>(r=>http.close(()=>r()))})
   const url='http://127.0.0.1:'+(http.address() as any).port
   const root=mkdtempSync(join(tmpdir(),'mcp-http-profile-'));roots.push(root)
   const profile=join(root,'settings.json')
-  const save=(httpUrl:string)=>writeFileSync(profile,JSON.stringify({mcpServers:{docs:{httpUrl,headers:{Authorization:'$AGENTHUB_MCP_FIXTURE_AUTH'},includeTools:['echo']}}}))
+  const save=(httpUrl:string)=>writeFileSync(profile,JSON.stringify({mcpServers:{docs:{httpUrl,headers:{Authorization:'$ROPPO_MCP_FIXTURE_AUTH'},includeTools:['echo']}}}))
   save(url)
-  const transport=kind==='gemini'?cliMcpGrant('gemini',profile,'docs','one',['echo']):{kind:'http' as const,url,headerEnv:{Authorization:'AGENTHUB_MCP_FIXTURE_AUTH'}}
+  const transport=kind==='gemini'?cliMcpGrant('gemini',profile,'docs','one',['echo']):{kind:'http' as const,url,headerEnv:{Authorization:'ROPPO_MCP_FIXTURE_AUTH'}}
   const f=await fixture({toolConnections:{docs:{enabled:true,transport,allowedTools:['echo'],timeoutMs:1500}}})
   expect((await f.host.workerTools.call(f.owner,'connector_tool_call',input())).contentItems[0]?.text).toBe('HTTP actual tool output')
   expect(seen.length).toBeGreaterThan(2);expect(new Set(seen)).toEqual(new Set(['Bearer fixture-only']))

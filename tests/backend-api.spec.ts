@@ -16,7 +16,7 @@ import {TransientModelError} from '../src/model.ts'
 import {ContextBudgetExceeded,scopeBudget} from '../src/context-budget.ts'
 import {routerReadSpec} from '../src/resources.ts'
 const servers:Server[]=[],roots:string[]=[],hosts:Runtime[]=[]
-afterEach(async()=>{for(const h of hosts.splice(0))await h.close();await Promise.all(servers.splice(0).map(s=>new Promise<void>(r=>{s.closeAllConnections();s.close(()=>r())})));for(const p of roots.splice(0))rmSync(p,{recursive:true,force:true});delete process.env.AGENTHUB_FIXTURE_KEY})
+afterEach(async()=>{for(const h of hosts.splice(0))await h.close();await Promise.all(servers.splice(0).map(s=>new Promise<void>(r=>{s.closeAllConnections();s.close(()=>r())})));for(const p of roots.splice(0))rmSync(p,{recursive:true,force:true});delete process.env.ROPPO_FIXTURE_KEY})
 const kinds=['openai-chat','openai-responses','anthropic'] as const
 type Kind=typeof kinds[number]
 function memory():ThreadStore{const records=new Map<string,any>();return {get:(k,id)=>structuredClone(records.get(k+':'+id)),put:(k,id,v)=>{records.set(k+':'+id,structuredClone(v))}}}
@@ -629,7 +629,7 @@ it.each(kinds)('%s executes a real HTTP tool loop and resumes persisted history 
   if(kind==='openai-chat')expect(b.messages.some((m:any)=>m.reasoning_content==='fixture reasoning')).toBe(true)
   return output(kind,'{"answer":"marker-value"}')
  })
- process.env.AGENTHUB_FIXTURE_KEY='synthetic-fixture-key';const store=memory(),d=definition(kind,fixture.url,{apiKeyEnv:'AGENTHUB_FIXTURE_KEY'}),model=new ApiModel('test',d,store,10000);let effects=0
+ process.env.ROPPO_FIXTURE_KEY='synthetic-fixture-key';const store=memory(),d=definition(kind,fixture.url,{apiKeyEnv:'ROPPO_FIXTURE_KEY'}),model=new ApiModel('test',d,store,10000);let effects=0
  const first=await model.run(request({onTool:async(name,args)=>{effects++;expect(name).toBe('read_marker');expect(args).toEqual({path:'marker.txt'});return {success:true,contentItems:[{type:'inputText',text:'marker-value'}]}}}))
  expect(JSON.parse(first.text).answer).toBe('marker-value');expect(effects).toBe(1)
  const resumed=await new ApiModel('test',d,store,10000).run(request({threadId:first.threadId,input:'continue',onTool:async()=>{throw Error('Unexpected replay')}}))
@@ -716,7 +716,7 @@ it.each([{turn:5000,request:3000},{turn:0,request:0}])('cancels an in-flight API
 it('rejects unsafe endpoints and protocol-owned parameter overrides before network access',()=>{
  for(const baseUrl of ['http://example.com/v1','https://key:secret@example.com','https://example.com/v1?api_key=x'])expect(()=>definition('openai-chat',baseUrl)).toThrow()
  for(const parameters of [{messages:[]},{tools:[]},{model:'override'},{store:true},{n:5},{max_completion_tokens:1000000}])expect(()=>definition('openai-chat','https://example.com',{parameters})).toThrow('cannot replace')
- for(const parameters of [{output_config:{format:{}}},{text:{format:{}}}])expect(()=>definition('openai-chat','https://example.com',{parameters})).toThrow('managed by AgentHub')
+ for(const parameters of [{output_config:{format:{}}},{text:{format:{}}}])expect(()=>definition('openai-chat','https://example.com',{parameters})).toThrow('managed by Roppo')
 })
 it.each(['anthropic','openai-responses'] as const)('%s preserves provider output options alongside the managed response schema',async kind=>{
  const parameters=kind==='anthropic'?{thinking:{type:'disabled'},output_config:{effort:'high'}}:{text:{verbosity:'low'}}

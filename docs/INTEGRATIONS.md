@@ -1,6 +1,6 @@
 # 通用接入与应用适配器
 
-AgentHub 的产品主体是 Router 管理的执行团队。接入软件提供事件、上下文和交付渠道；应用特有的会话语义仍由应用适配器负责。MCP 工具连接与消息入口独立，添加文档工具不会自动监听群聊或发送消息。
+Roppo 的产品主体是 Router 管理的执行团队。接入软件提供事件、上下文和交付渠道；应用特有的会话语义仍由应用适配器负责。MCP 工具连接与消息入口独立，添加文档工具不会自动监听群聊或发送消息。
 
 ```mermaid
 flowchart LR
@@ -15,7 +15,7 @@ flowchart LR
   Outbox --> Adapter
 ```
 
-这沿用 DeepSeek 原型的 Source → Engine → 执行 / Outbox 边界，保留显式授权、原讨论续办和不确定结果核对。领域核心 `src/vendor/dsh-core` 未修改。Router 的组织管理定位是 AgentHub 的产品扩展，不能据此宣称与所有 DeepSeek 模型行为等价。
+这沿用 DeepSeek 原型的 Source → Engine → 执行 / Outbox 边界，保留显式授权、原讨论续办和不确定结果核对。领域核心 `src/vendor/dsh-core` 未修改。Router 的组织管理定位是 Roppo 的产品扩展，不能据此宣称与所有 DeepSeek 模型行为等价。
 
 ## 配置边界
 
@@ -48,7 +48,7 @@ flowchart LR
   "allowedActors": ["alice"],
   "listenScopes": ["engineering"],
   "tokenEnv": "WORK_EVENTS_TOKEN",
-  "replyUrl": "https://your-adapter.example/agenthub/replies",
+  "replyUrl": "https://your-adapter.example/roppo/replies",
   "capabilities": {"events": true, "replies": true, "resources": false}
 }
 ```

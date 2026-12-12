@@ -1,19 +1,19 @@
 import { useReducedMotionConfig } from 'framer-motion';
 import React, { useEffect, useRef } from 'react';
 import roppoBodyUrl from '../assets/roppo/roppo-body.webp';
-import { GrokBotState } from '../engine/grok-player.js';
+import { RoppoBotState } from '../engine/roppo-player.js';
 import type { MascotVariant } from '../data/mascot-variant';
 import './roppo-mascot.css';
 
 export type { MascotVariant } from '../data/mascot-variant';
 
-export type BotActivityState = GrokBotState;
+export type BotActivityState = RoppoBotState;
 
 export type RoppoSkin = 'classic' | 'sage' | 'blue' | 'clay' | 'stone';
 
 const VARIANT_SKIN_MAP: Record<
   Exclude<MascotVariant, 'grassroots-team'>,
-  { skin: RoppoSkin; defaultState: GrokBotState; seed: number }
+  { skin: RoppoSkin; defaultState: RoppoBotState; seed: number }
 > = {
   alex: { skin: 'classic', defaultState: 'idle', seed: 11 },
   'slack-manager': { skin: 'sage', defaultState: 'working', seed: 29 },
@@ -78,7 +78,7 @@ function ensureGlobalPointer() {
   });
 }
 
-// 120Hz Semi-Implicit Euler Spring Integrator (exact physics model from Grok Bot engine)
+// 120Hz Semi-Implicit Euler Spring Integrator (exact physics model from Roppo Bot engine)
 interface Spring1D {
   x: number;
   v: number;
@@ -104,7 +104,7 @@ const smoothstep01 = (t: number) => {
 interface BlobMascotProps {
   variant: MascotVariant;
   size?: number;
-  state?: GrokBotState;
+  state?: RoppoBotState;
   interactive?: boolean;
   showStarBadge?: boolean;
   starBgColor?: string;
@@ -124,7 +124,7 @@ interface SingleRoppoProps extends Omit<BlobMascotProps, 'variant'> {
 type RoppoProp = 'none' | 'laptop' | 'review' | 'signal' | 'orbit' | 'zzz';
 type RoppoEyeMode = 'open' | 'happy' | 'spiral';
 
-function resolveProp(state: GrokBotState, size: number): RoppoProp {
+function resolveProp(state: RoppoBotState, size: number): RoppoProp {
   if (size < 24) return 'none';
   if (
     state === 'working' ||
@@ -150,7 +150,7 @@ function resolveProp(state: GrokBotState, size: number): RoppoProp {
   return 'none';
 }
 
-function resolveEyeMode(state: GrokBotState): RoppoEyeMode {
+function resolveEyeMode(state: RoppoBotState): RoppoEyeMode {
   if (
     state === 'celebrate' ||
     state === 'finished' ||
@@ -200,7 +200,7 @@ const SingleRoppoMascot: React.FC<SingleRoppoProps> = ({
 
   // Live reactive ref values read inside 60fps rAF loop without restarting loop
   const liveConfigRef = useRef({
-    state: (isSpeaking ? 'thinking' : state) as GrokBotState | undefined,
+    state: (isSpeaking ? 'thinking' : state) as RoppoBotState | undefined,
     slowMotion,
     size,
     glanceDirection,
@@ -222,7 +222,7 @@ const SingleRoppoMascot: React.FC<SingleRoppoProps> = ({
   );
 
   const spec = VARIANT_SKIN_MAP[variant];
-  const resolvedState: GrokBotState =
+  const resolvedState: RoppoBotState =
     (isSpeaking ? 'thinking' : state) ?? spec.defaultState;
 
   const activeProp = resolveProp(resolvedState, size);
@@ -671,7 +671,7 @@ const SingleRoppoMascot: React.FC<SingleRoppoProps> = ({
           <i />
         </span>
 
-        {/* Prop 4: Grok-Style Revolving Orbital Satellite Ring */}
+        {/* Prop 4: Roppo-Style Revolving Orbital Satellite Ring */}
         <span className="roppo-prop-orbit" aria-hidden="true">
           <svg
             viewBox="0 0 100 100"

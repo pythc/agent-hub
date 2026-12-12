@@ -19,7 +19,7 @@ export function workerConnectionCatalog(config:Config,ids:string[]){
    ...(kind==='plugin'?{optionSupport:'adapter_defined'}:{options:Object.keys(agentOptionsSchema.shape).filter(key=>!unsupportedOptions.includes(key))}),unsupportedOptions,
    parameterSupport:kind==='codex'?{namespaces:codexParameterNames,description:'Use the listed names in thread, turn or config. API-only limits are unavailable.'}:
     kind==='plugin'?{schema:plugin?.parametersSchema,description:'Adapter-defined parameters and options; only capabilities declared by the adapter are confirmed.'}:
-    {description:'Use parameters and effort levels supported by the selected model. AgentHub sends effort through the provider’s reasoning field.'},
+    {description:'Use parameters and effort levels supported by the selected model. Roppo sends effort through the provider’s reasoning field.'},
    ...(plugin?{capabilities:plugin.capabilities}:{}),
   }
  })

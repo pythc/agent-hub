@@ -11,7 +11,7 @@ import {
   renameSync,
   rmSync
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { personalDirectory } from '../product-paths.ts'
 import { join, dirname, basename } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
@@ -67,7 +67,7 @@ function discoverHost() {
   if (!process.env.ROPPO_CONNECTION_FILE && existsSync(selected))
     return JSON.parse(readFileSync(selected, 'utf8')).url as string
   const path =
-    process.env.ROPPO_CONNECTION_FILE ?? join(homedir(), '.agent-hub', 'state', 'connection.json')
+    process.env.ROPPO_CONNECTION_FILE ?? join(personalDirectory(), 'state', 'connection.json')
   if (!existsSync(path))
     throw new CliError(
       ui(

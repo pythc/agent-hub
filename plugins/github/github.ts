@@ -1,5 +1,5 @@
 import {maxResourceBytes} from '../../src/execution-limits.ts'
-import {createHash} from 'node:crypto'
+import {isDeliveryBranch, matchesTaskBranch} from '../../src/delivery-branch.ts'
 import { spawn,execFile } from 'node:child_process'
 import {promisify} from 'node:util'
 import { MessageSource, UncertainDelivery, bodyDigest, type SourceContext } from '../../src/sources.ts'
@@ -11,6 +11,10 @@ import {GithubError,githubHttpError} from '../../src/github-errors.ts'
 // GitHub list visibility can lag its single-item read. Re-read a bounded
 // overlap; immutable event identities let the host discard duplicates.
 const pollingOverlapMs=120_000
+// Historical markers still suppress echo and duplicate replies after an upgrade.
+const deliveryMarker = (id:string) => '<!-- roppo:'+id+' -->'
+const hasDeliveryMarker = (body:string,id?:string) =>
+  ['roppo','superagent'].some(name=>body.includes('<!-- '+name+':'+(id===undefined?'':id+' -->')))
 
 export interface GithubApi { request(method:string,path:string,body?:unknown,signal?:AbortSignal):Promise<any> }
 /** Native REST transport; credentials stay in memory and are sent only to api.github.com. */
@@ -35,7 +39,7 @@ export class GithubHttpApi implements GithubApi {
     for(let attempt=0;;attempt++){
       signal?.throwIfAborted()
       try{
-        const response=await fetch(url,{method,headers:{authorization:'Bearer '+token,accept:'application/vnd.github+json','x-github-api-version':'2022-11-28','user-agent':'agent-hub/0.5.0',...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)})
+        const response=await fetch(url,{method,headers:{authorization:'Bearer '+token,accept:'application/vnd.github+json','x-github-api-version':'2022-11-28','user-agent':'roppo/0.5.0',...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)})
         if(!response.ok){if(response.status===401)this.expires=0;throw githubHttpError(response.status,response.headers)}
         if(response.status===204)return null
         return await response.json()
@@ -134,11 +138,11 @@ export class GithubSource extends MessageSource {
             if(ctx.repositoryUpdate&&pull.head?.repo?.full_name?.toLowerCase()===this.repo.toLowerCase()){
               ctx.repositoryUpdate({thread:this.thread(number),repository:this.repo,pull:true,state:pull.merged_at?'merged':item.state==='closed'?'closed':'open',at:item.closed_at??boundary,branch:pull.head.ref,head:pull.head.sha})
             }else if(!this.packaged&&pull.head?.repo?.full_name?.toLowerCase()===this.repo.toLowerCase()){
-              const ticket=ctx.store.tickets.list().find(t=>t.mandate.actor.source===this.config.id&&pull.head.ref==='superagent/'+createHash('sha256').update(t.id).digest('hex').slice(0,20))
+              const ticket=ctx.store.tickets.list().find(t=>t.mandate.actor.source===this.config.id&&matchesTaskBranch(ctx.store,t.id,pull.head.ref))
               if(ticket)ctx.bind(ticket.id,this.thread(number),true)
             }
           }
-          if(text.includes('<!-- superagent:'))continue
+          if(hasDeliveryMarker(text))continue
           const subscribed=!!(await record<any>(ctx,'thread',this.config.id+':'+this.thread(number)))?.subscriptions.length
           if(this.config.github?.receiveAll||this.addressed(text)||subscribed)ctx.receive(this.event(item,number,kind==='issues'?'issue':'comment',text))
         }
@@ -164,7 +168,7 @@ export class GithubSource extends MessageSource {
       if(issue.pull_request){
         for(const suffix of ['comments','reviews']){
           const items=await this.pages('repos/'+this.repo+'/pulls/'+number+'/'+suffix,undefined,ctx.signal)
-          for(const item of items){const text=suffix==='reviews'?[item.state,item.body??''].filter(Boolean).join('\n'):item.body??'';if((item.submitted_at??item.updated_at??'')>=threadSince&&text&&!text.includes('<!-- superagent:'))ctx.receive(this.event(item,number,'review-'+suffix,text))}
+          for(const item of items){const text=suffix==='reviews'?[item.state,item.body??''].filter(Boolean).join('\n'):item.body??'';if((item.submitted_at??item.updated_at??'')>=threadSince&&text&&!hasDeliveryMarker(text))ctx.receive(this.event(item,number,'review-'+suffix,text))}
         }
         const checks=issue.state==='closed'?[]:await this.pages('repos/'+this.repo+'/commits/'+pull.head.sha+'/check-runs','check_runs',ctx.signal)
         for(const check of checks){
@@ -265,11 +269,11 @@ export class GithubSource extends MessageSource {
   async deliver(message:OutboundMessage):Promise<void>{
     const number=Number(message.channel.address.number)
     if(!Number.isSafeInteger(number))throw Error('Invalid GitHub reply address')
-    const marker='<!-- superagent:'+message.id+' -->'
+    const marker=deliveryMarker(message.id)
     const review=message.channel.address.reviewComment
     if(review&&!/^[1-9]\d*$/.test(review))throw Error('Invalid review reply address')
     const existing=await this.pages('repos/'+this.repo+(review?'/pulls/':'/issues/')+number+'/comments')
-    if(existing.some((item:any)=>String(item.body).includes(marker)))return
+    if(existing.some((item:any)=>hasDeliveryMarker(String(item.body),message.id)))return
     try{await this.api.request('POST','repos/'+this.repo+(review?'/pulls/'+number+'/comments/'+review+'/replies':'/issues/'+number+'/comments'),{body:message.text+'\n\n'+marker})}
     catch{throw new UncertainDelivery('GitHub comment outcome unknown; reconcile marker before replay')}
   }
@@ -282,12 +286,12 @@ export class GithubSource extends MessageSource {
     if(result.errors||!result.data?.resolveReviewThread?.thread?.isResolved)throw Error('Review resolution unconfirmed')
   }
   async draft(head:string,title:string,body:string,mayAct:()=>boolean=()=>true){
-    if(!/^superagent\/[a-z0-9-]+$/.test(head))throw Error('Only a superagent branch can be delivered')
+    if(!isDeliveryBranch(head))throw Error('Only a managed Roppo branch can be delivered')
     const metadata=await this.api.request('GET','repos/'+this.repo)
     const base=metadata.default_branch
     const existing=await this.api.request('GET','repos/'+this.repo+'/pulls?state=open&head='+encodeURIComponent(this.repo.split('/')[0]+':'+head))
     if(existing[0])return existing[0]
     if(!mayAct())throw Error('Publication authorization withdrawn')
-    return this.api.request('POST','repos/'+this.repo+'/pulls',{head,base,title,body:body+'\n\n<!-- superagent:branch:'+head+' -->',draft:true})
+    return this.api.request('POST','repos/'+this.repo+'/pulls',{head,base,title,body:body+'\n\n'+deliveryMarker('branch:'+head),draft:true})
   }
 }

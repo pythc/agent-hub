@@ -4,10 +4,10 @@ import type {IncomingMessage,ServerResponse} from 'node:http'
 const digest=(value:string)=>createHash('sha256').update(value).digest('hex')
 /** Local operator pairing is separate from the read-only instructions shared with coworkers. */
 export class OperatorSessions {
- private cookieName='agenthub_operator'
+ private cookieName='roppo_operator'
  private pairs=new Map<string,number>()
  private sessions=new Map<string,number>()
- bindOrigin(origin:string){this.cookieName='agenthub_operator_'+new URL(origin).port}
+ bindOrigin(origin:string){this.cookieName='roppo_operator_'+new URL(origin).port}
  private prune(){const now=Date.now();for(const map of [this.pairs,this.sessions])for(const [key,expires]of map)if(expires<=now)map.delete(key)}
  link(origin:string){this.prune();if(this.pairs.size>=20)this.pairs.delete(this.pairs.keys().next().value!);const code=randomBytes(32).toString('base64url');this.pairs.set(digest(code),Date.now()+600000);return origin+'/configure#pair='+code}
  consume(code:string){this.prune();return this.pairs.delete(digest(code))}

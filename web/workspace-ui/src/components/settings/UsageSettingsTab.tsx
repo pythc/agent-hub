@@ -3,10 +3,10 @@ import { motion } from 'framer-motion';
 import { ArrowUpRight, X } from 'lucide-react';
 import type { ContextUsageSnapshot } from '../../data/harness';
 import {
-  GROK_SPRING_SNAPPY,
-  GrokButton,
-  GrokSegmented,
-} from '../ui/GrokPrimitives';
+  ROPPO_SPRING_SNAPPY,
+  RoppoButton,
+  RoppoSegmented,
+} from '../ui/RoppoPrimitives';
 import { resolveBrandKey, type BrandKey, BrandMark, ConnectionTypeBadge } from './BrandMark';
 
 type ActivityView = 'daily' | 'weekly' | 'cumulative';
@@ -53,7 +53,7 @@ const purposes: Record<UsagePurpose, string> = {
   direct: '主助理', router: '协调者', worker: '执行助理', subagent: '子助理', verification: '验证',
   replanning: '重新规划', plan_review: '计划审查', memory: '记忆', auxiliary: '辅助任务', watchdog: '后台监测',
 };
-// Monochrome Grok ink ramp for activity heatmap
+// Monochrome Roppo ink ramp for activity heatmap
 const HEATMAP_FILLS: Record<0 | 1 | 2 | 3 | 4, string> = {
   0: '#F0F0F3',
   1: '#D4D4DA',
@@ -251,7 +251,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* 1. Five-Metric Overview Strip (Grok Light Monochrome Adaptation) */}
+      {/* 1. Five-Metric Overview Strip (Roppo Light Monochrome Adaptation) */}
       <div
         style={{
           background: 'var(--settings-paper)',
@@ -363,7 +363,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             )}
           </div>
 
-          <GrokSegmented
+          <RoppoSegmented
             id="token-activity-mode"
             value={activityView}
             onChange={(v) => setActivityView(v as ActivityView)}
@@ -639,14 +639,14 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
           </div>
         </div>
 
-        <GrokButton
+        <RoppoButton
           variant="outline"
           size="sm"
           icon={<ArrowUpRight size={13} />}
           onClick={onOpenContextInspector} disabled={!onOpenContextInspector}
         >
           打开上下文明细
-        </GrokButton>
+        </RoppoButton>
       </div>
 
       {/* 4. Interactive Daily Bar Chart (Period + Metric Switcher) */}
@@ -669,7 +669,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <GrokSegmented
+            <RoppoSegmented
               id="usage-period"
               value={period}
               onChange={(v) => {
@@ -707,7 +707,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             )}
           </div>
 
-          <GrokSegmented
+          <RoppoSegmented
             id="usage-metric"
             value={metric}
             onChange={(v) => setMetric(v as UsageMetric)}
@@ -814,7 +814,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
               >
                 <motion.div
                   layout
-                  transition={GROK_SPRING_SNAPPY}
+                  transition={ROPPO_SPRING_SNAPPY}
                   style={{
                     width: period === '7d' ? '62%' : '82%',
                     maxWidth: 34,

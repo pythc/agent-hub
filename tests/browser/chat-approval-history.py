@@ -14,7 +14,7 @@ with sync_playwright() as pw:
     context = browser.new_context(viewport={'width': 1280, 'height': 820}, reduced_motion='no-preference')
     name, value = info['cookie'].split('=', 1)
     context.add_cookies([{'name': name, 'value': value, 'url': info['base']}])
-    context.add_init_script("""localStorage.setItem('agenthub.configuration.language','zh-CN');
+    context.add_init_script("""localStorage.setItem('roppo.configuration.language','zh-CN');
       window.previewMotion=[]; document.addEventListener('animationstart', e => {
         window.previewMotion.push(e.animationName);
         if (e.animationName === 'tray-sheet-in') document.documentElement.dataset.sheetEntered='true';

@@ -1,7 +1,7 @@
 import {spawn,execFileSync} from 'node:child_process'
 import {mkdirSync,writeFileSync,createWriteStream} from 'node:fs'
 import {resolve,join} from 'node:path'
-const directory=resolve(process.argv[2]??'.local/linux-acceptance-'+Date.now()),image='agent-hub:linux-acceptance'
+const directory=resolve(process.argv[2]??'.local/linux-acceptance-'+Date.now()),image='roppo:linux-acceptance'
 mkdirSync(directory,{recursive:true,mode:0o700})
 async function run(args:string[],name:string){
  const log=createWriteStream(join(directory,name+'.log'),{mode:0o600});let stdout=''
@@ -19,7 +19,7 @@ const defaultProbe=await run([...base,image,'node','--import','tsx','--input-typ
 const policy=['--security-opt','seccomp=unconfined','--security-opt','systempaths=unconfined']
 console.log('Running real Bubblewrap processes and the complete test suite as UID 1000.')
 const execution=await run([...base,...policy,image,'node','--import','tsx','examples/linux-container-check.ts'],'acceptance')
-const line=execution.stdout.split('\n').find(s=>s.startsWith('AGENTHUB_LINUX_REPORT '));if(!line)throw Error('No Linux report; inspect '+join(directory,'acceptance.log'))
-const report={...JSON.parse(line.slice('AGENTHUB_LINUX_REPORT '.length)),environment:'Linux kernel in an isolated Docker container',controllerPlatform:process.platform,imageId:execFileSync('docker',['image','inspect',image,'--format','{{.Id}}'],{encoding:'utf8'}).trim(),outerContainer:{user:1000,network:'none',capabilities:'all dropped',noNewPrivileges:true,privileged:false,hostMounts:false,securityOverrides:['seccomp=unconfined','systempaths=unconfined']},defaultContainerPolicy:JSON.parse(defaultProbe.stdout.trim())}
+const line=execution.stdout.split('\n').find(s=>s.startsWith('ROPPO_LINUX_REPORT '));if(!line)throw Error('No Linux report; inspect '+join(directory,'acceptance.log'))
+const report={...JSON.parse(line.slice('ROPPO_LINUX_REPORT '.length)),environment:'Linux kernel in an isolated Docker container',controllerPlatform:process.platform,imageId:execFileSync('docker',['image','inspect',image,'--format','{{.Id}}'],{encoding:'utf8'}).trim(),outerContainer:{user:1000,network:'none',capabilities:'all dropped',noNewPrivileges:true,privileged:false,hostMounts:false,securityOverrides:['seccomp=unconfined','systempaths=unconfined']},defaultContainerPolicy:JSON.parse(defaultProbe.stdout.trim())}
 writeFileSync(join(directory,'report.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600})
 console.log(JSON.stringify({report:join(directory,'report.json'),passed:report.passed,tests:report.tests,failed:report.failedTests,pending:report.pendingTests,uid:report.uid,kernel:report.kernel},null,2));process.exitCode=execution.status===0&&report.passed?0:1

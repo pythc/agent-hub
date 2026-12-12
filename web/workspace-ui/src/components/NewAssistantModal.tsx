@@ -8,7 +8,7 @@ import {
   MASCOT_SKIN_OPTIONS,
   MascotVariant,
 } from './BlobMascot';
-import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
+import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
 
 interface NewAssistantModalProps {
   open: boolean;
@@ -74,7 +74,7 @@ export const NewAssistantModal: React.FC<NewAssistantModalProps> = ({
             initial={{ opacity: 0, scale: 0.94, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',

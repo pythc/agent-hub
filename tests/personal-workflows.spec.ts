@@ -33,9 +33,9 @@ async function scenario(){
     if(req.url==='/callback'){res.writeHead(204);res.end();return}
     const {query,variables}=JSON.parse(text);let data
     const revision=()=>new Date(1700000000000+version*1000).toISOString()
-    if(query.includes('AgentHubIdentity'))data={viewer:{id:bot,active:true,app:true},organization:{id:workspace}}
-    else if(query.includes('AgentHubWorkflowState'))data={issue:{id:issue,identifier:'OPS-7',title:'Broken CI',updatedAt:revision(),team:{id:team},state},team:{id:team,states:{nodes:[todo,started]}}}
-    else if(query.includes('AgentHubWorkflowUpdate')){
+    if(query.includes('RoppoIdentity'))data={viewer:{id:bot,active:true,app:true},organization:{id:workspace}}
+    else if(query.includes('RoppoWorkflowState'))data={issue:{id:issue,identifier:'OPS-7',title:'Broken CI',updatedAt:revision(),team:{id:team},state},team:{id:team,states:{nodes:[todo,started]}}}
+    else if(query.includes('RoppoWorkflowUpdate')){
       if(variables.id!==issue||variables.input.stateId!==started.id)throw Error('Unexpected mutation')
       state=started;version++;writes++
       if(loseReply){res.destroy();return}

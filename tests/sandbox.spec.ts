@@ -14,8 +14,8 @@ import {fileURLToPath} from 'node:url'
 const roots:string[]=[],managers:WorkManager[]=[],stores:Store[]=[]
 const supported=process.platform==='darwin'||process.platform==='linux'
 const driver=process.platform==='linux'?'bubblewrap':'seatbelt'
-const originalEnvFile=process.env.AGENTHUB_ENV_FILE
-afterEach(async()=>{for(const m of managers.splice(0))await m.close();for(const s of stores.splice(0))s.close();for(const r of roots.splice(0))rmSync(r,{recursive:true,force:true});delete process.env.AGENTHUB_FIXTURE_KEY;if(originalEnvFile===undefined)delete process.env.AGENTHUB_ENV_FILE;else process.env.AGENTHUB_ENV_FILE=originalEnvFile})
+const originalEnvFile=process.env.ROPPO_ENV_FILE
+afterEach(async()=>{for(const m of managers.splice(0))await m.close();for(const s of stores.splice(0))s.close();for(const r of roots.splice(0))rmSync(r,{recursive:true,force:true});delete process.env.ROPPO_FIXTURE_KEY;if(originalEnvFile===undefined)delete process.env.ROPPO_ENV_FILE;else process.env.ROPPO_ENV_FILE=originalEnvFile})
 function fixture(sandbox:'read-only'|'workspace-write'='workspace-write'){
  const root=mkdtempSync(join(tmpdir(),'portable-sandbox-'));roots.push(root);const cwd=join(root,'files');mkdirSync(cwd)
  const config=configSchema.parse({stateDir:join(root,'state'),codex:'/missing/codex',work:{sandboxDriver:driver,network:false},sources:[{id:'local',kind:'local',cwd,allowedActors:['operator']}]})
@@ -67,11 +67,11 @@ it.skipIf(!supported)('prepares one Git checkout per ticket and lets the offline
  expect(output).toContain(base);expect(output).toContain('+patched');expect(output).toContain(head);expect(output).not.toContain('xcrun_db')
  expect(git(repo,'rev-parse','HEAD^')).toBe(base)
  expect(git(repo,'status','--porcelain')).toBe('')
- expect(git(repo,'branch','--show-current')).toMatch(/^superagent\/[a-f0-9]{20}$/)
+ expect(git(repo,'branch','--show-current')).toMatch(/^roppo\/[a-f0-9]{20}$/)
  expect(git(repo,'remote')).toBe('')
  expect(git(f.cwd,'rev-parse','HEAD')).toBe(base);expect(git(f.cwd,'status','--porcelain')).toBe('')
  // A host that stopped after publishing the checkout can finish preparing the same ticket.
- rmSync(join(cwd,'.superagent-prepared'))
+ rmSync(join(cwd,'.roppo-prepared'))
  expect(await prepareWorkspace(f.config,source,f.owner.ticketId)).toBe(cwd)
  expect(git(repo,'rev-parse','HEAD')).toBe(head)
 })
@@ -111,7 +111,7 @@ it.skipIf(process.platform!=='darwin')('gives the macOS Codex driver read access
  const f=fixture('read-only')
  const selected=execFileSync('/usr/bin/xcode-select',['--print-path'],{encoding:'utf8',env:{}}).trim()
  const launch=sandboxCommand({codex:'codex',sandboxDriver:'codex',cwd:f.cwd,scratch:f.root,sandbox:'read-only',network:false,command:'git status'})
- const filesystem=launch.args.find(arg=>arg.startsWith('permissions.superagent-managed.filesystem='))
+ const filesystem=launch.args.find(arg=>arg.startsWith('permissions.roppo-managed.filesystem='))
  const root=selected.endsWith('/Contents/Developer')?dirname(selected):selected
  expect(filesystem).toContain(JSON.stringify(root)+'="read"')
  expect(filesystem).toContain('"/Library/Preferences/com.apple.dt.Xcode.plist"="read"')
@@ -119,7 +119,7 @@ it.skipIf(process.platform!=='darwin')('gives the macOS Codex driver read access
  expect(sandboxEnvironment(f.root,launch.developerBin)).toMatchObject({DEVELOPER_DIR:selected,xcrun_nocache:'1'})
 })
 it.skipIf(!supported)('runs a real sandboxed command without Codex and denies private state/outside writes/credential environment',async()=>{
- const f=fixture();process.env.AGENTHUB_FIXTURE_KEY='must-not-be-inherited'
+ const f=fixture();process.env.ROPPO_FIXTURE_KEY='must-not-be-inherited'
  const outside=join(f.root,'outside');writeFileSync(outside,'outside-original-private')
  const command="printf safe > result.txt; if cat "+JSON.stringify(join(f.config.stateDir,'secret'))+" >/dev/null 2>&1; then exit 12; fi; if cat "+JSON.stringify(outside)+" >/dev/null 2>&1; then exit 13; fi; (printf changed > "+JSON.stringify(outside)+") 2>/dev/null || true; /usr/bin/env; printf sandbox-ok"
  const item=await f.manager.shell(f.owner,command,'one',0),ended=await settle(f,item.id)
@@ -143,7 +143,7 @@ it.skipIf(!supported)('enforces read-only workspaces in the standalone sandbox',
  expect(ended.exitCode).toBe(0);expect(existsSync(join(f.cwd,'denied'))).toBe(false);expect(f.manager.read(f.owner,item.id).output).toContain('read-marker')
 })
 it.skipIf(!supported)('hides the host credential environment file even inside an otherwise readable directory',async()=>{
- const f=fixture(),file=join(f.cwd,'host-credentials.env'),alias=join(f.cwd,'credentials-link.env');writeFileSync(file,'must-not-read-office-credentials');symlinkSync(file,alias);process.env.AGENTHUB_ENV_FILE=alias
+ const f=fixture(),file=join(f.cwd,'host-credentials.env'),alias=join(f.cwd,'credentials-link.env');writeFileSync(file,'must-not-read-office-credentials');symlinkSync(file,alias);process.env.ROPPO_ENV_FILE=alias
  const item=await f.manager.shell(f.owner,'cat host-credentials.env credentials-link.env 2>/dev/null; (printf changed > host-credentials.env) 2>/dev/null || true; printf private-file-probe-ok','host-private-file',0),ended=await settle(f,item.id)
  const output=f.manager.read(f.owner,item.id).output;expect(ended.exitCode).toBe(0);expect(output).toContain('private-file-probe-ok');expect(output).not.toContain('must-not-read-office-credentials');expect(readFileSync(file,'utf8')).toBe('must-not-read-office-credentials')
 })
@@ -192,10 +192,10 @@ it.skipIf(!supported)('uses the configured proxy in a network-enabled managed sh
  try{
   for(const key of ['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy'])vi.stubEnv(key,endpoint)
   for(const key of ['NO_PROXY','no_proxy'])vi.stubEnv(key,'')
-  vi.stubEnv('AGENTHUB_FIXTURE_KEY','must-not-leak')
+  vi.stubEnv('ROPPO_FIXTURE_KEY','must-not-leak')
   expect(sandboxEnvironment(f.root)).not.toHaveProperty('HTTP_PROXY')
   f.config.work.network=true
-  const job=await f.manager.shell(f.owner,'curl --max-time 3 http://proxy-fixture.invalid/test && test -z "$AGENTHUB_FIXTURE_KEY"','proxy',0)
+  const job=await f.manager.shell(f.owner,'curl --max-time 3 http://proxy-fixture.invalid/test && test -z "$ROPPO_FIXTURE_KEY"','proxy',0)
   const ended=await settle(f,job.id,5000)
   expect(ended.exitCode,f.manager.read(f.owner,job.id).output).toBe(0)
   expect(f.manager.read(f.owner,job.id).output).toContain('proxy-reached');expect(requests).toEqual(['http://proxy-fixture.invalid/test'])

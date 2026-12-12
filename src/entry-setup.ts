@@ -30,7 +30,7 @@ export class EntrySetup {
  private choices=new Map<string,{expires:number;items:{id:string;label:string}[];botId?:string;credentials?:{appId:string;appSecret:string}}>()
  private installing=false
  private clientCache=new Map<string,{at:number;value:Awaited<ReturnType<typeof inspectClient>>}>()
- constructor(private host:()=>Runtime,private deployment:Onboarding,private origin:()=>string,private preview=false,private clientHome?:string,private clientName='agent-hub'){}
+ constructor(private host:()=>Runtime,private deployment:Onboarding,private origin:()=>string,private preview=false,private clientHome?:string,private clientName='roppo'){}
  publicGuide(){return {entries:catalog(),requiresInvite:true,preview:this.preview}}
  private options(id:ClientId):ClientOptions{return {client:id,url:this.origin(),tokenFile:join(this.host().config.stateDir,'access-token'),name:this.clientName,tagged:true,...(this.clientHome?{home:this.clientHome}:{})}}
  private async inspect(id:ClientId,refresh=false){const previous=this.clientCache.get(id);if(!refresh&&previous&&Date.now()-previous.at<10000)return previous.value;const value=await inspectClient(this.options(id),this.host().config.codex);this.clientCache.set(id,{at:Date.now(),value});return value}
@@ -40,7 +40,7 @@ export class EntrySetup {
   const saved=source&&this.host().store.get<any>('entry-label',source.id)
   const location=saved?.location??(id==='github'?source?.repository:undefined)
   const command=source?.feishu?.command??source?.github?.command??'/agent'
-  const howToUse=id==='feishu'?{en:`Find the configured bot in the selected Feishu chat. Mention it or start with ${command}. Continue in the same topic; results return there.`,zh:`在已开通的飞书群里找到机器人，@ 它或用 ${command} 开头交代工作。在同一话题补充要求并接收结果。`}:id==='wecom'?{en:'Open the configured smart bot in WeCom and send a direct message, or mention it in an enabled group. Replies return to that conversation.',zh:'在企业微信打开已开通的智能机器人发私聊，或在已开通的群里 @ 它。继续在原会话补充要求、接收结果。'}:id==='github'?{en:`In the configured repository, start an Issue or PR comment with ${command}. Follow up and receive results in that discussion.`,zh:`在已开通仓库的 Issue 或 PR 评论里用 ${command} 开头交代工作，在原讨论跟进和接收结果。`}:{en:'In your connected client, ask the AI to use AgentHub to carry out your request in the background. Continue in that chat and ask it to check the result. This is a personal operator connection on the host computer.',zh:'在已接入的客户端里，让 AI 使用 AgentHub 在后台处理你的要求。在同一聊天追问进展和结果。这是宿主电脑上个人使用的操作员连接。'}
+  const howToUse=id==='feishu'?{en:`Find the configured bot in the selected Feishu chat. Mention it or start with ${command}. Continue in the same topic; results return there.`,zh:`在已开通的飞书群里找到机器人，@ 它或用 ${command} 开头交代工作。在同一话题补充要求并接收结果。`}:id==='wecom'?{en:'Open the configured smart bot in WeCom and send a direct message, or mention it in an enabled group. Replies return to that conversation.',zh:'在企业微信打开已开通的智能机器人发私聊，或在已开通的群里 @ 它。继续在原会话补充要求、接收结果。'}:id==='github'?{en:`In the configured repository, start an Issue or PR comment with ${command}. Follow up and receive results in that discussion.`,zh:`在已开通仓库的 Issue 或 PR 评论里用 ${command} 开头交代工作，在原讨论跟进和接收结果。`}:{en:'In your connected client, ask the AI to use Roppo to carry out your request in the background. Continue in that chat and ask it to check the result. This is a personal operator connection on the host computer.',zh:'在已接入的客户端里，让 AI 使用 Roppo 在后台处理你的要求。在同一聊天追问进展和结果。这是宿主电脑上个人使用的操作员连接。'}
   return {id,label:saved?.label??names[id]??id,howToUse,...(location?{location}:{})}
  }
  async info(){
@@ -54,7 +54,7 @@ export class EntrySetup {
    return {...item,status:verification?.verified&&configured?'verified':sources.some(s=>s.enabled&&(!s.allowedCount||['credentials-required','configuration-error','connection-error'].includes(s.liveStatus)))?'attention':configured?'configured':'not-configured',sources,...(client?{client:{...client,serverName:this.clientName}}:{}),...(verification?{verification}:{}),usage:this.usage(item.id)}
   }))
   const backendId=host.config.execution.roles.worker??host.config.execution.backend,d=host.config.backends[backendId]??{kind:'codex' as const}
-  return {revision:host.settings.current().revision,preview:this.preview,host:{platform:process.platform,localOnly:true,clientInstallLocation:'host',label:'AgentHub host computer'},backend:{id:backendId,kind:d.kind,label:('label'in d&&d.label)||(d.kind==='codex'?'Codex':d.model),configured:d.kind==='codex'?executable(d.command??host.config.codex):d.kind==='plugin'?backendPackages(host.config).has(d.plugin)&&Object.values(d.env).every(name=>process.env[name]!==undefined):!d.apiKeyEnv||!!process.env[d.apiKeyEnv],remoteVerified:false},entries,connections:this.deployment.info().connections,attention:[...status.approvals.filter((a:any)=>a.status==='pending').map((a:any)=>({kind:'approval',id:a.id,label:'Approval needed',count:1})),...status.tickets.filter((t:any)=>t.stage.stage==='person').map((t:any)=>({kind:'work',id:t.id,label:t.attention?.question??t.title,count:1})),...status.deliveries.filter((d:any)=>d.status==='uncertain').map((d:any)=>({kind:'delivery',id:d.id,label:'Check an uncertain delivery',count:1}))]}
+  return {revision:host.settings.current().revision,preview:this.preview,host:{platform:process.platform,localOnly:true,clientInstallLocation:'host',label:'Roppo host computer'},backend:{id:backendId,kind:d.kind,label:('label'in d&&d.label)||(d.kind==='codex'?'Codex':d.model),configured:d.kind==='codex'?executable(d.command??host.config.codex):d.kind==='plugin'?backendPackages(host.config).has(d.plugin)&&Object.values(d.env).every(name=>process.env[name]!==undefined):!d.apiKeyEnv||!!process.env[d.apiKeyEnv],remoteVerified:false},entries,connections:this.deployment.info().connections,attention:[...status.approvals.filter((a:any)=>a.status==='pending').map((a:any)=>({kind:'approval',id:a.id,label:'Approval needed',count:1})),...status.tickets.filter((t:any)=>t.stage.stage==='person').map((t:any)=>({kind:'work',id:t.id,label:t.attention?.question??t.title,count:1})),...status.deliveries.filter((d:any)=>d.status==='uncertain').map((d:any)=>({kind:'delivery',id:d.id,label:'Check an uncertain delivery',count:1}))]}
  }
  async probe(id:string,credentials?:{appId?:string;appSecret?:string}){
   entryId.parse(id);const host=this.host(),checks:Check[]=[],choices:{id:string;label:string}[]=[]
@@ -105,7 +105,7 @@ export class EntrySetup {
   const input=entryPlanSchema.parse(value),host=this.host()
   if(!['feishu','wecom','github'].includes(input.entryId))throw new OnboardingError('client_install_required','Use the client installation action for this entry.')
   if(input.sourceId)throw new OnboardingError('source_conflict','Use the existing entry. This flow adds entries without replacing deployed ones.',409)
-  const id=input.entryId+'-'+randomUUID().slice(0,8),credentials:Record<string,string>={},prefix='AGENTHUB_SETUP_'+randomUUID().replaceAll('-','').toUpperCase()
+  const id=input.entryId+'-'+randomUUID().slice(0,8),credentials:Record<string,string>={},prefix='ROPPO_SETUP_'+randomUUID().replaceAll('-','').toUpperCase()
   const cwd=setupWorkspace(host.config,input.workspace??join(host.config.stateDir,'workspace',id))
   let fields:Record<string,unknown>={}
   if(input.entryId==='feishu'){
@@ -147,7 +147,7 @@ export class EntrySetup {
   this.installing=true
   try{
    const inspection=await this.inspect(id as ClientId,true)
-   if(inspection.conflict)throw new OnboardingError('client_conflict','This client already has a different AgentHub entry. It was retained.',409)
+   if(inspection.conflict)throw new OnboardingError('client_conflict','This client already has a different Roppo entry. It was retained.',409)
    if(!inspection.canInstall)throw new OnboardingError(inspection.reason??'client_unavailable','Use this client’s official configuration page.')
    const result=inspection.installed?{changed:false,path:inspection.configPath,name:this.clientName}:await installEntryClient({...this.options(id as ClientId),backupDir:join(this.host().config.stateDir,'client-backups')},this.host().config.codex)
    this.host().store.put('entry-client-install',id,{entryId:id,at:Date.now(),...result})
@@ -155,7 +155,7 @@ export class EntrySetup {
    return {...result,entryId:id,requiresClientTrust:true,verified:false,device:'host',usage:this.usage(id)}
   }catch(error){if(error instanceof OnboardingError)throw error;throw new OnboardingError('client_install_failed','The client connection could not be installed. Existing entries were retained; inspect its private backup.',409)}finally{this.installing=false}
  }
- clientConfig(id:string){entryId.parse(id);if(!clientIds.includes(id as ClientId))throw new OnboardingError('client_required','Select a client.');const c=clientConfig(this.options(id as ClientId));return {entryId:id,text:c.text,device:'host',containsOperatorToken:false,portable:false,docs:c.info.docs,remoteHelp:{en:'For another computer, first establish an SSH local tunnel to the host and install AgentHub there. Generate configuration on that computer; host file paths cannot be copied directly. This personal connection requires operator access.',zh:'在另一台电脑使用时，先建立到宿主的 SSH 本地隧道，并在该电脑安装 AgentHub 桥接程序，在该电脑生成配置。不要直接复制宿主文件路径；此个人连接需要操作员权限。'}}}
+ clientConfig(id:string){entryId.parse(id);if(!clientIds.includes(id as ClientId))throw new OnboardingError('client_required','Select a client.');const c=clientConfig(this.options(id as ClientId));return {entryId:id,text:c.text,device:'host',containsOperatorToken:false,portable:false,docs:c.info.docs,remoteHelp:{en:'For another computer, first establish an SSH local tunnel to the host and install Roppo there. Generate configuration on that computer; host file paths cannot be copied directly. This personal connection requires operator access.',zh:'在另一台电脑使用时，先建立到宿主的 SSH 本地隧道，并在该电脑安装 Roppo 桥接程序，在该电脑生成配置。不要直接复制宿主文件路径；此个人连接需要操作员权限。'}}}
  beginVerification(id:string,sourceId?:string,language:'en'|'zh'='en'){
   entryId.parse(id);const source=sourceId?this.host().config.sources.find(s=>s.id===sourceId):this.host().config.sources.find(s=>s.kind===(clientIds.includes(id as ClientId)?'local':id)&&s.enabled)
   if(!source||source.kind!==(clientIds.includes(id as ClientId)?'local':id))throw new OnboardingError('source_missing','Configure this entry before sending a test request.')
@@ -174,8 +174,8 @@ export class EntrySetup {
   const stages=[{id:'received',status:trigger?'ok':'pending'},{id:'authorized',status:ticket?'ok':trigger&&!allowed?'required':'pending'},{id:'executed',status:executed?'ok':assignment?.report&&['failed','blocked'].includes(assignment.report.state)?'required':'pending'},{id:'replied',status:replied?'ok':'pending'}] as {id:string;status:'ok'|'required'|'pending'}[]
   const prefix=source?.github?.command??source?.feishu?.command??'',instructions={en:(prefix+' This is a connection check. '+v.code+' is only a correlation marker, not a task ID. Reply only “Connection verified.” Do not call tools or modify files.').trim(),zh:(prefix+' 这是接入连通性测试。标记 '+v.code+' 仅用于关联本次测试，不是任务编号。请只回复“接入验收成功。”，不要调用工具或修改文件。').trim()}
   if(clientIds.includes(v.entryId as ClientId)){
-   instructions.en='Use AgentHub to forward the message below to the background assistant with agent_request. Then use agent_status with the returned discussion and requestId to check completion and show the actual reply. The no-tools instruction applies only to the background assistant.\n\nMessage to forward:\n'+instructions.en
-   instructions.zh='请使用 AgentHub 的 agent_request 把下面这段消息转交给后台助手，再用返回的 discussion 和 requestId 调用 agent_status 查询完成情况，并展示后台实际回复。“不要调用工具”仅约束后台助手。\n\n要转交的消息：\n'+instructions.zh
+   instructions.en='Use Roppo to forward the message below to the background assistant with agent_request. Then use agent_status with the returned discussion and requestId to check completion and show the actual reply. The no-tools instruction applies only to the background assistant.\n\nMessage to forward:\n'+instructions.en
+   instructions.zh='请使用 Roppo 的 agent_request 把下面这段消息转交给后台助手，再用返回的 discussion 和 requestId 调用 agent_status 查询完成情况，并展示后台实际回复。“不要调用工具”仅约束后台助手。\n\n要转交的消息：\n'+instructions.zh
   }
   return {...v,expired,instructions,instruction:instructions[v.language??'zh'],stages,verified:!this.preview&&!!source?.enabled&&!expired&&stages.every(s=>s.status==='ok'),...(trigger&&!allowed?{observedSender:{sourceId:v.sourceId,actor:trigger.actor.id}}:{}),...(ticket?{ticketId:ticket.id}:{})}
  }

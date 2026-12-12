@@ -392,7 +392,7 @@ it('applies a scanned Feishu bot without any groups, persists document-only perm
   const { host } = fixture('feishu')
   const id = '2e2dbb32-2a00-44ee-a325-b5ef4943bd90'
   const file = join(host.config.stateDir, 'paired.json'),
-    env = 'AGENTHUB_SETUP_' + id.replaceAll('-', '').toUpperCase()
+    env = 'ROPPO_SETUP_' + id.replaceAll('-', '').toUpperCase()
   vi.stubEnv(env + '_APP', undefined)
   vi.stubEnv(env + '_SECRET', undefined)
   writeFileSync(

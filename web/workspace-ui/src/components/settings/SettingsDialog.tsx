@@ -6,7 +6,7 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useAppearance } from '../../../../chat/appearance-store';
 import { sendModifier, type SendShortcut } from '../../../../chat/send-shortcut';
 import { useWorkspaceData } from '../../live/WorkspaceData';
-import { GROK_SPRING_GLIDE, GROK_SPRING_SNAPPY } from '../ui/GrokPrimitives';
+import { ROPPO_SPRING_GLIDE, ROPPO_SPRING_SNAPPY } from '../ui/RoppoPrimitives';
 import { AccountSettings, GeneralSettings, type GeneralPreferences } from './GeneralSettings';
 import { ConnectorSettings } from './ConnectorSettings';
 import { McpSettings } from './McpSettings';
@@ -109,7 +109,7 @@ function SettingsWindow({ open, onExitComplete, onClose, onProfileChange, onClea
             open: { opacity: 1, scale: 1, y: 0 },
             closed: noMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: 8 },
           }}
-          transition={noMotion ? { duration: 0 } : GROK_SPRING_SNAPPY}
+          transition={noMotion ? { duration: 0 } : ROPPO_SPRING_SNAPPY}
           onAnimationComplete={variant => { if (variant === 'closed' && !open) onExitComplete(); }}>
           <aside className="settings-rail">
             <div className="settings-rail-title">
@@ -132,7 +132,7 @@ function SettingsWindow({ open, onExitComplete, onClose, onProfileChange, onClea
                   <button key={tab} type="button" aria-current={current?.id === tab ? 'page' : undefined}
                     onClick={() => { setAddSearch(false); select(tab); }}>
                     {current?.id === tab && <motion.span className="settings-nav-selection" layoutId="active"
-                      transition={noMotion ? { duration: 0 } : GROK_SPRING_GLIDE} aria-hidden="true" />}
+                      transition={noMotion ? { duration: 0 } : ROPPO_SPRING_GLIDE} aria-hidden="true" />}
                     <Icon size={16} strokeWidth={current?.id === tab ? 2.1 : 1.8} aria-hidden="true" /><span>{t(title)}</span>
                   </button>
                 ))}

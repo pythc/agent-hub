@@ -29,8 +29,11 @@ export class ExecutionActivity {
  constructor(private store:Store,private observeImages?:(id:string,name:string,args:unknown,items:readonly ObservedToolContent[])=>string[]|undefined){
   for(const call of this.list())if(call.state==='running')this.finish(call.id,'interrupted')
  }
- list(){return this.store.list<ExecutionCall>('execution-call').map(call=>call.kind==='tool' && call.name.startsWith('superagent_')
-   ? {...call,name:currentToolName(call.name),...(call.action && {action:currentToolName(call.action)})} : call)}
+ list(){return this.store.list<ExecutionCall>('execution-call').map(call=>{
+   if(call.kind!=='tool')return call
+   const name=currentToolName(call.name)
+   return name===call.name ? call : {...call,name,...(call.action && {action:currentToolName(call.action)})}
+ })}
  begin(kind:ExecutionCall['kind'],name:string,context:ExecutionContext={},parentId?:string,details:ExecutionDetails={}){
   const call:ExecutionCall={...context,...details,id:randomUUID(),kind,name:name.slice(0,100),parentId,startedAt:Date.now(),state:'running'}
   this.store.put('execution-call',call.id,call)

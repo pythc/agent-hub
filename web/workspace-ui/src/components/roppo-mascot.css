@@ -38,7 +38,7 @@
   transform: scale(0.86);
 }
 
-/* Skin filters matching authentic agent-hub Roppo Worker identities */
+/* Skin filters matching authentic Roppo Worker identities */
 :is(.roppo-stage, .roppo-morph)[data-skin='classic'] {
   --roppo-filter: drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.12));
   --roppo-arm-bg: radial-gradient(ellipse at 35% 22%, #525357, #27282b 76%);
@@ -385,7 +385,7 @@
   animation-delay: 0.3s;
 }
 
-/* Prop 4: Grok-Style Orbital Ring (orbit / waiting) */
+/* Prop 4: Roppo-Style Orbital Ring (orbit / waiting) */
 .roppo-prop-orbit {
   position: absolute;
   /* -8.1% lands exactly on the stage box once the actor is scaled to 0.86 */

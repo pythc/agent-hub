@@ -18,16 +18,16 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  GROK_SPRING_GLIDE,
-  GROK_SPRING_SNAPPY,
-  GrokBadge,
-  GrokButton,
-  GrokSegmented,
-  GrokSwitch,
-} from '../ui/GrokPrimitives';
+  ROPPO_SPRING_GLIDE,
+  ROPPO_SPRING_SNAPPY,
+  RoppoBadge,
+  RoppoButton,
+  RoppoSegmented,
+  RoppoSwitch,
+} from '../ui/RoppoPrimitives';
 
 /* ============================================================================
- * 1. GrokDeliveryArtifacts — Deliverable File Cards + Inline Document Preview
+ * 1. RoppoDeliveryArtifacts — Deliverable File Cards + Inline Document Preview
  * ========================================================================== */
 interface ArtifactFile {
   id: string;
@@ -68,7 +68,7 @@ const ARTIFACTS: ArtifactFile[] = [
   },
 ];
 
-export const GrokDeliveryArtifacts: React.FC = () => {
+export const RoppoDeliveryArtifacts: React.FC = () => {
   const [previewId, setPreviewId] = useState<string | null>('af-1');
   const [downloadedIds, setDownloadedIds] = useState<string[]>([]);
 
@@ -198,7 +198,7 @@ export const GrokDeliveryArtifacts: React.FC = () => {
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            transition={{ height: GROK_SPRING_GLIDE, opacity: { duration: 0.16 } }}
+            transition={{ height: ROPPO_SPRING_GLIDE, opacity: { duration: 0.16 } }}
             style={{ overflow: 'hidden' }}
           >
             <div
@@ -263,9 +263,9 @@ export const GrokDeliveryArtifacts: React.FC = () => {
 };
 
 /* ============================================================================
- * 2. GrokContextInspector — Monochromatic Context Window & `/compact` Compactor
+ * 2. RoppoContextInspector — Monochromatic Context Window & `/compact` Compactor
  * ========================================================================== */
-export const GrokContextInspector: React.FC = () => {
+export const RoppoContextInspector: React.FC = () => {
   const [compacted, setCompacted] = useState(false);
   const [hoveredSeg, setHoveredSeg] = useState<string | null>(null);
 
@@ -319,7 +319,7 @@ export const GrokContextInspector: React.FC = () => {
           </div>
         </div>
 
-        <GrokButton
+        <RoppoButton
           size="sm"
           variant={compacted ? 'secondary' : 'primary'}
           icon={
@@ -328,7 +328,7 @@ export const GrokContextInspector: React.FC = () => {
           onClick={() => setCompacted((c) => !c)}
         >
           {compacted ? '还原现场' : '压缩上下文'}
-        </GrokButton>
+        </RoppoButton>
       </div>
 
       {/* Segmented Capsule Bar */}
@@ -353,7 +353,7 @@ export const GrokContextInspector: React.FC = () => {
               opacity:
                 hoveredSeg === null || hoveredSeg === seg.key ? 1 : 0.4,
             }}
-            transition={GROK_SPRING_GLIDE}
+            transition={ROPPO_SPRING_GLIDE}
             style={{
               height: '100%',
               borderRadius: 999,
@@ -405,9 +405,9 @@ export const GrokContextInspector: React.FC = () => {
 };
 
 /* ============================================================================
- * 3. GrokMemoryAndConnectors — Memory Extraction + Heartbeat Routine + Connectors
+ * 3. RoppoMemoryAndConnectors — Memory Extraction + Heartbeat Routine + Connectors
  * ========================================================================== */
-export const GrokMemoryAndConnectors: React.FC = () => {
+export const RoppoMemoryAndConnectors: React.FC = () => {
   const [candidatePending, setCandidatePending] = useState(true);
   const [memories, setMemories] = useState([
     'Slack 回复一律走原消息 thread_ts，避免刷屏主频道',
@@ -416,7 +416,7 @@ export const GrokMemoryAndConnectors: React.FC = () => {
   const [scheduleMode, setScheduleMode] = useState('event');
   const [connectors, setConnectors] = useState([
     { id: 'cn-1', name: 'Slack · #ai开发小分队', meta: 'SocketMode 已连接', on: true, icon: 'slack' },
-    { id: 'cn-2', name: 'GitHub · pythc/agent-hub', meta: '32 Issues 已同步', on: true, icon: 'github' },
+    { id: 'cn-2', name: 'GitHub · Roppo', meta: '32 Issues 已同步', on: true, icon: 'github' },
     { id: 'cn-3', name: 'Google Calendar', meta: '今明两天无排期', on: true, icon: 'cal' },
   ]);
 
@@ -458,7 +458,7 @@ export const GrokMemoryAndConnectors: React.FC = () => {
           <span style={{ fontSize: 13, fontWeight: 600, color: '#161618' }}>
             长期记忆提炼与卡片库
           </span>
-          <GrokBadge tone="neutral">{memories.length} 条记忆</GrokBadge>
+          <RoppoBadge tone="neutral">{memories.length} 条记忆</RoppoBadge>
         </div>
 
         <AnimatePresence initial={false}>
@@ -467,7 +467,7 @@ export const GrokMemoryAndConnectors: React.FC = () => {
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0, scale: 0.96 }}
-              transition={GROK_SPRING_GLIDE}
+              transition={ROPPO_SPRING_GLIDE}
               style={{ overflow: 'hidden' }}
             >
               <div
@@ -498,21 +498,21 @@ export const GrokMemoryAndConnectors: React.FC = () => {
                   「默认优先采用 @我 按需唤醒，关闭全量频道自动轮询以节省 Token」
                 </p>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <GrokButton
+                  <RoppoButton
                     size="sm"
                     variant="primary"
                     icon={<BookmarkPlus size={12.5} />}
                     onClick={acceptCandidate}
                   >
                     存入记忆库
-                  </GrokButton>
-                  <GrokButton
+                  </RoppoButton>
+                  <RoppoButton
                     size="sm"
                     variant="ghost"
                     onClick={() => setCandidatePending(false)}
                   >
                     忽略
-                  </GrokButton>
+                  </RoppoButton>
                 </div>
               </div>
             </motion.div>
@@ -528,7 +528,7 @@ export const GrokMemoryAndConnectors: React.FC = () => {
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95 }}
-                transition={GROK_SPRING_SNAPPY}
+                transition={ROPPO_SPRING_SNAPPY}
                 style={{
                   padding: '8px 11px',
                   borderRadius: 12,
@@ -591,12 +591,12 @@ export const GrokMemoryAndConnectors: React.FC = () => {
               <Clock size={13.5} color="#787880" />
               <span>心跳巡检与例行触发器</span>
             </span>
-            <GrokBadge tone="running" dot>
+            <RoppoBadge tone="running" dot>
               就绪
-            </GrokBadge>
+            </RoppoBadge>
           </div>
 
-          <GrokSegmented
+          <RoppoSegmented
             id="heartbeat-freq"
             variant="track"
             value={scheduleMode}
@@ -645,7 +645,7 @@ export const GrokMemoryAndConnectors: React.FC = () => {
                 </div>
               </div>
 
-              <GrokSwitch
+              <RoppoSwitch
                 checked={cn.on}
                 onChange={(next) =>
                   setConnectors((prev) =>

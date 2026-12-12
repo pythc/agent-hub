@@ -21,7 +21,7 @@ export function beginWorkPatch(spec:CommandSpec & {hostExecution?:boolean}) {
   const clean=()=>rmSync(scratch,{recursive:true,force:true})
   try{
     mkdirSync(join(gitDir,'info'),{recursive:true})
-    writeFileSync(join(gitDir,'info','exclude'),'.git\n.superagent-prepared\nnode_modules/\n.venv/\n__pycache__/\n.DS_Store\n')
+    writeFileSync(join(gitDir,'info','exclude'),'.git\n.roppo-prepared\n.superagent-prepared\nnode_modules/\n.venv/\n__pycache__/\n.DS_Store\n')
     run('git -c init.templateDir= init --bare -q '+quote(gitDir))
     const excluded=spec.hostExecution ? [spec.privateState,...spec.privatePaths??[]].flatMap(path=>{
       if(!path)return []

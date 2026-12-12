@@ -258,7 +258,7 @@ export function SlackSearchLink({
 }
 export default function SlackSearchPageView({ id }: { id: string }) {
   const L: Translate = (en, zh) =>
-    localStorage.getItem('agenthub.configuration.language') === 'en' ? en : zh
+    localStorage.getItem('roppo.configuration.language') === 'en' ? en : zh
   return (
     <main className="roppo-ui slack-search-page">
       <a href="/chat">{L('Back to chat', '返回会话')}</a>

@@ -1,3 +1,4 @@
+import {defaultStateDirectory} from './product-paths.ts'
 import {memoryPolicySchema} from './memory-policy.ts'
 import {maxSubagents,maxTurnMs,shellOutputBytes} from './execution-limits.ts'
 import {httpDeploymentSchema} from './http-deployment.ts'
@@ -74,7 +75,7 @@ const sourceSchema = z.object({
 })
 import {webhookConfigSchema} from './webhook-protocol.ts'
 export const configSchema = z.object({
-  stateDir: z.string().default('.superagent'),
+  stateDir: z.string().default('.roppo'),
   personalWorkspace: z.boolean().optional(),
   port: z.number().int().min(0).max(65535).default(4319),
   http:httpDeploymentSchema.optional(),
@@ -112,7 +113,12 @@ export const configSchema = z.object({
     branchPrefix:z.string().regex(/^[a-z][a-z0-9_-]{0,31}\/$/).optional(),
     protectedBranches:z.array(z.string().regex(/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\/\*)?$/).max(100)).max(64).optional(),
     commitStyle:z.enum(['conventional','chinese','plain']).optional(),
-    workerPublish:z.boolean().default(false),authorization:z.enum(['per-head','policy']).default('per-head'),maxDraftLines:z.number().int().min(1).default(100000),commitName:z.string().min(1).default('Super-agent'),commitEmail:z.string().email().default('superagent@localhost.invalid'),automatedReviewers:z.array(z.string()).default([]),maxReviewRounds:z.number().int().min(1).max(10).default(3),autoMerge:z.boolean().default(false),mergeGh:z.string().optional(),requiredReviewers:z.array(z.string()).default([]),maxChangedLines:z.number().int().min(1).default(200),requireChecks:z.boolean().default(true),method:z.enum(['squash','merge','rebase']).default('squash')}).strict().prefault({}),
+    workerPublish:z.boolean().default(false),authorization:z.enum(['per-head','policy']).default('per-head'),maxDraftLines:z.number().int().min(1).default(100000),commitName:z.string().min(1).default('Roppo'),commitEmail:z.string().email().default('roppo@localhost.invalid'),automatedReviewers:z.array(z.string()).default([]),maxReviewRounds:z.number().int().min(1).max(10).default(3),autoMerge:z.boolean().default(false),mergeGh:z.string().optional(),requiredReviewers:z.array(z.string()).default([]),maxChangedLines:z.number().int().min(1).default(200),requireChecks:z.boolean().default(true),method:z.enum(['squash','merge','rebase']).default('squash')}).strict()
+    // Previous installs serialized both defaults into the live settings snapshot.
+    // Do not rewrite a user-supplied identity or an existing task's branch.
+    .overwrite(delivery=>delivery.commitName==='Super-agent' && delivery.commitEmail==='superagent@localhost.invalid'
+      ? {...delivery,commitName:'Roppo',commitEmail:'roppo@localhost.invalid'} : delivery)
+    .prefault({}),
   watchdog: watchdogConfigSchema,
   prompts: z.object({ shared:z.string().default(''), router:z.string().default(''), worker:z.string().default(''), delivery:z.string().default(''),
     personality:z.string().max(4000).optional(),
@@ -120,7 +126,7 @@ export const configSchema = z.object({
     skills:z.record(z.string().regex(/^[a-z][a-z0-9-]*$/),z.string()).prefault({}),
     overrides:z.record(z.string().refine(id=>id in builtins,'Unknown prompt part'),z.object({text:z.string(),base:z.string().regex(/^[a-f0-9]{64}$/)}).strict()).prefault({}),
   }).strict().prefault({}).superRefine((value,ctx)=>{
-    if(Object.keys(value.skills).some(k=>['superagent','superagent-worker','workspace-worker','github','feishu','dsh-superagent-github','dsh-superagent-feishu'].includes(k)))ctx.addIssue({code:'custom',message:'Reserved built-in skill name'})
+    if(Object.keys(value.skills).some(k=>['roppo','roppo-worker','superagent','superagent-worker','workspace-worker','github','feishu','dsh-superagent-github','dsh-superagent-feishu'].includes(k)))ctx.addIssue({code:'custom',message:'Reserved built-in skill name'})
     if(JSON.stringify(value).length>64000)ctx.addIssue({code:'custom',message:'Prompt configuration exceeds 64000 characters'})
     for(const [part,required] of [['environment',['{variables}']],['runtime/environment',['{variables}']],['policy',['{version}','{mode}','{rules}']],['runtime/policy',['{version}','{mode}','{rules}']],['runtime/policy/none',['{version}','{mode}']]] as const){
       const text=value.overrides[part]?.text
@@ -135,9 +141,10 @@ export type Config = z.infer<typeof configSchema>
 export type SourceConfig = Config['sources'][number]
 export function loadConfig(path: string): Config {
   const base = dirname(resolve(path))
-  const config = configSchema.parse(JSON.parse(readFileSync(path, 'utf8')))
+  const raw = JSON.parse(readFileSync(path, 'utf8'))
+  const config = configSchema.parse(raw)
   validateBackendSelection(config)
-  config.stateDir = resolve(base, config.stateDir)
+  config.stateDir = raw.stateDir === undefined ? defaultStateDirectory(base) : resolve(base, config.stateDir)
   for(const plugin of config.viewPlugins)plugin.directory=resolve(base,plugin.directory)
   for(const plugin of config.backendPlugins)plugin.directory=resolve(base,plugin.directory)
   for(const backend of Object.values(config.backends))if(backend.kind==='plugin'){backend.readPaths=backend.readPaths.map(p=>resolve(base,p));backend.writePaths=backend.writePaths.map(p=>resolve(base,p))}

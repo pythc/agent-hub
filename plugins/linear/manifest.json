@@ -169,7 +169,7 @@
     }
   },
   "setup": {
-    "description": "Use an API key or OAuth access token with read and comments:create access. Select an expected workspace UUID and explicit team UUIDs; optional issueIds further restricts access. Set authType to api-key or oauth and store credentials only in the named host environment variable. Polling resumes a persisted issues/comments update window. Issue workflow states do not complete AgentHub goals. Optional statusTargets link exact issues to Roppo entries. Give the token issue write permission only for approved status transitions.",
+    "description": "Use an API key or OAuth access token with read and comments:create access. Select an expected workspace UUID and explicit team UUIDs; optional issueIds further restricts access. Set authType to api-key or oauth and store credentials only in the named host environment variable. Polling resumes a persisted issues/comments update window. Issue workflow states do not complete Roppo goals. Optional statusTargets link exact issues to Roppo entries. Give the token issue write permission only for approved status transitions.",
     "fields": [
       {
         "name": "token-env",

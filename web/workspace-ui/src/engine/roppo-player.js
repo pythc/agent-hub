@@ -1,12 +1,12 @@
-// grok-player.js — Grok Bot 头像动画引擎的浏览器 ESM 播放器。
+// roppo-player.js — Roppo Bot 头像动画引擎的浏览器 ESM 播放器。
 //
-// 本文件是按逆向语义文档对原版引擎（grokbot renderer bundle）的忠实移植。
+// 本文件是按逆向语义文档对原版引擎的移植，来源说明见 THIRD_PARTY.md。
 // 关键函数旁标注了原始混淆名（如 `// Qa`），参数、曲线、求值顺序均与原版一致。
-// 数据（clips/states/表情/形状度量/常量）全部来自 grok-recipes.json，不在此硬编码。
+// 数据（clips/states/表情/形状度量/常量）全部来自 roppo-recipes.json，不在此硬编码。
 //
 // 用法：
-//   import { createGrokBot } from "./vendor/grok-player.js";
-//   const bot = createGrokBot(el, { size: 320, state: "idle", seed: 1, follow: true });
+//   import { createRoppoBot } from "./vendor/roppo-player.js";
+//   const bot = createRoppoBot(el, { size: 320, state: "idle", seed: 1, follow: true });
 //   bot.setState("thinking"); bot.destroy();
 //
 // 已移植：状态机 Nx、clip 求值 vt/Qa、bridge bx/rest 帧 ul/wx、表情机 Bb（含
@@ -1680,7 +1680,7 @@ const WT = (e, t, n, x) => { // WT(e=上宽, t=下宽, n=高)：感叹号条 pat
 };
 
 // ============================================================
-// makeConfig：grok-recipes.json → 引擎常量配置 G
+// makeConfig：roppo-recipes.json → 引擎常量配置 G
 // ============================================================
 function makeConfig(R) {
   const C = R.constants, M = C.morph, bn = R.expressions,
@@ -1902,7 +1902,7 @@ function createRenderer(doc, uid, S, G) {
 const EMPTY_PARTS = [];
 
 // ============================================================
-// createGrokBot：宿主装配（rAF 循环 / 休眠唤醒 / 指针跟随 / 静态模式）
+// createRoppoBot：宿主装配（rAF 循环 / 休眠唤醒 / 指针跟随 / 静态模式）
 // ============================================================
 const Ti = 48, OE = 60, LE = .1; // Ti：compact 阈值；OE/LE：静态 settle 步数/步长
 function NE(e) { // NE：FNV-1a 字符串 hash
@@ -1914,7 +1914,7 @@ const FE = () => typeof window > "u" || typeof window.matchMedia != "function"
   ? !1 : window.matchMedia("(prefers-reduced-motion: reduce)").matches; // FE
 
 let gpCounter = 0;
-export function createGrokBot(container, opts = {}) {
+export function createRoppoBot(container, opts = {}) {
   const doc = container.ownerDocument, win = doc.defaultView,
     uid = `gp${++gpCounter}`,
     size = opts.size ?? 320,
@@ -1955,7 +1955,7 @@ export function createGrokBot(container, opts = {}) {
   const warnedBodies = new Set;
   const warnBody = b => {
     warnedBodies.has(b) || (warnedBodies.add(b),
-      console.warn(`[grok-player] 非 sphere 身体 "${b}" 未移植，回退为 sphere 渲染`));
+      console.warn(`[roppo-player] 非 sphere 身体 "${b}" 未移植，回退为 sphere 渲染`));
   };
 
   // ---------- 指针跟随 ----------
@@ -1976,8 +1976,8 @@ export function createGrokBot(container, opts = {}) {
   // ---------- 初始化 ----------
   const dataPromise = opts.data != null
     ? Promise.resolve(opts.data)
-    : fetch(opts.recipesUrl ?? new URL("./grok-recipes.json", import.meta.url))
-        .then(r => { if (!r.ok) throw new Error(`grok-recipes.json HTTP ${r.status}`); return r.json(); });
+    : fetch(opts.recipesUrl ?? new URL("./roppo-recipes.json", import.meta.url))
+        .then(r => { if (!r.ok) throw new Error(`roppo-recipes.json HTTP ${r.status}`); return r.json(); });
   const readyPromise = dataPromise.then(recipes => {
     if (destroyed) return;
     G = makeConfig(recipes);
@@ -2021,7 +2021,7 @@ export function createGrokBot(container, opts = {}) {
     if (opts.follow && !isStatic && frozenAt == null) setFollow(true);
     for (const f of pending) f();
     pending.length = 0;
-  }).catch(err => { loadError = err; console.error("[grok-player] 数据加载失败:", err); });
+  }).catch(err => { loadError = err; console.error("[roppo-player] 数据加载失败:", err); });
 
   // whenReady：未 ready 时排队，ready 后直调；必须透传参数（修复 setState('thinking') 变 setState(undefined) 被静默丢弃）
   const whenReady = f => (...args) => { if (!destroyed) (ready ? f(...args) : pending.push(() => f(...args))); };

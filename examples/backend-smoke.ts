@@ -13,7 +13,7 @@ const original=loadConfig(file),backend=original.backends[id]
 if(!backend||!isApiBackend(backend))throw Error('Select a configured API backend')
 if(backend.apiKeyEnv&&!process.env[backend.apiKeyEnv]?.trim())throw Error('Missing environment variable '+backend.apiKeyEnv)
 mkdirSync('.local',{recursive:true})
-const root=mkdtempSync(resolve('.local/provider-smoke-')),cwd=join(root,'files'),marker='agenthub-'+randomUUID()
+const root=mkdtempSync(resolve('.local/provider-smoke-')),cwd=join(root,'files'),marker='roppo-'+randomUUID()
 mkdirSync(cwd);writeFileSync(join(cwd,'acceptance.txt'),marker+'\n')
 const config=configSchema.parse({...original,stateDir:join(root,'state'),execution:{backend:id,roles:{}},models:{},backends:{[id]:backend},delivery:{},work:{sandboxDriver:'disabled'},sources:[{id:'local',kind:'local',cwd,allowedActors:['operator'],sandbox:'read-only'}]})
 const host=new Runtime(config)

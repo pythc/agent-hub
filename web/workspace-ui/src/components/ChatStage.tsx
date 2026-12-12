@@ -18,20 +18,20 @@ import {
   ReasoningEffort,
   SendShortcutMode,
 } from '../data/harness';
-import { GrokBotState } from '../engine/grok-player.js';
+import { RoppoBotState } from '../engine/roppo-player.js';
 import { BlobMascot, MascotVariant } from './BlobMascot';
 import { ConversationStage, messageReference, messageText } from './ConversationStage';
 import { CompanionPopover } from './CompanionPopover';
 import { HarnessComposer } from './HarnessComposer';
 import { InspectorTabId } from './RightInspector';
-import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
+import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
 import { RoppoRequestAvatar } from './RoppoRequestAvatar';
 
 interface ChatStageProps {
   bot: BotProfile;
   title: string;
   mascotVariant: MascotVariant;
-  botState: GrokBotState;
+  botState: RoppoBotState;
   messages: ChatMessageItem[];
   isTyping: boolean;
   requesting: boolean;
@@ -297,7 +297,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={GROK_SPRING_SNAPPY}
+        transition={ROPPO_SPRING_SNAPPY}
         style={{
           display: 'flex',
           flexDirection: 'column',

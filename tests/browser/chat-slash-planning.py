@@ -49,7 +49,7 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch(channel="msedge", headless=True, ignore_default_args=["--hide-scrollbars"])
     for width in (1440, 390):
         context = browser.new_context(viewport={"width": width, "height": 900})
-        context.add_init_script("localStorage.setItem('roppo.chat.surface','team'); localStorage.setItem('agenthub.configuration.language','en')")
+        context.add_init_script("localStorage.setItem('roppo.chat.surface','team'); localStorage.setItem('roppo.configuration.language','en')")
         context.add_cookies([{"name": name, "value": value, "url": info["base"]}])
         page = context.new_page()
         errors = []
@@ -88,7 +88,7 @@ with sync_playwright() as pw:
             expect(page.get_by_role("button", name="Confirm and run")).to_have_count(1)
             box.fill("A draft revision in another window")
             second_window = browser.new_context()
-            second_window.add_init_script("localStorage.setItem('roppo.chat.surface','team'); localStorage.setItem('agenthub.configuration.language','en')")
+            second_window.add_init_script("localStorage.setItem('roppo.chat.surface','team'); localStorage.setItem('roppo.configuration.language','en')")
             second_window.add_cookies([{"name": name, "value": value, "url": info["base"]}])
             other_page = second_window.new_page()
             other_page.goto(page.url)

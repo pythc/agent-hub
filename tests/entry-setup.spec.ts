@@ -20,7 +20,7 @@ const cleanup:(()=>Promise<void>)[]=[],roots:string[]=[],keys:string[]=[]
 afterEach(async()=>{vi.restoreAllMocks();for(const fn of cleanup.splice(0).reverse())await fn();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true});for(const key of keys.splice(0))delete process.env[key]})
 const model={async run(r:any){const threadId=r.threadId??'fixture-thread',turnId='fixture-turn-'+Date.now();r.onThread?.(threadId);r.onTurn?.(turnId);return {threadId,turnId,text:JSON.stringify(r.ephemeral?{action:'accept',title:'Entry test',scope:'Reply to the connection check',reason:'Explicit request',rules:[],ruleAssessments:[],targetTicketId:null}:{state:'ready',summary:'Checked',reply:'Entry reply delivered.',question:null,handbacks:[]})}}}
 async function fixture(options:{preview?:boolean;failRestart?:boolean}={}){
- const root=mkdtempSync(join(tmpdir(),'agenthub-entry-'));roots.push(root)
+ const root=mkdtempSync(join(tmpdir(),'roppo-entry-'));roots.push(root)
  mkdirSync(join(root,'files'))
  const config=configSchema.parse({stateDir:join(root,'state'),port:0,codex:'/missing/codex',execution:{backend:'fixture'},backends:{fixture:{kind:'openai-chat',baseUrl:'http://127.0.0.1:9/v1',model:'fixture'}},work:{sandboxDriver:'disabled',network:false},sources:[{id:'local',kind:'local',cwd:join(root,'files'),allowedActors:['operator']}]})
  let failures=options.failRestart?1:0
@@ -65,14 +65,14 @@ it('installs a named client entry with a recoverable backup, preserving other se
  expect((await f.request('/entry-setup/install',{entryId:'cursor'})).body.changed).toBe(false)
  expect((await f.request('/entry-setup',undefined)).body.entries.find((e:any)=>e.id==='cursor').status).toBe('configured')
  restoreClient(installed.body.backupDir,installed.body.backupId);expect(readFileSync(path,'utf8')).toBe(before)
- writeFileSync(path,'{"mcpServers":{"agent-hub":{"command":"different"}}}')
+ writeFileSync(path,'{"mcpServers":{"roppo":{"command":"different"}}}')
  expect((await f.request('/entry-setup/install',{entryId:'cursor'})).body.code).toBe('client_conflict');expect(readFileSync(path,'utf8')).toContain('different')
 })
 it('uses the official Codex CLI for TOML, leaves other servers intact, and supports exact guarded restoration',async()=>{
  const root=mkdtempSync(join(tmpdir(),'codex-install-'));roots.push(root);const path=join(root,'config.toml'),before='# user text\nmodel="keep"\n[mcp_servers.other]\ncommand="other"\n';writeFileSync(path,before)
  const options={client:'codex' as const,home:root,url:'http://127.0.0.1:4319',tokenFile:join(root,'token'),backupDir:join(root,'backups'),tagged:true},definition=clientConfig(options)
  let installed=false;const calls:string[][]=[]
- const runner=async(_binary:string,args:string[])=>{calls.push(args);if(args[1]==='list')return JSON.stringify(installed?[{name:'agent-hub',enabled:true,transport:{type:'stdio',command:definition.server.command,args:definition.server.args}}]:[]);expect(args.slice(0,4)).toEqual(['mcp','add','agent-hub','--']);writeFileSync(path,before+definition.text);installed=true;return ''}
+ const runner=async(_binary:string,args:string[])=>{calls.push(args);if(args[1]==='list')return JSON.stringify(installed?[{name:'roppo',enabled:true,transport:{type:'stdio',command:definition.server.command,args:definition.server.args}}]:[]);expect(args.slice(0,4)).toEqual(['mcp','add','roppo','--']);writeFileSync(path,before+definition.text);installed=true;return ''}
  const result=await installEntryClient(options,'fixture-codex',runner);expect(result.changed).toBe(true);expect(readFileSync(path,'utf8')).toContain('[mcp_servers.other]');expect(calls.some(c=>c[1]==='add')).toBe(true)
  restoreClient(options.backupDir,result.backupId!);expect(readFileSync(path,'utf8')).toBe(before)
 })
@@ -114,7 +114,7 @@ it('distinguishes saved, received, permission required, execution and actual ada
 })
 it.each(['cursor','generic'])('verifies a %s MCP bridge through a natural-language request without source identifiers',async entryId=>{
  const f=await fixture(),v=(await f.request('/entry-setup/verification',{entryId})).body,client=new Client({name:'synthetic-'+entryId+'-protocol-client',version:'1'})
- expect(v.instructions.en).toMatch(/^Use AgentHub/);expect(v.instructions.en).toContain('agent_request');expect(v.instructions.en).toContain('agent_status');expect(v.instructions.zh).toContain('仅约束后台助手')
+ expect(v.instructions.en).toMatch(/^Use Roppo/);expect(v.instructions.en).toContain('agent_request');expect(v.instructions.en).toContain('agent_status');expect(v.instructions.zh).toContain('仅约束后台助手')
  cleanup.push(()=>client.close())
  await client.connect(new StdioClientTransport({command:process.execPath,args:['--import',join(process.cwd(),'node_modules/tsx/dist/loader.mjs'),join(process.cwd(),'src/cli.ts'),'mcp',f.host.url,f.host.tokenPath,'--client',entryId],stderr:'pipe'}))
  const result:any=await client.callTool({name:'agent_request',arguments:{text:v.instruction}});expect(result.isError).toBe(false)
@@ -123,13 +123,13 @@ it.each(['cursor','generic'])('verifies a %s MCP bridge through a natural-langua
  const wrong=(await f.request('/entry-setup/verification',{entryId:'vscode'})).body;expect((await f.request('/entry-setup/verification/'+wrong.id)).body.verified).toBe(false)
 },15_000) // Includes a cold CLI subprocess and the full stdio request/status exchange.
 it('keeps real-client polling concise, filters the requested discussion and acknowledges only its originating bridge',async()=>{
- const f=await fixture(),v=(await f.request('/entry-setup/verification',{entryId:'vscode'})).body,bridge={'x-agenthub-client':'vscode','x-agenthub-bridge':'same-bridge'}
+ const f=await fixture(),v=(await f.request('/entry-setup/verification',{entryId:'vscode'})).body,bridge={'x-roppo-client':'vscode','x-roppo-bridge':'same-bridge'}
  const request=await f.request('/request',{text:v.instruction+'\n'+('Synthetic source context. '.repeat(2500))},true,bridge)
  expect(request.status).toBe(202);expect(request.body.next.arguments.discussion).toBe(request.body.discussion)
  for(let n=0;n<150&&!f.host.runtime.store.deliveries().some(d=>d.kind==='reply'&&d.status==='sent');n++)await new Promise(r=>setTimeout(r,20))
  const full=await f.request('/status');expect(JSON.stringify(full.body).length).toBeGreaterThan(60000)
  expect((await f.request('/entry-setup/verification/'+v.id)).body.verified).toBe(false)
- const foreign=await f.request('/status',undefined,true,{...bridge,'x-agenthub-bridge':'different-bridge'});expect(foreign.body.tickets[0].run.result).toBe('Entry reply delivered.');expect((await f.request('/entry-setup/verification/'+v.id)).body.verified).toBe(false)
+ const foreign=await f.request('/status',undefined,true,{...bridge,'x-roppo-bridge':'different-bridge'});expect(foreign.body.tickets[0].run.result).toBe('Entry reply delivered.');expect((await f.request('/entry-setup/verification/'+v.id)).body.verified).toBe(false)
  const short=await f.request('/status?discussion='+request.body.discussion,undefined,true,bridge)
  expect(JSON.stringify(short.body).length).toBeLessThan(12000);expect(short.body.tickets).toHaveLength(1);expect(short.body.more).toBe(false);expect(short.body).not.toHaveProperty('events');expect((await f.request('/entry-setup/verification/'+v.id)).body.verified).toBe(true)
  expect((await f.request('/status?discussion=unrelated',undefined,true,bridge)).body.tickets).toEqual([])

@@ -34,7 +34,7 @@ function initialized(value:unknown):Initialized {
 function canonicalCwd(cwd:string){try{return realpathSync(cwd)}catch{throw new BackendAdapterError('configuration_invalid')}}
 const sessionId=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=1000&&!/[\x00-\x1f\x7f]/.test(v)
 
-/** Outbound only. Standard ACP cannot prove Agent Hub managed execution invariants. */
+/** Outbound only. Standard ACP cannot prove Roppo managed execution invariants. */
 export class AcpModel {
  private readonly config:AcpConfig
  private readonly state:AcpState
@@ -49,7 +49,7 @@ export class AcpModel {
  private launch(cwd:string,onRequest:ConstructorParameters<typeof AcpTransport>[4]=async()=>({outcome:{outcome:'cancelled'}}),onNotification:ConstructorParameters<typeof AcpTransport>[5]=()=>{}){
   return new AcpTransport(this.config.command,this.config.args,cwd,this.env,onRequest,onNotification)
  }
- private async initialize(transport:AcpTransport){return initialized(await transport.request('initialize',{protocolVersion:ACP_PROTOCOL_VERSION,clientCapabilities:{fs:{readTextFile:false,writeTextFile:false},terminal:false},clientInfo:{name:'agent-hub-acp-outbound',version:'0.1.0'}},Math.min(this.config.requestTimeoutMs,10000)))}
+ private async initialize(transport:AcpTransport){return initialized(await transport.request('initialize',{protocolVersion:ACP_PROTOCOL_VERSION,clientCapabilities:{fs:{readTextFile:false,writeTextFile:false},terminal:false},clientInfo:{name:'roppo-acp-outbound',version:'0.1.0'}},Math.min(this.config.requestTimeoutMs,10000)))}
  async probe(){
   if(this.busy)throw new BackendAdapterError('unsupported')
   const transport=this.launch(resolve(process.cwd()))

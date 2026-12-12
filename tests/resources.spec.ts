@@ -43,9 +43,9 @@ it('materializes long Unicode office filenames within filesystem byte limits whi
  const {readFileSync}=await import('node:fs');expect(readFileSync(asset.path,'utf8')).toBe('office-file-content')
 })
 it('does not expose the host environment file through task file resources',async()=>{
- const f=await fixture(),previous=process.env.AGENTHUB_ENV_FILE;writeFileSync(join(f.cwd,'host-credentials.env'),'must-not-read-office-credentials');process.env.AGENTHUB_ENV_FILE=join(f.cwd,'host-credentials.env')
+ const f=await fixture(),previous=process.env.ROPPO_ENV_FILE;writeFileSync(join(f.cwd,'host-credentials.env'),'must-not-read-office-credentials');process.env.ROPPO_ENV_FILE=join(f.cwd,'host-credentials.env')
  try{await expect(f.h.resources.read({resource:'files/host-credentials.env'},f.owner)).rejects.toThrow('private')}
- finally{if(previous===undefined)delete process.env.AGENTHUB_ENV_FILE;else process.env.AGENTHUB_ENV_FILE=previous}
+ finally{if(previous===undefined)delete process.env.ROPPO_ENV_FILE;else process.env.ROPPO_ENV_FILE=previous}
 })
 it('refuses global records, another task, stale prompts, escaping paths and symlinks',async()=>{
  const f=await fixture();writeFileSync(join(f.root,'outside.txt'),'private');symlinkSync(join(f.root,'outside.txt'),join(f.cwd,'link'))

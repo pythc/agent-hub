@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { command } from '../../live/api';
-import { GrokCheckbox } from '../ui/GrokPrimitives';
+import { RoppoCheckbox } from '../ui/RoppoPrimitives';
 import { SettingsButton, SettingsField, SettingsInput, SettingsNotice, SettingsSegments, SettingsSelect } from './SettingsControls';
 import { type BackendSettings, type ConfigurationView, type ModelConnectionCheck, useSettingsAction, useSettingsResource } from './settings-data';
 
@@ -118,7 +118,7 @@ export function SubscriptionConnection({ config, save, busy }: SaveProps & { con
       <SettingsField label="订阅模型 ID"><SettingsInput label="订阅模型 ID" value={model} onChange={setModel} disabled={busy} /></SettingsField>
       {!!models.length && <SettingsSelect ariaLabel="订阅可用模型" options={models.map(value => ({ value, label: value }))}
         value={model} onChange={setModel} disabled={busy} />}
-      <GrokCheckbox checked={background} onChange={setBackground} label="允许使用这个订阅账号执行后台任务" disabled={busy} />
+      <RoppoCheckbox checked={background} onChange={setBackground} label="允许使用这个订阅账号执行后台任务" disabled={busy} />
       <div className="settings-form-footer">
         <SettingsButton onClick={load} disabled={busy || action.busy}>拉取模型</SettingsButton>
         <SettingsButton type="submit" variant="primary" disabled={busy || !owner || !background || !model.trim()}>测试并保存</SettingsButton>

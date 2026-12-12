@@ -10,7 +10,7 @@ import {configSchema,loadConfig} from '../src/config.ts'
 import {serve} from '../src/server.ts'
 import type {RouterGoal} from '../src/router-goals.ts'
 
-const phase=process.env.WATCHDOG_SMOKE_PHASE,root=process.env.WATCHDOG_SMOKE_ROOT??mkdtempSync(join(tmpdir(),'agenthub-watchdog-native-'))
+const phase=process.env.WATCHDOG_SMOKE_PHASE,root=process.env.WATCHDOG_SMOKE_ROOT??mkdtempSync(join(tmpdir(),'roppo-watchdog-native-'))
 if(phase===undefined){
  const cwd=join(root,'work');mkdirSync(cwd,{recursive:true})
  writeFileSync(join(cwd,'input.json'),JSON.stringify([{group:'north',amount:17},{group:'north',amount:25},{group:'south',amount:8}]))

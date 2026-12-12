@@ -25,6 +25,8 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 
 it.each(baseline.cases)('preserves the $name Zod 3 configuration and serialized round trip', ({ input, expected }) => {
   const fresh=structuredClone(featureDefaults(expected))
+  fresh.delivery.commitName=input.delivery?.commitName??'Roppo'
+  fresh.delivery.commitEmail=input.delivery?.commitEmail??'roppo@localhost.invalid'
   fresh.turnTimeoutMs=input.turnTimeoutMs??1_800_000
   fresh.work={...fresh.work,...workDefaults,...input.work,maxAgents:Math.min(input.work?.maxAgents??8,8)}
   fresh.browser={...fresh.browser,maxSessions:16,timeoutMs:45_000,...input.browser}
@@ -35,7 +37,10 @@ it.each(baseline.cases)('preserves the $name Zod 3 configuration and serialized 
   }
   for(const [id,connection] of Object.entries(fresh.toolConnections))connection.timeoutMs=input.toolConnections[id].timeoutMs??120_000
   expect(configSchema.parse(input)).toEqual(fresh)
-  expect(configSchema.parse(JSON.parse(JSON.stringify(expected)))).toEqual(featureDefaults(expected))
+  const persisted=featureDefaults(expected)
+  if (!input.delivery?.commitName && !input.delivery?.commitEmail)
+    persisted.delivery={...persisted.delivery,commitName:'Roppo',commitEmail:'roppo@localhost.invalid'}
+  expect(configSchema.parse(JSON.parse(JSON.stringify(expected)))).toEqual(persisted)
 })
 
 it('continues accepting fractional milliseconds in pre-existing watchdog fields', () => {

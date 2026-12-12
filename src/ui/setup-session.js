@@ -103,8 +103,8 @@ function guideActions() {
                 '检查会向所选服务发送一条简短的文本请求，可能消耗 API 额度。不会发送工作文件。'
               )
           : L(
-              'AgentHub will check whether it can use Codex on this computer.',
-              'AgentHub 会检查能否在这台电脑上使用 Codex。'
+              'Roppo will check whether it can use Codex on this computer.',
+              'Roppo 会检查能否在这台电脑上使用 Codex。'
             )
       )
     )
@@ -130,8 +130,8 @@ function guideActions() {
               '设置只会保存到这个预览环境。实际任务仍然停用。'
             )
           : L(
-              'Applying creates the browser task inbox and reloads AgentHub with the selected connection. New tasks will use this service across all roles. Other connections remain available.',
-              '应用后会创建浏览器任务入口，并重新加载 AgentHub。今后新任务的各个角色都将使用所选服务，已有连接仍可选用。'
+              'Applying creates the browser task inbox and reloads Roppo with the selected connection. New tasks will use this service across all roles. Other connections remain available.',
+              '应用后会创建浏览器任务入口，并重新加载 Roppo。今后新任务的各个角色都将使用所选服务，已有连接仍可选用。'
             )
       )
     )
@@ -158,7 +158,7 @@ function busyText() {
   const names = {
     load: ['Reading saved setup…', '正在读取已保存的设置…'],
     check: ['Checking your choices…', '正在检查你的选择…'],
-    apply: ['Saving and reloading AgentHub…', '正在保存并重新加载 AgentHub…'],
+    apply: ['Saving and reloading Roppo…', '正在保存并重新加载 Roppo…'],
     send: ['Sending your request…', '正在发送任务…']
   }
   return L(...(names[guide.busy] || names.load))
@@ -193,8 +193,8 @@ async function guideRun(name, fn) {
       )
     } else if (/busy|active_work/i.test(code)) {
       failGuide(
-        'AgentHub is still working. Wait for the current work to finish, then retry.',
-        'AgentHub 仍在处理任务。请等待当前任务结束后重试。'
+        'Roppo is still working. Wait for the current work to finish, then retry.',
+        'Roppo 仍在处理任务。请等待当前任务结束后重试。'
       )
     } else if (
       /conflict|revision|expir|unknown_plan|stale|plan_not_found/i.test(code + ' ' + e.message) ||
@@ -212,8 +212,8 @@ async function guideRun(name, fn) {
       )
     } else if (e.status === 403 && /preview/i.test(code + ' ' + e.message)) {
       failGuide(
-        'This preview cannot send live requests. Open a running AgentHub to try one.',
-        '预览环境无法发送实际请求。请在实际运行的 AgentHub 中试用。'
+        'This preview cannot send live requests. Open a running Roppo to try one.',
+        '预览环境无法发送实际请求。请在实际运行的 Roppo 中试用。'
       )
     } else if (
       [
@@ -227,8 +227,8 @@ async function guideRun(name, fn) {
     ) {
       const messages = {
         workspace_private: [
-          'Return to Work folder and choose a dedicated folder outside AgentHub’s private settings.',
-          '请返回工作文件夹步骤，选择独立文件夹，避开 AgentHub 的私有设置目录。'
+          'Return to Work folder and choose a dedicated folder outside Roppo’s private settings.',
+          '请返回工作文件夹步骤，选择独立文件夹，避开 Roppo 的私有设置目录。'
         ],
         workspace_invalid: [
           'Return to Work folder and enter the full path to a folder.',
@@ -243,8 +243,8 @@ async function guideRun(name, fn) {
           '应用失败，宿主已恢复之前的设置。'
         ],
         setup_recovery_required: [
-          'Settings were restored, but AgentHub could not restart. Restart the host before continuing.',
-          '设置已恢复，但 AgentHub 未能重新启动。请重启宿主后再继续。'
+          'Settings were restored, but Roppo could not restart. Restart the host before continuing.',
+          '设置已恢复，但 Roppo 未能重新启动。请重启宿主后再继续。'
         ],
         too_many_plans: [
           'Too many recent checks. Wait for an earlier draft to expire, then retry.',
@@ -264,8 +264,8 @@ async function guideRun(name, fn) {
       )
     } else {
       failGuide(
-        'AgentHub could not finish this step. Your choices are still here.',
-        'AgentHub 未能完成此步骤。当前选择仍然保留。',
+        'Roppo could not finish this step. Your choices are still here.',
+        'Roppo 未能完成此步骤。当前选择仍然保留。',
         e.message
       )
     }

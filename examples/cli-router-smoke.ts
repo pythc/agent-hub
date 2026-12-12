@@ -10,7 +10,7 @@ import {serve} from '../src/server.ts'
 import {codexRouterCommand} from '../src/codex-router.ts'
 import {CodexModel} from '../src/codex.ts'
 import type {Run} from '../src/store.ts'
-const root=process.env.AGENTHUB_SMOKE_DIR?resolve(process.env.AGENTHUB_SMOKE_DIR):mkdtempSync(join(tmpdir(),'cli-router-')),cwd=join(root,'workspace'),binary=process.env.AGENTHUB_CODEX??'codex'
+const root=process.env.ROPPO_SMOKE_DIR?resolve(process.env.ROPPO_SMOKE_DIR):mkdtempSync(join(tmpdir(),'cli-router-')),cwd=join(root,'workspace'),binary=process.env.ROPPO_CODEX??'codex'
 mkdirSync(cwd,{recursive:true})
 if(existsSync(join(root,'evidence.json'))||existsSync(join(root,'state')))throw Error('Use a fresh acceptance directory')
 const runtime=new Runtime(configSchema.parse({stateDir:join(root,'state'),port:0,codex:binary,turnTimeoutMs:120000,work:{sandboxDriver:'disabled'},execution:{router:{mode:'client',model:'gpt-6.1-terra',effort:'medium'},management:{enabled:true,maxWorkers:4,backends:['codex']},workers:Array.from({length:4},(_,i)=>({id:'worker-'+(i+1),backend:'codex',model:'gpt-6.1-sol',effort:'high',tools:[],prompt:'Perform only the assigned arithmetic subtask. Return a ready report with just the number in reply, no handbacks, and no tools.'}))},sources:[{id:'local',kind:'local',cwd,allowedActors:['operator'],workspace:{mode:'source'}}]}))
@@ -31,7 +31,7 @@ async function turn(name:string,prompt:string,resume?:string){
 }
 let ok=false,error:string|undefined,history:any,contexts:any[]=[],reviews:any[]=[]
 try{
- const first=await turn('initial','Run this explicitly authorized isolated AgentHub acceptance. Use the four EXISTING Workers, worker-1 through worker-4, to compute 1+1, 2+2, 3+3, 4+4 respectively. Assign each once, using discussion cli-pilot and unique stable requestIds. Do not create/configure/delete Workers, use files, or contact anyone. Collect each actual result with worker_manage result (waitMs 5000). Only after all four complete, reply exactly VERIFIED 2 4 6 8. Retain the ticket IDs for my follow-up.')
+ const first=await turn('initial','Run this explicitly authorized isolated Roppo acceptance. Use the four EXISTING Workers, worker-1 through worker-4, to compute 1+1, 2+2, 3+3, 4+4 respectively. Assign each once, using discussion cli-pilot and unique stable requestIds. Do not create/configure/delete Workers, use files, or contact anyone. Collect each actual result with worker_manage result (waitMs 5000). Only after all four complete, reply exactly VERIFIED 2 4 6 8. Retain the ticket IDs for my follow-up.')
  if(first.code!==0||first.text!=='VERIFIED 2 4 6 8'||!first.threadId)throw Error('Initial CLI coordination did not complete')
  const second=await turn('followup','Follow-up within the original task scope: ask only worker-2 to independently recheck its original calculation 2+2. Use worker_manage send on its existing ticket, never assign a new task or rerun the other Workers. Wait for the NEW verification to complete rather than relying on its old report. Retain the other three verified results, then reply exactly RECHECKED 2 4 6 8. This bounded follow-up is authorized; no files or external messages.',first.threadId)
  history=await new CodexModel({codex:binary,effort:'medium',turnTimeoutMs:30000}).history(first.threadId,cwd)
@@ -49,7 +49,7 @@ try{
   workerModels:runs.every(r=>r.model==='gpt-6.1-sol')&&configs.length===5&&configs.every(c=>c.sent?.effort==='high'),
   internalDeliveryOnly:deliveries.length>=5&&deliveries.every(d=>!!d.channel.address.routerInbox&&d.status==='sent'),
   noSecondRouter:!calls.some(c=>c.kind==='router')&&runtime.store.list('router-session').length===0,
-  mcpOnly:successfulCalls.length>0&&successfulCalls.every((c:any)=>c.server==='agenthub-router'&&c.tool==='worker_manage'&&c.status==='completed'&&!c.result?.isError),
+  mcpOnly:successfulCalls.length>0&&successfulCalls.every((c:any)=>c.server==='roppo-router'&&c.tool==='worker_manage'&&c.status==='completed'&&!c.result?.isError),
   noInFlight:runtime.status().active===0&&runs.every(r=>r.phase==='idle')&&calls.every(c=>c.state!=='running'),
  }
  ok=Object.values(checks).every(Boolean)

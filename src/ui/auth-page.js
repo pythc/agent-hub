@@ -1,7 +1,7 @@
 const app = document.getElementById('account-app')
 let language = 'en'
 try {
-  language = localStorage.getItem('agenthub.configuration.language') === 'zh' ? 'zh' : 'en'
+  language = localStorage.getItem('roppo.configuration.language') === 'zh' ? 'zh' : 'en'
 } catch {}
 const T = (en, zh) => (language === 'zh' ? zh : en)
 const state = {
@@ -79,7 +79,7 @@ function tools() {
       T('中文', 'EN'),
       () => {
         language = language === 'en' ? 'zh' : 'en'
-        store('agenthub.configuration.language', language)
+        store('roppo.configuration.language', language)
         render()
       },
       'language-button'
@@ -195,7 +195,7 @@ function workspace() {
   state.recoveryCode = ''
   if (location.pathname === '/chat') { location.reload(); return }
   try {
-    localStorage.setItem('agenthub.entry.role', 'operator')
+    localStorage.setItem('roppo.entry.role', 'operator')
   } catch {}
   let hash = ''
   try {

@@ -64,7 +64,7 @@ function workflowStory() {
         const start = vertical ? { x: (a.left + a.right) / 2 - bounds.left, y: a.bottom - bounds.top } : { x: a.right - bounds.left, y: (a.top + a.bottom) / 2 - bounds.top }
         const end = vertical ? { x: (b.left + b.right) / 2 - bounds.left, y: b.top - bounds.top } : { x: b.left - bounds.left, y: (b.top + b.bottom) / 2 - bounds.top }
         const reverse = teamStudio.step >= 2
-        const path = AgentHubMotion.roundedConnector(reverse ? end : start, reverse ? start : end, { axis: vertical ? 'y' : 'x', radius: 10 })
+        const path = RoppoMotion.roundedConnector(reverse ? end : start, reverse ? start : end, { axis: vertical ? 'y' : 'x', radius: 10 })
         edge.path.setAttribute('d', path); edge.signal.setAttribute('d', path)
       }
     }

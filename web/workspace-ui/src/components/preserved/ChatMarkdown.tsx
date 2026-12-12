@@ -40,8 +40,8 @@ const renderCodeBlock: NonNullable<Components['pre']> = ({ node, children }) => 
   const content = code.children[0];
   const value = content?.type === 'text' ? content.value.replace(/\n$/, '') : '';
   return (
-    <div className="grok-markdown__code">
-      <div className="grok-markdown__code-header">
+    <div className="roppo-markdown__code">
+      <div className="roppo-markdown__code-header">
         <span>{language || '代码'}</span>
         {value && <CopyButton value={value} label="复制代码" />}
       </div>
@@ -51,7 +51,7 @@ const renderCodeBlock: NonNullable<Components['pre']> = ({ node, children }) => 
 };
 
 const renderTable: NonNullable<Components['table']> = ({ children }) => (
-  <div className="grok-markdown__table" role="region" aria-label="表格" tabIndex={0}>
+  <div className="roppo-markdown__table" role="region" aria-label="表格" tabIndex={0}>
     <table>{children}</table>
   </div>
 );
@@ -66,7 +66,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   openReference?: OpenWorkspaceReference;
 }) {
   return (
-    <div className="grok-markdown">
+    <div className="roppo-markdown">
       <Markdown
         remarkPlugins={[remarkGfm, remarkMath, remarkDisplayMath]}
         rehypePlugins={[[rehypeKatex, { trust: false, strict: 'ignore', maxExpand: 1000 }]]}
@@ -76,7 +76,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
             <InlineLink href={href} openReference={openReference}>{children}</InlineLink>
           ),
           img: ({ src, alt, title }) => src
-            ? <img className="grok-markdown__image" src={src} alt={alt ?? ''} title={title} loading="lazy" />
+            ? <img className="roppo-markdown__image" src={src} alt={alt ?? ''} title={title} loading="lazy" />
             : <span>{alt}</span>,
           pre: renderCodeBlock,
           table: renderTable,

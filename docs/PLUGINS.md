@@ -2,7 +2,7 @@
 
 For UI extensions, see [Workspace view plugins](WORKSPACE_VIEWS.md). They share the package CLI but have a separate manifest, capability and browser sandbox contract.
 
-AgentHub now loads operator-installed source packages without adding source-kind branches to the core. Feishu, Slack, [Linear](LINEAR_PLUGIN.md) and [GitHub](GITHUB_PLUGIN.md) are reference packages; `examples/plugins/checkpoint-source.ts` is a third-party-shaped example used by the real-model acceptance run. This is a local developer interface, not a hosted marketplace or a signed publisher registry.
+Roppo now loads operator-installed source packages without adding source-kind branches to the core. Feishu, Slack, [Linear](LINEAR_PLUGIN.md) and [GitHub](GITHUB_PLUGIN.md) are reference packages; `examples/plugins/checkpoint-source.ts` is a third-party-shaped example used by the real-model acceptance run. This is a local developer interface, not a hosted marketplace or a signed publisher registry.
 
 The Router retains task authority, goals, dependencies, re-planning, acceptance and reply ownership. Plugins transport verified messages, read authorized resources and deliver host outbox messages. They cannot directly create/complete tasks or change authorization and acceptance criteria. Native plugin tools are resource reads through existing reached-trigger, assignment and scope checks. Repository packages can additionally implement host-controlled draft publication, review resolution and exact-head merge methods; these are not arbitrary native Worker write tools.
 
@@ -40,8 +40,8 @@ Record the emitted digest in the existing host configuration. Example fragment:
     "options": {
       "channels": ["C_ALLOWED_CHANNEL"],
       "teamId": "T_EXPECTED_WORKSPACE",
-      "tokenEnv": "AGENTHUB_SLACK_BOT_TOKEN",
-      "appTokenEnv": "AGENTHUB_SLACK_APP_TOKEN",
+      "tokenEnv": "ROPPO_SLACK_BOT_TOKEN",
+      "appTokenEnv": "ROPPO_SLACK_APP_TOKEN",
       "command": "/agent"
     }
   }],
@@ -123,15 +123,15 @@ There is no automatic hot upgrade, marketplace signing, plugin data migration la
 ```sh
 npm run typecheck
 npm test -- --maxWorkers=2 --testTimeout=15000 --hookTimeout=15000
-AGENTHUB_SMOKE_DIR=/absolute/fresh/evidence node --import tsx examples/plugin-goal-smoke.ts
+ROPPO_SMOKE_DIR=/absolute/fresh/evidence node --import tsx examples/plugin-goal-smoke.ts
 node --import tsx examples/plugin-lifecycle-smoke.ts /absolute/fresh/evidence
 ```
 
 The model example uses a real Router and two real Workers, a third-party-shaped checkpoint package, four dependent tasks, controlled bad output, independent rejection, repair and two host restarts. It preserves an offline unfinished checkpoint for the activation refusal test; the lifecycle example upgrades and rolls back only after the real goal drains.
 
-`examples/plugin-live-feishu.ts` additionally requires explicit `AGENTHUB_TEST_FEISHU_CHATS`, `AGENTHUB_TEST_FEISHU_BOT_ID`, the two credential environment variables and opt-in `AGENTHUB_LIVE_SEND=1`. It writes marked bot test messages, reads them back independently and restarts the plugin process. Existing `sending` receipts must be reconciled; rerunning does not blindly resend them. Never point live examples at conversations without permission. Local protocol tests, real-model execution, real-platform I/O and production deployment are separate evidence categories.
+`examples/plugin-live-feishu.ts` additionally requires explicit `ROPPO_TEST_FEISHU_CHATS`, `ROPPO_TEST_FEISHU_BOT_ID`, the two credential environment variables and opt-in `ROPPO_LIVE_SEND=1`. It writes marked bot test messages, reads them back independently and restarts the plugin process. Existing `sending` receipts must be reconciled; rerunning does not blindly resend them. Never point live examples at conversations without permission. Local protocol tests, real-model execution, real-platform I/O and production deployment are separate evidence categories.
 
-`examples/plugin-live-slack.ts` is a two-process live acceptance harness. It requires `AGENTHUB_LIVE_SEND=1`, an explicitly authorized `AGENTHUB_TEST_SLACK_CHANNEL` / `AGENTHUB_TEST_SLACK_TEAM`, and the `AGENTHUB_SLACK_BOT_TOKEN` / `AGENTHUB_SLACK_APP_TOKEN` credentials in the environment. The bot must already be installed and invited to that channel. Keep the evidence directory and credentials private.
+`examples/plugin-live-slack.ts` is a two-process live acceptance harness. It requires `ROPPO_LIVE_SEND=1`, an explicitly authorized `ROPPO_TEST_SLACK_CHANNEL` / `ROPPO_TEST_SLACK_TEAM`, and the `ROPPO_SLACK_BOT_TOKEN` / `ROPPO_SLACK_APP_TOKEN` credentials in the environment. The bot must already be installed and invited to that channel. Keep the evidence directory and credentials private.
 
 1. Run `node --import tsx examples/plugin-live-slack.ts listen /absolute/fresh/slack-evidence`. After `ready.json` appears, post its exact `liveMarker` through another authorized Slack identity. The harness accepts the Slack connector's visible `发送工具` attribution suffix, but still verifies the full original message text. It waits for a real Socket Mode event, reads its message through the isolated plugin, replies as the bot and independently reads back that reply. A started directory cannot be reused for `listen`; preserve an incomplete run and use a fresh directory.
 2. Wait for that process to exit and `restart-ready.json` to appear. Post its exact `offlineMarker` in the same Slack thread while the harness is stopped. Do not post it during step 1.

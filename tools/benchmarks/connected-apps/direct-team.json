@@ -52,26 +52,26 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_tools",
-                "superagent_tool",
-                "superagent_browser",
-                "superagent_status",
-                "superagent_plan",
+                "resource_read",
+                "job_control",
+                "connector_tool_search",
+                "connector_tool_call",
+                "browser_control",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode"
               ],
               "rounds": [
                 {
-                  "next": "superagent_tools",
+                  "next": "connector_tool_search",
                   "promptTokens": 3204
                 },
                 {
-                  "next": "superagent_tools",
+                  "next": "connector_tool_search",
                   "promptTokens": 3351
                 },
                 {
-                  "next": "superagent_tool",
+                  "next": "connector_tool_call",
                   "promptTokens": 3564
                 },
                 {
@@ -96,11 +96,11 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_browser",
-                "superagent_status",
-                "superagent_plan",
+                "resource_read",
+                "job_control",
+                "browser_control",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode",
                 "github__issue_get",
                 "github__file_get",
@@ -139,11 +139,11 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_browser",
-                "superagent_status",
-                "superagent_plan",
+                "resource_read",
+                "job_control",
+                "browser_control",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode",
                 "github__pull_get"
               ],
@@ -174,22 +174,22 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_tools",
-                "superagent_tool",
-                "superagent_browser",
-                "superagent_status",
-                "superagent_plan",
+                "resource_read",
+                "job_control",
+                "connector_tool_search",
+                "connector_tool_call",
+                "browser_control",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode"
               ],
               "rounds": [
                 {
-                  "next": "superagent_tools",
+                  "next": "connector_tool_search",
                   "promptTokens": 3204
                 },
                 {
-                  "next": "superagent_tool",
+                  "next": "connector_tool_call",
                   "promptTokens": 3503
                 },
                 {
@@ -214,18 +214,18 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_tools",
-                "superagent_tool",
-                "superagent_browser",
-                "superagent_status",
-                "superagent_plan",
+                "resource_read",
+                "job_control",
+                "connector_tool_search",
+                "connector_tool_call",
+                "browser_control",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode"
               ],
               "rounds": [
                 {
-                  "next": "superagent_tool",
+                  "next": "connector_tool_call",
                   "promptTokens": 3245
                 },
                 {
@@ -280,24 +280,24 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_tools",
-                "superagent_tool",
-                "superagent_browser",
+                "resource_read",
+                "job_control",
+                "connector_tool_search",
+                "connector_tool_call",
+                "browser_control",
                 "direct_delegate",
                 "read_artifact",
-                "superagent_status",
-                "superagent_plan",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode"
               ],
               "rounds": [
                 {
-                  "next": "superagent_tools",
+                  "next": "connector_tool_search",
                   "promptTokens": 4114
                 },
                 {
-                  "next": "superagent_tools",
+                  "next": "connector_tool_search",
                   "promptTokens": 4261
                 },
                 {
@@ -315,7 +315,7 @@
               "actor": "Reviewer A",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "direct_connector_read"
               ],
               "rounds": [
@@ -334,7 +334,7 @@
               "actor": "Reviewer B",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "direct_connector_read"
               ],
               "rounds": [
@@ -364,13 +364,13 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_browser",
+                "resource_read",
+                "job_control",
+                "browser_control",
                 "direct_delegate",
                 "read_artifact",
-                "superagent_status",
-                "superagent_plan",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode",
                 "github__issue_get",
                 "github__file_get",
@@ -398,7 +398,7 @@
               "actor": "Reviewer A",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "github__pull_get"
               ],
               "rounds": [
@@ -417,7 +417,7 @@
               "actor": "Reviewer B",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "github__pull_get"
               ],
               "rounds": [
@@ -447,13 +447,13 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_browser",
+                "resource_read",
+                "job_control",
+                "browser_control",
                 "direct_delegate",
                 "read_artifact",
-                "superagent_status",
-                "superagent_plan",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode",
                 "github__pull_get"
               ],
@@ -473,7 +473,7 @@
               "actor": "Reviewer A",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "github__pull_get"
               ],
               "rounds": [
@@ -492,7 +492,7 @@
               "actor": "Reviewer B",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "github__pull_get"
               ],
               "rounds": [
@@ -522,20 +522,20 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_tools",
-                "superagent_tool",
-                "superagent_browser",
+                "resource_read",
+                "job_control",
+                "connector_tool_search",
+                "connector_tool_call",
+                "browser_control",
                 "direct_delegate",
                 "read_artifact",
-                "superagent_status",
-                "superagent_plan",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode"
               ],
               "rounds": [
                 {
-                  "next": "superagent_tools",
+                  "next": "connector_tool_search",
                   "promptTokens": 4114
                 },
                 {
@@ -553,7 +553,7 @@
               "actor": "Reviewer A",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "direct_connector_read"
               ],
               "rounds": [
@@ -572,7 +572,7 @@
               "actor": "Reviewer B",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "direct_connector_read"
               ],
               "rounds": [
@@ -602,15 +602,15 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_tools",
-                "superagent_tool",
-                "superagent_browser",
+                "resource_read",
+                "job_control",
+                "connector_tool_search",
+                "connector_tool_call",
+                "browser_control",
                 "direct_delegate",
                 "read_artifact",
-                "superagent_status",
-                "superagent_plan",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode"
               ],
               "rounds": [
@@ -629,7 +629,7 @@
               "actor": "Reviewer A",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "direct_connector_read"
               ],
               "rounds": [
@@ -648,7 +648,7 @@
               "actor": "Reviewer B",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "direct_connector_read"
               ],
               "rounds": [
@@ -711,26 +711,26 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_tools",
-                "superagent_tool",
-                "superagent_browser",
-                "superagent_status",
-                "superagent_plan",
+                "resource_read",
+                "job_control",
+                "connector_tool_search",
+                "connector_tool_call",
+                "browser_control",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode"
               ],
               "rounds": [
                 {
-                  "next": "superagent_tools",
+                  "next": "connector_tool_search",
                   "promptTokens": 3217
                 },
                 {
-                  "next": "superagent_tools",
+                  "next": "connector_tool_search",
                   "promptTokens": 3349
                 },
                 {
-                  "next": "superagent_tool",
+                  "next": "connector_tool_call",
                   "promptTokens": 3562
                 },
                 {
@@ -755,11 +755,11 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_browser",
-                "superagent_status",
-                "superagent_plan",
+                "resource_read",
+                "job_control",
+                "browser_control",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode",
                 "github__issue_get",
                 "github__file_get",
@@ -814,11 +814,11 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_browser",
-                "superagent_status",
-                "superagent_plan",
+                "resource_read",
+                "job_control",
+                "browser_control",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode",
                 "github__pull_get"
               ],
@@ -849,22 +849,22 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_tools",
-                "superagent_tool",
-                "superagent_browser",
-                "superagent_status",
-                "superagent_plan",
+                "resource_read",
+                "job_control",
+                "connector_tool_search",
+                "connector_tool_call",
+                "browser_control",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode"
               ],
               "rounds": [
                 {
-                  "next": "superagent_tools",
+                  "next": "connector_tool_search",
                   "promptTokens": 3217
                 },
                 {
-                  "next": "superagent_tool",
+                  "next": "connector_tool_call",
                   "promptTokens": 3501
                 },
                 {
@@ -889,18 +889,18 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_tools",
-                "superagent_tool",
-                "superagent_browser",
-                "superagent_status",
-                "superagent_plan",
+                "resource_read",
+                "job_control",
+                "connector_tool_search",
+                "connector_tool_call",
+                "browser_control",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode"
               ],
               "rounds": [
                 {
-                  "next": "superagent_tool",
+                  "next": "connector_tool_call",
                   "promptTokens": 3258
                 },
                 {
@@ -958,24 +958,24 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_tools",
-                "superagent_tool",
-                "superagent_browser",
+                "resource_read",
+                "job_control",
+                "connector_tool_search",
+                "connector_tool_call",
+                "browser_control",
                 "direct_delegate",
                 "read_artifact",
-                "superagent_status",
-                "superagent_plan",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode"
               ],
               "rounds": [
                 {
-                  "next": "superagent_tools",
+                  "next": "connector_tool_search",
                   "promptTokens": 4127
                 },
                 {
-                  "next": "superagent_tools",
+                  "next": "connector_tool_search",
                   "promptTokens": 4259
                 },
                 {
@@ -993,7 +993,7 @@
               "actor": "Reviewer A",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "direct_connector_read"
               ],
               "rounds": [
@@ -1012,7 +1012,7 @@
               "actor": "Reviewer B",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "direct_connector_read"
               ],
               "rounds": [
@@ -1042,13 +1042,13 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_browser",
+                "resource_read",
+                "job_control",
+                "browser_control",
                 "direct_delegate",
                 "read_artifact",
-                "superagent_status",
-                "superagent_plan",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode",
                 "github__issue_get",
                 "github__file_get",
@@ -1092,7 +1092,7 @@
               "actor": "Reviewer A",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "github__pull_get"
               ],
               "rounds": [
@@ -1111,7 +1111,7 @@
               "actor": "Reviewer B",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "github__pull_get"
               ],
               "rounds": [
@@ -1141,13 +1141,13 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_browser",
+                "resource_read",
+                "job_control",
+                "browser_control",
                 "direct_delegate",
                 "read_artifact",
-                "superagent_status",
-                "superagent_plan",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode",
                 "github__pull_get"
               ],
@@ -1167,7 +1167,7 @@
               "actor": "Reviewer A",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "github__pull_get"
               ],
               "rounds": [
@@ -1186,7 +1186,7 @@
               "actor": "Reviewer B",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "github__pull_get"
               ],
               "rounds": [
@@ -1216,20 +1216,20 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_tools",
-                "superagent_tool",
-                "superagent_browser",
+                "resource_read",
+                "job_control",
+                "connector_tool_search",
+                "connector_tool_call",
+                "browser_control",
                 "direct_delegate",
                 "read_artifact",
-                "superagent_status",
-                "superagent_plan",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode"
               ],
               "rounds": [
                 {
-                  "next": "superagent_tools",
+                  "next": "connector_tool_search",
                   "promptTokens": 4127
                 },
                 {
@@ -1247,7 +1247,7 @@
               "actor": "Reviewer A",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "direct_connector_read"
               ],
               "rounds": [
@@ -1266,7 +1266,7 @@
               "actor": "Reviewer B",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "direct_connector_read"
               ],
               "rounds": [
@@ -1296,15 +1296,15 @@
                 "direct_read",
                 "direct_deliver",
                 "direct_attachment",
-                "superagent_read",
-                "superagent_job",
-                "superagent_tools",
-                "superagent_tool",
-                "superagent_browser",
+                "resource_read",
+                "job_control",
+                "connector_tool_search",
+                "connector_tool_call",
+                "browser_control",
                 "direct_delegate",
                 "read_artifact",
-                "superagent_status",
-                "superagent_plan",
+                "chat_status_update",
+                "chat_plan_update",
                 "code_mode"
               ],
               "rounds": [
@@ -1323,7 +1323,7 @@
               "actor": "Reviewer A",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "direct_connector_read"
               ],
               "rounds": [
@@ -1342,7 +1342,7 @@
               "actor": "Reviewer B",
               "modelVisibleTools": [
                 "direct_read",
-                "superagent_read",
+                "resource_read",
                 "direct_connector_read"
               ],
               "rounds": [

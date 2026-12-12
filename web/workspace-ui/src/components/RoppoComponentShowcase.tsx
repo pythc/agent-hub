@@ -20,38 +20,38 @@ import {
   X,
 } from 'lucide-react';
 import { ChoiceOption, InlineChoiceCardData } from '../data/bots';
-import { GrokBotState } from '../engine/grok-player.js';
+import { RoppoBotState } from '../engine/roppo-player.js';
 import { BlobMascot, MascotVariant } from './BlobMascot';
 import { InlineChoiceCard } from './InlineChoiceCard';
 import {
   CommandEntry,
-  GrokCommandPalette,
-  GrokHoverCard,
-  GrokModal,
-  GrokToastItem,
-  GrokToastViewport,
-} from './ui/GrokOverlays';
+  RoppoCommandPalette,
+  RoppoHoverCard,
+  RoppoModal,
+  RoppoToastItem,
+  RoppoToastViewport,
+} from './ui/RoppoOverlays';
 import {
-  GROK_SPRING_GLIDE,
-  GROK_SPRING_SNAPPY,
-  GrokAccordion,
-  GrokBadge,
-  GrokButton,
-  GrokCheckbox,
-  GrokInput,
-  GrokRadioCards,
-  GrokSegmented,
-  GrokSelect,
-  GrokSlider,
-  GrokSwitch,
+  ROPPO_SPRING_GLIDE,
+  ROPPO_SPRING_SNAPPY,
+  RoppoAccordion,
+  RoppoBadge,
+  RoppoButton,
+  RoppoCheckbox,
+  RoppoInput,
+  RoppoRadioCards,
+  RoppoSegmented,
+  RoppoSelect,
+  RoppoSlider,
+  RoppoSwitch,
   HoldConfirmButton,
   MorphActionButton,
   CopyPillButton,
   RollingStepper,
   TagTokenInput,
-} from './ui/GrokPrimitives';
+} from './ui/RoppoPrimitives';
 
-interface GrokComponentShowcaseProps {
+interface RoppoComponentShowcaseProps {
   onSwitchToWorkspace: () => void;
   onSwitchToAgentKit?: () => void;
   slowMotion: boolean;
@@ -165,7 +165,7 @@ const SectionHeader: React.FC<{
   </div>
 );
 
-export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
+export const RoppoComponentShowcase: React.FC<RoppoComponentShowcaseProps> = ({
   onSwitchToWorkspace,
   onSwitchToAgentKit,
   slowMotion,
@@ -180,7 +180,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
   const [liked, setLiked] = useState(true);
   const [textVal, setTextVal] = useState('Listen to #ai开发小分队');
   const [searchVal, setSearchVal] = useState('');
-  const [secretVal, setSecretVal] = useState('xai-grok-live-98f2a4c');
+  const [secretVal, setSecretVal] = useState('xai-roppo-live-98f2a4c');
   const [tokenTags, setTokenTags] = useState<string[]>([
     '#ai开发小分队',
     '@manager',
@@ -209,24 +209,24 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
 
   // Select, Context Menu, Modals, Drawer, Command Palette, Toasts
   const [voiceVal, setVoiceVal] = useState('liora-1.0');
-  const [modelVal, setModelVal] = useState('grok-4-fast');
+  const [modelVal, setModelVal] = useState('roppo-4-fast');
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
-  const [toasts, setToasts] = useState<GrokToastItem[]>([
+  const [toasts, setToasts] = useState<RoppoToastItem[]>([
     {
       id: 'welcome-toast',
       tone: 'bot',
       botVariant: 'alex',
-      title: 'Grok Bot 基础组件库已就绪',
+      title: 'Roppo Bot 基础组件库已就绪',
       description: '按 ⌘K 唤起全局命令台，悬停通知堆叠可展开',
     },
   ]);
 
   // Progress & Procedural Loaders
   const [progressVal, setProgressVal] = useState(68);
-  const [matrixState, setMatrixState] = useState<GrokBotState>('working');
+  const [matrixState, setMatrixState] = useState<RoppoBotState>('working');
 
   // Inline Choice Card demo
   const [demoChoiceCard, setDemoChoiceCard] = useState<InlineChoiceCardData>({
@@ -295,7 +295,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
     );
   }, [rosterRows, sortAsc]);
 
-  const pushToast = (item: Omit<GrokToastItem, 'id'>) => {
+  const pushToast = (item: Omit<RoppoToastItem, 'id'>) => {
     const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev, { ...item, id }]);
   };
@@ -327,7 +327,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
       {
         id: 'c-ws',
         group: '视图',
-        label: '切换到 Grok Bot 三栏聊天工作台',
+        label: '切换到 Roppo Bot 三栏聊天工作台',
         shortcut: '⌘1',
         botVariant: 'slack-manager',
         onSelect: onSwitchToWorkspace,
@@ -372,7 +372,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
         position: 'relative',
       }}
     >
-      {/* Left Grok-Styled Component Navigation Sidebar */}
+      {/* Left Roppo-Styled Component Navigation Sidebar */}
       <aside
         style={{
           width: 228,
@@ -476,7 +476,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
               color: '#161618',
             }}
           >
-            Grok UI Primitives
+            Roppo UI Primitives
           </span>
           <span style={{ fontSize: 11.2, color: '#8E8E96', marginTop: 1 }}>
             克制中性色 · 弹簧微物理
@@ -549,7 +549,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                 {active && (
                   <motion.span
                     layoutId="uikit-sidebar-pill"
-                    transition={GROK_SPRING_GLIDE}
+                    transition={ROPPO_SPRING_GLIDE}
                     style={{
                       position: 'absolute',
                       inset: 0,
@@ -678,7 +678,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
               slowMotion={slowMotion}
             />
             <span style={{ fontSize: 12.8, fontWeight: 600, color: '#161618' }}>
-              Grok Bot Design System
+              Roppo Bot Design System
             </span>
           </div>
         </div>
@@ -788,7 +788,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       gap: 9,
                     }}
                   >
-                    <GrokButton
+                    <RoppoButton
                       variant="primary"
                       icon={<Send size={13.5} />}
                       onClick={() =>
@@ -799,13 +799,13 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       }
                     >
                       主操作胶囊
-                    </GrokButton>
-                    <GrokButton variant="secondary">次级灰底</GrokButton>
-                    <GrokButton variant="outline">极细描边</GrokButton>
-                    <GrokButton variant="ghost">无框幽灵</GrokButton>
-                    <GrokButton variant="danger" icon={<Trash2 size={13.5} />}>
+                    </RoppoButton>
+                    <RoppoButton variant="secondary">次级灰底</RoppoButton>
+                    <RoppoButton variant="outline">极细描边</RoppoButton>
+                    <RoppoButton variant="ghost">无框幽灵</RoppoButton>
+                    <RoppoButton variant="danger" icon={<Trash2 size={13.5} />}>
                       危险操作
-                    </GrokButton>
+                    </RoppoButton>
                   </div>
 
                   <div
@@ -818,13 +818,13 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       gap: 8,
                     }}
                   >
-                    <GrokButton
+                    <RoppoButton
                       variant="secondary"
                       size="icon"
                       title="新建"
                       icon={<Plus size={15} />}
                     />
-                    <GrokButton
+                    <RoppoButton
                       variant="outline"
                       size="icon"
                       title="分享"
@@ -833,7 +833,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                     <motion.button
                       whileHover={{ scale: 1.07 }}
                       whileTap={{ scale: 0.86 }}
-                      transition={GROK_SPRING_SNAPPY}
+                      transition={ROPPO_SPRING_SNAPPY}
                       onClick={() => setBookmarked((b) => !b)}
                       style={{
                         height: 32,
@@ -858,7 +858,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                     <motion.button
                       whileHover={{ scale: 1.07 }}
                       whileTap={{ scale: 0.84 }}
-                      transition={GROK_SPRING_SNAPPY}
+                      transition={ROPPO_SPRING_SNAPPY}
                       onClick={() => setLiked((v) => !v)}
                       style={{
                         width: 32,
@@ -935,12 +935,12 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
               >
                 <SectionCard title="细描边输入、胶囊搜索与密钥框" hint="3.5px halo · clear pop">
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <GrokInput
+                    <RoppoInput
                       value={textVal}
                       onChange={setTextVal}
                       placeholder="输入例行任务标题..."
                     />
-                    <GrokInput
+                    <RoppoInput
                       pill
                       value={searchVal}
                       onChange={setSearchVal}
@@ -948,7 +948,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       shortcutHint="⌘K"
                       placeholder="胶囊搜索分身或聊天记录..."
                     />
-                    <GrokInput
+                    <RoppoInput
                       type="password"
                       value={secretVal}
                       onChange={setSecretVal}
@@ -1029,20 +1029,20 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
               >
                 <SectionCard title="液态阻尼拨杆、笔迹复选框与弹性滑块" hint="thumb stretch · SVG draw">
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <GrokSwitch
+                    <RoppoSwitch
                       checked={swWake}
                       onChange={setSwWake}
                       label="仅在 @manager 点名时唤醒"
                       description="空闲不扫频道，保持 0 后台 Token 消耗"
                     />
-                    <GrokSwitch
+                    <RoppoSwitch
                       checked={swSandbox}
                       onChange={setSwSandbox}
                       accent="green"
                       label="Bot 的云端电脑常驻热备"
                       description="收到 Webhook 后 180ms 内恢复执行现场"
                     />
-                    <GrokSwitch
+                    <RoppoSwitch
                       checked={swAutoListen}
                       onChange={setSwAutoListen}
                       label="全频道每条消息自动跟进（已暂停）"
@@ -1057,7 +1057,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                         gap: 14,
                       }}
                     >
-                      <GrokCheckbox
+                      <RoppoCheckbox
                         checked={allChecked}
                         indeterminate={someChecked}
                         onChange={(next) => {
@@ -1067,17 +1067,17 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                         }}
                         label="全选工具集"
                       />
-                      <GrokCheckbox
+                      <RoppoCheckbox
                         checked={chk1}
                         onChange={setChk1}
                         label="Slack 线程"
                       />
-                      <GrokCheckbox
+                      <RoppoCheckbox
                         checked={chk2}
                         onChange={setChk2}
                         label="GitHub 审核"
                       />
-                      <GrokCheckbox
+                      <RoppoCheckbox
                         checked={chk3}
                         onChange={setChk3}
                         label="日历巡检"
@@ -1093,13 +1093,13 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                         gap: 12,
                       }}
                     >
-                      <GrokSlider
+                      <RoppoSlider
                         label="回复克制与精炼度"
                         value={sliderTemp}
                         unit="%"
                         onChange={setSliderTemp}
                       />
-                      <GrokSlider
+                      <RoppoSlider
                         label="单日沙盒唤醒预算阈值"
                         value={sliderBudget}
                         min={10}
@@ -1112,8 +1112,8 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                   </div>
                 </SectionCard>
 
-                <SectionCard title="键帽式单选卡片组（Grok Choice 风格）" hint="keycap A/B/C · border spring">
-                  <GrokRadioCards
+                <SectionCard title="键帽式单选卡片组（Roppo Choice 风格）" hint="keycap A/B/C · border spring">
+                  <RoppoRadioCards
                     value={radioMode}
                     onChange={setRadioMode}
                     options={[
@@ -1162,7 +1162,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       <div style={{ fontSize: 11.5, color: '#8E8E96', marginBottom: 6 }}>
                         1. 无外框悬浮胶囊（复刻右栏「动态 / 资料库」）
                       </div>
-                      <GrokSegmented
+                      <RoppoSegmented
                         id="demo-floating"
                         variant="floating"
                         value={floatingTab}
@@ -1179,7 +1179,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       <div style={{ fontSize: 11.5, color: '#8E8E96', marginBottom: 6 }}>
                         2. 嵌入式轨道分段器（Segmented Track）
                       </div>
-                      <GrokSegmented
+                      <RoppoSegmented
                         id="demo-track"
                         variant="track"
                         value={trackTab}
@@ -1196,7 +1196,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       <div style={{ fontSize: 11.5, color: '#8E8E96', marginBottom: 6 }}>
                         3. 极细墨黑底线导航
                       </div>
-                      <GrokSegmented
+                      <RoppoSegmented
                         id="demo-underline"
                         variant="underline"
                         value={underlineTab}
@@ -1227,7 +1227,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                                 type="button"
                                 whileHover={{ scale: 1.04 }}
                                 whileTap={{ scale: 0.92 }}
-                                transition={GROK_SPRING_SNAPPY}
+                                transition={ROPPO_SPRING_SNAPPY}
                                 onClick={() =>
                                   setFilterChips((prev) =>
                                     on
@@ -1334,7 +1334,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
               >
                 <SectionCard title="悬浮下拉选择器（带游走高亮底板）" hint="sliding menu highlight">
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <GrokSelect
+                    <RoppoSelect
                       prefixLabel="通话音色"
                       value={voiceVal}
                       onChange={setVoiceVal}
@@ -1345,13 +1345,13 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                         { value: 'vale-0.95', label: 'Vale 0.95x', hint: '柔和叙述' },
                       ]}
                     />
-                    <GrokSelect
+                    <RoppoSelect
                       prefixLabel="推理引擎"
                       value={modelVal}
                       onChange={setModelVal}
                       options={[
-                        { value: 'grok-4-fast', label: 'Grok 4 Instant', hint: '低延迟监听' },
-                        { value: 'grok-4-heavy', label: 'Grok 4 Reasoning', hint: '深度代码审核' },
+                        { value: 'roppo-4-fast', label: 'Roppo 4 Instant', hint: '低延迟监听' },
+                        { value: 'roppo-4-heavy', label: 'Roppo 4 Reasoning', hint: '深度代码审核' },
                       ]}
                     />
                   </div>
@@ -1366,7 +1366,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       gap: 12,
                     }}
                   >
-                    <GrokHoverCard
+                    <RoppoHoverCard
                       botName="Alex"
                       botVariant="alex"
                       statusText="先看了一圈，暂时没有要跟进的事。今明两天日历是空的。要是有邮件、文档或跨群的事随时喊我。"
@@ -1397,13 +1397,13 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
 
                     {/* Inline Context Action Menu */}
                     <div style={{ position: 'relative' }}>
-                      <GrokButton
+                      <RoppoButton
                         variant="outline"
                         icon={<MoreHorizontal size={15} />}
                         onClick={() => setContextMenuOpen((o) => !o)}
                       >
                         更多动作
-                      </GrokButton>
+                      </RoppoButton>
 
                       <AnimatePresence>
                         {contextMenuOpen && (
@@ -1411,7 +1411,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                             initial={{ opacity: 0, y: 6, scale: 0.95 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
                             exit={{ opacity: 0, y: 4, scale: 0.96 }}
-                            transition={GROK_SPRING_SNAPPY}
+                            transition={ROPPO_SPRING_SNAPPY}
                             style={{
                               position: 'absolute',
                               right: 0,
@@ -1491,26 +1491,26 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                 hint="backdrop blur · Esc / ↑↓ / Enter"
               >
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                  <GrokButton
+                  <RoppoButton
                     variant="primary"
                     icon={<Command size={13.5} />}
                     onClick={() => setCmdOpen(true)}
                   >
                     唤起命令台 (⌘K)
-                  </GrokButton>
-                  <GrokButton
+                  </RoppoButton>
+                  <RoppoButton
                     variant="secondary"
                     onClick={() => setModalOpen(true)}
                   >
                     打开确认模态框
-                  </GrokButton>
-                  <GrokButton
+                  </RoppoButton>
+                  <RoppoButton
                     variant="outline"
                     icon={<PanelRight size={14} />}
                     onClick={() => setDrawerOpen(true)}
                   >
                     滑出侧边抽屉 Sheet
-                  </GrokButton>
+                  </RoppoButton>
                 </div>
               </SectionCard>
             </section>
@@ -1532,7 +1532,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
               >
                 <SectionCard title="堆叠弹簧通知（连点后把鼠标移到右下角展开）" hint="deck fan-out">
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    <GrokButton
+                    <RoppoButton
                       variant="primary"
                       size="sm"
                       icon={<Bell size={12.5} />}
@@ -1546,8 +1546,8 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       }
                     >
                       推送 Bot 通知
-                    </GrokButton>
-                    <GrokButton
+                    </RoppoButton>
+                    <RoppoButton
                       variant="secondary"
                       size="sm"
                       onClick={() =>
@@ -1559,8 +1559,8 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       }
                     >
                       成功回执
-                    </GrokButton>
-                    <GrokButton
+                    </RoppoButton>
+                    <RoppoButton
                       variant="outline"
                       size="sm"
                       onClick={() =>
@@ -1573,8 +1573,8 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       }
                     >
                       带撤销动作
-                    </GrokButton>
-                    <GrokButton
+                    </RoppoButton>
+                    <RoppoButton
                       variant="danger"
                       size="sm"
                       onClick={() =>
@@ -1586,7 +1586,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       }
                     >
                       异常提醒
-                    </GrokButton>
+                    </RoppoButton>
                   </div>
 
                   <div
@@ -1599,18 +1599,18 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       gap: 7,
                     }}
                   >
-                    <GrokBadge tone="running" dot>
+                    <RoppoBadge tone="running" dot>
                       运行中
-                    </GrokBadge>
-                    <GrokBadge tone="neutral">已暂停</GrokBadge>
-                    <GrokBadge tone="blue" dot>
+                    </RoppoBadge>
+                    <RoppoBadge tone="neutral">已暂停</RoppoBadge>
+                    <RoppoBadge tone="blue" dot>
                       仅 @我 触发
-                    </GrokBadge>
-                    <GrokBadge tone="amber">待拍板</GrokBadge>
-                    <GrokBadge tone="danger">密钥过期</GrokBadge>
-                    <GrokBadge tone="ink" dot>
+                    </RoppoBadge>
+                    <RoppoBadge tone="amber">待拍板</RoppoBadge>
+                    <RoppoBadge tone="danger">密钥过期</RoppoBadge>
+                    <RoppoBadge tone="ink" dot>
                       0.00 tok/min
-                    </GrokBadge>
+                    </RoppoBadge>
                   </div>
                 </SectionCard>
 
@@ -1647,7 +1647,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       >
                         <motion.div
                           animate={{ width: `${progressVal}%` }}
-                          transition={GROK_SPRING_GLIDE}
+                          transition={ROPPO_SPRING_GLIDE}
                           style={{
                             height: '100%',
                             borderRadius: 999,
@@ -1657,19 +1657,19 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                       </div>
                       <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
                         {[25, 68, 100].map((p) => (
-                          <GrokButton
+                          <RoppoButton
                             key={p}
                             size="sm"
                             variant={progressVal === p ? 'primary' : 'secondary'}
                             onClick={() => setProgressVal(p)}
                           >
                             {p}%
-                          </GrokButton>
+                          </RoppoButton>
                         ))}
                       </div>
                     </div>
 
-                    {/* 4 Authentic Grok Bot Procedural Loaders */}
+                    {/* 4 Authentic Roppo Bot Procedural Loaders */}
                     <div
                       style={{
                         paddingTop: 10,
@@ -1764,7 +1764,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                 </SectionCard>
 
                 <SectionCard title="渐进披露手风琴（Spring Accordion）" hint="height auto spring">
-                  <GrokAccordion
+                  <RoppoAccordion
                     items={[
                       {
                         id: 'acc-1',
@@ -1832,7 +1832,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                         layout
                         key={row.id}
                         whileHover={{ backgroundColor: '#F6F6F8' }}
-                        transition={GROK_SPRING_GLIDE}
+                        transition={ROPPO_SPRING_GLIDE}
                         style={{
                           display: 'grid',
                           gridTemplateColumns: '1.6fr 1.4fr 1fr 84px',
@@ -1880,7 +1880,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                         </span>
 
                         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                          <GrokSwitch
+                          <RoppoSwitch
                             checked={row.active}
                             onChange={(next) =>
                               setRosterRows((prev) =>
@@ -2054,15 +2054,15 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
       </main>
 
       {/* ==================== OVERLAYS ==================== */}
-      <GrokToastViewport toasts={toasts} onDismiss={dismissToast} />
+      <RoppoToastViewport toasts={toasts} onDismiss={dismissToast} />
 
-      <GrokCommandPalette
+      <RoppoCommandPalette
         open={cmdOpen}
         onClose={() => setCmdOpen(false)}
         commands={commands}
       />
 
-      <GrokModal
+      <RoppoModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title="开启跨频道部署指令拦截？"
@@ -2090,7 +2090,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
           <Sparkles size={14} color="#248BF5" />
           <span>支持在确认卡上直接按键盘 A / B 快捷放行</span>
         </div>
-      </GrokModal>
+      </RoppoModal>
 
       {/* Slide-Over Right Drawer Sheet Demo */}
       <AnimatePresence>
@@ -2115,7 +2115,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
-              transition={GROK_SPRING_GLIDE}
+              transition={ROPPO_SPRING_GLIDE}
               onClick={(e) => e.stopPropagation()}
               style={{
                 width: 320,
@@ -2141,7 +2141,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                   <span style={{ fontSize: 15, fontWeight: 600 }}>
                     侧滑检查器 Sheet
                   </span>
-                  <GrokButton
+                  <RoppoButton
                     variant="ghost"
                     size="icon"
                     icon={<X size={16} />}
@@ -2173,13 +2173,13 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                  <GrokSwitch
+                  <RoppoSwitch
                     checked={swWake}
                     onChange={setSwWake}
                     label="自动归档重复提单"
                     description="命中相似度 >92% 时打上 duplicate 标签"
                   />
-                  <GrokSwitch
+                  <RoppoSwitch
                     checked={swSandbox}
                     onChange={setSwSandbox}
                     label="在沙盒内自动运行复现脚本"
@@ -2188,14 +2188,14 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
               </div>
 
               <div style={{ display: 'flex', gap: 8 }}>
-                <GrokButton
+                <RoppoButton
                   variant="secondary"
                   style={{ flex: 1 }}
                   onClick={() => setDrawerOpen(false)}
                 >
                   关闭
-                </GrokButton>
-                <GrokButton
+                </RoppoButton>
+                <RoppoButton
                   variant="primary"
                   style={{ flex: 1 }}
                   onClick={() => {
@@ -2208,7 +2208,7 @@ export const GrokComponentShowcase: React.FC<GrokComponentShowcaseProps> = ({
                   }}
                 >
                   应用变更
-                </GrokButton>
+                </RoppoButton>
               </div>
             </motion.div>
           </motion.div>

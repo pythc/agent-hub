@@ -239,7 +239,7 @@ export class FeishuPairing {
     if (existing) return existing
     if (this.pending()?.id !== saved.id) throw error('feishu_pairing_missing')
     const host = this.host(), id = sourceId(saved.id)
-    const env = 'AGENTHUB_SETUP_' + saved.id.replaceAll('-', '').toUpperCase()
+    const env = 'ROPPO_SETUP_' + saved.id.replaceAll('-', '').toUpperCase()
     const config = configSchema.shape.sources.element.parse({
       id, label: botName, kind: 'feishu', pollSeconds: 120,
       cwd: setupWorkspace(host.config, join(host.config.stateDir, 'workspace', id)),

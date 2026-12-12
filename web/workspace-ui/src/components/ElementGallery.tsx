@@ -13,26 +13,26 @@ import {
   X,
 } from 'lucide-react';
 import { InlineChoiceCardData } from '../data/bots';
-import { GrokBotState } from '../engine/grok-player.js';
+import { RoppoBotState } from '../engine/roppo-player.js';
 import {
   BlobMascot,
   MASCOT_SKIN_OPTIONS,
   MascotVariant,
 } from './BlobMascot';
 import { InlineChoiceCard } from './InlineChoiceCard';
-import { GrokApprovalCard } from './agent/GrokAgentExecutionUnits';
+import { RoppoApprovalCard } from './agent/RoppoAgentExecutionUnits';
 import {
   PreservedProcessEntry,
   ThinkingActivityCard,
 } from './preserved/ThinkingActivityCard';
-import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
+import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
 
 interface ElementGalleryProps {
   open: boolean;
   onClose: () => void;
 }
 
-const STATES: Array<{ state: GrokBotState; label: string }> = [
+const STATES: Array<{ state: RoppoBotState; label: string }> = [
   { state: 'idle', label: '待机' },
   { state: 'working', label: '工作 · 笔记本' },
   { state: 'searching', label: '检索 · 文档放大镜' },
@@ -533,7 +533,7 @@ export const ElementGallery: React.FC<ElementGalleryProps> = ({
                   running={false}
                   elapsedSeconds={8}
                 />
-                <GrokApprovalCard />
+                <RoppoApprovalCard />
                 <InlineChoiceCard
                   card={choice}
                   onSelectOption={(cardId, option) =>
@@ -561,7 +561,7 @@ export const ElementGallery: React.FC<ElementGalleryProps> = ({
                     type="button"
                     whileHover={{ scale: 1.06 }}
                     whileTap={{ scale: 0.94 }}
-                    transition={GROK_SPRING_SNAPPY}
+                    transition={ROPPO_SPRING_SNAPPY}
                     style={{
                       width: 52,
                       height: 52,

@@ -49,10 +49,10 @@ export interface ChatMessageItem {
   deliveryStatus?: { pending: number; incomplete: string[] };
   /** Preserved original Thinking + Tool Execution + Web Search block */
   processActivity?: TurnProcessBlock;
-  /** Grok-styled inline interactive choice card */
+  /** Roppo-styled inline interactive choice card */
   choiceCard?: InlineChoiceCardData;
   questionCard?: QuestionCard;
-  /** Grok-styled inline code diff or approval card */
+  /** Roppo-styled inline code diff or approval card */
   diffCard?: {
     file: string;
     added: number;
@@ -194,7 +194,7 @@ export const INITIAL_BOTS: BotProfile[] = [
         id: 'al-2',
         role: 'bot',
         paragraphs: [
-          '顺便看了一眼其他几个分身：`Slack 经理` 刚配好 `#ai开发小分队` 的按需点名监听，`Harness 审核` 那边在 [pythc/agent-hub](https://github.com/pythc/agent-hub) 上的 32 个未关闭 issue 已经过完一轮了。',
+          '顺便看了一眼其他几个分身：`Slack 经理` 刚配好 `#ai开发小分队` 的按需点名监听，`Harness 审核` 那边在 [Roppo](https://github.com/pythc/agent-hub) 上的 32 个未关闭 issue 已经过完一轮了。',
         ],
       },
       {
@@ -493,7 +493,7 @@ export const INITIAL_BOTS: BotProfile[] = [
         id: 'ha-msg-1',
         role: 'bot',
         paragraphs: [
-          '[pythc/agent-hub](https://github.com/pythc/agent-hub/issues) 上的 32 个未关闭 issue 已经全部过完一遍：19 个已修复待关闭，5 个重复，真正需改代码的只剩 8 个（详见 [issue-triage.csv](reports/issue-triage.csv)）。',
+          '[Roppo](https://github.com/pythc/agent-hub/issues) 上的 32 个未关闭 issue 已经全部过完一遍：19 个已修复待关闭，5 个重复，真正需改代码的只剩 8 个（详见 [issue-triage.csv](reports/issue-triage.csv)）。',
           '最关键的断线重连问题定位在 [reconnect.ts](src/transport/reconnect.ts#L84-L102) 与看板单 [Linear ROPPO-104](https://linear.app/roppo/issue/ROPPO-104)，复现脚本已在沙盒跑通。',
         ],
       },
@@ -611,7 +611,7 @@ export const INITIAL_BOTS: BotProfile[] = [
         senderName: 'X 情报',
         senderVariant: 'x-intel',
         paragraphs: [
-          '最近两周社区对极简 Agent 界面的讨论热度很高，参考仓库 [pythc/agent-hub](https://github.com/pythc/agent-hub) 的案例放第一篇非常合适。',
+          '最近两周社区对极简 Agent 界面的讨论热度很高，参考仓库 [Roppo](https://github.com/pythc/agent-hub) 的案例放第一篇非常合适。',
         ],
       },
       {

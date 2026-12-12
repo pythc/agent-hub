@@ -43,8 +43,8 @@ function savedGuideFields() {
         'p',
         'alert warning',
         L(
-          'Sending is disabled in this preview. Open a running AgentHub to send a request.',
-          '预览环境不发送任务。请打开实际运行的 AgentHub 来交代任务。'
+          'Sending is disabled in this preview. Open a running Roppo to send a request.',
+          '预览环境不发送任务。请打开实际运行的 Roppo 来交代任务。'
         )
       )
     )
@@ -54,8 +54,8 @@ function savedGuideFields() {
         'p',
         'alert warning',
         L(
-          'AgentHub is paused. Resume new work in the operations console to send requests.',
-          'AgentHub 已暂停接收任务。请先在操作台恢复接收任务。'
+          'Roppo is paused. Resume new work in the operations console to send requests.',
+          'Roppo 已暂停接收任务。请先在操作台恢复接收任务。'
         )
       ),
       action(

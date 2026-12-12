@@ -34,7 +34,7 @@ for name in ['open', 'xdg-open', 'rundll32.exe']:
         'process.exit(Number(process.env.ROPPO_TEST_OPEN_EXIT || 0));\n')
     wrapper.chmod(0o700)
 env = os.environ.copy()
-for name in ['CI', 'SSH_CONNECTION', 'SSH_TTY', 'AGENTHUB_ENV_FILE']:
+for name in ['CI', 'SSH_CONNECTION', 'SSH_TTY', 'ROPPO_ENV_FILE']:
     env.pop(name, None)
 env['PATH'] = str(bin_dir) + os.pathsep + env.get('PATH', '')
 if sys.platform.startswith('linux'):

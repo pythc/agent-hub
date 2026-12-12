@@ -1,3 +1,4 @@
+import {branchKey} from '../src/delivery-branch.ts'
 import {createServer} from 'node:http'
 import {mkdirSync,mkdtempSync,writeFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
@@ -8,10 +9,10 @@ import {GithubSource,type GithubApi} from '../src/connectors/github.ts'
 import {latestAssignment} from '../src/vendor/dsh-core/index.ts'
 mkdirSync(resolve('validation'),{recursive:true})
 mkdirSync(resolve('.local'),{recursive:true})
-const root=mkdtempSync(resolve('.local/merge-isolated-'));execFileSync('git',['init','-b','superagent/isolated',root],{stdio:'ignore'})
+const root=mkdtempSync(resolve('.local/merge-isolated-'));execFileSync('git',['init','-b','roppo/isolated',root],{stdio:'ignore'})
 const head='a'.repeat(40),calls:any[]=[],cases:any[]=[]
 let approved=true,ci='success',unresolved=false,mergeActor='merge-account',drop=false,number=7
-const pull:any={number,state:'open',draft:false,merged:false,additions:40,deletions:2,mergeable:true,head:{sha:head,ref:'superagent/isolated',repo:{full_name:'fixture/repo'}},base:{ref:'acceptance-only',repo:{full_name:'fixture/repo'}}}
+const pull:any={number,state:'open',draft:false,merged:false,additions:40,deletions:2,mergeable:true,head:{sha:head,ref:'roppo/isolated',repo:{full_name:'fixture/repo'}},base:{ref:'acceptance-only',repo:{full_name:'fixture/repo'}}}
 const platform=createServer(async(req,res)=>{
  const chunks:Buffer[]=[];for await(const c of req)chunks.push(c)
  const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):undefined,path=req.url!,actor=req.headers.authorization==='Bearer merger'?mergeActor:'agent-account'
@@ -46,6 +47,7 @@ try{
  const ticket=host.store.tickets.list()[0]!,assignment=latestAssignment(ticket)!
  host.engine.bindThread(ticket.id,{source:'github',id:'fixture/repo#7'},true)
  host.engine.inputsDelivered(ticket.id,assignment.id,ticket.undelivered);host.engine.inputsRead(ticket.id,ticket.undelivered);host.engine.turnEnded(ticket.id,assignment.id);host.engine.report(ticket.id,{state:'ready',summary:'Synthetic verified PR ready'})
+ host.store.put(branchKey,ticket.id,pull.head.ref)
  host.store.put('run',ticket.id,{ticketId:ticket.id,assignmentId:assignment.id,cwd:root,phase:'idle'})
  await host.merger.authorize(ticket.id,'github',number,head)
  pull.head.sha='b'.repeat(40);await blocked('stale-head');pull.head.sha=head

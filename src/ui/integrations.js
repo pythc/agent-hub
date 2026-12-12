@@ -196,7 +196,7 @@ function integrationDeployment() {
           const value = JSON.parse(integrations.draft)
           if (!value || Array.isArray(value) || typeof value !== 'object') throw Error(L('Expected a JSON object.', '请输入 JSON 对象。'))
           const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }))
-          const a = el('a'); a.href = url; a.download = 'agenthub-integration.fragment.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
+          const a = el('a'); a.href = url; a.download = 'roppo-integration.fragment.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
         } catch (error) { integrations.draftError = error.message; render() }
       }, 'button primary'), opButton(L('Discard draft', '放弃草稿'), () => { integrations.draft = ''; integrations.draftError = ''; render() }, 'text-button'))
     if (integrations.draftError) { const error = el('p', 'alert error', integrations.draftError); error.setAttribute('role', 'alert'); panel.append(error) }

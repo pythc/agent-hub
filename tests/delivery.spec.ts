@@ -1,3 +1,4 @@
+import {managedBranch} from '../src/delivery-branch.ts'
 import {mkdtempSync,writeFileSync,mkdirSync,readFileSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
@@ -24,7 +25,7 @@ it('freezes a dirty draft locally, rejects later edits and pushes only the revie
  const root=mkdtempSync(join(tmpdir(),'reviewed-draft-')),cwd=join(root,'work'),remote=join(root,'remote.git')
  mkdirSync(cwd)
  const git=(...args:string[])=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
- git('init','--bare',remote);git('init','-b','superagent/reviewed')
+ git('init','--bare',remote);git('init','-b',managedBranch('task'))
  git('config','user.email','fixture@example.test');git('config','user.name','Test')
  git('remote','add','origin',remote);git('commit','--allow-empty','-m','Initial')
  const config=configSchema.parse({stateDir:join(root,'state'),sources:[{id:'repo',kind:'github',repository:'owner/repo',cwd}]})
@@ -49,7 +50,7 @@ it('freezes a dirty draft locally, rejects later edits and pushes only the revie
    git('restore','notes.md')
    const receipt=await deliverDraft(host,'task','repo','Update release notes','Notes','a',reviewed)
    expect(receipt.sha).toBe(reviewed.sha)
-   expect(git('ls-remote','origin','refs/heads/superagent/reviewed').split(/\s+/)[0]).toBe(reviewed.sha)
+   expect(git('ls-remote','origin','refs/heads/'+managedBranch('task')).split(/\s+/)[0]).toBe(reviewed.sha)
    await deliverDraft(host,'task','repo','Update release notes','Notes','a',reviewed)
    expect([fenced,opened]).toEqual([1,1])
  }finally{store.close();rmSync(root,{recursive:true,force:true})}

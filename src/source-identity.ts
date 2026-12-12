@@ -36,7 +36,7 @@ export class SourceIdentities {
     const entries=x.actors.map(a=>{const e=this.scopes.binding(a.entryId);if(e.sourceId!==a.sourceId||!this.scopes.sourceActive(e)||!this.store.get('source-identity',a.sourceId))throw Error('Verified active source and entry required');return e})
     if(entries[0]!.tenantId!==entries[1]!.tenantId)throw Error('Identity links cannot span tenants')
     const challengeId='link-'+randomBytes(16).toString('hex'),token=randomBytes(24).toString('base64url')
-    result={id:challengeId,revision:1,actors:x.actors,tenantId:entries[0]!.tenantId,createdAt:Date.now(),expiresAt:Date.now()+600000,command:'/agenthub-link '+token,state:'pending'}
+    result={id:challengeId,revision:1,actors:x.actors,tenantId:entries[0]!.tenantId,createdAt:Date.now(),expiresAt:Date.now()+600000,command:'/roppo-link '+token,state:'pending'}
     this.store.put('identity-challenge',challengeId,result)
    }else if(x.action==='identity.link'){
     const challenge=this.store.get<any>('identity-challenge',x.challengeId)

@@ -230,7 +230,7 @@ export class ConnectorManagement {
     if(input.fields[field.name]!==undefined)throw invalid(field.name,'unsupported_field')
     const secret=input.credentials[field.name]
     if(!secret){if(field.required&&!(original&&typeof pointer(original,path)==='string'))throw invalid(field.name,'required');continue}
-    const name=input.credentialMode==='environment'?secret:'AGENTHUB_SETUP_CONNECTOR_'+randomUUID().replaceAll('-','').toUpperCase()
+    const name=input.credentialMode==='environment'?secret:'ROPPO_SETUP_CONNECTOR_'+randomUUID().replaceAll('-','').toUpperCase()
     if(!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))throw invalid(field.name,'invalid_environment_reference')
     if(input.credentialMode==='value')credentials[name]=secret
     setField(draft,path,name)

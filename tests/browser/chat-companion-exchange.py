@@ -18,7 +18,7 @@ with sync_playwright() as pw:
                                   reduced_motion='reduce' if width == 320 else 'no-preference')
         name, value = info['cookie'].split('=', 1)
         ctx.add_cookies([{'name': name, 'value': value, 'url': info['base']}])
-        ctx.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN');localStorage.setItem('roppo.chat.surface','team')")
+        ctx.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN');localStorage.setItem('roppo.chat.surface','team')")
         page = ctx.new_page()
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))

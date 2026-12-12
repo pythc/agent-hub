@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { GROK_SPRING_SNAPPY, GrokButton, GrokInput, GrokSegmented, GrokSelect } from '../ui/GrokPrimitives';
+import { ROPPO_SPRING_SNAPPY, RoppoButton, RoppoInput, RoppoSegmented, RoppoSelect } from '../ui/RoppoPrimitives';
 import { type BrandKey, BrandMark } from './BrandMark';
 import { command } from '../../live/api';
 import { SettingsNotice, SettingsSelect } from './SettingsControls';
@@ -154,7 +154,7 @@ export function ModelConnectionCreator({config, applied, conflict, onCancel}: {
             选择接入方式与预设服务商，保存后立即在模型列表中可用
           </div>
         </div>
-        <GrokSegmented
+        <RoppoSegmented
           id="new-model-conn-kind"
           value={kind}
           disabled={busy} ariaLabel="连接类型" onChange={(v) => setKind(v as ModelConnectionKind)}
@@ -182,7 +182,7 @@ export function ModelConnectionCreator({config, applied, conflict, onCancel}: {
                     key={preset.id}
                     type="button"
                     whileTap={{ scale: 0.96 }}
-                    transition={GROK_SPRING_SNAPPY}
+                    transition={ROPPO_SPRING_SNAPPY}
                     aria-pressed={active} disabled={busy} onClick={() => selectApiPreset(preset)}
                     style={{
                       display: 'inline-flex',
@@ -219,7 +219,7 @@ export function ModelConnectionCreator({config, applied, conflict, onCancel}: {
           >
             <div>
               <div style={subLabelStyle}>连接名称</div>
-              <GrokInput
+              <RoppoInput
                 inputProps={{'aria-label':'连接名称',disabled:busy,autoComplete:'off'}} value={apiName}
                 onChange={setApiName}
                 placeholder={activeApiPreset.label}
@@ -228,7 +228,7 @@ export function ModelConnectionCreator({config, applied, conflict, onCancel}: {
             </div>
             <div>
               <div style={subLabelStyle}>默认模型</div>
-              <GrokInput
+              <RoppoInput
                 inputProps={{'aria-label':'新连接模型 ID',disabled:busy,autoComplete:'off'}} value={apiModel}
                 onChange={setApiModel}
                 placeholder="输入或拉取模型 ID"
@@ -246,7 +246,7 @@ export function ModelConnectionCreator({config, applied, conflict, onCancel}: {
           >
             <div>
               <div style={subLabelStyle}>API Base URL</div>
-              <GrokInput
+              <RoppoInput
                 inputProps={{'aria-label':'API 地址',disabled:busy,autoComplete:'off'}} value={apiBaseUrl}
                 onChange={v=>{setApiBaseUrl(v); setApiKey(''); setModels([]);}}
                 placeholder="https://api.example.com/v1"
@@ -255,7 +255,7 @@ export function ModelConnectionCreator({config, applied, conflict, onCancel}: {
             </div>
             <div>
               <div style={subLabelStyle}>接口协议</div>
-              <GrokSelect
+              <RoppoSelect
                 fitDialog ariaLabel="模型协议" disabled={busy} value={apiProtocol}
                 onChange={v=>{setApiProtocol(v as ApiProtocol); setModels([]);}}
                 options={[
@@ -272,7 +272,7 @@ export function ModelConnectionCreator({config, applied, conflict, onCancel}: {
             <div style={subLabelStyle}>
               API Key{activeApiPreset.requiresKey ? '' : '（选填）'}
             </div>
-            <GrokInput
+            <RoppoInput
               type="password"
               inputProps={{'aria-label':'API Key',disabled:busy,autoComplete:'off'}} value={apiKey}
               onChange={v=>{setApiKey(v); setModels([]);}}
@@ -281,9 +281,9 @@ export function ModelConnectionCreator({config, applied, conflict, onCancel}: {
           </div>
           {!!models.length && <SettingsSelect ariaLabel="服务商返回的模型" options={models.map(value=>({value,label:value}))} value={apiModel} onChange={setApiModel} />}
           <div className="settings-form-footer">
-            <GrokButton type="button" variant="ghost" size="sm" style={{marginRight:"auto"}} disabled={busy || !endpoint.baseUrl} onClick={fetchModels}>拉取模型</GrokButton>
-            <GrokButton type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>取消</GrokButton>
-            <GrokButton type="submit" variant="primary" size="sm" disabled={busy || !apiModel.trim() || !endpoint.baseUrl || (activeApiPreset.requiresKey && !apiKey.trim())}>测试并保存</GrokButton>
+            <RoppoButton type="button" variant="ghost" size="sm" style={{marginRight:"auto"}} disabled={busy || !endpoint.baseUrl} onClick={fetchModels}>拉取模型</RoppoButton>
+            <RoppoButton type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>取消</RoppoButton>
+            <RoppoButton type="submit" variant="primary" size="sm" disabled={busy || !apiModel.trim() || !endpoint.baseUrl || (activeApiPreset.requiresKey && !apiKey.trim())}>测试并保存</RoppoButton>
           </div>
           <SettingsNotice error={listing.error} />
         </form>

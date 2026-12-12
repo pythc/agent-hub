@@ -9,7 +9,7 @@ import type { Model, ModelRequest } from '../src/codex.ts'
 const roots: string[] = []
 const hosts: Runtime[] = []
 function configuration() {
-  const root = mkdtempSync(join(tmpdir(), 'superagent-test-'))
+  const root = mkdtempSync(join(tmpdir(), 'roppo-test-'))
   roots.push(root)
   return configSchema.parse({ stateDir: join(root, 'state'), port: 0, sources: [{ id: 'local', kind: 'local', allowedActors: ['alice'], cwd: root }] })
 }

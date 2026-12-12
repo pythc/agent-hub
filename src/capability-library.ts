@@ -44,7 +44,7 @@ function hostEntries(host:Runtime,owner:string,bridgeTools:CapabilityTool[]){
   function put(source:string,key:string,item:Omit<Entry,'id'|'source'>){
     const id=identifier(source,item.kind,key);rows.set(id,{...item,id,source})
   }
-  put('Roppo','operator',{kind:'mcp',name:'AgentHub MCP',status:'builtin',tools:bridgeTools,facts:['stdio'],roles:['Operator']})
+  put('Roppo','operator',{kind:'mcp',name:'Roppo MCP',status:'builtin',tools:bridgeTools,facts:['stdio'],roles:['Operator']})
   const router=config.execution.router
   const routerBackend=router?.backend??config.execution.roles.router??config.execution.backend
   const assigned=(role:{backend?:string;tools?:string[];toolConnections?:string[]},backend:string,key:'tools'|'toolConnections')=>role[key]??config.backends[backend]?.defaults?.[key]

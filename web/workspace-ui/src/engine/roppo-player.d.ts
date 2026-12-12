@@ -1,11 +1,11 @@
-export type GrokBodyShape =
+export type RoppoBodyShape =
   | 'sphere'
   | 'teardrop'
   | 'hex'
   | 'pebble'
   | 'squircle';
 
-export type GrokBotState =
+export type RoppoBotState =
   | 'idle'
   | 'listening'
   | 'thinking'
@@ -56,7 +56,7 @@ export type GrokBotState =
   | 'humming'
   | 'notifying';
 
-export interface GrokBotTheme {
+export interface RoppoBotTheme {
   inkPaint?: string;
   spotPaint?: string;
   ink?: [number, number, number];
@@ -64,27 +64,27 @@ export interface GrokBotTheme {
   cutout?: boolean;
 }
 
-export interface CreateGrokBotOptions {
+export interface CreateRoppoBotOptions {
   size?: number;
-  body?: GrokBodyShape;
-  state?: GrokBotState | string;
+  body?: RoppoBodyShape;
+  state?: RoppoBotState | string;
   seed?: string | number;
   follow?: boolean;
   compact?: boolean;
   zoomMul?: number;
   timeScale?: number;
   firstPhase?: number;
-  theme?: GrokBotTheme;
+  theme?: RoppoBotTheme;
   data?: unknown;
 }
 
-export interface GrokBotInstance {
+export interface RoppoBotInstance {
   ready: Promise<void>;
   readonly state: string;
   readonly clip: string | null;
   readonly el: SVGSVGElement | null;
-  setState: (state: GrokBotState | string) => void;
-  setBody: (body: GrokBodyShape, opts?: { isInstant?: boolean }) => void;
+  setState: (state: RoppoBotState | string) => void;
+  setBody: (body: RoppoBodyShape, opts?: { isInstant?: boolean }) => void;
   setExpression: (name: string, opts?: { throughBlink?: boolean }) => void;
   blink: () => void;
   look: (dir: 'left' | 'right' | 'up' | 'down' | 'center') => void;
@@ -97,7 +97,7 @@ export interface GrokBotInstance {
   destroy: () => void;
 }
 
-export function createGrokBot(
+export function createRoppoBot(
   container: HTMLElement,
-  opts?: CreateGrokBotOptions
-): GrokBotInstance;
+  opts?: CreateRoppoBotOptions
+): RoppoBotInstance;

@@ -14,25 +14,25 @@ import type {SourceContext} from '../src/sources.ts'
 
 const phase=process.argv[2],out=resolve(process.argv[3]??'.local/linear-live')
 assert(phase==='listen'||phase==='resume','Use listen or resume')
-assert.equal(process.env.AGENTHUB_LIVE_SEND,'1','Explicit live-send opt-in is required')
-const workspace=process.env.AGENTHUB_TEST_LINEAR_WORKSPACE??'',team=process.env.AGENTHUB_TEST_LINEAR_TEAM??'',issue=process.env.AGENTHUB_TEST_LINEAR_ISSUE??''
+assert.equal(process.env.ROPPO_LIVE_SEND,'1','Explicit live-send opt-in is required')
+const workspace=process.env.ROPPO_TEST_LINEAR_WORKSPACE??'',team=process.env.ROPPO_TEST_LINEAR_TEAM??'',issue=process.env.ROPPO_TEST_LINEAR_ISSUE??''
 assert([workspace,team,issue].every(v=>/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v)),'Explicit authorized workspace, team and issue UUIDs are required')
-assert(process.env.AGENTHUB_LINEAR_TOKEN,'Linear credential is required')
-const authType=process.env.AGENTHUB_LINEAR_AUTH_TYPE??'api-key';assert(['api-key','oauth'].includes(authType))
+assert(process.env.ROPPO_LINEAR_TOKEN,'Linear credential is required')
+const authType=process.env.ROPPO_LINEAR_AUTH_TYPE??'api-key';assert(['api-key','oauth'].includes(authType))
 mkdirSync(out,{recursive:true,mode:0o700})
 const write=(name:string,value:unknown)=>writeFileSync(join(out,name+'.json'),JSON.stringify(value,null,2)+'\n',{mode:0o600})
 const read=(name:string)=>JSON.parse(readFileSync(join(out,name+'.json'),'utf8'))
 if(phase==='listen')assert(!existsSync(join(out,'ready.json')),'Use a fresh directory for an incomplete listen run')
 const root=fileURLToPath(new URL('../',import.meta.url)),pkgDir=join(out,'package')
 const pkg=existsSync(pkgDir)?readPluginPackage(pkgDir):await buildPluginPackage(join(root,'plugins/linear/index.ts'),JSON.parse(readFileSync(join(root,'plugins/linear/manifest.json'),'utf8')),pkgDir)
-const run=createHash('sha256').update(out+pkg.digest).digest('hex').slice(0,12),marker=(stage:string)=>'/agent [AgentHub Linear validation '+run+' '+stage+']'
-const config=configSchema.parse({stateDir:join(out,'state'),work:{sandboxDriver:'seatbelt'},sourcePlugins:[{directory:pkg.directory,digest:pkg.digest}],sources:[{id:'linear-live',kind:'linear',cwd:out,options:{teams:[team],workspaceId:workspace,issueIds:[issue],tokenEnv:'AGENTHUB_LINEAR_TOKEN',authType,command:'/agent'}}]})
+const run=createHash('sha256').update(out+pkg.digest).digest('hex').slice(0,12),marker=(stage:string)=>'/agent [Roppo Linear validation '+run+' '+stage+']'
+const config=configSchema.parse({stateDir:join(out,'state'),work:{sandboxDriver:'seatbelt'},sourcePlugins:[{directory:pkg.directory,digest:pkg.digest}],sources:[{id:'linear-live',kind:'linear',cwd:out,options:{teams:[team],workspaceId:workspace,issueIds:[issue],tokenEnv:'ROPPO_LINEAR_TOKEN',authType,command:'/agent'}}]})
 write('config',config)
 const store=new Store(join(config.stateDir,'live.sqlite')),source=(await SourceRegistry.load(config)).create(config.sources[0]!) as ProcessSource
 source.attach(store)
 const ctx:SourceContext={store,receive(t){store.triggers.save(t)},change(e){store.put('acceptance-change',e.id,e)},bind(){throw Error('Unexpected task binding')},closed(){throw Error('Unexpected task completion')}}
 async function api(query:string,variables:Record<string,unknown>){
-  const r=await fetch('https://api.linear.app/graphql',{method:'POST',headers:{'content-type':'application/json',authorization:(authType==='oauth'?'Bearer ':'')+process.env.AGENTHUB_LINEAR_TOKEN},body:JSON.stringify({query,variables}),redirect:'error',signal:AbortSignal.timeout(15000)})
+  const r=await fetch('https://api.linear.app/graphql',{method:'POST',headers:{'content-type':'application/json',authorization:(authType==='oauth'?'Bearer ':'')+process.env.ROPPO_LINEAR_TOKEN},body:JSON.stringify({query,variables}),redirect:'error',signal:AbortSignal.timeout(15000)})
   const d=await r.json() as any;assert(r.ok&&!d.errors?.length&&d.data,'Independent Linear readback failed');return d.data
 }
 const find=(stage:string)=>store.list<Trigger>('trigger').find(t=>t.meta.scope===team&&t.meta.issueId===issue&&t.text===marker(stage))
@@ -40,7 +40,7 @@ async function verify(trigger:Trigger,stage:string){
   assert.equal(trigger.meta.scope,team);assert.equal(trigger.meta.issueId,issue);assert.equal(trigger.text,marker(stage))
   const resource=await source.read({resource:'message',trigger,pageSize:20});assert.equal(resource.message.body,trigger.text)
   const issueRead=await source.read({resource:'issue',trigger,pageSize:20});assert.equal(issueRead.issue.id,issue)
-  const id='validation:'+run+':'+stage,text='[AgentHub Linear validation '+run+' '+stage+'-reply] Plugin read and reply verified.'
+  const id='validation:'+run+':'+stage,text='[Roppo Linear validation '+run+' '+stage+'-reply] Plugin read and reply verified.'
   const receipt=store.get<any>('acceptance-delivery',id)
   if(receipt)assert.equal(receipt.state,'sent','Uncertain delivery must be reconciled before retry')
   else{store.put('acceptance-delivery',id,{state:'sending',issue,text});await source.deliver({id,kind:'reply',channel:trigger.channel!,text});store.put('acceptance-delivery',id,{state:'sent',issue,text})}

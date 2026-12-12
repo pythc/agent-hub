@@ -39,8 +39,8 @@ import {
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { ChatComposerInput, ChatComposerSend, isComposerSend } from './ChatComposer';
 import { ComposerModelPicker } from './ComposerModelPicker';
-import { GrokTodoList } from './GrokTodoList';
-import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
+import { RoppoTodoList } from './RoppoTodoList';
+import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
 
 export type SlashCommandId =
   | 'model'
@@ -510,7 +510,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
             exit={modelPage ? { opacity: 0, transform: 'translateY(4px)' } : { opacity: 0, y: 8, scale: 0.97 }}
             transition={modelPage
               ? { duration: 0.16, ease: [0.22, 0.75, 0.25, 1] }
-              : GROK_SPRING_SNAPPY}
+              : ROPPO_SPRING_SNAPPY}
             style={{
               position: 'absolute',
               bottom: 'calc(100% + 10px)',
@@ -1044,7 +1044,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
       </AnimatePresence>
 
       <div className="chat-composer-frame">
-        {todo && <GrokTodoList key={todo.id} todo={todo} />}
+        {todo && <RoppoTodoList key={todo.id} todo={todo} />}
 
         {/* Mounted Draft Modifiers: Quote, Plan, Skill, Attachments */}
         <AnimatePresence initial={false}>
@@ -1090,7 +1090,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     initial={{ opacity: 0, y: -6, scale: 0.98 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                    transition={GROK_SPRING_SNAPPY}
+                    transition={ROPPO_SPRING_SNAPPY}
                     style={{
                       padding: '6px 10px',
                       borderRadius: 11,
@@ -1145,7 +1145,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                         initial={{ opacity: 0, scale: 0.86, y: -4 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.86, y: -4 }}
-                        transition={GROK_SPRING_SNAPPY}
+                        transition={ROPPO_SPRING_SNAPPY}
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -1180,7 +1180,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                         initial={{ opacity: 0, scale: 0.86, y: -4 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.86, y: -4 }}
-                        transition={GROK_SPRING_SNAPPY}
+                        transition={ROPPO_SPRING_SNAPPY}
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -1214,7 +1214,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                         initial={{ opacity: 0, scale: 0.86, y: -4 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.86, y: -4 }}
-                        transition={GROK_SPRING_SNAPPY}
+                        transition={ROPPO_SPRING_SNAPPY}
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -1299,7 +1299,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     ? '#18181B'
                     : '#52525B',
               }}
-              transition={GROK_SPRING_SNAPPY}
+              transition={ROPPO_SPRING_SNAPPY}
               onClick={() => openTrigger('plus')}
               title="对话操作与 / 命令菜单"
               style={{
@@ -1315,7 +1315,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                 animate={{
                   rotate: paletteOpen && paletteSource === 'plus' ? 45 : 0,
                 }}
-                transition={GROK_SPRING_SNAPPY}
+                transition={ROPPO_SPRING_SNAPPY}
                 style={{ display: 'inline-flex' }}
               >
                 <Plus size={17} />
@@ -1333,7 +1333,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     ? '#EFEFF3'
                     : 'rgba(242, 242, 245, 0)',
               }}
-              transition={GROK_SPRING_SNAPPY}
+              transition={ROPPO_SPRING_SNAPPY}
               onClick={() => openTrigger('model')}
               title={`模型连接 · ${modelId}（思考强度：${formatEffortLabel(effort)}）`}
               style={{
@@ -1400,7 +1400,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                       : '#EFEFF3'
                     : 'rgba(242, 242, 245, 0)',
               }}
-              transition={GROK_SPRING_SNAPPY}
+              transition={ROPPO_SPRING_SNAPPY}
             >
               {approvalMode === 'full' ? (
                 <ShieldOff size={13.5} color="#C93B3B" />
@@ -1423,7 +1423,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     ? '#EFEFF3'
                     : 'rgba(242, 242, 245, 0)',
               }}
-              transition={GROK_SPRING_SNAPPY}
+              transition={ROPPO_SPRING_SNAPPY}
               onClick={() => openTrigger('context')}
               title={['上下文用量', usagePercentLabel, usageTokensLabel].filter(Boolean).join(' · ')}
               style={{

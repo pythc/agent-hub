@@ -18,7 +18,7 @@ async def main():
         context = await browser.new_context(viewport={'width': 1280, 'height': 820})
         name, value = info['cookie'].split('=', 1)
         await context.add_cookies([{'name': name, 'value': value, 'url': base}])
-        await context.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN')")
+        await context.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN')")
         page = await context.new_page()
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))

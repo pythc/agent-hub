@@ -57,15 +57,15 @@ export class SubscriptionAccounts {
     if(saved&&claims.sub!==saved.subject)throw Error('Signed-in identity does not match the selected account')
     if((epochs.get(accountPath)??0)!==epoch||attempt.status!=='exchanging')throw Error('Sign-in was cancelled')
     this.write(account,this.record(tokens,{client_id:client,subject:claims.sub,email:claims.email,scopes:[]}))
-    attempt.status='completed';res.end('Signed in. You can close this window and return to AgentHub.')
-   }catch(error){attempt.status='failed';attempt.error=String(error);res.writeHead(400);res.end('Sign-in failed. Return to AgentHub to inspect the status.')}
+    attempt.status='completed';res.end('Signed in. You can close this window and return to Roppo.')
+   }catch(error){attempt.status='failed';attempt.error=String(error);res.writeHead(400);res.end('Sign-in failed. Return to Roppo to inspect the status.')}
    finally{clearTimeout(attempt.timer);server.close()}
   })().catch(()=>{res.writeHead(500);res.end();server.close()})})
   await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
   const redirect='http://127.0.0.1:'+(server.address() as any).port+'/auth/callback'
   const attempt:Attempt={account,state,nonce,verifier,redirect,client:saved?.client_id??'dynamic_agent_client',server,status:'pending',timer:setTimeout(()=>{attempt.status='failed';attempt.error='Sign-in expired';server.close()},600000)}
   attempt.timer.unref();this.attempts.set(state,attempt)
-  const query=new URLSearchParams({client_id:attempt.client,ext_agent_host_id:readFileSync(hostFile,'utf8'),response_type:'code',redirect_uri:redirect,scope:scopes,resource,state,nonce,code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url'),...(!saved?{agent_name_hint:'AgentHub'}:{})})
+  const query=new URLSearchParams({client_id:attempt.client,ext_agent_host_id:readFileSync(hostFile,'utf8'),response_type:'code',redirect_uri:redirect,scope:scopes,resource,state,nonce,code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url'),...(!saved?{agent_name_hint:'Roppo'}:{})})
   return {attempt:state,url:issuer+'/api/accounts/authorize?'+query,expiresIn:600}
  }
  status(id:string){const a=this.attempts.get(id);if(!a)throw Error('Unknown sign-in attempt');return {account:a.account,status:a.status,error:a.error}}

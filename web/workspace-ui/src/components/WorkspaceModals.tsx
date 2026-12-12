@@ -24,7 +24,7 @@ import {
   DirectProject,
   ScheduledTaskItem,
 } from '../data/harness';
-import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
+import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
 
 export type SidebarModalKind =
   | null
@@ -332,7 +332,7 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
                       >
                         <motion.span
                           layout
-                          transition={GROK_SPRING_SNAPPY}
+                          transition={ROPPO_SPRING_SNAPPY}
                           style={{
                             width: 16,
                             height: 16,
@@ -835,7 +835,7 @@ const ModalShell: React.FC<{
     initial={{ opacity: 0, scale: 0.96, y: 10 }}
     animate={{ opacity: 1, scale: 1, y: 0 }}
     exit={{ opacity: 0, scale: 0.96, y: 8 }}
-    transition={GROK_SPRING_SNAPPY}
+    transition={ROPPO_SPRING_SNAPPY}
     onClick={(e) => e.stopPropagation()}
     style={{
       width: '100%',

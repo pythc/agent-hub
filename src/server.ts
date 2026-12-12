@@ -719,7 +719,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       const manifest=market.manifest(input.pluginId),credentials:Record<string,string>={},values=structuredClone(input.options)
       for(const [key,value]of Object.entries(input.credentials)){
         const path=manifest.credentials[key];if(!path||!/^\/options\/[A-Za-z_][A-Za-z0-9_]*$/.test(path))throw Error('This credential needs advanced source configuration')
-        const env='AGENTHUB_SETUP_PLUGIN_'+randomUUID().replaceAll('-','').toUpperCase()+'_'+key
+        const env='ROPPO_SETUP_PLUGIN_'+randomUUID().replaceAll('-','').toUpperCase()+'_'+key
         values[path.split('/')[2]!]=env;credentials[env]=value
       }
       const source=configSchema.shape.sources.element.parse({id:'app-'+randomUUID().slice(0,8),kind:manifest.kind,label:input.label,options:values,allowedActors:input.actors,cwd:runtime.config.sources[0]!.cwd,sandbox:'read-only'})
@@ -1460,7 +1460,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       send(res,200,context);return
     }
     if (req.method === 'GET' && path === '/status') {
-      const client=String(req.headers['x-agenthub-client']??''),bridge=String(req.headers['x-agenthub-bridge']??''),query=new URL(req.url!,'http://localhost').searchParams
+      const client=String(req.headers['x-roppo-client']??req.headers['x-agenthub-client']??''),bridge=String(req.headers['x-roppo-bridge']??req.headers['x-agenthub-bridge']??''),query=new URL(req.url!,'http://localhost').searchParams
       const filter=z.object({discussion:z.string().min(1).max(300).optional(),requestId:z.string().min(1).max(200).optional()}).strict().parse(Object.fromEntries(['discussion','requestId'].filter(k=>query.has(k)).map(k=>[k,query.get(k)])))
       const bridgeClient=clientIds.includes(client as any)
       if(!bridgeClient&&!filter.discussion&&!filter.requestId){send(res,200,runtime.status());return}
@@ -1479,15 +1479,15 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       const input=z.object({text:z.string().min(1).max(messageCharacters),discussion:z.string().min(1).max(300).optional(),requestId:z.string().min(1).max(200).optional()}).strict().parse(await body(req))
       const source=runtime.config.sources.find(s=>s.kind==='local'&&s.enabled);if(!source)throw new OnboardingError('local_entry_missing','Add a local operator source before connecting a client.')
       const discussion=input.discussion??randomUUID(),requestId=input.requestId??randomUUID(),result=runtime.receive(source.id,source.allowedActors[0]!,{id:requestId,thread:discussion,text:input.text,addressed:true}) as any
-      const client=String(req.headers['x-agenthub-client']??''),bridge=String(req.headers['x-agenthub-bridge']??'').slice(0,100);if(clientIds.includes(client as any))runtime.store.put('entry-client-event',result.triggerId,{client,bridge,at:Date.now()})
+      const client=String(req.headers['x-roppo-client']??req.headers['x-agenthub-client']??''),bridge=String(req.headers['x-roppo-bridge']??req.headers['x-agenthub-bridge']??'').slice(0,100);if(clientIds.includes(client as any))runtime.store.put('entry-client-event',result.triggerId,{client,bridge,at:Date.now()})
       send(res,202,{...result,discussion,requestId,next:{tool:'agent_status',arguments:{discussion,requestId}}});return
     }
     if (req.method === 'POST' && path === '/send') {
       const input = z.object({ source: z.string(), event: incomingSchema }).strict().parse(await body(req))
       const source = runtime.sources.get(input.source)
       if (!source || source.config.kind !== 'local') throw new Error('Use the authenticated connector for external events')
-      const result=runtime.receive(input.source, source.config.allowedActors[0]!, input.event) as any,client=String(req.headers['x-agenthub-client']??'')
-      if(clientIds.includes(client as any))runtime.store.put('entry-client-event',result.triggerId,{client,bridge:String(req.headers['x-agenthub-bridge']??'').slice(0,100),at:Date.now()})
+      const result=runtime.receive(input.source, source.config.allowedActors[0]!, input.event) as any,client=String(req.headers['x-roppo-client']??req.headers['x-agenthub-client']??'')
+      if(clientIds.includes(client as any))runtime.store.put('entry-client-event',result.triggerId,{client,bridge:String(req.headers['x-roppo-bridge']??req.headers['x-agenthub-bridge']??'').slice(0,100),at:Date.now()})
       send(res, 202, result)
       return
     }
@@ -1518,7 +1518,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
   runtime.endpoint='http://'+(runtime.config.http?.listenHost==='::1'?'[::1]':'127.0.0.1')+':'+address.port
   endpoint=runtime.endpoint
   sessions.bindOrigin(runtime.config.http?.publicOrigin??endpoint)
-  try{atomicPrivateFile(connectionFile,JSON.stringify({application:'agent-hub',version:1,url:endpoint,accessToken:token},null,2)+'\n')}catch(error){await new Promise<void>(r=>server.close(()=>r()));throw error}
+  try{atomicPrivateFile(connectionFile,JSON.stringify({application:'roppo',version:1,url:endpoint,accessToken:token},null,2)+'\n')}catch(error){await new Promise<void>(r=>server.close(()=>r()));throw error}
   try{delegationServer=runtime.delegation.enabled?await serveDelegation(runtime.delegation,runtime.delegation.preferredPort):undefined}catch(error){await new Promise<void>(resolve=>server.close(()=>resolve()));await runtime.close();throw error}
   runtime.start()
   async function closeRuntime(){

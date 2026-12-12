@@ -33,7 +33,7 @@ with sync_playwright() as playwright:
                                   is_mobile=mobile, has_touch=mobile, reduced_motion='reduce' if mobile else 'no-preference')
         name, value = fixture['cookie'].split('=', 1)
         ctx.add_cookies([{'name': name, 'value': value, 'url': base}])
-        ctx.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN')")
+        ctx.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN')")
         page = ctx.new_page()
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))

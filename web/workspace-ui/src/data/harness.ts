@@ -136,16 +136,16 @@ export interface DirectProject {
 
 export const DIRECT_PROJECTS: DirectProject[] = [
   {
-    id: 'agent-hub',
-    label: 'agent-hub',
-    cwd: '~/workspace/agent-hub',
+    id: 'roppo',
+    label: 'Roppo',
+    cwd: '~/workspace/roppo',
     sandbox: 'workspace-write',
-    branch: 'codex/harness-tools-dev',
+    branch: 'roppo/harness-tools-dev',
   },
   {
     id: 'roppo-ui',
-    label: 'grok-bot-ui',
-    cwd: '~/.gemini/antigravity/scratch/grok-bot-ui',
+    label: 'roppo-ui',
+    cwd: '~/workspace/roppo-ui',
     sandbox: 'workspace-write',
     branch: 'main',
   },
@@ -262,7 +262,7 @@ export const INITIAL_CONNECTORS: ConnectorItem[] = [
     name: 'GitHub',
     category: '代码与 Issue',
     connected: true,
-    statusText: '已授权 pythc/agent-hub',
+    statusText: '已授权 Roppo',
     latencyMs: 68,
   },
   {
@@ -485,8 +485,8 @@ export const WORKSPACE_FILES: WorkspaceFileEntry[] = [
 ];
 
 export const REPO_COMMITS: Record<string, Record<string, CommitRecord[]>> = {
-  'agent-hub': {
-    'codex/harness-tools-dev': [
+  'roppo': {
+    'roppo/harness-tools-dev': [
       {
         hash: 'a4f92c1',
         title: 'feat(chat): add composer slash menu, model dial & context ring',
@@ -525,7 +525,7 @@ export const REPO_COMMITS: Record<string, Record<string, CommitRecord[]>> = {
       },
     ],
   },
-  'grok-bot-ui': {
+  'roppo-ui': {
     main: [
       {
         hash: 'f73c18a',
@@ -587,8 +587,8 @@ export const INITIAL_THREADS: WorkspaceThread[] = [
     id: 'thread-harness-chat',
     title: 'Slack 按需监听与 Harness 排查',
     updatedAt: NOW - 2 * 60_000,
-    project: 'agent-hub',
-    projectBranch: 'codex/harness-tools-dev',
+    project: 'roppo',
+    projectBranch: 'roppo/harness-tools-dev',
     executionMode: 'direct',
     mascotVariant: 'slack-manager',
     usage: {
@@ -727,7 +727,7 @@ export const INITIAL_THREADS: WorkspaceThread[] = [
                       },
                       {
                         host: 'github.com',
-                        url: 'https://github.com/pythc/agent-hub/tree/codex/harness-tools-dev',
+                        url: 'https://github.com/pythc/agent-hub',
                       },
                       {
                         host: 'open.feishu.cn',
@@ -917,7 +917,7 @@ export const INITIAL_THREADS: WorkspaceThread[] = [
         role: 'bot',
         paragraphs: [
           '建议按「**记忆介质 × 读写策略 × 遗忘/压缩机制 × 评估基准**」四个主轴来组织，同时把上下文窗口预算控制（可参考右侧 `上下文用量`）与长程向量/图谱记忆的混合架构单列一章。',
-          '我已经把初版提纲和引用索引关联到了 [agent-hub 参考仓库](https://github.com/pythc/agent-hub/tree/codex/harness-tools-dev)，输入 `/plan` 可以先锁定每节字数配比再分段起草。',
+          '我已经把初版提纲和引用索引关联到了 [Roppo 参考仓库](https://github.com/pythc/agent-hub)，输入 `/plan` 可以先锁定每节字数配比再分段起草。',
         ],
       },
     ],
@@ -926,8 +926,8 @@ export const INITIAL_THREADS: WorkspaceThread[] = [
     id: 'thread-harness-diff',
     title: '定位并修复 WebSocket 重连退避抖动',
     updatedAt: NOW - 3 * 3600_000,
-    project: 'agent-hub',
-    projectBranch: 'codex/harness-tools-dev',
+    project: 'roppo',
+    projectBranch: 'roppo/harness-tools-dev',
     executionMode: 'direct',
     mascotVariant: 'harness-audit',
     usage: {
@@ -1071,7 +1071,7 @@ export const INITIAL_THREADS: WorkspaceThread[] = [
         id: 'yr-b1',
         role: 'bot',
         paragraphs: [
-          '本周完成了 Grok 极简动效基础组件库、保留原版思考与网页检索组件移植、3D 灵动小 Roppo 物理交互引擎，以及全新工作区侧栏与 `/` 全能命令面板接入。',
+          '本周完成了 Roppo 极简动效基础组件库、保留原版思考与网页检索组件移植、3D 灵动小 Roppo 物理交互引擎，以及全新工作区侧栏与 `/` 全能命令面板接入。',
         ],
       },
     ],

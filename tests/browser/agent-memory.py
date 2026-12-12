@@ -11,7 +11,7 @@ with sync_playwright() as p:
     context=browser.new_context(viewport={'width':1920,'height':967},reduced_motion='reduce')
     name,value=f['cookie'].split('=',1)
     context.add_cookies([{'name':name,'value':value,'url':f['url']}])
-    context.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN');localStorage.setItem('agenthub.configuration.theme','light');localStorage.setItem('roppo.navigation.expanded','true')")
+    context.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN');localStorage.setItem('roppo.configuration.theme','light');localStorage.setItem('roppo.navigation.expanded','true')")
     page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
     def navigate(path):
         page.goto(f['url']+path)

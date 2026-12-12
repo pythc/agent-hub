@@ -19,17 +19,17 @@ import {
 } from 'lucide-react';
 import { BlobMascot, MascotVariant } from '../BlobMascot';
 import {
-  GROK_SPRING_GLIDE,
-  GROK_SPRING_SNAPPY,
-  GrokBadge,
-  GrokButton,
-  GrokSegmented,
-} from '../ui/GrokPrimitives';
+  ROPPO_SPRING_GLIDE,
+  ROPPO_SPRING_SNAPPY,
+  RoppoBadge,
+  RoppoButton,
+  RoppoSegmented,
+} from '../ui/RoppoPrimitives';
 
 /* ============================================================================
- * 1. GrokApprovalCard — Permission Gate that Collapses into a Crisp Receipt
+ * 1. RoppoApprovalCard — Permission Gate that Collapses into a Crisp Receipt
  * ========================================================================== */
-export const GrokApprovalCard: React.FC<{
+export const RoppoApprovalCard: React.FC<{
   title?: string;
   command?: string;
   scope?: string;
@@ -63,7 +63,7 @@ export const GrokApprovalCard: React.FC<{
   return (
     <motion.div
       layout
-      transition={{ layout: GROK_SPRING_GLIDE }}
+      transition={{ layout: ROPPO_SPRING_GLIDE }}
       style={{
         width: '100%',
         maxWidth: 516,
@@ -114,7 +114,7 @@ export const GrokApprovalCard: React.FC<{
                   {title}
                 </span>
               </div>
-              <GrokBadge tone="amber">需授权</GrokBadge>
+              <RoppoBadge tone="amber">需授权</RoppoBadge>
             </div>
 
             <div
@@ -176,30 +176,30 @@ export const GrokApprovalCard: React.FC<{
             </AnimatePresence>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, paddingTop: 2 }}>
-              <GrokButton
+              <RoppoButton
                 size="sm"
                 variant="primary"
                 disabled={saving || blocked}
                 onClick={() => void choose('allow')}
               >
                 允许一次
-              </GrokButton>
-              <GrokButton
+              </RoppoButton>
+              <RoppoButton
                 size="sm"
                 variant="secondary"
                 disabled={saving || blocked || onceOnly}
                 onClick={() => void choose('always')}
               >
                 本会话始终允许
-              </GrokButton>
-              <GrokButton
+              </RoppoButton>
+              <RoppoButton
                 size="sm"
                 variant="ghost"
                 disabled={saving}
                 onClick={() => void choose('deny')}
               >
                 拒绝
-              </GrokButton>
+              </RoppoButton>
             </div>
           </motion.div>
         ) : (
@@ -208,7 +208,7 @@ export const GrokApprovalCard: React.FC<{
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
-            transition={GROK_SPRING_SNAPPY}
+            transition={ROPPO_SPRING_SNAPPY}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -276,7 +276,7 @@ export const GrokApprovalCard: React.FC<{
 };
 
 /* ============================================================================
- * 2. GrokWorkInboxCard — Multi-Bot Pending Triage & Question Queue
+ * 2. RoppoWorkInboxCard — Multi-Bot Pending Triage & Question Queue
  * ========================================================================== */
 interface InboxQuestion {
   id: string;
@@ -306,7 +306,7 @@ const INITIAL_INBOX: InboxQuestion[] = [
   },
 ];
 
-export const GrokWorkInboxCard: React.FC = () => {
+export const RoppoWorkInboxCard: React.FC = () => {
   const [items, setItems] = useState<InboxQuestion[]>(INITIAL_INBOX);
 
   return (
@@ -332,9 +332,9 @@ export const GrokWorkInboxCard: React.FC = () => {
         <span style={{ fontSize: 12.8, fontWeight: 600, color: '#161618' }}>
           分身待拍板收件箱
         </span>
-        <GrokBadge tone={items.length > 0 ? 'blue' : 'running'}>
+        <RoppoBadge tone={items.length > 0 ? 'blue' : 'running'}>
           {items.length > 0 ? `${items.length} 项待确认` : '全部清空'}
-        </GrokBadge>
+        </RoppoBadge>
       </div>
 
       <AnimatePresence mode="popLayout" initial={false}>
@@ -364,13 +364,13 @@ export const GrokWorkInboxCard: React.FC = () => {
                 所有分身都在顺畅推进，没有阻塞项。
               </span>
             </div>
-            <GrokButton
+            <RoppoButton
               size="sm"
               variant="secondary"
               onClick={() => setItems(INITIAL_INBOX)}
             >
               恢复示例
-            </GrokButton>
+            </RoppoButton>
           </motion.div>
         ) : (
           items.map((item) => (
@@ -380,7 +380,7 @@ export const GrokWorkInboxCard: React.FC = () => {
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.94, x: 16 }}
-              transition={GROK_SPRING_GLIDE}
+              transition={ROPPO_SPRING_GLIDE}
               style={{
                 padding: '10px 12px',
                 borderRadius: 14,
@@ -460,9 +460,9 @@ export const GrokWorkInboxCard: React.FC = () => {
 };
 
 /* ============================================================================
- * 3. GrokHandoffSequence — Coordinator -> Sub-Agent Delegation Pipeline
+ * 3. RoppoHandoffSequence — Coordinator -> Sub-Agent Delegation Pipeline
  * ========================================================================== */
-export const GrokHandoffSequence: React.FC<{ slowMotion?: boolean }> = ({
+export const RoppoHandoffSequence: React.FC<{ slowMotion?: boolean }> = ({
   slowMotion = false,
 }) => {
   const [selectedWorker, setSelectedWorker] = useState<'slack' | 'harness'>(
@@ -666,9 +666,9 @@ export const GrokHandoffSequence: React.FC<{ slowMotion?: boolean }> = ({
 };
 
 /* ============================================================================
- * 4. GrokTaskTreeAndBranches — Sub-Task Hierarchy + Checkpoint & Branch Scrubber
+ * 4. RoppoTaskTreeAndBranches — Sub-Task Hierarchy + Checkpoint & Branch Scrubber
  * ========================================================================== */
-export const GrokTaskTreeAndBranches: React.FC = () => {
+export const RoppoTaskTreeAndBranches: React.FC = () => {
   const [activeCheckpoint, setActiveCheckpoint] = useState('cp-2');
   const [treeExpanded, setTreeExpanded] = useState(true);
 
@@ -745,7 +745,7 @@ export const GrokTaskTreeAndBranches: React.FC = () => {
                 {active && (
                   <motion.span
                     layoutId="checkpoint-active-pill"
-                    transition={GROK_SPRING_GLIDE}
+                    transition={ROPPO_SPRING_GLIDE}
                     style={{
                       position: 'absolute',
                       inset: 0,
@@ -830,7 +830,7 @@ export const GrokTaskTreeAndBranches: React.FC = () => {
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              transition={{ height: GROK_SPRING_GLIDE, opacity: { duration: 0.15 } }}
+              transition={{ height: ROPPO_SPRING_GLIDE, opacity: { duration: 0.15 } }}
               style={{ overflow: 'hidden' }}
             >
               <div
@@ -888,9 +888,9 @@ export const GrokTaskTreeAndBranches: React.FC = () => {
                         </div>
                       </div>
                     </div>
-                    <GrokBadge tone={node.done ? 'running' : 'neutral'}>
+                    <RoppoBadge tone={node.done ? 'running' : 'neutral'}>
                       {node.done ? '就绪' : '排队'}
-                    </GrokBadge>
+                    </RoppoBadge>
                   </div>
                 ))}
               </div>
@@ -903,7 +903,7 @@ export const GrokTaskTreeAndBranches: React.FC = () => {
 };
 
 /* ============================================================================
- * 5. GrokFileDiffCard — Clean Worker File Diff Review Card
+ * 5. RoppoFileDiffCard — Clean Worker File Diff Review Card
  * ========================================================================== */
 const DIFF_LINES = [
   { num: 45, kind: 'ctx', code: 'export function onChannelEvent(evt: SlackEvent) {' },
@@ -916,7 +916,7 @@ const DIFF_LINES = [
   { num: 52, kind: 'ctx', code: '  return null; // idle: zero token burn' },
 ];
 
-export const GrokFileDiffCard: React.FC = () => {
+export const RoppoFileDiffCard: React.FC = () => {
   const [viewMode, setViewMode] = useState('unified');
   const [status, setStatus] = useState<'review' | 'accepted' | 'reverted'>('review');
 
@@ -980,7 +980,7 @@ export const GrokFileDiffCard: React.FC = () => {
           </span>
         </div>
 
-        <GrokSegmented
+        <RoppoSegmented
           id="diff-view-seg"
           variant="floating"
           value={viewMode}
@@ -1061,29 +1061,29 @@ export const GrokFileDiffCard: React.FC = () => {
 
         <div style={{ display: 'flex', gap: 7 }}>
           {status !== 'review' ? (
-            <GrokButton
+            <RoppoButton
               size="sm"
               variant="secondary"
               onClick={() => setStatus('review')}
             >
               重置状态
-            </GrokButton>
+            </RoppoButton>
           ) : (
             <>
-              <GrokButton
+              <RoppoButton
                 size="sm"
                 variant="ghost"
                 onClick={() => setStatus('reverted')}
               >
                 打回修改
-              </GrokButton>
-              <GrokButton
+              </RoppoButton>
+              <RoppoButton
                 size="sm"
                 variant="primary"
                 onClick={() => setStatus('accepted')}
               >
                 采纳补丁
-              </GrokButton>
+              </RoppoButton>
             </>
           )}
         </div>
@@ -1093,9 +1093,9 @@ export const GrokFileDiffCard: React.FC = () => {
 };
 
 /* ============================================================================
- * 6. GrokBrowserAndTerminalCard — Embedded Agent Browser & Sandbox Terminal
+ * 6. RoppoBrowserAndTerminalCard — Embedded Agent Browser & Sandbox Terminal
  * ========================================================================== */
-export const GrokBrowserAndTerminalCard: React.FC = () => {
+export const RoppoBrowserAndTerminalCard: React.FC = () => {
   const [pane, setPane] = useState('browser');
   const [userControl, setUserControl] = useState(false);
   const [copiedTerm, setCopiedTerm] = useState(false);
@@ -1120,7 +1120,7 @@ export const GrokBrowserAndTerminalCard: React.FC = () => {
           gap: 8,
         }}
       >
-        <GrokSegmented
+        <RoppoSegmented
           id="workbench-pane"
           variant="track"
           value={pane}
@@ -1207,7 +1207,7 @@ export const GrokBrowserAndTerminalCard: React.FC = () => {
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Globe size={12} />
-                <span>api.slack.com/apps/A08GROK/event-subscriptions</span>
+                <span>api.slack.com/apps/A08ROPPO/event-subscriptions</span>
               </span>
               <span style={{ color: '#22C55E', fontWeight: 500 }}>● Live</span>
             </div>

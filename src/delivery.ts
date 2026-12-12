@@ -26,7 +26,7 @@ async function draft(runtime:Runtime,id:string,sourceId:string,title:string,body
   if(!source.code.remotes.includes(origin))throw Error('Worktree remote does not match the configured source')
   if(!pushUrls.length||pushUrls.some(url=>!source.code.remotes.includes(url)))throw Error('Push destination does not match the configured source')
   const branch=await git('branch','--show-current')
-  if(!canPublishBranch(runtime.store,id,branch,runtime.config.delivery))throw Error('Delivery requires an isolated superagent branch outside protected branches')
+  if(!canPublishBranch(runtime.store,id,branch,runtime.config.delivery))throw Error('Delivery requires an isolated Roppo branch outside protected branches')
   if(approved&&(branch!==approved.branch||await git('rev-parse','HEAD')!==approved.sha||!!(await git('status','--porcelain'))))throw Error('The approved Git branch or commit changed')
   const key=id+':'+branch
   const saved=runtime.store.get<any>('pr-delivery',key)
@@ -60,10 +60,10 @@ async function draft(runtime:Runtime,id:string,sourceId:string,title:string,body
       }else{
         if(pushUrls.some(url=>!url.startsWith('https://')))throw Error('Token publication requires HTTPS remotes')
         const token=process.env[credential.variable];if(!token)throw Error('Repository publication credential is unavailable')
-        const scratch=mkdtempSync(join(tmpdir(),'agenthub-git-auth-')),askpass=join(scratch,'askpass')
+        const scratch=mkdtempSync(join(tmpdir(),'roppo-git-auth-')),askpass=join(scratch,'askpass')
         try{
-          writeFileSync(askpass,'#!/bin/sh\ncase "$1" in *Username*) printf "%s\\n" "$AGENTHUB_GIT_USERNAME";; *) printf "%s\\n" "$AGENTHUB_GIT_PASSWORD";; esac\n',{mode:0o700})
-          await exec('git',['-c','core.hooksPath=/dev/null','-c','credential.helper=','-c','http.version=HTTP/1.1','push','origin',sha+':refs/heads/'+branch],{cwd:run.cwd,encoding:'utf8',timeout:60000,env:{...gitEnv,GIT_ASKPASS:askpass,AGENTHUB_GIT_USERNAME:credential.username,AGENTHUB_GIT_PASSWORD:token}})
+          writeFileSync(askpass,'#!/bin/sh\ncase "$1" in *Username*) printf "%s\\n" "$ROPPO_GIT_USERNAME";; *) printf "%s\\n" "$ROPPO_GIT_PASSWORD";; esac\n',{mode:0o700})
+          await exec('git',['-c','core.hooksPath=/dev/null','-c','credential.helper=','-c','http.version=HTTP/1.1','push','origin',sha+':refs/heads/'+branch],{cwd:run.cwd,encoding:'utf8',timeout:60000,env:{...gitEnv,GIT_ASKPASS:askpass,ROPPO_GIT_USERNAME:credential.username,ROPPO_GIT_PASSWORD:token}})
         }catch{throw Object.assign(Error('Repository push did not confirm success; reconcile the remote head before retrying'),{diagnostic:{operation:'tool',reason:'repository_push_unconfirmed'}})}
         finally{rmSync(scratch,{recursive:true,force:true})}
       }

@@ -170,7 +170,7 @@ export class ProcessSource extends MessageSource {
     if(this.stopped)throw Error('Plugin has stopped')
     if(this.ready)return this.ready
     readPluginPackage(this.pkg.directory,this.pkg.digest)
-    const scratch=mkdtempSync(join(tmpdir(),'agenthub-plugin-'));this.scratch=scratch
+    const scratch=mkdtempSync(join(tmpdir(),'roppo-plugin-'));this.scratch=scratch
     try{
       const runner=fileURLToPath(new URL('./plugin-worker.mjs',import.meta.url)),env:Record<string,string>={PATH:process.env.PATH??'',HOME:scratch,TMPDIR:scratch,...(this.pkg.manifest.network?networkEnvironment():{})}
       for(const path of Object.values(this.pkg.manifest.credentials)){

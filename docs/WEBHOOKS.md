@@ -71,7 +71,7 @@ const grant = {
     maxRepairs: 2, maxReplans: 2, maxTurns: 100
   },
   callback: {
-    url: 'https://consumer.example/agenthub-results',
+    url: 'https://consumer.example/roppo-results',
     secretEnv: 'RESULT_WEBHOOK_KEY',
     idempotent: true,
     events: ['goal.completed', 'goal.held', 'goal.needs_input', 'goal.cancelled'],

@@ -23,7 +23,7 @@ class Source extends MessageSource {
   async deliver(message:OutboundMessage){this.sent.push(message)}
 }
 function host(worker:(r:ModelRequest,data:any)=>Promise<any>,github?:boolean){
-  const root=mkdtempSync(join(tmpdir(),'agenthub-parity-'));roots.push(root)
+  const root=mkdtempSync(join(tmpdir(),'roppo-parity-'));roots.push(root)
   const config=configSchema.parse({stateDir:join(root,'state'),port:0,work:{sandboxDriver:'disabled'},sources:[{id:'local',kind:github===undefined?'local':'github',allowedActors:['alice'],cwd:root,...(github===undefined?{}:{repository:'test/repo',sandbox:'workspace-write',workspace:{mode:'directory'}})}]})
   const source=new Source(config.sources[0]!),requests:ModelRequest[]=[]
   if(github!==undefined){

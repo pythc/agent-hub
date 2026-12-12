@@ -79,7 +79,11 @@ type Connection={
  legacyWritesUnavailable?:boolean
 }
 const namespace='github-access',current='current'
-const secretName=(id:string,oauth=true)=>'AGENTHUB_SETUP_GITHUB_ACCESS_'+(oauth?'OAUTH_':'')+id.replaceAll('-','').toUpperCase()
+const secretName=(id:string,oauth=true)=>'ROPPO_SETUP_GITHUB_ACCESS_'+(oauth?'OAUTH_':'')+id.replaceAll('-','').toUpperCase()
+const previousSecretName=(id:string,oauth=true)=>secretName(id,oauth).replace(/^ROPPO_/, 'AGENTHUB_')
+function accessKey(secrets:Record<string,string>,id:string) {
+  return Object.hasOwn(secrets,secretName(id)) ? secretName(id) : previousSecretName(id)
+}
 const headers=(token:string)=>({Authorization:'Bearer '+token,'X-MCP-Toolsets':'issues,pull_requests'})
 const configKey='github-connection-change'
 type Access={connection:Connection;token:string}
@@ -196,7 +200,8 @@ export class GithubConnector {
   if(!connection)return {status:'disconnected' as const}
   const {account,tools,checkedAt}=connection
   const failure=this.authFailure?.id===connection.id?this.authFailure.status:undefined
-  const status=failure??(this.isOAuth(connection)&&managedSecrets(this.host.config.stateDir)[secretName(connection.id)]?'connected':'auth_required')
+  const secrets=this.isOAuth(connection)?managedSecrets(this.host.config.stateDir):{}
+  const status=failure??(secrets[accessKey(secrets,connection.id)]?'connected':'auth_required')
   const taskAccess=status!=='connected'?'account_unavailable' as const:this.host.config.work.network?'ready' as const:'network_disabled' as const
   return {status,account,tools,checkedAt,source:connection.source??'token',taskAccess,scopes:connection.scopes}
  }
@@ -212,7 +217,7 @@ export class GithubConnector {
   const connection=this.current()
   if(!connection)throw new GithubError('unconfigured')
   if(!this.isOAuth(connection))throw new GithubError('auth_required')
-  const key=secretName(connection.id),secrets=managedSecrets(this.host.config.stateDir)
+  const secrets=managedSecrets(this.host.config.stateDir),key=accessKey(secrets,connection.id)
   let token=secrets[key]
   if(!token)throw new GithubError('auth_required')
   if((connection.expiresAt??Infinity)<=Date.now()+30_000){
@@ -308,9 +313,11 @@ export class GithubConnector {
  private persist(next?:Connection,tokens?:GithubTokens,refresh=false){
   const state=this.host.config.stateDir,previous=this.current(),secrets=managedSecrets(state)
   if(previous){
-   delete secrets[secretName(previous.id,false)]
-   delete secrets[secretName(previous.id)]
-   delete secrets[secretName(previous.id)+'_REFRESH']
+   for(const key of [secretName,previousSecretName]){
+    delete secrets[key(previous.id,false)]
+    delete secrets[key(previous.id)]
+    delete secrets[key(previous.id)+'_REFRESH']
+   }
   }
   if(next && tokens){
    secrets[secretName(next.id)]=tokens.accessToken

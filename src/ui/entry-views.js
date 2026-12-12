@@ -129,8 +129,8 @@ function entryRoleHome() {
     entryHeading(
       L('Your assistant, where you work.', '在你工作的地方，使用助手。'),
       L(
-        'AgentHub takes work from your existing tools and brings results back to the same conversation.',
-        'AgentHub 从现有工具接收任务，将结果带回原会话。'
+        'Roppo takes work from your existing tools and brings results back to the same conversation.',
+        'Roppo 从现有工具接收任务，将结果带回原会话。'
       )
     ),
     add(el('div', 'entry-role-list'), use, manage)
@@ -206,7 +206,7 @@ function entryUserHome() {
     if (entries.length)
       result.push(
         entrySection(
-          L('Where AgentHub can be used', '可以在哪里使用'),
+          L('Where Roppo can be used', '可以在哪里使用'),
           L(
             'Your administrator chooses which of these are available to your team.',
             '由管理员决定为团队开通哪些入口。'
@@ -256,8 +256,8 @@ function entryHostNote() {
         'p',
         'hint',
         L(
-          'Changes apply on the computer running AgentHub. A tunnel may connect this page to a remote host.',
-          '设置作用于运行 AgentHub 的电脑。通过隧道访问时，它可能是一台远程电脑。'
+          'Changes apply on the computer running Roppo. A tunnel may connect this page to a remote host.',
+          '设置作用于运行 Roppo 的电脑。通过隧道访问时，它可能是一台远程电脑。'
         )
       )
     )
@@ -268,8 +268,8 @@ function entryOperatorAccess() {
     entryHeading(
       L('Manage your assistant', '管理你的助手'),
       L(
-        'Open the management link from the computer running AgentHub to continue.',
-        '使用运行 AgentHub 的电脑提供的管理链接继续。'
+        'Open the management link from the computer running Roppo to continue.',
+        '使用运行 Roppo 的电脑提供的管理链接继续。'
       )
     ),
     entryHostNote(),
@@ -283,8 +283,8 @@ function entryOperatorAccess() {
         'p',
         '',
         L(
-          'First deployment: run ./start.sh setup from the AgentHub folder, then open the link shown in the terminal. Existing deployments are reused.',
-          '首次部署：在 AgentHub 文件夹运行 ./start.sh setup，再打开终端提供的链接。已有部署会继续复用。'
+          'First deployment: run ./start.sh setup from the Roppo folder, then open the link shown in the terminal. Existing deployments are reused.',
+          '首次部署：在 Roppo 文件夹运行 ./start.sh setup，再打开终端提供的链接。已有部署会继续复用。'
         )
       ),
       el(
@@ -480,11 +480,11 @@ function entryDescription(id) {
       'Connect an API-mode smart bot for chats and direct messages.',
       '通过 API 模式智能机器人接入群聊和私聊。'
     ],
-    codex: ['Give AgentHub work from your Codex client.', '从 Codex 客户端把任务交给 AgentHub。'],
-    cursor: ['Use AgentHub from Cursor’s agent.', '从 Cursor 的 Agent 使用 AgentHub。'],
+    codex: ['Give Roppo work from your Codex client.', '从 Codex 客户端把任务交给 Roppo。'],
+    cursor: ['Use Roppo from Cursor’s agent.', '从 Cursor 的 Agent 使用 Roppo。'],
     vscode: [
-      'Make AgentHub available to your editor assistant.',
-      '在编辑器的助手中使用 AgentHub。'
+      'Make Roppo available to your editor assistant.',
+      '在编辑器的助手中使用 Roppo。'
     ],
     workbuddy: [
       'Connect your WorkBuddy assistant through MCP.',
@@ -496,12 +496,12 @@ function entryDescription(id) {
     ],
     generic: ['Connect another compatible MCP client.', '连接其他支持 MCP 的客户端。']
   }
-  return L(...(copy[id] || ['Connect this software to AgentHub.', '将此软件接入 AgentHub。']))
+  return L(...(copy[id] || ['Connect this software to Roppo.', '将此软件接入 Roppo。']))
 }
 function entryCatalogue() {
   const result = [
     entryHeading(
-      L('Where will you use AgentHub?', '从哪里使用 AgentHub？'),
+      L('Where will you use Roppo?', '从哪里使用 Roppo？'),
       L(
         'Connect one entry at a time. Add more whenever your team needs them.',
         '一次接入一个入口，可以按团队需要继续添加。'
@@ -566,7 +566,7 @@ function renderEntrySurface() {
     return
   }
   document.documentElement.lang = lang
-  document.title = L('Connections & attention', '入口与待处理') + ' · AgentHub'
+  document.title = L('Connections & attention', '入口与待处理') + ' · Roppo'
   const skip = el('a', 'skip', L('Skip to content', '跳至主要内容'))
   skip.href = '#main'
   const logo = action(
@@ -578,7 +578,7 @@ function renderEntrySurface() {
     },
     'entry-brand'
   )
-  logo.replaceChildren(add(el('span', 'brand-mark'), icon('brand')), el('strong', '', 'AgentHub'))
+  logo.replaceChildren(add(el('span', 'brand-mark'), icon('brand')), el('strong', '', 'Roppo'))
   const header = add(
     el('header', 'entry-header'),
     logo,

@@ -3247,7 +3247,7 @@ export class Runtime {
     const ticket = this.store.tickets.get(id)
     if (!ticket) throw new Error('Unknown work')
     const source = this.sources.get(ticket.mandate.actor.source)!.config
-    const existing=this.store.get<Run>('run',id);if(this.model.describe&&!this.model.describe(existing?.threadId).nativeTakeover)throw Error('This backend has no native desktop takeover. Use stop/steer, resource history and an explicit follow-up in AgentHub.')
+    const existing=this.store.get<Run>('run',id);if(this.model.describe&&!this.model.describe(existing?.threadId).nativeTakeover)throw Error('This backend has no native desktop takeover. Use stop/steer, resource history and an explicit follow-up in Roppo.')
     if(['delivering','merging'].includes(this.store.get<Run>('run',id)?.phase??''))throw Error('Wait for the current delivery to finish before taking over')
     const run: Run = { ticketId: id, assignmentId: latestAssignment(ticket)!.id, cwd: source.cwd, ...this.store.get<Run>('run', id), phase: 'human' }
     this.store.put('run', id, run)

@@ -30,15 +30,15 @@
   --settings-heat: #517b61;
   --settings-thumb: #fff;
   --settings-ui-delta: 0px;
-  --grok-surface: var(--settings-paper);
-  --grok-ink: var(--settings-ink);
-  --grok-muted: var(--settings-muted);
-  --grok-line: #e5e5ef;
-  --grok-track: var(--settings-track);
-  --grok-hover: var(--settings-control);
-  --grok-active: var(--settings-on);
-  --grok-on-active: var(--settings-on-ink);
-  --grok-switch-track: #e5e5ea;
+  --roppo-surface: var(--settings-paper);
+  --roppo-ink: var(--settings-ink);
+  --roppo-muted: var(--settings-muted);
+  --roppo-line: #e5e5ef;
+  --roppo-track: var(--settings-track);
+  --roppo-hover: var(--settings-control);
+  --roppo-active: var(--settings-on);
+  --roppo-on-active: var(--settings-on-ink);
+  --roppo-switch-track: #e5e5ea;
 }
 
 [data-settings-theme='dark'] .settings-dialog {
@@ -60,8 +60,8 @@
   --settings-focus: #81b9f4;
   --settings-heat: #8bb39a;
   --settings-thumb: #fbfbfc;
-  --grok-line: #414145;
-  --grok-switch-track: #46464a;
+  --roppo-line: #414145;
+  --roppo-switch-track: #46464a;
 }
 
 .settings-dialog::backdrop { background: transparent; }
@@ -209,7 +209,7 @@
 }
 .settings-row-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .settings-row-title { font-size: calc(13px + var(--settings-ui-delta)); font-weight: 500; line-height: 1.4; }
-.settings-row-description, .settings-dialog .grok-accordion-description {
+.settings-row-description, .settings-dialog .roppo-accordion-description {
   display: block;
   margin-top: 2px;
   color: var(--settings-muted);
@@ -219,7 +219,7 @@
   overflow-wrap: anywhere;
 }
 .settings-row-description { white-space: pre-wrap; }
-.settings-row-icon, .settings-option-icon, .settings-dialog .grok-accordion-icon {
+.settings-row-icon, .settings-option-icon, .settings-dialog .roppo-accordion-icon {
   display: grid;
   place-items: center;
   flex: none;
@@ -261,10 +261,10 @@
   background: var(--settings-hover);
 }
 .settings-select { display: inline-flex; min-width: 0; max-width: 100%; }
-.settings-dialog .grok-accordion-row { display: flex; align-items: center; padding: 0 0 0 1px; }
-.settings-dialog .grok-accordion-row > button { flex: 1; min-height: 58px; border-radius: 12px; }
-.settings-dialog .grok-accordion-row > button:hover { background: var(--settings-hover); }
-.settings-dialog .grok-accordion-action {
+.settings-dialog .roppo-accordion-row { display: flex; align-items: center; padding: 0 0 0 1px; }
+.settings-dialog .roppo-accordion-row > button { flex: 1; min-height: 58px; border-radius: 12px; }
+.settings-dialog .roppo-accordion-row > button:hover { background: var(--settings-hover); }
+.settings-dialog .roppo-accordion-action {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -272,7 +272,7 @@
   font-size: 12px;
   color: var(--settings-muted);
 }
-.settings-dialog .grok-accordion-extra { flex: none; margin-right: 15px; }
+.settings-dialog .roppo-accordion-extra { flex: none; margin-right: 15px; }
 .settings-drawer {
   border-top: 1px solid var(--settings-line);
   padding: 15px 16px;
