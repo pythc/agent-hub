@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roppo 记忆检索实验 · 2026.12.12</title>
+<style>
+*{box-sizing:border-box}body{--ink:#162e33;--muted:#50656a;--teal:#067965;--rust:#a54222;--line:#d9e1df;margin:0;color:var(--ink);background:#f6f8f6;font:16px/1.7 system-ui,"PingFang SC",sans-serif}
+main,header>div,footer{width:min(1090px,92%);margin:auto}header{color:white;background:#143b3c;padding:44px 0 42px}h1{font-size:clamp(28px,4vw,44px);line-height:1.24;margin:13px 0;letter-spacing:-.02em;text-wrap:balance}h2{font-size:23px;line-height:1.38;margin:0 0 12px}header p{color:#caddd7;max-width:850px;margin:8px 0 0}.kicker{font:600 13px/1.5 ui-monospace,monospace;color:#98e5c9;letter-spacing:.07em}nav{display:flex;flex-wrap:wrap;gap:10px 24px;margin:22px 0 0}a{color:var(--teal);text-underline-offset:4px}nav a{color:#d4f9eb;font-size:14px}
+section{margin:25px 0;padding:26px 30px;background:white;border:1px solid var(--line);border-radius:11px}p{margin:10px 0}section p,footer{color:var(--muted);font-size:15px}.filters{display:flex;align-items:flex-end;flex-wrap:wrap;gap:10px 20px;margin:20px 0}label{font-size:13px;color:var(--muted)}select{display:block;font:inherit;font-size:15px;color:var(--ink);padding:8px 11px;background:#fafcfb;border:1px solid #b7c7c3;border-radius:5px;max-width:100%;margin-top:4px}label{max-width:100%}
+.scroller{overflow-x:auto}table{font-variant-numeric:tabular-nums;border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}thead{color:var(--muted);background:#edf3f0}td,th{text-align:right;padding:9px 12px;border-bottom:1px solid #e9eeeb}th:first-child,td:first-child{text-align:left}tbody tr:hover{background:#f3f7f6}.barcell{width:50%;min-width:110px}.track{background:#edf1f0;height:10px;border-radius:2px;overflow:hidden}.bar{background:#328579;height:100%}.pos{color:var(--teal);font-weight:650}.neg{color:var(--rust);font-weight:650}.hi{background:#e9f6ef}strong{color:var(--ink)}.note{border-left:3px solid var(--teal);padding:7px 14px;background:#f4f8f6}details{margin:15px 0 0}summary{cursor:pointer;color:var(--teal)}footer{padding:0 0 36px}.charttext{font-variant-numeric:tabular-nums}.copy{max-width:900px}section .overline{font:600 12px/1.4 ui-monospace,monospace;color:var(--teal);margin:0 0 10px;letter-spacing:.08em}
+@media(max-width:650px){#deltas td,#deltas th{white-space:normal;min-width:62px;padding:7px 4px;font-size:12px;line-height:1.5}#deltas td:nth-child(2),#deltas th:nth-child(2){min-width:34px}#deltas td:nth-child(n+3) span{display:block;min-width:80px;max-width:114px;margin-left:auto}section{padding:17px 13px}header{padding:28px 0}td,th{padding:8px}h2{font-size:21px}.filters{gap:8px}.barcell{min-width:65px}select{font-size:14px}}@media print{body{background:white}section{break-inside:avoid}nav{display:none}}
+</style>
+<header><div><div class="kicker">ROPPO　/　MEMORY LAB　　2026.12.12</div>
+<h1>找齐每一句，<span style="display:inline-block">还是找全不同证据？</span></h1>
+<p>10 个公开基准 · 11,610 道检索题 · 108 道合成问答题。所有方法独立运行，比较的是同一问题下的结果。评分粒度会改变方法之间的差距。</p>
+<nav><a href="#impact">评分影响</a><a href="#public">基准排名</a><a href="#reader">真实问答</a><a href="#cases">逐题核对</a></nav></div></header>
+<main>
+<section id="impact"><div class="overline">01　/　EVIDENCE</div><h2>同一份排名，两种评分</h2>
+<p class="copy">按句看每条相关发言。按段只奖励同一会话内连续标注的第一条命中，重复命中仍占名次。假设第 5、6、30 句有关，找回 5 和 6 会命中两句，但只覆盖一段。</p>
+<div class="filters"><label>比较对象<select id="contrast"><option value="smooth|turn">上下文平滑 − 单句向量</option><option value="volume|smooth">上下文相关核 − 上下文平滑</option><option value="volume|turn">上下文相关核 − 单句向量</option><option value="volume|defer">上下文相关核 − 推迟相邻句</option><option value="volume|semantic">上下文相关核 − 语义相关核</option><option value="volume|stationary">上下文相关核 − 固定时间相关核</option></select></label><label>证据条件<select id="subset"><option value="all">全部可评分题</option><option value="multiple_runs">至少两个不同段落</option></select></label></div>
+<div class="scroller" id="deltas"></div>
+<p>上表为 nDCG@10 差值，量表为 0 到 100。括号内是配对抽样的 95% 区间。正数代表前一种方法更高。区间未做多重检验校正，验证集和训练集仅作探索。</p>
+<p class="note">Timl 中文的平滑增益从按句的 <strong>+9.70</strong> 分变为按段的 <strong>−0.98</strong> 分。段内可能有两条都需要的事实，两种指标都不能单独代表用户体验。</p></section>
+<section id="public"><div class="overline">02　/　RETRIEVAL</div><h2>分基准查看独立方法</h2>
+<div class="filters"><label>公开数据<select id="dataset"></select></label><label>指标<select id="metric"><option value="ndcg10">nDCG@10 · 按排名计分</option><option value="run_ndcg10">按段 nDCG@10</option><option value="recall5">前五条证据召回率</option><option value="all5">前五条取全率</option><option value="run_all5">前五条覆盖全部证据段</option><option value="hit1">首条命中率</option><option value="hit5">前五条至少一次命中</option><option value="mrr10">MRR@10</option></select></label></div>
+<p id="size"></p><div class="scroller" id="ranking"></div><p>排序中位耗时以微秒计，未含编码、索引构建或生成。问答质量另见下表。单块文档上的两种名次修正与普通余弦等价。每个数据集仅显示适用方法。</p>
+</section>
+<section id="reader"><div class="overline">03　/　MUSE EMBER 1.1</div><h2>实际回答和检索覆盖分开看</h2><p>资料完全虚构，模型无历史。除全文及六条置顶外，每题最多提供五条原文。正例按指定值计分，无答案题须明确回答“不知道”。</p>
+<div class="filters"><label>题组<select id="set"></select></label><label>问题类型<select id="kind"></select></label></div>
+<div class="scroller" id="qa"></div>
+<p>840 个问答条件中首轮缺失 17 个，补跑后仍有 1 次自主查找没有完成，均按对应轮未答对计。首轮含阶段内部重试。最终成绩保留相同方法补跑结果。“正例证据齐全”只在有答案的题目上计算。调用数只包括留存记录内成功完成的模型步骤，不能视为完整费用。</p>
+<p class="note">在编号题中固定原文和查询，只把每个会话从中间分开。上下文平滑取全相邻两条证据的题数从 <strong>12/12</strong> 降到 <strong>0/12</strong>，反转会话内顺序保持 <strong>12/12</strong>。这次补测只核对候选。</p>
+</section>
+<section id="cases"><div class="overline">04　/　CASEBOOK</div><h2>逐题核对模型原答</h2>
+<div id="casecontent"><label>从上方题组选择一道问题<select id="question"></select></label><p id="gold"></p><div class="scroller" id="detail"></div></div></section>
+<footer>实验按可见内容快照独立运行。未改动产品排序或本机 4393。所有公开任务分数按本地证据协议计算。<a href="https://github.com/pythc/agent-hub/tree/codex/roppo-memory-lab-20261212/tools/memory-lab">查看分支上的协议、数据来源和复现步骤</a></footer>
+</main>
+<script type="application/json" id="records">/*EXPERIMENT_DATA*/</script>
+<script>
+const data=JSON.parse(document.getElementById("records").textContent);
+const $=id=>document.getElementById(id);
+const names={lme:'LongMemEval-S',locomo:'LoCoMo','timl-zh':'Timl 中文','timl-en':'Timl 英文','perlt-dialogue':'PerLTQA 中文对话',qmsum:'QMSum 测试','qmsum-val':'QMSum 验证','qmsum-train':'QMSum 训练',scifact:'SciFact',scidocs:'SCIDOCS',nfcorpus:'NFCorpus',arguana:'ArguAna',fiqa:'FiQA',diagnostic:'改写与编号 · 36 题',collision:'近似干扰 · 24 题',dialogue:'跨轮指代 · 24 题',pairs:'两条证据 · 24 题'};
+const method={recent:'末尾窗口',literal:'字面匹配',bm25:'BM25',cosine:'纯向量 · 最大余弦',tail1:'块名次修正 1',tail3:'块名次修正 3',erase:'去除已选方向',shared:'去除共享方向',turn:'单句向量',pair:'前一句与当前句',fixed:'固定衰减',carry:'历史名次衰减',placebo:'随机衰减',scrambled:'会话内乱序',smooth:'上下文平滑',bridge:'两侧一致性',volume:'上下文相关核',semantic:'语义相关核',stationary:'固定时间相关核',defer:'推迟相邻句',full:'全文阅读',pinned:'固定置顶',field:'精确字段',agent:'模型自主查找'};
+function menu(id,values,dict={}){const sel=$(id);sel.replaceChildren();for(const v of values)sel.add(new Option(dict[v]||v,v))}
+function node(tag,text,cls){const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el}
+function table(id,cols,rows){const t=node('table');let head=t.createTHead().insertRow();for(const c of cols)head.append(node('th',c));let body=t.createTBody();for(const row of rows){let tr=body.insertRow();for(const x of row){let td=tr.insertCell();if(x instanceof Node)td.append(x);else td.textContent=x;if(x?.className==='track')td.className='barcell'}}$(id).replaceChildren(t)}
+const val=v=>(100*Number(v)).toFixed(2),diff=v=>(Number(v)>0?'+':'')+val(v),f=(x,y)=>x+' / '+y;
+function change(r){if(!r)return '—';const txt=diff(r.delta)+(r.low===''?'':'　['+diff(r.low)+', '+diff(r.high)+']');return node('span',txt,+r.delta>=0?'pos':'neg')}
+function impact(){const [m,c]=$('contrast').value.split('|');const rs=data.spans.filter(r=>r.method===m&&r.control===c&&r.subset===$('subset').value);
+table('deltas',['数据','题数','按句差值与区间','按段差值与区间'],rs.filter(r=>r.metric==='ndcg10').map(r=>[names[r.dataset],r.n,change(r),change(rs.find(x=>x.dataset===r.dataset&&x.metric==='run_ndcg10'))]))}
+function rank(){let name=$('dataset').value;let byrun=data.spans.filter(r=>r.dataset===name&&r.subset==='all'&&r.control==='turn');for(const opt of $('metric').options)opt.disabled=!byrun.length&&opt.value.startsWith('run_');if($('metric').selectedOptions[0].disabled)$('metric').value='ndcg10';
+const metric=$('metric').value,c=data.counts.find(r=>r.dataset===name);$('size').textContent='纳入 '+c.scored+' 题，排除 '+c.excluded+' 题。按 0 到 100 分降序显示。';
+const rows=data.scores.filter(r=>r.dataset===name).map(r=>({...r,number:metric.startsWith('run_')?Number(byrun.find(s=>s.method===r.method&&s.metric===metric).estimate):Number(r[metric])})).sort((a,b)=>b.number-a.number);
+table('ranking',['方法','得分','相对满分','中位耗时 μs'],rows.map(r=>{let track=node('div',null,'track'),b=node('div',null,'bar');b.style.width=val(r.number)+'%';track.append(b);return [method[r.method],val(r.number),track,(+r.median_us).toFixed(1)]}))}
+function qa(){let name=$('set').value,kind=$('kind').value,rs=data.reader.filter(r=>r.dataset===name&&r.kind===kind).sort((a,b)=>b.correct-a.correct);table('qa',['方法','首轮答对','最终答对','正例证据齐全','平均条数','调用数'],rs.map(r=>[method[r.method],r.initial_correct===''?'—':f(r.initial_correct,r.n),f(r.correct,r.n),+r.answerable?f(r.all_support,r.answerable):'—',(+r.avg_count).toFixed(1),r.calls]));
+if(data.cases.length){let q=new Map(data.cases.filter(r=>r.dataset===name&&(kind==='all'||r.kind===kind)).map(r=>[r.idx,r.question]));menu('question',[...q.keys()],Object.fromEntries(q));detail()}else $('casecontent').textContent='逐题记录随复现包提供。'}
+function detail(){let rs=data.cases.filter(r=>r.dataset===$('set').value&&r.idx===Number($('question').value));if(!rs.length)return;
+$('gold').textContent='正确证据编号 '+(rs[0].evidence.join('、')||'无')+'　预期值或匹配表达式 '+(rs[0].expected||'不知道');
+table('detail',['方法','模型回答','结果','取回的资料编号（从 0 开始）'],rs.map(r=>[method[r.method],r.failed?'请求失败':r.answer,node('span',r.correct?'答对':'未答对',r.correct?'pos':'neg'),r.failed?'未完成':r.method==='full'?'全部 '+r.count+' 条':r.selected.join('、')||'无']))}
+function set(){menu('kind',['all',...new Set(data.reader.filter(r=>r.dataset===$('set').value&&r.kind!=='all').map(r=>r.kind))],{all:'全部类型'});qa()}
+menu('dataset',data.counts.map(r=>r.dataset),names);$('dataset').value='timl-zh';menu('set',['pairs','dialogue','collision','diagnostic'],names);
+for(const [id,fn] of Object.entries({dataset:rank,metric:rank,contrast:impact,subset:impact,set,kind:qa,question:detail}))$(id).addEventListener('change',fn);
+impact();rank();set();
+</script></html>

@@ -61,13 +61,15 @@ python3 spans.py --data "$R/data" --runs "$R/runs" --out "$R/summary"
 python3 reader_cases.py --model "$R/data/zh" --device "$DEVICE" --out "$R/reader"
 python3 dialogue_cases.py --model "$R/data/zh" --device "$DEVICE" --out "$R/dialog"
 python3 pairs.py --model "$R/data/zh" --device "$DEVICE" --out "$R/pairs"
+python3 boundaries.py --model "$R/data/zh" --device "$DEVICE" --cases "$R/pairs" --out "$R/summary"
 for dir in reader dialog pairs; do
-  node reader.mjs "$R/$dir" ./example_adapter.mjs 2
+  node reader.mjs "$R/$dir" ./example_adapter.mjs 2 >> "$R/$dir/reader.log" 2>&1
 done
 python3 score_reader.py --out "$R/summary" "$R/reader" "$R/dialog" "$R/pairs"
+python3 explore.py "$R/summary" "$R/report.html"
 ```
 
-模型条件按键的哈希打散。每阶段最多三次尝试。失败时同一命令会仅补未完成项，内容或模型标识变化则拒绝混跑。更改适配器、模型参数或实验协议时须换目录。同一次成功记录中的 `calls` 和 `bytes` 不含废弃请求或早前失败的整题尝试。`ms` 是该次作答任务耗时，包含其内部重试。`score_reader.py` 会检查计划查找轨迹、候选编号及缺项。作答不是确定过程，建议复核留存的原始输出并独立重复。
+模型条件按键的哈希打散。每阶段最多三次尝试。失败时同一命令会仅补未完成项，内容或模型标识变化则拒绝混跑。更改适配器、模型参数或实验协议时须换目录。若保留从首次运行开始的完整追加日志，`initial_misses` 和 `initial_correct` 会把每次调用已尝试三次仍未完成的首轮任务单独计入，缺失按未答对处理。同一次成功记录中的 `calls` 和 `bytes` 不含废弃请求或早前失败的整题尝试。`ms` 是该次作答任务耗时，包含其内部重试。`score_reader.py` 会检查计划查找轨迹、候选编号及缺项。默认遇到缺项即退出。复核本次留存记录时，须额外给评分命令加 `--count-failures`，它只接受末次日志明确报告的失败，把这些项留在分母、按答错处理，耗时和平均资料量仅基于取得输出的条件。作答不是确定过程，建议复核留存的原始输出并独立重复。
 
 ## 如何读结果
 
@@ -75,6 +77,7 @@ python3 score_reader.py --out "$R/summary" "$R/reader" "$R/dialog" "$R/pairs"
 - `intervals.csv` 记录配对比较，`permutations.csv` 给出 32 个独立会话内乱序的范围。仅对评估指标计算均值，未将任何多次排序用于生成候选。
 - `layout.csv` 按证据数量和位置做事后分组。2 至 5 条且至少两条在同一会话相邻，标作 adjacent。其余同数量记作 separated。超过五条时无法五条取全。
 - `spans.csv` 将同一会话内连续的金标位置视为一段。首条命中得分，重复命中保留原名次但不再得分。用理想段数归一化。`run_all5` 衡量每段至少一条，`all5` 要求每条都出现。它们对应不同信息需求。空区间表示没计算，零差异则表示估计差异为零。
+- `boundaries.csv` 在固定查询和内容下对切断或反转会话关系做一次额外的候选覆盖复核，未再次调用生成模型。
 - `reader.csv` 区分答对、资料齐全和两者同时满足。正例按指定片段或正则匹配，无答案题须明确答“不知道”。成对编号要求两者按题目顺序出现。`answers.json` 仅由评分脚本在运行目录生成。
 
 ## 数据和相关工作

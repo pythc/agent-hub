@@ -1,0 +1,14 @@
+dataset,total,scored,excluded,reasons
+lme,500,470,30,"{""abstention"": 30}"
+locomo,1986,1527,459,"{""unresolved"": 13, ""adversarial"": 446}"
+timl-zh,979,849,130,"{""abstention"": 130}"
+timl-en,736,678,58,"{""abstention"": 58}"
+perlt-dialogue,2838,2838,0,{}
+qmsum,281,244,37,"{""general"": 37}"
+qmsum-val,272,237,35,"{""general"": 35}"
+qmsum-train,1257,1095,162,"{""general"": 162}"
+scifact,300,300,0,{}
+nfcorpus,323,323,0,{}
+arguana,1406,1401,5,"{""unresolved"": 5}"
+scidocs,1000,1000,0,{}
+fiqa,648,648,0,{}

@@ -16,7 +16,7 @@ from spans import distinct
 from audit import layout
 from volume import correlation, volume_order, deferred_order
 from pairs import trial
-from score_reader import judge
+from score_reader import judge, records
 
 
 class Separation(unittest.TestCase):
@@ -194,6 +194,30 @@ class Measurement(unittest.TestCase):
         self.assertFalse(judge(None,'不知道，也许是 A'))
         self.assertTrue(judge('abc|def','ABC'))
         self.assertFalse(judge('abc|def','不知道'))
+
+    def test_model_failures_remain_in_denominator(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import json
+        with TemporaryDirectory() as d:
+            folder = Path(d)
+            sample = dict(name='demo',docs=['x'],queries=['q'],selections={'literal':[[0]]})
+            log = 'pending 2\nincomplete demo/0/agent\n{ completed: 1, failed: 1 }\n'
+            r = dict(runId='r',modelId='mock',key='demo/0/literal',output='不知道',
+                     ids=[0],calls=1,probes=[],bytes=1,retries=0,ms=1)
+            (folder/'inputs.json').write_text(json.dumps([sample]))
+            (folder/'labels.json').write_text(json.dumps({'demo':[dict(kind='negative',text='q',expected=None)]}))
+            (folder/'responses.jsonl').write_text(json.dumps(r))
+            (folder/'reader.log').write_text(log)
+            with self.assertRaises(ValueError):
+                list(records(folder))
+            a,b = list(records(folder,True))
+            self.assertTrue(a['correct'])
+            self.assertTrue(b['failed'])
+            self.assertFalse(b['correct'])
+            (folder/'reader.log').write_text(log.replace('failed: 1','failed: 0'))
+            with self.assertRaises(ValueError):
+                list(records(folder,True))
 
     def test_partial_multisource(self):
         r = metrics([2,1],{1:1,0:1})
