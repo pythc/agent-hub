@@ -1,10 +1,7 @@
 """Run with python3 -m unittest -v from tools/memory-lab."""
 import itertools
-import json
-import tempfile
 import unittest
 from collections import Counter
-from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -15,6 +12,10 @@ from evaluate import evaluate, metrics
 from retrievers import (TextIndex, VectorIndex, TurnIndex, best, path_smooth, rank_cdf,
                         turn_vectors, tail_order, SPARSE, VECTOR, TURN)
 from summarize import interval
+from spans import distinct
+from audit import layout
+from volume import correlation, volume_order
+from score_reader import judge
 
 
 class Separation(unittest.TestCase):
@@ -131,7 +132,49 @@ class Geometry(unittest.TestCase):
             np.testing.assert_array_equal(path_smooth(x[:1],method,rng),x[:1])
 
 
+    def test_covariance_columns_and_pivots(self):
+        for n in (1,2,3,7,21):
+            x = np.eye(n)
+            d = np.diff(x,axis=0)
+            g = np.linalg.inv(x+d.T@d)
+            g /= np.linalg.norm(g,axis=1,keepdims=True)
+            np.testing.assert_allclose(np.stack([correlation(n,i) for i in range(n)]),g@g.T,
+                                       rtol=1e-10,atol=1e-12)
+
+    def test_conditional_volume_matches_full_determinant(self):
+        x = np.eye(9)
+        q = np.random.default_rng(41).normal(size=9)
+        h = turn_vectors(x,[1]*9,(0,2,3),'smooth')
+        z = h @ q
+        w = np.exp((z-z.mean())/(2*z.std()))
+        kernel = np.outer(w,w)*(h@h.T)
+        chosen = []
+        for _ in range(len(q)):
+            def score(i):
+                rows = chosen+[i]
+                return np.linalg.slogdet(kernel[np.ix_(rows,rows)])[1]
+            chosen.append(max(set(range(9))-set(chosen),key=score))
+        self.assertEqual(volume_order(h,q,(0,2,3),12),chosen)
+        self.assertEqual(volume_order(x,q,tuple(range(9)),4),best(q,4))
+        self.assertEqual(len(set(volume_order(x,np.ones(9),(0,),20))),9)
+
+
 class Measurement(unittest.TestCase):
+    def test_run_credit_preserves_gaps_and_boundaries(self):
+        self.assertEqual(layout({1,2},(0,2)),'separated')
+        self.assertEqual(layout({1,2},(0,)),'adjacent')
+        self.assertEqual(layout(set(range(6)),(0,)),'over_budget')
+        self.assertEqual(distinct([0,1,2],{0,1,2},(0,2))['run_count'],2)
+        r = distinct([0,1,2,4,5,6],{0,1,6},(0,))
+        self.assertAlmostEqual(r['run_ndcg10'],(1+1/np.log2(7))/(1+1/np.log2(3)))
+        self.assertEqual((r['run_count'],r['run_recall5'],r['run_all5']),(2,.5,0))
+
+    def test_abstention_and_value_scoring(self):
+        self.assertTrue(judge(None,'不知道。'))
+        self.assertFalse(judge(None,'不知道，也许是 A'))
+        self.assertTrue(judge('abc|def','ABC'))
+        self.assertFalse(judge('abc|def','不知道'))
+
     def test_partial_multisource(self):
         r = metrics([2,1],{1:1,0:1})
         self.assertEqual((r['recall5'],r['all5'],r['hit5'],r['mrr10']),(.5,0,1,.5))

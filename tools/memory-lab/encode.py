@@ -1,7 +1,6 @@
 """Encode text only. Cache is local, reusable by pure single-encoder experiments."""
 import argparse
 import hashlib
-import json
 import os
 from pathlib import Path
 from time import perf_counter

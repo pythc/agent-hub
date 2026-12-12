@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 
 import numpy as np
+from volume import volume_order
 from scipy.special import gammaln
 
 
@@ -178,7 +179,7 @@ class VectorIndex:
 
 
 # Causal turn representation experiments. A turn has only one indexed vector.
-SNAPSHOT = ('scrambled', 'smooth', 'bridge')
+SNAPSHOT = ('scrambled', 'smooth', 'bridge', 'volume')
 TURN = ('turn', 'pair', 'fixed', 'placebo', 'carry') + SNAPSHOT
 
 
@@ -258,9 +259,13 @@ def path_smooth(x, method, rng):
 
 class TurnIndex:
     def __init__(self, chunks, lengths, starts, method):
+        self.method = method
+        self.starts = tuple(starts)
         self.matrix = turn_vectors(chunks, lengths, starts, method)
 
     def search(self, query, k=10, excluded=-1):
         if excluded >= 0:
             raise ValueError('prepare only the permitted session first')
+        if self.method == 'volume':
+            return volume_order(self.matrix, query, self.starts, k)
         return best(self.matrix @ query, k)
