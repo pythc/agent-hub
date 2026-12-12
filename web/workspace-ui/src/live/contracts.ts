@@ -63,6 +63,7 @@ export interface RoomPost {
   text: string;
   mentions?: string[];
   everyone?: boolean;
+  privateReply?: true;
   replyTo?: string;
   attachments?: string[];
   answers?: string[];
@@ -85,6 +86,7 @@ export interface RoppoRoomView {
     replyTo?: string;
     attachments?: Attachment[];
     card?: RoomCard;
+    privateReply?: true;
     deliveries: Array<{ recipientId: string; state: string }>;
   }>;
 }

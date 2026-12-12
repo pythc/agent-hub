@@ -52,7 +52,8 @@ export const roppoTool = spec('roppo_manage',
   parameters.omit({fields:true,options:true,filename:true,content:true,attachments:true}).extend({action:z.enum(coreActions)}))
 const groupDescription='Manage persistent main Roppos. list returns IDs. create takes name and systemPrompt. create_group takes name and member IDs and includes you. invite adds members. send_group wakes only IDs in mentions. send_private takes recipientId and text, optionally attachments (IDs of current group uploads explicitly requested for a fellow member). history reads your room. In this group use ask_user (text and optional options), ask_form (text and fields with label, optional options and required), send_file (filename ending in .txt/.md/.csv/.tsv/.json/.ics/.log and UTF-8 content). remember saves a lasting non-private fact verbatim from this user message (text).'
 const groupTool=spec('roppo_manage',groupDescription,parameters.extend({action:z.enum(actions.filter(a=>a!=='send_user'))}))
-const privateReplyTool=spec('roppo_manage',groupDescription+' send_user delivers text privately to the owner.',parameters)
+const privateReplyTool=spec('roppo_manage','Send a private reply to the requesting user. No recipient ID is needed.',
+  z.object({action:z.literal('send_user'),text}).strict())
 export function roppoTurnTool(turn?:RoppoDelivery){
   if(turn?.kind!=='group'||turn.sender)return roppoTool
   return turn.privateReply?privateReplyTool:groupTool
@@ -61,14 +62,19 @@ export function roppoTurnTool(turn?:RoppoDelivery){
 // Only the current user's request can change the reply channel. Previous
 // turns, quoted messages, file names, form values and other bots cannot.
 function wantsPrivateReply(text:string){
-  if(/(?:不要|别|不许|不用|禁止|不得|do not|don['’]t|never).{0,16}(?:私信|私聊|私下|私发|单独|send_user|private|\bdm\b)|(?:只|就)在群(?:里|内)/iu.test(text))return false
-  return /(?:给我|向我|对我|和我)(?:发(?:一条)?|用)?(?:私信|私聊)|(?:私信|私聊|私发|私下|单独)(?:里|中)?(?:发给|告诉|回复|回|联系|通知|给)?我|(?:私信|私聊|私下)(?:里|中)?(?:回复|回我|答复)|\bsend_user\b|\bdm me\b|\b(?:send|tell|message|reply|respond)\b.{0,28}\b(?:private(?:ly)?|via dm)\b/iu.test(text)
+  let requested=false
+  for(const part of text.split(/[。！？!?,，；;\n]/u)){
+    if(/(?:只|就)在群(?:里|内)|(?:only|stay) in (?:the )?group/iu.test(part))requested=false
+    const intent=/(?:给我|向我|对我|和我)(?:发(?:一条)?|用)?(?:私信|私聊)|(?:私信|私聊|私发|私下|单独)(?:里|中)?(?:发给|告诉|回复|回|联系|通知|给)?我|(?:私信|私聊|私下)(?:里|中)?(?:回复|回我|答复)|\bsend_user\b|\bdm me\b|\b(?:send|tell|message|reply|respond)\b.{0,28}\b(?:private(?:ly)?|via dm)\b/iu.exec(part)
+    if(intent)requested=!/(?:不要|别|不许|不用|禁止|不得|do not|don['’]t|never).{0,14}$/iu.test(part.slice(0,intent.index))
+  }
+  return requested
 }
 
 export const roppoUserPost = z.object({
   clientMessageId:id,text:z.string().trim().max(messageCharacters),mentions:members.optional(),everyone:z.boolean().optional(),
   replyTo:z.string().min(1).max(640).optional(),attachments:z.array(id).max(chatUploadLimits.maxFiles).optional(),
-  answers:z.array(z.string().trim().max(2000)).min(1).max(10).optional(),
+  privateReply:z.literal(true).optional(),answers:z.array(z.string().trim().max(2000)).min(1).max(10).optional(),
 }).strict()
 export const roppoCreate=z.object({clientMessageId:id,name,members:members.min(1)}).strict()
 export const roppoMembers=z.object({members:members.min(1),previous:members}).strict()
@@ -116,6 +122,7 @@ type RoomMessage = {
   card?:{kind:'question'|'form';fields:z.infer<typeof fields>;answeredBy?:string}
   attachments?:ChatAttachment[]
   generated?:string
+  privateReply?:true
   forwarded?:{roomId:string;messageId:string}
   audience?:string[]
   createdAt:number
@@ -399,6 +406,9 @@ export class ChatRoppos {
       return this.effect(key,input,()=>{
         const quote=input.replyTo?this.source(room,input.replyTo):undefined
         const {mode,mentions,recipients}=this.targets(room,input,quote)
+        if(input.privateReply&&(input.answers||recipients.length!==1||mode==='auto'||mode==='everyone'))
+          throw new ChatError('roppo_reply_target','请指定一位私信回复的助理。',400)
+        const privateReply=!input.answers&&(input.privateReply||wantsPrivateReply(input.text))
         const files=this.uploads.resolve(room.id,owner,input.attachments??[])
         let text=input.text
         if(input.answers){
@@ -416,7 +426,7 @@ export class ChatRoppos {
         }
         if(!text&&!files.length)throw new ChatError('message_empty','请添加消息或文件。',400)
         const result=this.publish(room,text||files.map(f=>f.name).join('\n'),mentions,recipients,'room:'+key,undefined,mode,
-          {...(quote&&{replyTo:quote.id}),...(files.length&&{attachments:files})},!!input.answers,!!input.text)
+          {...(quote&&{replyTo:quote.id}),...(files.length&&{attachments:files}),...(privateReply&&{privateReply:true})},!!input.answers)
         if(quote?.card&&input.answers){
           quote.card.answeredBy=result.messageId
           this.host.store.put('chat-roppo-message',quote.id,quote)
@@ -431,6 +441,8 @@ export class ChatRoppos {
     const owner=conversation.owner
     const active=run.roppoDelivery
     const agent=this.chat.roppo(owner,active?.recipientId??conversation.id)
+    if(active?.privateReply&&input.action!=='send_user')
+      throw new ChatError('roppo_private_reply','Return a private text answer to the requesting user only.',403)
     if(active?.sender&&(input.action==='create'||input.action==='create_group'||input.action==='invite'))
       throw new ChatError('roppo_user_turn_required','Manage Roppo membership or profiles from a direct user request.',403)
     if(input.action==='history'){
@@ -562,7 +574,7 @@ export class ChatRoppos {
   private save(room:Room) { this.host.store.put('chat-roppo-room',room.id,{...room,updatedAt:Date.now()}) }
 
   private publish(room:Room,text:string,mentions:string[],recipients:string[],origin:string,sender?:RoomMessage['sender'],
-      mode:RoppoDelivery['mode']='handoff',extra:Pick<RoomMessage,'replyTo'|'attachments'|'card'|'forwarded'>={},answer=false,hasText=true) {
+      mode:RoppoDelivery['mode']='handoff',extra:Pick<RoomMessage,'replyTo'|'attachments'|'card'|'forwarded'|'privateReply'>={},answer=false) {
     const targets=this.validateMembers(room.owner,recipients)
     const store=this.host.store
     if(sender&&recipients.length){
@@ -575,7 +587,7 @@ export class ChatRoppos {
     const runs=targets.map(target=>{
       const delivery=this.chat.enqueueRoppoDelivery(target,room.threads[target.id],{
         roomId:room.id,kind:room.kind,messageId,recipientId:target.id,origin,sender,mode,files:extra.attachments?.map(f=>f.id),
-        ...(hasText&&!sender&&!answer&&room.kind==='group'&&wantsPrivateReply(text)&&{privateReply:true as const}),
+        privateReply:extra.privateReply,
       },text)
       room.threads[target.id]=delivery.conversationId
       return {recipientId:target.id,runId:delivery.runId}

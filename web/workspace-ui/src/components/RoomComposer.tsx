@@ -1,4 +1,4 @@
-import { AtSign, Paperclip, X } from 'lucide-react';
+import { AtSign, LockKeyhole, Paperclip, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { SendShortcut } from '../../../chat/send-shortcut';
 import { chat, request } from '../live/api';
@@ -15,6 +15,7 @@ export function RoomComposer({ view, sendShortcut, quote, clearQuote, onSend, on
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+  const [privateReply, setPrivateReply] = useState(false);
   const [files, setFiles] = useState<Attachment[]>([]);
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
@@ -25,6 +26,7 @@ export function RoomComposer({ view, sendShortcut, quote, clearQuote, onSend, on
   const shown = members.filter(m => !tag?.[1] || [m.name, m.id].join(' ').toLowerCase().includes(tag[1].toLowerCase()));
   const canSend = !pending && (!!draft.trim() || !!files.length);
   const menu = (editing || !!tag) && !quote;
+  const canChoosePrivate = !!quote || (picked.length === 1 && picked[0] !== 'everyone');
   useEffect(() => {
     const controller = new AbortController();
     request<{ attachments: Attachment[] }>(url, { signal: controller.signal }).then(result => {
@@ -33,6 +35,7 @@ export function RoomComposer({ view, sendShortcut, quote, clearQuote, onSend, on
     return () => controller.abort();
   }, [url]);
   useEffect(() => {
+    setPrivateReply(false);
     if (quote) { setPicked([]); setEditing(false); field.current?.focus(); }
   }, [quote]);
   const transact = async (work: () => Promise<void>) => {
@@ -48,13 +51,15 @@ export function RoomComposer({ view, sendShortcut, quote, clearQuote, onSend, on
     void transact(async () => {
       await onSend({
         text: draft.trim(),
+        ...(canChoosePrivate && privateReply && { privateReply: true as const }),
         ...(quote ? { replyTo: quote.id } : picked.includes('everyone') ? { everyone: true } : picked.length ? { mentions: picked } : {}),
         ...(files.length ? { attachments: files.map(f => f.id) } : {}),
       });
-      setDraft(''); setPicked([]); setFiles([]); setEditing(false); clearQuote();
+      setDraft(''); setPrivateReply(false); setPicked([]); setFiles([]); setEditing(false); clearQuote();
     });
   };
   const toggle = (id: string) => {
+    setPrivateReply(false);
     setPicked(prev => prev.includes(id) ? prev.filter(v => v !== id)
       : id === 'everyone' ? [id] : [...prev.filter(v => v !== 'everyone'), id]);
     if (tag) setDraft(draft.slice(0, tag.index).trimEnd());
@@ -114,7 +119,12 @@ export function RoomComposer({ view, sendShortcut, quote, clearQuote, onSend, on
         </button>
         <button className="room-icon" type="button" disabled={pending || !!quote} aria-label="选择提及的助理"
           title="选择提及的助理" onClick={() => setEditing(!editing)}><AtSign size={17} /></button>
-        <small>{pending ? '处理中…' : quote ? '定向回复' : picked.length || tag ? '指定助理回复' : '助理自主接话'}</small>
+        {canChoosePrivate && <button type="button" className="room-icon room-private-option" aria-pressed={privateReply}
+          disabled={pending} title="你的提问仍在群里，助理只在私聊回复" onClick={() => setPrivateReply(value => !value)}>
+          <LockKeyhole size={13} />私信回复
+        </button>}
+        <small>{pending ? '处理中…' : privateReply && canChoosePrivate ? '提问公开，回复私信'
+          : quote ? '定向回复' : picked.length || tag ? '指定助理回复' : '助理自主接话'}</small>
         <ChatComposerSend disabled={!canSend} shortcut={sendShortcut} onSend={submit} />
       </div>
     </div>

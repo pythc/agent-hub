@@ -6047,7 +6047,7 @@ it('routes Roppo group attachments, question and form answers to the correct bot
       const result=await req.onTool!('roppo_manage',input,key)
       expect(result.success,JSON.stringify(result.contentItems)).toBe(true)
     }
-    if(message==='读文件并私信我'){
+    if(message==='读文件并发问题卡'){
       const file=d.attachments[0]
       const content=await req.onTool!('direct_attachment',{id:file.id,offset:0},randomUUID())
       expect(content.success).toBe(true)
@@ -6057,7 +6057,6 @@ it('routes Roppo group attachments, question and form answers to the correct bot
       await call(question,key)
       await call({action:'ask_form',text:'Details',fields:[{label:'City'},{label:'Color',options:['red','blue']}]})
       await call({action:'send_file',filename:'result.csv',content:'name,value\norange,91'})
-      await call({action:'send_user',text:'private follow-up'})
       return '[[SILENT]]'
     }
     return 'received '+message
@@ -6067,7 +6066,7 @@ it('routes Roppo group attachments, question and form answers to the correct bot
   const group=()=>rooms.create('owner',{name:'group',clientMessageId:randomUUID(),members:[f.c.id,peer.id]})
   const a=group(),b=group()
   const upload=await rooms.uploads.upload(a.id,'owner',randomUUID(),{name:'notes.txt',mimeType:'text/plain'},(async function*(){yield Buffer.from('orange 91')})())
-  const input={text:'读文件并私信我',clientMessageId:randomUUID(),attachments:[upload.id],mentions:[f.c.id]}
+  const input={text:'读文件并发问题卡',clientMessageId:randomUUID(),attachments:[upload.id],mentions:[f.c.id]}
   expect(()=>rooms.post('owner',b.id,input)).toThrow('File not found')
   expect(()=>rooms.uploads.download(a.id,'other',upload.id)).toThrow('not found')
   const post=rooms.post('owner',a.id,input)
@@ -6082,8 +6081,6 @@ it('routes Roppo group attachments, question and form answers to the correct bot
   const file=messages.find(m=>m.sender&&m.attachments)!
   expect(rooms.file('owner',a.id,file.id).data.toString()).toBe('name,value\norange,91')
   expect(()=>rooms.file('owner',b.id,file.id)).toThrow('not found')
-  expect(JSON.stringify(messages)).not.toContain('private follow-up')
-  expect(JSON.stringify(chat.view(f.c.id,'owner').messages)).toContain('private follow-up')
   for(const [id,answers] of [[question.id,['A']],[form.id,['南京','red']]] as const){
     const request={clientMessageId:randomUUID(),text:'',replyTo:id,answers:[...answers]}
     expect(()=>rooms.post('owner',a.id,{...request,answers:['bad']})).toThrow()
@@ -6152,6 +6149,11 @@ it('keeps Roppo private replies private and forwards only requested current file
       expect(await send(peer,d.attachments[0].id)).toBe(message==='请私信转发文件给同事')
       return 'ok'
     }
+    if(message==='请给我发一条私信，不要在群里复述私信。'||message==='走指定渠道'){
+      expect((await req.onTool!('roppo_manage',{action:'send_group',roomId:d.roomId,text:'wrong channel'},randomUUID())).success).toBe(false)
+      expect((await req.onTool!('roppo_manage',{action:'send_user',text:'private follow-up'},randomUUID())).success).toBe(true)
+      return 'already delivered'
+    }
     return 'only for the user'
   })
   const {chat,store}=f.h,rooms=chat.roppos
@@ -6167,6 +6169,13 @@ it('keeps Roppo private replies private and forwards only requested current file
   expect(rooms.view('owner',room.id).messages).toHaveLength(1)
   expect(chat.view(f.c.id,'owner').messages.filter(m=>m.text==='only for the user')).toHaveLength(1)
   await f.settle(f.send('你刚刚私信了我什么？'))
+  await post('请给我发一条私信，不要在群里复述私信。')
+  const option={clientMessageId:randomUUID(),text:'走指定渠道',privateReply:true as const}
+  expect(()=>rooms.post('owner',room.id,option)).toThrow('请指定')
+  const manually=rooms.post('owner',room.id,{...option,mentions:[f.c.id]})
+  await f.settle(store.get<any>('chat-roppo-message',manually.messageId).runs[0].runId)
+  expect(chat.view(f.c.id,'owner').messages.filter(m=>m.text==='private follow-up')).toHaveLength(2)
+  expect(rooms.view('owner',room.id).messages).toHaveLength(3)
   for(const text of ['不要转发文件','请私信转发文件给同事']){
     const file=await rooms.uploads.upload(room.id,'owner',randomUUID(),{name:'note.txt',mimeType:'text/plain'},(async function*(){yield Buffer.from('sample 42')})())
     const r=await post(text,[file.id])

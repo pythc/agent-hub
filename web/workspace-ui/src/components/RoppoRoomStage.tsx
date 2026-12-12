@@ -75,6 +75,7 @@ export function RoppoRoomStage({
         </div>}
       afterMessage={isGroup ? id => {
         const message = byId.get(id);
+        if (message?.privateReply && !message.sender) return <div className="room-answered">助理将在各自的私聊中回复</div>;
         if (!message?.sender) return null;
         const member = room.members.find(m => m.id === message.sender?.id);
         if (!member || member.unavailable) return <small>该助理当前不在群内</small>;

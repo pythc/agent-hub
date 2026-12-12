@@ -67,3 +67,6 @@
   border-radius: 15px; box-shadow: 0 12px 28px #17172a14;
 }
 .room-picker button, .room-picker p { width: 100%; padding: 8px 12px; border-radius: 10px; font-size: 13px; }
+.room-private-option[aria-pressed=true] { color: #174997; background: #eaf1ff; }
+.room-private-option { gap: 4px; font-size: 12px; }
+@media (max-width: 640px) { .room-private-option + small { display: none; } }
