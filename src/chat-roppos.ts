@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { ChatAttachments,chatUploadLimits,type ChatAttachment } from './chat-attachments.ts'
+import { summary,type Fact } from './roppo-recall.ts'
+import { shareable } from './roppo-learning.ts'
 import { RoppoMemory } from './roppo-memory.ts'
 import { ChatError } from './chat-errors.ts'
 import { sidebarPreviewText } from './chat-sidebar.ts'
@@ -35,6 +37,7 @@ const parameters = z.object({
 }).strict()
 const actionInput = z.discriminatedUnion('action', [
   z.object({action:z.literal('list'),offset}).strict(),
+  z.object({action:z.literal('recall'),text:text.max(400).optional(),offset}).strict(),
   z.object({action:z.literal('create'),name,systemPrompt}).strict(),
   z.object({action:z.literal('create_group'),name,members:members.min(1)}).strict(),
   z.object({action:z.literal('invite'),roomId:id,members:members.min(1)}).strict(),
@@ -48,8 +51,8 @@ const actionInput = z.discriminatedUnion('action', [
   z.object({action:z.literal('history'),roomId:id,before}).strict(),
 ])
 export const roppoTool = spec('roppo_manage',
-  'Manage persistent main Roppos. list returns IDs. create takes name and systemPrompt. create_group takes name and member IDs and includes you. invite adds members. send_group wakes only IDs in mentions. send_private takes recipientId. history reads a room you belong to. remember saves a non-sensitive lasting preference or fact for your other chats. Use text verbatim from the current user message only.',
-  parameters.omit({fields:true,options:true,filename:true,content:true,attachments:true}).extend({action:z.enum(coreActions)}))
+  'Manage persistent main Roppos. list returns IDs. create takes name and systemPrompt. create_group takes name and member IDs and includes you. invite adds members. send_group wakes only IDs in mentions. send_private takes recipientId. history reads a room you belong to. remember saves a non-sensitive lasting preference or fact for your other chats. Use text verbatim from the current user message only. recall lists your own saved facts (optional text search and offset) in a direct user chat. Never share private results.',
+  parameters.omit({fields:true,options:true,filename:true,content:true,attachments:true}).extend({action:z.enum([...coreActions,'recall'])}))
 const groupDescription='Manage persistent main Roppos. list returns IDs. create takes name and systemPrompt. create_group takes name and member IDs and includes you. invite adds members. send_group wakes only IDs in mentions. send_private takes recipientId and text, optionally attachments (IDs of current group uploads explicitly requested for a fellow member). history reads your room. In this group use ask_user (text and optional options), ask_form (text and fields with label, optional options and required), send_file (filename ending in .txt/.md/.csv/.tsv/.json/.ics/.log and UTF-8 content). remember saves a lasting non-private fact verbatim from this user message (text).'
 const groupTool=spec('roppo_manage',groupDescription,parameters.extend({action:z.enum(actions.filter(a=>a!=='send_user'))}))
 const privateReplyTool=spec('roppo_manage','Send a private reply to the requesting user. No recipient ID is needed.',
@@ -87,7 +90,7 @@ export const roppoRoomRename = z.object({name}).strict()
 
 export function roppoReadOnly(args:unknown) {
   const input=actionInput.safeParse(args)
-  return input.success&&(input.data.action==='list'||input.data.action==='history')
+  return input.success&&(input.data.action==='list'||input.data.action==='history'||input.data.action==='recall')
 }
 
 export type RoppoProfile = {name:string;systemPrompt:string}
@@ -157,7 +160,7 @@ export class ChatRoppos {
     }
   }
 
-  close() { this.listeners.clear() }
+  close() { this.memory.close();this.listeners.clear() }
 
   private notify(owner:string,notice:Notice) {
     queueMicrotask(()=>{for(const listener of this.listeners.get(owner)??[])listener(notice)})
@@ -270,6 +273,10 @@ export class ChatRoppos {
           this.host.store.put('chat-conversation',threadId,{...thread,archived:true})
         delete room.threads[member]
       }
+      for(const member of room.members.filter(id=>!next.includes(id))){
+        const bot=this.host.store.get<ChatConversation>('chat-conversation',member)
+        if(bot?.owner===owner)this.memory.leave(bot,room.id)
+      }
       room.members=next
       this.save(room)
       this.notify(owner,{type:'directory'})
@@ -308,6 +315,10 @@ export class ChatRoppos {
         const thread=store.get<ChatConversation>('chat-conversation',threadId)
         if(thread?.owner===owner&&thread.roppoDelivery?.roomId===roomId&&thread.roppoDelivery.recipientId===recipientId&&!thread.archived)
           store.put('chat-conversation',threadId,{...thread,archived:true})
+      }
+      for(const id of room.members){
+        const bot=store.get<ChatConversation>('chat-conversation',id)
+        if(bot?.owner===owner)this.memory.leave(bot,roomId)
       }
       // Older hosts enumerate only live room records, so a rollback cannot show this room again.
       store.db.prepare(`UPDATE records SET kind='chat-roppo-room-deleted',body=json_set(body,'$.deletedAt',?)
@@ -360,7 +371,7 @@ export class ChatRoppos {
     return this.uploads.roomRead(room.id,owner,parent.id,id,offset)
   }
 
-  context(owner:string,delivery:RoppoDelivery){
+  context(owner:string,delivery:RoppoDelivery,prepared?:Fact[]){
     const room=this.get(owner,delivery.roomId,delivery.recipientId)
     const bot=this.chat.roppo(owner,delivery.recipientId)
     const parent=this.source(room,delivery.messageId)
@@ -368,12 +379,15 @@ export class ChatRoppos {
     const preview=(msg:RoomMessage)=>({id:msg.id,from:msg.sender??{name:'User'},text:msg.text.slice(0,850)})
     const quote=parent.replyTo?this.source(room,parent.replyTo):undefined
     const history=this.messages(room,parent.sequence,10,bot.id,true).messages
+    const earlier=history.length===10&&history[0]!.sequence>1&&room.kind==='group'&&!parent.sender
+      ?this.messages(room,history[0]!.sequence,60,bot.id,true).messages.filter(m=>m.id!==quote?.id&&shareable(m.text)):[]
     return {
       kind:room.kind,roomId:room.id,messageId:parent.id,from:parent.sender??{name:'User'},recipientId:bot.id,
       mode:delivery.mode??'direct',name:roppoName(bot),members:this.roomInfo(room).members.map(({id,name})=>({id,name})),
       history:history.filter(msg=>msg.id!==quote?.id).map(preview),
       ...(quote&&{replyTo:{...preview(quote),fields:quote.card?.fields}}),
-      ...(!parent.sender&&{memory:this.memory.context(bot,true,parent.id)}),
+      ...(!parent.sender&&{memory:prepared??this.memory.context(bot,true,parent.id,parent.text,room.id),
+        memoryChange:this.memory.receipt(bot,parent.id),earlier:summary(earlier,parent.text)}),
       attachments:parent.attachments?.map(({id,name,mimeType,bytes})=>({id,name,mimeType,bytes})),
     }
   }
@@ -447,6 +461,11 @@ export class ChatRoppos {
       throw new ChatError('roppo_private_reply','Return a private text answer to the requesting user only.',403)
     if(active?.sender&&(input.action==='create'||input.action==='create_group'||input.action==='invite'))
       throw new ChatError('roppo_user_turn_required','Manage Roppo membership or profiles from a direct user request.',403)
+    if(input.action==='recall'){
+      if(active||run.feedback||run.resumeAssistantId||run.planApproval)
+        throw new ChatError('roppo_user_turn_required','Review memories in your direct chat only.',403)
+      return this.memory.review(agent,input.text,input.offset)
+    }
     if(input.action==='history'){
       if(active&&active.roomId!==input.roomId)throw new ChatError('roppo_room_missing','Read the current room only.',403)
       const room=this.get(owner,input.roomId,agent.id)
@@ -466,7 +485,7 @@ export class ChatRoppos {
       const sender={id:agent.id,name:roppoName(agent)}
       const origin=active?.origin??run.id
       if(input.action==='remember'){
-        if(active?.sender||run.feedback||run.planApproval||run.resumeAssistantId)
+        if(active&&(active.sender||active.mode!=='direct')||run.feedback||run.planApproval||run.resumeAssistantId)
           throw new ChatError('roppo_user_turn_required','Only user-authored turns can add memories.',403)
         return this.memory.select(agent,active?{id:active.messageId,roomId:active.roomId}:{id:'user:'+run.id},input.text)
       }
@@ -598,7 +617,7 @@ export class ChatRoppos {
       ...extra,...(room.kind==='group'&&!answer&&{audience:room.members})}
     store.put('chat-roppo-message',message.id,message)
     if(extra.attachments&&!extra.forwarded)this.uploads.bind(extra.attachments.map(f=>f.id),'room:'+message.id)
-    if(!sender&&!answer&&!extra.replyTo&&room.kind==='group')
+    if(!sender&&!answer&&!extra.replyTo&&room.kind==='group'&&mode==='direct')
       for(const target of targets)this.memory.observe(target,{roomId:room.id,id:message.id},text)
     this.save(room)
     this.notify(room.owner,{type:'room',roomId:room.id,previewChanged:true})

@@ -6186,3 +6186,106 @@ it('keeps Roppo private replies private and forwards only requested current file
   await f.wait(()=>rooms.view('owner',dm.id).messages.length===2)
   expect(rooms.view('owner',dm.id).messages.at(-1)!.text).toBe('verified')
 })
+
+it('Roppo retires reused provider history after a correction, forget and a soft restart',async()=>{
+  const f=fixture(async()=> 'ok')
+  const ask=async(text:string)=>{
+    await f.settle(f.send(text))
+    return {payload:JSON.parse(f.calls.at(-1)!.input),thread:f.calls.at(-1)!.threadId}
+  }
+  await ask('记住远足代号是河豚')
+  expect((await ask('远足代号')).thread).toBeTruthy()
+  const update=await ask('远足代号改成云雀')
+  expect(update.thread).toBeUndefined()
+  expect(JSON.stringify(update.payload)).not.toContain('河豚')
+  expect((await ask('远足代号')).payload.groupMemory[0].text).toContain('云雀')
+  const reset=await ask('重置会话')
+  expect(reset.thread).toBeUndefined()
+  expect(reset.payload.previousConversation).toBeUndefined()
+  expect((await ask('远足代号')).payload.groupMemory[0].text).toContain('云雀')
+  const gone=await ask('忘记远足代号')
+  expect(gone.thread).toBeUndefined()
+  expect(gone.payload).toMatchObject({memoryChange:{status:'forgotten'}})
+  expect(JSON.stringify(gone.payload)).not.toContain('云雀')
+  expect((await ask('远足代号')).payload.groupMemory).toEqual([])
+})
+
+it('Roppo checks room provenance, broadcast participation, private output and removal then re-invite',async()=>{
+  const f=fixture(async req=>{
+    const payload=JSON.parse(req.input)
+    if(payload.roppoDelivery){
+      expect((await req.onTool!('roppo_manage',{action:'recall'},randomUUID())).success).toBe(false)
+    }
+    return 'ok'
+  })
+  const rooms=f.h.chat.roppos
+  const a=f.h.chat.roppo('owner',f.c.id),b=f.h.chat.create('owner',undefined,'direct')
+  const group=()=>rooms.create('owner',{name:'现场',clientMessageId:randomUUID(),members:[a.id,b.id]}).id
+  await f.settle(f.send('请记住，春季远足词是柳絮。仅限私聊。'))
+  const first=group(),second=group()
+  async function ask(room:string,text:string,mentions?:string[],privateReply?:true){
+    const result=rooms.post('owner',room,{clientMessageId:randomUUID(),text,mentions,privateReply})
+    const msg=f.h.store.get<any>('chat-roppo-message',result.messageId)
+    for(const run of msg.runs)await f.settle(run.runId)
+    return f.calls.map(req=>JSON.parse(req.input).roppoDelivery).filter(d=>d?.messageId===msg.id)
+  }
+  expect((await ask(first,'春季远足词是什么',[a.id],true))[0].memory).toEqual([])
+  await ask(first,'记住：工号是蓝山')
+  expect(rooms.memory.review(a,'工号').total).toBe(0)
+  expect(rooms.memory.review(f.h.chat.roppo('owner',b.id),'工号').total).toBe(0)
+  await ask(first,'记住：秋游代号是谷雨',[a.id])
+  expect((await ask(first,'秋游代号',[a.id]))[0].memory[0]).toMatchObject({text:'秋游代号是谷雨',scope:'room',source:first})
+  expect((await ask(second,'秋游代号',[a.id]))[0].memory).toEqual([])
+  expect(rooms.memory.review(a,'秋游').total).toBe(1)
+  rooms.updateMembers('owner',first,{previous:[a.id,b.id],members:[b.id]})
+  rooms.updateMembers('owner',first,{previous:[b.id],members:[a.id,b.id]})
+  expect(rooms.memory.review(a,'秋游').total).toBe(0)
+})
+
+it('Roppo only journals confirmed user outcomes or actual delivered files and gates their original sources',async()=>{
+  const f=fixture(async req=>{
+    if(JSON.parse(req.input).message==='交付雨量统计'){
+      writeFileSync(join(req.cwd,'rain.txt'),'13')
+      expect((await req.onTool!('direct_deliver',{path:'rain.txt'},randomUUID())).success).toBe(true)
+    }
+    return 'I did everything'
+  },{},true)
+  const rooms=f.h.chat.roppos
+  await f.settle(f.send('虚构的实验任务'))
+  await f.settle(f.send('最终决定星期五交付稿件'))
+  await f.settle(f.send('交付雨量统计'))
+  const bot=f.h.chat.roppo('owner',f.c.id)
+  const all=rooms.memory.review(bot).items
+  expect(all.filter(x=>x.kind==='work')).toHaveLength(2)
+  expect(JSON.stringify(all)).toContain('rain.txt')
+  expect(JSON.stringify(all)).not.toMatch(/虚构|everything/)
+  expect(rooms.memory.context(bot,true,undefined,'交付')).toEqual([])
+  vi.spyOn(f.h.memory.cleanup,'blocked').mockImplementation((kind,id)=>kind==='chat-message'&&id.startsWith('direct-file:'))
+  expect(rooms.memory.review(bot).items).toHaveLength(1)
+})
+
+it('Roppo background learning requires explicit consent and exact source, skips guesses and private data',async()=>{
+  let calls=0
+  const f=fixture(async req=>{
+    if(req.ephemeral&&req.instructions.includes('Classify the supplied message')){
+      calls++
+      return JSON.stringify({kind:'preference',quote:calls===1?'咖啡一直只喝黑美式':'伪造的习惯'})
+    }
+    return 'ok'
+  })
+  const bot=f.h.chat.roppo('owner',f.c.id),memory=f.h.chat.roppos.memory
+  await f.settle(f.send('我们的工厂一直开夜班'))
+  expect(calls).toBe(0)
+  await f.settle(f.send('开启自动学习'))
+  await f.settle(f.send('顺便说一句，我的咖啡一直只喝黑美式。'))
+  await f.wait(()=>memory.review(bot,'咖啡').total===1)
+  expect(memory.review(bot,'咖啡').items[0]).toMatchObject({scope:'private',text:'咖啡一直只喝黑美式'})
+  await f.settle(f.send('我这里每周二开放办公区'))
+  await f.wait(()=>calls===2)
+  expect(memory.review(bot,'伪造').total).toBe(0)
+  await f.settle(f.send('我们的密码一直是假的'))
+  await f.settle(f.send('关闭自动学习'))
+  await f.settle(f.send('我这里每周三不工作'))
+  expect(calls).toBe(2)
+  expect(memory.context(bot,true)).toEqual([])
+})

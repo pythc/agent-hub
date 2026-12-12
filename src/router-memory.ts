@@ -18,6 +18,7 @@ import {assertNoMemorySecret,memoryLearningSchema,type MemoryLearning} from './m
 import {HistoryCleanup,planHistory,planChatHistory,type CleanupReceipt,type HistoryPlan} from './history-cleanup.ts'
 import {detectExplicitMemory,renderMemory,type MemoryKind} from './vendor/weknora/primitives.ts'
 
+import {applyRetractions,type Retraction} from './roppo-memory-store.ts'
 const id=z.string().min(1).max(300)
 export const memoryCategories=['preference','fact','project_decision','method'] as const
 export type MemoryCategory=typeof memoryCategories[number]
@@ -46,7 +47,7 @@ export const memoryToolSpecs:ToolSpec[]=[{type:'function',name:'router_memory',d
 interface MemorySuppression {id:string;factId:string;scopeId:string;owner:string;subjectHash:string;contentHash:string;evidenceHashes:string[];evidenceIds:string[];dependencyIds:string[];topicHashes?:string[];revision:number;active:boolean;at:number}
 const suppressionHash=(s:string)=>stableDigest(s.normalize('NFKC').toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu,''))
 /** Append-only, content-free deletion fence survives restoring an older SQLite snapshot. */
-export interface Revocation {seq:number;previous:string;tenantId:string;scopeId:string;action:'forget'|'clear'|'source.delete'|'unshare'|'history.delete'|'history.extend'|'source.change'|'suppression.remove';id?:string;targetEntry?:string;generation:number;at:number;hash:string;cleanup?:HistoryPlan;scopeRepairOf?:string;sourceChange?:SourceChange&{sourceId:string};suppression?:MemorySuppression}
+export interface Revocation {roppo?:Retraction[];seq:number;previous:string;tenantId:string;scopeId:string;action:'forget'|'clear'|'source.delete'|'unshare'|'history.delete'|'history.extend'|'source.change'|'suppression.remove'|'roppo.retract';id?:string;targetEntry?:string;generation:number;at:number;hash:string;cleanup?:HistoryPlan;scopeRepairOf?:string;sourceChange?:SourceChange&{sourceId:string};suppression?:MemorySuppression}
 export function readRevocations(stateDir:string):Revocation[]{
  const file=join(stateDir,'memory-revocations.jsonl');if(!existsSync(file))return []
  const rows=readFileSync(file,'utf8').split('\n').filter(Boolean).map(l=>JSON.parse(l) as Revocation);let previous='',seq=0
@@ -454,7 +455,23 @@ export class RouterMemory {
    this.applyRevocation(r)
   }})
  }
+ retractRoppo(owner:string,changes:Retraction[]){
+  if(!changes.length)return
+  this.reconcile()
+  const previous=this.ledger().at(-1),scopeId='@chat:'+stableDigest(owner)
+  const body={seq:(previous?.seq??0)+1,previous:previous?.hash??'',tenantId:scopeId,scopeId,
+   at:Date.now(),generation:0,action:'roppo.retract' as const,roppo:changes}
+  const event={...body,hash:stableDigest(body)}
+  this.appendRevocation(event)
+  this.applyRevocation(event)
+ }
  private applyRevocation(r:Revocation){
+  if(r.action==='roppo.retract'){
+   if(!r.roppo?.length)throw Error('Missing Roppo revocation')
+   applyRetractions(this.store,r.roppo,r.seq)
+   this.store.put('memory-revocation-head','current',{seq:r.seq,hash:r.hash})
+   return
+  }
   if(r.suppression)this.store.put('memory-suppression',r.suppression.id,r.suppression)
   if(r.action==='suppression.remove'){const old=this.store.get<MemorySuppression>('memory-suppression',r.id!);if(old)this.store.put('memory-suppression',r.id!,{...old,active:false,revision:(old.revision??1)+1});this.store.put('memory-revocation-head','current',{seq:r.seq,hash:r.hash});return}
   if(r.action==='source.change'){this.applySourceChange(r);this.store.put('memory-revocation-head','current',{seq:r.seq,hash:r.hash});return}

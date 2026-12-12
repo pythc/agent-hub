@@ -1,3 +1,4 @@
+import {memoryPolicySchema} from './memory-policy.ts'
 import {maxSubagents,maxTurnMs,shellOutputBytes} from './execution-limits.ts'
 import {httpDeploymentSchema} from './http-deployment.ts'
 import {backendPackageReferences} from './backends/plugin-contract.ts'
@@ -94,6 +95,10 @@ export const configSchema = z.object({
   officeCliPath:z.string().min(1).refine(isAbsolute,'Use an absolute path to OfficeCLI').optional(),
   delegation:z.union([z.undefined(),delegationConfigSchema]).optional(),
   browser:browserConfigSchema,
+  roppoMemory:memoryPolicySchema.pick({enabled:true,writeMode:true,interestThreshold:true,embedding:true,maxCallsPerDay:true}).extend({
+    localModelDirectory:z.string().refine(isAbsolute).optional(),
+    workLog:z.boolean().default(true),
+  }).strict().refine(v=>!v.embedding||!v.localModelDirectory,'Select only one embedding provider').optional(),
   model: z.string().optional(),
   models:z.object({router:z.string().optional(),worker:z.string().optional(),subagent:z.string().optional()}).strict().prefault({}),
   effort: z.enum(['low', 'medium', 'high', 'xhigh']).default('high'),

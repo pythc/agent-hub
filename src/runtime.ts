@@ -1406,6 +1406,7 @@ export class Runtime {
       if(!this.paused){
         this.direct.resumeBackgroundTurns()
         this.agentMemory.tick()
+        this.chat.roppos.memory.extraction.tick()
       }
       await this.flush()
       if(!this.paused)await this.reviews.tick()
@@ -3297,6 +3298,7 @@ export class Runtime {
     await this.projectCode.close()
     const merging=this.merger.close()
     await Promise.allSettled([...this.sources.values()].map(source=>source.close?.()))
+    await this.chat.roppos.memory.extraction.stop()
     await this.agentMemory.close()
     await this.work.close()
     await merging

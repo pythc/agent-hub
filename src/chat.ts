@@ -96,6 +96,7 @@ interface Conversation {
   directSession?:{modelCwd?:string;cwd:string;sourceRoot:string;backendId?:string;model?:string;threadId?:string;contextId?:string;handoffFrom?:string}
   previousDirectSessions?:{threadId:string;cwd:string}[]
   modelHistoryStart?:number
+  roppoEpoch?:number
   id:string; owner:string; title:string; createdAt:number; updatedAt:number; archived:boolean; deletedAt?:number
   sourceId:string; actor:string; discussion:string; sequence:number
   project?:string
@@ -1101,7 +1102,10 @@ export class ChatSessions {
       tasks.some(task=>task.state==='queued'||task.state==='running'||task.state==='waiting'))
       throw new ChatError('conversation_busy','Stop the current work before deleting this conversation.')
     // Keep the original records for forks and workspace provenance.
-    this.host.store.put('chat-conversation',id,{...c,archived:true,deletedAt:Date.now()})
+    this.host.store.atomic(()=>{
+      this.roppos.memory.remove(c)
+      this.host.store.put('chat-conversation',id,{...c,archived:true,deletedAt:Date.now()})
+    })
     this.host.terminals.closeConversation(id,owner)
     this.changed(id)
     return {deleted:true as const}
@@ -2382,7 +2386,7 @@ export class ChatSessions {
         quote:approval?{messageId:approval.messageId}:input.quote,
         ...(attachments.length?{attachments}:{}),...(skill?{skill:{id:skill.id,name:skill.name}}:{})})
       if(c.executionMode==='direct'){
-        if(!roppoDelivery&&!input.quote&&!approval&&!skill)this.roppos.memory.observe(c,{id:'user:'+run.id},text)
+        if(!roppoDelivery&&!input.quote&&!approval&&!skill&&!input.resumeAssistantId)this.roppos.memory.observe(c,{id:'user:'+run.id},text)
         if(!c.sequence&&!c.fork&&!c.roppoDelivery)this.host.store.put('settings','chat-first-direct-model:'+owner,
           {backendId:ready.backend,model:ready.model,...(c.directModel?.options?.effort!==undefined && {options:{effort:c.directModel.options.effort}})})
         this.host.store.enqueue('direct:'+run.id,'direct',{conversationId:id,triggerId:run.id})
