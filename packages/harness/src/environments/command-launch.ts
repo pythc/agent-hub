@@ -85,9 +85,12 @@ export function networkEnvironment(){
  if(keys.some(key=>!key.toLowerCase().startsWith('no_')&&env[key]))env.NODE_USE_ENV_PROXY='1'
  return env
 }
-export function sandboxEnvironment(scratch:string,developerBin?:string,network=false){
+export function sandboxEnvironment(scratch:string,developerBin?:string,network=false,workspaceRoot?:string){
  const env=Object.fromEntries(['PATH','USER','LOGNAME','LANG','LC_ALL','SYSTEMROOT','SystemRoot'].filter(key=>process.env[key]!==undefined).map(key=>[key,process.env[key]!]))
  Object.assign(env,{HOME:scratch,TMPDIR:scratch,TMP:scratch,TEMP:scratch},network?networkEnvironment():{})
+ // Stop discovery just above this checkout. Nested directories must still find
+ // a repository created later, including in an already-open terminal.
+ if(workspaceRoot)env.GIT_CEILING_DIRECTORIES=dirname(canon(workspaceRoot))
  // Resolve Apple's shims against the selected installation without the per-user xcrun cache.
  if(developerBin){env.DEVELOPER_DIR=dirname(dirname(developerBin));env.xcrun_nocache='1'}
  // Keep higher-priority tools first.

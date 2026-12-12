@@ -2,7 +2,8 @@ import { accessSync, constants, existsSync, lstatSync, realpathSync, writeFileSy
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { workspaceGitPath } from '#roppo-harness'
 import { rgPath } from '@vscode/ripgrep'
 import type { FilesystemPathEntry, SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime'
 
@@ -34,6 +35,26 @@ export function directSandboxTempRoot() {
   return process.platform === 'darwin' ? '/private/tmp' : tmpdir()
 }
 
+// Only the checkout's own private repository may be written. Never infer
+// ownership from a task-controlled .git pointer or grant the common Git root.
+export function workspaceGitWrites(state:string,cwd:string,common?:string) {
+  if(!common)return []
+  const root=canonical(state)
+  if(![join(root,'assistant-workspaces'),join(root,'session-workspaces')].includes(dirname(cwd)) ||
+     common!==workspaceGitPath(root,cwd) || canonical(common)!==common || canonical(cwd)!==cwd)return []
+  // Detached HEAD/index, loose objects and (for an unborn checkout) local
+  // branches and reflogs. Keep config, hooks and harness refs read-only.
+  const admin=join(common,'worktrees',basename(cwd))
+  const dirs=[admin,join(common,'objects'),join(common,'refs','heads'),join(common,'logs','refs','heads')]
+  for(const dir of dirs){
+    let existing=dir
+    while(existing!==common && !lstatSync(existing,{throwIfNoEntry:false}))existing=dirname(existing)
+    if(!lstatSync(existing).isDirectory() || canonical(existing)!==existing)
+      throw Error('Private Git metadata path was replaced')
+  }
+  return dirs
+}
+
 export function directSandboxCommand(spec: {
   cwd: string
   command: string
@@ -51,6 +72,7 @@ export function directSandboxCommand(spec: {
   const privatePaths = spec.privatePaths ?? []
   const workspace = canonical(spec.cwd)
   const scratch = canonical(spec.scratch)
+  const gitWrites = workspaceGitWrites(spec.privateState,workspace,spec.gitDirectory)
   // SRT invokes this executable inside bubblewrap, where the package directory may be hidden.
   const applySeccomp = linuxSeccompHelper()
   const readOnly = [dirname(canonical(process.execPath)), ...(applySeccomp ? [applySeccomp] : []),
@@ -75,7 +97,10 @@ export function directSandboxCommand(spec: {
     filesystem: {
       denyRead: literals([...(spec.localFileAccess ? [] : ['/']),spec.privateState,...privatePaths]),
       allowRead: literals([workspace,scratch,...readOnly,...(spec.latexResources ? [spec.latexResources.cache] : []),...(!spec.localFileAccess ? systemReads.filter(existsSync) : [])]),
-      allowWrite: literals([workspace,scratch,...(spec.latexResources?.network ? [spec.latexResources.cache] : [])]),
+      allowWrite: [
+        ...literals([workspace,scratch,...(spec.latexResources?.network ? [spec.latexResources.cache] : [])]),
+        ...gitWrites.map(path=>({path,literal:true as const})),
+      ],
       denyWrite: literals([...privatePaths,...(applySeccomp ? [applySeccomp] : []),...(spec.attachments ?? [])]),
     },
     ripgrep: { command: rgPath },

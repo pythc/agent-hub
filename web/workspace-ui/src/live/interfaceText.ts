@@ -4,6 +4,7 @@ import { useInterfacePreferences } from './interfacePreferences';
 const english: Record<string, string> = {
   新标签页:'New tab', 文件管理器:'Files', 终端:'Terminal', 文件改动:'Changes', 检查点:'Checkpoints',
   上下文用量:'Context usage', 提交轨迹:'Commits', 协作时间线:'Team timeline', 最近改动:'Recent changes',
+  时间线回合:'Timeline turn', 后台运行中:'Running in background', 位子助理:'subagents', 仅主助理:'Lead only',
   '搜索工作区文件，或点击下方工具卡片打开...':'Search workspace files or open a tool below…',
   '今天想构建什么？':'What would you like to build?', 了解项目结构:'Explore the project', 定位并修复问题:'Find and fix a problem', 审查未提交改动:'Review uncommitted changes',
   设置:'Settings', 通用设置:'Settings', 通用:'General', 模型与推理:'Models & reasoning', 安全与边界:'Safety & limits',

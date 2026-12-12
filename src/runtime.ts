@@ -374,9 +374,15 @@ export class Runtime {
     this.manager=new WorkerManager(this)
     this.subscriptions=new SubscriptionAccounts(config.stateDir)
     this.chat=new ChatSessions(this)
-    const gitSource=(conversation:string)=>{
+    const gitSource=(conversation:string,cwd:string)=>{
       const workspace=this.direct.workspaces.manager.get(conversation)
-      return workspace && workspace.source!==workspace.cwd ? workspace.source : undefined
+      if(!workspace)return
+      // A directory may have become a repo after allocation. The lead already
+      // reads its own config, but private forks have a clean config.
+      return {
+        ...(workspace.source!==workspace.cwd && {source:workspace.source}),
+        ...(cwd!==workspace.cwd && {session:workspace.cwd}),
+      }
     }
     this.terminals=new WorkspaceTerminals(config,s=>s.taskId ? this.direct.taskTerminalScope(s.taskId) : this.chat.terminalScope(s.conversation,s.owner),
       options.workspaceTerminals!==false && process.platform!=='win32',gitSource)
@@ -387,7 +393,7 @@ export class Runtime {
     this.work=new WorkManager(this.store,config,{valid:owner=>this.validWork(owner),
       directGitSource:owner=>{
         const run=this.store.get<ChatRun>('chat-run',owner.assignmentId)
-        return run && gitSource(run.conversationId)
+        return run && gitSource(run.conversationId,owner.cwd)
       },
       agentChanged:item=>this.direct.assistantChanged(item),
       directApprovalMode:owner=>this.chat.permissionActor(owner.assignmentId)?.mode,validChildCommandMount:(owner,tool)=>this.direct.validChildCommandMount(owner,tool),attachmentPaths:owner=>isDirectWork(owner.ticketId)?this.direct.attachmentPaths(owner):[],canReadInput:(file,owner)=>this.chat.retained.canReadInput(file,owner),

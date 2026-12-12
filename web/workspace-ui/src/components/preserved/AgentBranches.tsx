@@ -239,7 +239,7 @@ export function AgentBranches({
   assistants = DEMO_ASSISTANTS,
   calls = DEMO_CALLS,
   start = 0,
-  end = DEMO_END,
+  end = assistants === DEMO_ASSISTANTS ? DEMO_END : undefined,
   running = false,
   leadRunning = false,
   rootName = demoRootName,
@@ -274,13 +274,11 @@ export function AgentBranches({
     () => leadTimeline(assistants, calls, start, end),
     [assistants, calls, start, end]
   );
-  const earliest = hasAssistants
-    ? Math.min(
-        start ?? Infinity,
-        ...assistants.map((row) => row.createdAt),
-        ...leadPeriods.map((period) => period.start)
-      )
-    : Date.now();
+  const earliest = Math.min(
+    start || (hasAssistants ? Infinity : Date.now()),
+    ...assistants.map((row) => row.createdAt),
+    ...leadPeriods.map((period) => period.start)
+  );
   const latest = Math.max(
     earliest,
     end ?? 0,
@@ -296,7 +294,7 @@ export function AgentBranches({
     ...leadPeriods.map((period) => period.end ?? period.start)
   );
   const { track, ruler, world, epoch, follow, pause, resume, panBy } = useTimelineViewport({
-    canFollow: running && motion && hasAssistants,
+    canFollow: running && motion,
     overview,
     running,
     width,

@@ -105,4 +105,5 @@ export { createCommandSnapshot, shellInput, executeWorkspaceShell } from './envi
 export { populateProjectFork } from './environments/project-fork.js'
 
 export { WorkspaceManager, workspaceHistoryPaths, type WorkspaceRecord, type WorkspaceIntegration } from './environments/workspace-manager.js'
+export { workspaceGitPath } from './environments/workspace-git.js'
 export { type WorkspaceVersion } from './environments/workspace-git.js'

@@ -11,6 +11,7 @@ import { chat, command, preferences, request, threadPath, WorkspaceRequestError 
 import type { Attachment, Bootstrap, Checkpoints, Conversation, Effort, SkillEntry, Snapshot, TeamUsage, Usage } from './contracts';
 import { bot, checkpoints, contextUsage, modelDefaults, schedulesFor, title, working } from './projection';
 import { useContextReading } from './useContextReading';
+import { collaborationTimeline } from './timeline';
 
 interface Draft {
   text: string;
@@ -66,6 +67,8 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const requestTimers = useRef(new Map<string, number>());
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [earlier, setEarlier] = useState<Snapshot['messages']>([]);
+  const [earlierCalls, setEarlierCalls] = useState<Snapshot['calls']>([]);
+  const [timelineChoice, chooseTimeline] = useState<string>();
   const [hasEarlier, setHasEarlier] = useState(true);
   const selection = useRef(selected);
   const pendingCreation = useRef<Promise<Conversation> | undefined>();
@@ -78,14 +81,16 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const rootCall = current?.contextActivity ?? current?.calls.filter(call => call.kind === 'direct' || call.kind === 'router').at(-1);
   const { value: usage, refresh: refreshUsage } = useContextReading<Usage>(selected ? threadPath(selected, '/context') : undefined,
     [rootCall?.id, rootCall?.usageRevision, current?.run?.state, selectedRow?.backend, selectedRow?.model].join(':'));
-  const teamRun = teamView === 'branches' ? current?.run?.id : undefined;
+  const timelineRound = useMemo(() => teamView === 'branches' && current
+    ? collaborationTimeline(current, timelineChoice, earlier, earlierCalls) : undefined,
+    [current, teamView, timelineChoice, earlier, earlierCalls]);
+  const teamRun = timelineRound?.id;
   const teamPath = selected && teamView && (teamView === 'context' || teamRun)
     ? threadPath(selected, '/team-context') + (teamRun ? '?timeline=1&run=' + encodeURIComponent(teamRun) : '') : undefined;
-  const teamRevision = useMemo(() => teamPath ? (current?.calls ?? []).filter(call =>
-    (call.kind === 'worker' || call.kind === 'subagent' || call.kind === 'router') && (!teamRun || call.runId === teamRun))
-    .map(call => [call.id, call.usageRevision, call.state].join(':')).join('|') : '', [current?.calls, teamPath, teamRun]);
-  const revision = teamRun && rootCall?.runId === teamRun
-    ? [teamRevision, rootCall.id, rootCall.usageRevision, current?.run?.state].join('|') : teamRevision;
+  const revision = useMemo(() => teamPath ? (timelineRound?.calls ?? current?.calls ?? []).filter(call =>
+    call.kind === 'worker' || call.kind === 'subagent' || call.kind === 'router' || (teamRun && call.kind === 'direct'))
+    .map(call => [call.id, call.usageRevision, call.state].join(':')).join('|') : '',
+    [current?.calls, teamPath, teamRun, timelineRound]);
   const { value: readings, refresh: refreshTeam } = useContextReading<TeamUsage[] | TimelineUsage>(teamPath, revision);
   const team = Array.isArray(readings) ? readings : undefined;
   const timeline = Array.isArray(readings) ? undefined : readings;
@@ -151,6 +156,8 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     setSelected(id);
     setTeamDraft(restoreTeam(id));
     setEarlier([]);
+    setEarlierCalls([]);
+    chooseTimeline(undefined);
     setHasEarlier(true);
     setAttachments([]);
     setPoints(undefined);
@@ -439,6 +446,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
       showRequest(id);
       try {
         await command(threadPath(id, '/messages'), { ...fields, clientMessageId, planningId, ...locale() });
+        if (selection.current === id) chooseTimeline(undefined);
       } catch (error) {
         if (selection.current === id && uncertainDelivery(error)) retry.current = attempt;
         throw error;
@@ -525,6 +533,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
       const data = await request<Snapshot>(threadPath(selected) + '?toolCommands=1&before=' + oldest.sequence);
       if (selection.current === selected) {
         setEarlier(prev => [...data.messages, ...prev.filter(item => !data.messages.some(value => value.id === item.id))]);
+        setEarlierCalls(prev => [...new Map([...data.calls, ...prev].map(call => [call.id, call])).values()]);
         setHasEarlier(data.hasMore);
       }
     } finally { setLoadingEarlier(false); }
@@ -559,7 +568,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     attachments, upload, removeAttachment, uploading: uploading > 0,
     create, ensureThread, rename, remove, chooseModel, changeApproval, send, discardRetry, stop, answerApproval, answerQuestion, answerChoice, confirmPlan, cancelPlan, refresh,
     applyVariant, usage: contextUsage(usage, team, current), checkpoints: checkpoints(points, conversations), loadInspector, fork, loadOlder,
-    timeline,
+    timeline, timelineRound, chooseTimeline,
     canLoadOlder: hasEarlier && (!!earlier.length || !!current?.hasMore), loadingEarlier,
     schedules: schedulesFor(current), changeSchedule, report,
   };

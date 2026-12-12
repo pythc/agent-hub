@@ -155,7 +155,7 @@ try {
 ```js
 let board = writeTodos(undefined, { items: [
   { id: 'source', title: '核对输入数据' },
-  { id: 'chart', title: '制作图表' },
+  { id: 'chart', title: '制作图表', after: ['source'] },
   { id: 'summary', title: '整理指标', after: ['source'] },
   { id: 'check', title: '核对图表与指标', after: ['chart', 'summary'] },
 ] })
@@ -163,7 +163,7 @@ board = writeTodos(board, { updates: [{ id: 'source', status: 'completed' }] })
 const result = todoReceipt(board, true) // ready 为 ['chart', 'summary']
 ```
 
-- `todo_write` 用 `items` 追加步骤，省略 `after` 时依赖上一个步骤，`after: []` 表示没有前置条件。用 `updates` 按 ID 更新字段，用 `remove` 删除 ID。三类操作在同一批次验证，删除被依赖的步骤时需同时调整关联项。可附带当前 `revision` 避免覆盖较新的修改。
+- `todo_write` 用 `items` 追加步骤，默认没有前置条件。需要串行执行时，显式填写 `after` 中的前置步骤 ID。用 `updates` 按 ID 更新字段，省略 `after` 保留原依赖，传 `[]` 清除依赖。用 `remove` 删除 ID。三类操作在同一批次验证，删除被依赖的步骤时需同时调整关联项。可附带当前 `revision` 避免覆盖较新的修改。
 - 支持 `pending`、`running`、`completed`、`blocked`。前置任务完成后才能将后续步骤标为进行中或完成。并行只表示多项工作已就绪。启用委派时，主 Agent 会收到可选的分工建议。写清单不会调度任务，子任务返回也不会改变父清单状态。
 - `todo_read` 可按 `id`、`filter`（`all`、`ready`、`blocked`）或 `since` 版本号读取。增量结果中的 `removed` 列出删除的 ID，游标过期时 `reset: true` 表示需替换旧视图。恢复运行时，SDK 依次重放日志中已确认的清单变更。新运行从空清单开始。
 

@@ -32,9 +32,9 @@ export function timelineAssistants(items: readonly Assistant[], team?: readonly 
   });
 }
 
-export function timelineCalls(snapshot?: Snapshot): LeadCall[] {
-  return (snapshot?.calls ?? []).flatMap(call => {
-    if (!snapshot?.run || call.runId !== snapshot.run.id || (call.kind !== 'tool' && call.kind !== 'status')) return [];
+export function timelineCalls(calls: Call[] = []): LeadCall[] {
+  return calls.flatMap(call => {
+    if (call.kind !== 'tool' && call.kind !== 'status') return [];
     return [{ ...call, kind: call.kind, action: call.action ?? call.target ?? call.trace?.label ?? call.name }];
   });
 }

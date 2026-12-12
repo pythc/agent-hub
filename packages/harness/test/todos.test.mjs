@@ -1,12 +1,25 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { replayTodos } from '../dist/runtime/todos.js'
 import {
   readTodos, runHarness, SqliteRunStore, todoGuidance, todoReceipt, writeTodos,
 } from '../dist/index.js'
 
 const item = (id, after) => ({ id, title: 'Step ' + id, ...(after && { after }) })
 const done = id => ({ id, status: 'completed' })
-const plan = { items: [item('start'), item('a'), item('b', ['start']), item('join', ['a', 'b']), item('end')] }
+const plan = { items: [item('start'), item('a', ['start']), item('b', ['start']), item('join', ['a', 'b']), item('end', ['join'])] }
+
+test('unrelated items can finish out of order, including after replaying an older serial board', () => {
+  const input = { items: [item('launch'), item('coupon'), item('money'), item('summary', ['coupon','money'])] }
+  const first = writeTodos(undefined, input)
+  assert.deepEqual(replayTodos(undefined, input, {todoDependencies:'explicit'}), first)
+  const result = writeTodos(first, {updates:[done('money')]})
+  assert.deepEqual(todoReceipt(result, true).ready, ['launch','coupon'])
+  assert.throws(() => writeTodos(result,{updates:[done('summary')]}),/Complete coupon/)
+  const old = replayTodos(undefined, input, {})
+  assert.deepEqual(old.items.map(i=>i.after), [[],['launch'],['coupon'],['coupon','money']])
+  assert.deepEqual(writeTodos(old, {items:[item('new')]}).items.at(-1).after, [])
+})
 
 test('a serial checklist can fork and join, update in batches and expose only changes', () => {
   const first = writeTodos(undefined, plan)
@@ -42,7 +55,7 @@ test('patches are atomic, reject dangling links and cycles and allow explicit re
   assert.deepEqual(first, copy)
   const second = writeTodos(first, { remove: ['a'], updates: [{ id:'join', after:['b'] }], items:[item('extra')] })
   assert.deepEqual(readTodos(second, { since: 1 }).removed, ['a'])
-  assert.deepEqual(readTodos(second, { id:'extra' }).items[0].after, ['end'])
+  assert.deepEqual(readTodos(second, { id:'extra' }).items[0].after, [])
   const third = writeTodos(second, { items: [item('a', [])] })
   assert.equal(readTodos(third, { since: 1 }).removed, undefined)
   assert.equal(readTodos(third, { id: 'a' }).items.length, 1)
@@ -68,7 +81,7 @@ function options(t, step, extra={}) {
   t.after(() => store.close())
   return { principal:'me', requestId:'turn', scopeKey:'scope', prompt:'main', todos:true, store, provider:{id:'model', step}, ...extra }
 }
-const parallel = { items:[item('a'),item('b',[])] }
+const parallel = { items:[item('a'),item('b')] }
 
 for (const allowDelegation of [false, true]) test('parallel work can finish entirely on the root, delegation=' + allowDelegation, async t => {
   const opts = options(t, async ({messages, tools}) => {
@@ -128,7 +141,7 @@ test('recovery rebuilds only committed patches, without replaying model calls or
   let crash = true
   const opts = options(t, async ({messages}) => {
     const last = messages.at(-1)
-    if (last.role === 'user') return call('todo_write', plan)
+    if (last.role === 'user') return call('todo_write', {items:[...plan.items, item('independent')]})
     if (last.callId === 'todo_write') return call('todo_write', {updates:[done('start')]}, 'start')
     if (last.callId === 'start') return call('todo_write', {updates:[done('end')]}, 'invalid')
     if (last.callId === 'invalid') {
@@ -137,7 +150,7 @@ test('recovery rebuilds only committed patches, without replaying model calls or
       return call('todo_read', {filter:'ready'})
     }
     assert.equal(JSON.parse(last.content).revision, 2)
-    assert.deepEqual(JSON.parse(last.content).items.map(i => i.id), ['a','b'])
+    assert.deepEqual(JSON.parse(last.content).items.map(i => i.id), ['a','b','independent'])
     return finish
   })
   const first = await runHarness(opts)

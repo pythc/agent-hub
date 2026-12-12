@@ -29,7 +29,7 @@ try{
  publishResult(null,null,String(error))
  process.exit(1)
 }
-const env=sandboxEnvironment(scratch,launch.developerBin,!spec.commandSandbox && spec.network)
+const env=sandboxEnvironment(scratch,launch.developerBin,!spec.commandSandbox && spec.network,spec.hostExecution ? spec.cwd : undefined)
 if(spec.latex)Object.assign(env,{ROPPO_LATEX_INPUT:spec.latex.entry,ROPPO_LATEX_ACCOUNT_CACHE:spec.latex.accountCache,
  ROPPO_LATEX_OFFLINE:spec.network?'0':'1'})
 const captures=(spec.patchRoots??[]).map(({root,index}:{root:string;index:number})=>({index,capture:beginWorkPatch({...spec,cwd:root})}))

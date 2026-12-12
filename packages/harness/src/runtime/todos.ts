@@ -46,7 +46,7 @@ export const todoTools: ToolDefinition[] = [
       'Track this task’s checklist. Add new IDs with items (id and title required, status defaults to pending). ' +
       'Edit existing IDs with updates (id plus changed title, status or after). ' +
       'Use pending before starting, running while working, completed after verification, or blocked when work cannot proceed. ' +
-      'For new items, omit after to follow the previous item or use [] for no prerequisites. ' +
+      'New items are independent by default. Set after to prerequisite IDs only when required. ' +
       'Use remove to delete by ID and revision to guard stale edits.',
     inputSchema: schema(write),
   },
@@ -93,6 +93,16 @@ function validate(items: Map<string, TodoItem>) {
 
 /** Validate the final graph as one transaction, including edits to existing dependencies. */
 export function writeTodos(previous: TodoBoard | undefined, args: unknown): TodoBoard {
+  return applyTodos(previous, args, false)
+}
+
+// Old receipts persisted the input, not the resolved dependencies. Replay the
+// original default only for these edits, never for new items on a restored board.
+export function replayTodos(previous: TodoBoard | undefined, args: unknown, receipt: JsonObject): TodoBoard {
+  return applyTodos(previous, args, receipt.todoDependencies !== 'explicit')
+}
+
+function applyTodos(previous: TodoBoard | undefined, args: unknown, legacy: boolean): TodoBoard {
   const input = parse(write, args)
   const { items = [], updates = [], remove = [] } = input
   const current = previous?.revision ?? 0
@@ -118,7 +128,7 @@ export function writeTodos(previous: TodoBoard | undefined, args: unknown): Todo
     if (byId.has(item.id)) throw new ToolArgumentError('Duplicate todo ' + item.id + '. Use updates.')
     byId.set(item.id, {
       id: item.id, title: item.title, status: item.status ?? 'pending',
-      after: item.after ?? (tail ? [tail] : []), revision,
+      after: item.after ?? (legacy && tail ? [tail] : []), revision,
     })
     tail = item.id
   }

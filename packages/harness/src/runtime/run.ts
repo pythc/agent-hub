@@ -1,4 +1,4 @@
-import { readTodos, todoGuidance, todoReceipt, todoTools, writeTodos, type TodoBoard } from './todos.js'
+import { readTodos, replayTodos, todoGuidance, todoReceipt, todoTools, writeTodos, type TodoBoard } from './todos.js'
 import { SdkPeers, peerTools } from './sdk-peers.js'
 import { peerInstructions } from './peer-team.js'
 import {publishedConnectorEvidence,recheckCachedOutput} from './connector-evidence.js'
@@ -524,7 +524,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
       // Rebuild only acknowledged edits, in transcript order. Selective retry can discard
       // later steps, so a separate latest-board checkpoint would leak abandoned changes.
       if (todo?.name === 'todo_write' && previous.outcome === 'tool.completed')
-        task.todos = writeTodos(task.todos, parseArgs(call))
+        task.todos = replayTodos(task.todos, parseArgs(call), previous)
       if (previous.outcome === 'tool.completed') trackEvidence()
       if (program && task.surface) {
         await checkProgramGrants(log, op, task.connectors, context)
@@ -565,6 +565,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
         {
           ...intent,
           phase: 'done',
+          ...(todo?.name === 'todo_write' && { todoDependencies: 'explicit' }),
           ...(program && task.surface?.hasOriginal && { hasOriginal: true }),
           content,
           outcome: type,

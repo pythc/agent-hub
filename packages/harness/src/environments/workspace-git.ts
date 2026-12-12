@@ -134,6 +134,9 @@ export class WorkspaceGit {
     const common=workspaceGitPath(this.state,cwd)
     await mkdir(dirname(common),{recursive:true,mode:0o700})
     await clone(this.repo(version),common)
+    // A repository without a first commit has no branch reflogs yet. Create
+    // their parent before a sandbox mounts just the private heads directory.
+    await mkdir(join(common,'logs','refs','heads'),{recursive:true})
     await git(this.state,['--git-dir='+common,'worktree','add','--quiet','--detach','--no-checkout',cwd,version.head??version.commit],signal)
     await git(cwd,['read-tree','--reset','-u',version.tree],signal)
     await git(cwd,['read-tree',version.index],signal)

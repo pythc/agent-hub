@@ -1515,6 +1515,7 @@ export const RoppoSelect: React.FC<{
                     />
                   )}
                   <span
+                    className="roppo-select__option-label"
                     style={{
                       position: 'relative',
                       zIndex: 1,

@@ -1,3 +1,21 @@
+.rp-timeline-picker {
+  padding: 4px 8px 2px;
+  min-width: 0;
+  --roppo-surface: var(--workspace-control, #fff);
+  --roppo-line: var(--workspace-border, #efeff2);
+}
+.rp-timeline-picker [role='combobox'] > span:first-child,
+.rp-timeline-picker .roppo-select__option-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.rp-timeline-picker .roppo-select__option-label > span {
+  display: block;
+  margin-left: 0 !important;
+}
+
 .rp-branch {
   --rpb-surface: #ffffff;
   --rpb-stage: #fafbfe;

@@ -7,7 +7,7 @@ import { hostPrivateFiles } from './private-files.ts'
 import { hostShellCommand, sandboxCommand, sandboxEnvironment } from '#roppo-harness'
 import { directSandboxCommand, directSandboxTempRoot } from './direct-sandbox.ts'
 import { linkedGitDirectory } from './work.ts'
-import { prepareGitHome } from './git-identity.ts'
+import { prepareGitHome, type GitIdentitySource } from './git-identity.ts'
 export type { TerminalScope } from '#roppo-harness'
 function terminalDescendants(pid:number) {
   const table=execFileSync('/bin/ps',['-A','-o','pid=,ppid=,comm='],{encoding:'utf8',timeout:1000,maxBuffer:4*1024*1024})
@@ -34,7 +34,7 @@ function endShell(pty: TerminalProcess) {
 export class WorkspaceTerminals extends TerminalSessions {
   get sandboxedEnabled() { return this.enabled && this.config.work.sandboxDriver!=='disabled' }
   constructor(private config: Config, current:(scope:TerminalScope)=>TerminalScope, enabled:boolean,
-    gitSource?:(conversation:string)=>string|undefined) {
+    gitSource?:(conversation:string,cwd:string)=>GitIdentitySource|undefined) {
     const require = createRequire(import.meta.url)
     super({
       screen(cols,rows) {
@@ -65,7 +65,7 @@ export class WorkspaceTerminals extends TerminalSessions {
         if (scope.localCommands !== undefined && (!scope.localCommands || !network || !config.work.network))
           throw new ChatError('terminal_unavailable', 'Host terminals require a writable, network-enabled workspace.',403)
         if (scope.localCommands && scope.sandbox==='workspace-write')
-          prepareGitHome(scratch,{source:gitSource?.(scope.conversation),...config.delivery})
+          prepareGitHome(scratch,{...gitSource?.(scope.conversation,scope.cwd),...config.delivery})
         const launch: ReturnType<typeof sandboxCommand> = scope.commandMode==='srt'
           ? directSandboxCommand({cwd:scope.cwd,scratch,command,interactive:true,privateState:config.stateDir,
               localFileAccess:!scope.taskId || scope.localFileAccess, privatePaths:hostPrivateFiles(),
@@ -74,7 +74,8 @@ export class WorkspaceTerminals extends TerminalSessions {
           sandboxDriver: config.work.sandboxDriver === 'codex' && process.platform === 'darwin' ? 'seatbelt' : config.work.sandboxDriver,
           codex:config.codex,cwd:scope.cwd,scratch,sandbox:scope.sandbox,network,interactive:true,
           privateState:config.stateDir,privatePaths:hostPrivateFiles(),gitDirectory:linkedGitDirectory(scope.cwd),command })
-        return {...launch, env:sandboxEnvironment(scratch, launch.developerBin, network && scope.commandMode!=='srt')}
+        return {...launch, env:sandboxEnvironment(scratch, launch.developerBin, network && scope.commandMode!=='srt',
+          scope.localCommands ? scope.cwd : undefined)}
       }
     }, current, enabled)
   }

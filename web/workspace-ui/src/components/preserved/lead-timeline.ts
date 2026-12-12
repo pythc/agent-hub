@@ -18,7 +18,7 @@ export function leadTimeline(
   start?: number,
   end?: number
 ): LeadPeriod[] {
-  const runId = assistants[0]?.runId;
+  const runId = assistants[0]?.runId ?? calls[0]?.runId;
   if (!runId) return [];
   const events: Event[] = [];
   const direct = assistants.filter(delegatedByLead);

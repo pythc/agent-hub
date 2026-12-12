@@ -2,6 +2,7 @@ import { useUiText } from '../live/interfaceText';
 import { agentDisplayName } from '../data/bots';
 import { timelineAssistants, timelineCalls } from '../live/projection';
 import { useWorkspaceData } from '../live/WorkspaceData';
+import { RoppoSelect } from './ui/RoppoPrimitives';
 import { snapshotDiffs, useFileIndex } from '../live/workbench';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -128,8 +129,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const t = useUiText();
   const [launcherQuery, setLauncherQuery] = useState('');
   const live = useWorkspaceData();
-  const liveAssistants = useMemo(() => timelineAssistants(live?.current?.assistants ?? [], live?.timeline?.windows),
-    [live?.current?.assistants, live?.timeline]);
+  const round = live?.timelineRound;
+  const liveAssistants = useMemo(() => timelineAssistants(round?.assistants ?? [], live?.timeline?.windows),
+    [round?.assistants, live?.timeline]);
+  const liveCalls = useMemo(() => timelineCalls(round?.calls), [round?.calls]);
   const leadWindow = live?.timeline?.windows.find(reading => reading.role === 'direct');
   const diffs = useMemo(() => suppliedDiffs ?? (live ? snapshotDiffs(live.current) : WORKSPACE_DIFFS), [suppliedDiffs, live?.current, !!live]);
   const [initialFile, setInitialFile] = useState<string>();
@@ -649,18 +652,29 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 />
               )}
               {activeTab === 'commits' && <RoppoCommitTrailView key={live?.selected} />}
+              {activeTab === 'branches' && live && round && round.choices.length > 1 && (
+                <div className="rp-timeline-picker">
+                  <RoppoSelect ariaLabel={t('时间线回合')} value={round.id}
+                    onChange={id => live.chooseTimeline(id === round.autoId ? undefined : id)}
+                    options={round.choices.map(item => ({
+                      value: item.id,
+                      label: new Date(item.createdAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', hour12:false}) +
+                        ' · ' + (item.title || t('协作时间线')),
+                      hint: [item.background && t('后台运行中'), item.assistants.length
+                        ? item.assistants.length + ' ' + t('位子助理') : t('仅主助理')].filter(Boolean).join(' · '),
+                    }))} />
+                </div>
+              )}
               {activeTab === 'branches' && <RoppoCollabTimelineView
-                key={(live?.selected ?? 'demo') + ':' + (live?.current?.run?.id ?? '')}
+                key={(live?.selected ?? 'demo') + ':' + (round?.id ?? '')}
                 {...(live ? {
                   assistants: liveAssistants,
                   rootName: live.current?.conversation.agentName ?? agentDisplayName,
-                  calls: timelineCalls(live.current),
-                  start: live.current?.run?.startedAt ?? live.current?.run?.createdAt ?? 0,
-                  end: live.current?.run?.foregroundEndedAt ?? live.current?.run?.endedAt ?? (live.isRunning ? undefined
-                    : Math.max(live.current?.run?.createdAt ?? 0,
-                      ...(live.current?.messages ?? []).filter(message => message.runId === live.current?.run?.id).map(message => message.createdAt))),
-                  running: live.isRunning,
-                  leadRunning: live.isRunning,
+                  calls: liveCalls,
+                  start: round?.start ?? 0,
+                  end: round?.end,
+                  running: round?.running,
+                  leadRunning: round?.leadRunning,
                   totals: live.timeline,
                   primaryUsage: {
                     inputTokens: leadWindow?.inputTokens ?? undefined,

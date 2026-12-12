@@ -348,7 +348,7 @@ it.each([true, false])('keeps parallel Todos advisory when delegation is availab
     expect(request.tools?.some(t => t.name === 'direct_delegate')).toBe(available)
     const plan = {items: [
       {id:'prepare', title:'Prepare'},
-      {id:'a', title:'Check A'},
+      {id:'a', title:'Check A', after:['prepare']},
       {id:'b', title:'Check B', after:['prepare']},
       {id:'merge', title:'Merge checks', after:['a','b']},
     ]}
@@ -473,7 +473,7 @@ it('allows serial work and nested agents to delegate independently of checklist 
   const f = fixture(async request => {
     const {task} = JSON.parse(request.input)
     if (task === 'second opinion') return 'Checked independently'
-    await use(request,'todo_write',{items:[{id:'draft',title:'Draft'},{id:'review',title:'Review'}]})
+    await use(request,'todo_write',{items:[{id:'draft',title:'Draft'},{id:'review',title:'Review',after:['draft']}]})
     const [job] = await use(request,'direct_delegate',{tasks:[{
       task:task ? 'second opinion' : 'check assumptions',files:[],todoId:'draft',
     }]})
@@ -5209,7 +5209,7 @@ it.runIf(process.platform==='darwin')('forks the dirty project and Git index, ed
       expect(run.output).toContain('Project Owner <dev@example.test>')
       for(const text of ['MM entry.ts',' D gone','?? new.txt','staged','working'])expect(run.output).toContain(text)
       const opened=await use(r,'workspace_terminal',{action:'open',label:'private'})
-      await use(r,'workspace_terminal',{action:'run',sessionId:opened.id,command:'who=$(git var GIT_COMMITTER_IDENT) && echo "$who" > from-terminal.txt'})
+      await use(r,'workspace_terminal',{action:'run',sessionId:opened.id,command:'git add -- output.txt && git commit --only -qm output -- output.txt && git show -s --format="%cn <%ce>" > from-terminal.txt'})
       for(let i=0;i<35;i++){
         const value=await r.onTool!('direct_read',{path:'from-terminal.txt'},randomUUID())
         if(value.success)break
@@ -5558,6 +5558,74 @@ it.runIf(srtTestHost)('cancels the running shell and terminal processes of a san
 
 const readOnlyProject=(cwd:string)=>({sources:[{id:'local',kind:'local',cwd,allowedActors:['operator'],sandbox:'read-only',workspace:{mode:'source'}}]})
 
+it.runIf(srtTestHost)('keeps an open blank-chat terminal inside the session before and after git init',async()=>{
+  const f=fixture()
+  const outer=join(f.source,'..')
+  execFileSync('git',['init','-q'],{cwd:outer})
+  f.h.chat.setApprovalMode('owner','full')
+  const scope=await f.h.chat.prepareTerminal(f.c.id,'owner')
+  const terminal=f.h.terminals.open(scope,'agent',randomUUID(),'primary',undefined,true)
+  expect(existsSync(join(scope.cwd,'.git'))).toBe(false)
+  await f.h.terminals.agent(scope,{action:'run',sessionId:terminal.id,command:[
+    'mkdir child && ! git -C child rev-parse --show-toplevel 2>/dev/null',
+    'git init -q', 'test "$(git -C child rev-parse --show-toplevel)" = "$PWD"',
+    "printf 'session-%s\\n' initialized",
+  ].join(' && ')})
+  await expect.poll(()=>f.h.terminals.agent(scope,{action:'read',sessionId:terminal.id}),{timeout:7000})
+    .toMatchObject({text:expect.stringContaining('session-initialized')})
+  expect(existsSync(join(scope.cwd,'.git'))).toBe(true)
+},15000)
+
+it.runIf(process.platform==='darwin')('keeps Git inside a new chat, commits in a private fork and integrates without staging over the lead',async()=>{
+  const identity='Checkout QA <checkout@example.test>'
+  async function shell(r:ModelRequest,command:string) {
+    const job=await use(r,'workspace_shell',{command:'set -e\n'+command,yieldMs:5000})
+    expect(job.exitCode,job.output).toBe(0)
+    return job.output as string
+  }
+  const f=fixture(async r=>{
+    if(r.role==='subagent'){
+      const result=await shell(r,[
+        'test "$(git show :acceptance)" = staged',
+        'test "$(cat acceptance)" = working',
+        'echo delivered > feature && git add -- feature',
+        'git commit -qm feature --only -- feature',
+        'git show -s --format="%an <%ae>|%cn <%ce>"',
+        'test "$(git diff --cached --name-only)" = acceptance',
+        'test "$(git diff --name-only)" = acceptance',
+        'if git config --local roppo.test forbidden 2>/dev/null; then exit 23; fi',
+        'if git update-ref refs/harness/test HEAD 2>/dev/null; then exit 24; fi',
+      ].join('\n'))
+      expect(result).toContain(identity+'|'+identity)
+      return 'committed'
+    }
+    await shell(r,[
+      'if git rev-parse --show-toplevel 2>/dev/null; then exit 22; fi',
+      'git init -q -b main',
+      'git config user.name "Checkout QA" && git config user.email checkout@example.test',
+      'git commit --allow-empty -qm seed',
+      'mkdir nested && (cd nested && test "$(git rev-parse --show-prefix)" = nested/)',
+      'echo staged > acceptance && git add acceptance && echo working > acceptance',
+    ].join('\n'))
+    const [job]=await use(r,'direct_delegate',{tasks:[{task:'commit',workspaceTask:'execute'}]})
+    expect(job.state,JSON.stringify(job)).toBe('completed')
+    const integrated=await use(r,'job_control',{action:'integrate',id:job.id,testCommand:'test "$(cat feature)" = delivered'})
+    expect(integrated).toMatchObject({status:'integrated'})
+    return 'ok'
+  })
+  const outer=join(f.source,'..')
+  execFileSync('git',['init','-q'],{cwd:outer})
+  f.h.chat.setApprovalMode('owner','full')
+  await f.settle(f.send('build',true),30000)
+  const git=(...args:string[])=>execFileSync('git',args,{cwd:f.cwd,encoding:'utf8'}).trim()
+  expect(git('log','-1','--format=%s')).toBe('seed')
+  expect(git('show',':acceptance')).toBe('staged')
+  expect(readFileSync(join(f.cwd,'acceptance'),'utf8')).toBe('working\n')
+  expect(readFileSync(join(f.cwd,'feature'),'utf8')).toBe('delivered\n')
+  expect(git('diff','--cached','--name-only')).toBe('acceptance')
+  expect(execFileSync('git',['ls-files'],{cwd:outer,encoding:'utf8'})).toBe('')
+},40000)
+
 it('starts blank Direct chats lazily, isolates their files and forks four coding assistants from the dirty session',async()=>{
   const children=['alpha','beta','gamma','delta']
   async function runShell(request: ModelRequest, command: string) {
@@ -5574,13 +5642,18 @@ it('starts blank Direct chats lazily, isolates their files and forks four coding
       expect(children).toContain(name)
       expect(await runShell(r,'git show :parent.txt && cat parent.txt')).toContain('staged\nworking')
       await use(r,'file_patch',{path:name+'.txt',revision:'new',edits:[{oldText:'',newText:name}]})
+      if(name==='alpha'){
+        // Unborn HEAD uses a private branch, not the detached HEAD of a seeded checkout.
+        expect(await runShell(r,'git add alpha.txt && git commit --only -qm first -- alpha.txt && git show -s --format="%an <%ae>"'))
+          .toContain('Session Owner <session@example.test>')
+      }
       return name
     }
     if(input.message==='chat')return 'hello'
     if(input.message==='other')return JSON.stringify((await use(r,'direct_list',{})).files)
     if(input.message==='resume')return (await use(r,'direct_read',{path:'parent.txt'})).text
     expect((await use(r,'direct_list',{})).files).toEqual([])
-    await runShell(r,'git init -q && printf "staged\\n" > parent.txt && git add parent.txt && printf "working\\n" > parent.txt')
+    await runShell(r,'git init -q && git config user.name "Session Owner" && git config user.email session@example.test && printf "staged\\n" > parent.txt && git add parent.txt && printf "working\\n" > parent.txt')
     const jobs=await use(r,'direct_delegate',{tasks:children.map(task=>({task,workspaceTask:'execute'}))})
     expect(jobs.map((j:{state:string})=>j.state),JSON.stringify(jobs)).toEqual(children.map(()=>'completed'))
     return 'built'

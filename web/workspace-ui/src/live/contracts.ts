@@ -147,6 +147,7 @@ export interface Run {
 }
 export interface Call extends Omit<LeadCall, 'kind' | 'trace' | 'action'> {
   kind: string;
+  foregroundEndedAt?: number;
   timelineAt?: number;
   usageRevision?: number;
   action?: string;
@@ -174,6 +175,7 @@ export interface Snapshot {
   calls: Call[];
   processImages?: Array<Attachment & { runId: string }>;
   assistants: Assistant[];
+  backgroundRuns?: Array<{ id: string; createdAt: number; jobs: number; assistants: Assistant[] }>;
   harnessCards: HarnessCard[];
   pendingCards?: Array<{ kind: string; question?: { id: string; question: string; options?: Choice[] }; approval?: Approval }>;
   approvals: Approval[];

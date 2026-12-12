@@ -1,4 +1,5 @@
 import type { LatexJob } from './latex-command.ts'
+import type { GitIdentitySource } from './git-identity.ts'
 import { currentToolName } from './tool-names.ts'
 import { stableDigest } from './sources.ts'
 import type {ConnectorAccess} from './direct-mcp.ts'
@@ -85,7 +86,7 @@ export interface WorkItem extends WorkOwner {
 }
 export interface WorkHooks {
  agentChanged?(item:WorkItem):void
- directGitSource?(owner:WorkOwner):string|undefined
+ directGitSource?(owner:WorkOwner):GitIdentitySource|undefined
  directApprovalMode?(owner:WorkOwner):import('./chat-permissions.ts').ApprovalMode|undefined
  validChildCommandMount?(owner:WorkOwner,tool:ShellTool):boolean
  valid(owner:WorkOwner):boolean
@@ -315,7 +316,7 @@ export class WorkManager {
    const attachments=scopedChild ? [] : this.store.list<any>('asset').filter(a=>a.ticketId===owner.ticketId&&(a.kind!=='chat-artifact-input'||this.hooks.canReadInput?.(a,owner))).map(a=>a.path).concat(this.hooks.attachmentPaths?.(owner)??[])
    const {commitName,commitEmail}=this.config.delivery
    const gitProfile=hostExecution && shellTool==='workspace_shell' && !latex
-    ? {source:this.hooks.directGitSource?.(owner),commitName,commitEmail} : undefined
+    ? {...this.hooks.directGitSource?.(owner),commitName,commitEmail} : undefined
    writeFileSync(spec,JSON.stringify({id:item.id,latex,inputMode,gitProfile,patchRoots:patchRoots.map(root=>({root,index:roots.indexOf(root)})),command,cwd:owner.cwd,sandbox:owner.sandbox,codex:this.config.codex,hostExecution,commandSandbox,localFileAccess:hostExecution && (!scopedChild || localFileAccess),sandboxDriver:this.config.work.sandboxDriver,network:this.config.work.network&&(owner.network??true),privateState:this.config.stateDir,privatePaths:hostPrivateFiles(),gitDirectory,attachments,writablePaths,hostPid:process.pid,hostLock:join(this.config.stateDir,'host.lock'),directory:this.directory,maxOutputBytes:this.config.work.maxOutputBytes}),{mode:0o600,flag:'wx'})
    try{
     const child=startSandboxRunner(spec,!!inputMode)
