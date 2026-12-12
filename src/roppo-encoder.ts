@@ -44,13 +44,22 @@ class LocalEncoder {
     })
     return worker
   }
+  warm(){
+    const child=this.child??this.start()
+    clearTimeout(this.idle)
+    this.idle=setTimeout(()=>this.close(),180000).unref()
+    return child
+  }
   run(input:string[],signal:AbortSignal){
     signal.throwIfAborted()
     if(this.pending.size>=32)throw Error('offline_encoder_busy')
-    const child=this.child??this.start(),id=++this.sequence
-    clearTimeout(this.idle)
-    this.idle=setTimeout(()=>this.close(),180000).unref()
-    const abort=()=>this.close()
+    const child=this.warm(),id=++this.sequence
+    // One timeout should not tear down another Bot's request or prevent the
+    // model from finishing a cold start in the background.
+    const abort=()=>{
+      this.pending.get(id)?.reject(Error('offline_encoder_timeout'))
+      this.pending.delete(id)
+    }
     signal.addEventListener('abort',abort,{once:true})
     return new Promise<number[][]>((resolve,reject)=>{
       this.pending.set(id,{resolve,reject})
@@ -65,14 +74,21 @@ export class RoppoEncoder {
   private generation=0
   private retryAfter=0
   private identity=''
-  clear(){this.generation++;this.cache.clear();this.local?.close();this.local=undefined}
+  invalidate(){this.generation++;this.cache.clear()}
+  clear(){this.invalidate();this.local?.close();this.local=undefined;this.retryAfter=0}
+  warm(config:Config['roppoMemory']){
+    if(!config?.localModelDirectory||Date.now()<this.retryAfter)return
+    const identity=stableDigest(config)
+    if(this.identity!==identity){this.clear();this.identity=identity}
+    try{(this.local??=new LocalEncoder(config.localModelDirectory)).warm()}catch{this.retryAfter=Date.now()+30000}
+  }
   async score(config:Config['roppoMemory'],space:string,question:string,facts:Fact[],signal?:AbortSignal):Promise<Scores>{
     if(!config?.embedding&&!config?.localModelDirectory||!facts.length||!question.trim()||
       !safe(question)||Date.now()<this.retryAfter)return new Map()
     const identity=stableDigest(config)
     if(this.identity!==identity){this.clear();this.identity=identity}
     const generation=this.generation
-    const deadline=AbortSignal.timeout(config.localModelDirectory?12000:2600)
+    const deadline=AbortSignal.timeout(config.localModelDirectory?1800:2600)
     const stop=signal?AbortSignal.any([signal,deadline]):deadline
     // Cache keys include the principal and revision. No plaintext, vectors or
     // questions survive a process exit. Never retain query vectors.
@@ -105,7 +121,7 @@ export class RoppoEncoder {
       return similarities(facts,query,facts.map(f=>vectors.get(key(f))!))
     }catch{
       signal?.throwIfAborted()
-      if(this.generation===generation)this.retryAfter=Date.now()+30000
+      if(this.generation===generation&&!(this.local&&deadline.aborted))this.retryAfter=Date.now()+30000
       return new Map()
     }
   }

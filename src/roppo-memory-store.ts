@@ -15,8 +15,16 @@ export type Retraction = {
   // A content-free fence through the last previously accepted turn.
   floor?:number
 }
-export const sharedId=(owner:string)=>'profile:'+stableDigest(owner)
-export const readBook=(store:Store,id:string)=>store.get<Notebook>('roppo-notebook',id)
+export function sharedId(owner:string,store?:Store){
+  // Cleared identities stay fenced; fresh chats need a fresh profile too.
+  const reset=store?.db.prepare("SELECT id FROM records WHERE kind='history-personal-reset' "+
+    "AND json_extract(body,'$.scopeId')=? ORDER BY rowid DESC LIMIT 1").get('@chat:'+stableDigest(owner))
+  return 'profile:'+stableDigest(reset?[owner,reset.id]:owner)
+}
+export function readBook(store:Store,id:string){
+  const book=store.get<Notebook>('roppo-notebook',id)
+  return book&&Array.isArray(book.items)&&Number.isInteger(book.revision)?book:undefined
+}
 export function putBook(store:Store,id:string,book:Notebook){
   store.requireRoppoMemorySchema()
   store.put('roppo-notebook',id,book)

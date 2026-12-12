@@ -4,6 +4,7 @@ import {mkdtempSync,rmSync,readFileSync,realpathSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {Runtime} from '../src/runtime.ts'
+import {backupState,restoreState} from '../src/backup.ts'
 import {configSchema} from '../src/config.ts'
 import {decide,safe} from '../src/roppo-learning.ts'
 import {rank,summary,type Fact} from '../src/roppo-recall.ts'
@@ -30,8 +31,10 @@ function fixture(settings:Record<string,unknown>={}){
     return id
   }
   const ask=(bot:ChatConversation,question:string,room=false)=>memory.context(bot,room,undefined,question).map(x=>x.text)
-  close.push(async()=>{await host.close();rmSync(cwd,{force:true,recursive:true})})
-  return {host,memory,a,b,other,say,ask,config}
+  let stopped=false
+  async function shutdown(){if(!stopped){stopped=true;await host.close()}}
+  close.push(async()=>{await shutdown();rmSync(cwd,{force:true,recursive:true})})
+  return {host,memory,a,b,other,say,ask,config,shutdown,cwd}
 }
 
 it('retrieves the first entry at 13, 41 and 200, including exact IDs and empty cases',()=>{
@@ -224,4 +227,44 @@ it('keeps another personal bot’s shared fields when clearing the current bot',
   expect(ask(b,'时区').join()).not.toContain('Asia/Shanghai')
   expect(ask(b,'语言')[0]).toContain('中文')
   expect(ask(a,'远足组织者').join()).not.toContain('乔乔')
+})
+
+it('applies later revocations after a real offline backup, restoration and runtime restart',async()=>{
+  const {a,host,say,ask,config,shutdown,cwd}=fixture()
+  say(a,'请记住，会议地点是五楼')
+  say(a,'请记住，车辆颜色是海蓝')
+  expect(ask(a,'会议地点')[0]).toContain('五楼')
+  const backup=join(cwd,'earlier')
+  await backupState(config,backup)
+  say(a,'忘记会议地点')
+  expect(ask(a,'会议地点')).toEqual([])
+  expect(host.store.db.prepare('pragma user_version').get()?.user_version).toBe(28)
+  await shutdown()
+  await restoreState(config,backup)
+  const restarted=new Runtime(config)
+  try{
+    const memory=restarted.chat.roppos.memory
+    expect(memory.context(a,true,undefined,'会议地点')).toEqual([])
+    expect(memory.context(a,true,undefined,'车辆颜色')[0]?.text).toContain('海蓝')
+    expect(memory.review(a).total).toBe(1)
+  }finally{await restarted.close()}
+})
+
+it('leaves incidental life preferences out of unrelated contexts while preserving writing rules',()=>{
+  const {a,say,ask}=fixture()
+  say(a,'请记住，我习惯在早上阅读外文报纸。')
+  say(a,'请记住，我喜欢简洁的回答。')
+  expect(ask(a,'天空为何是蓝色',true)).toEqual(['我喜欢简洁的回答'])
+  expect(ask(a,'报纸',true)).toContain('我习惯在早上阅读外文报纸')
+})
+
+it('separates fresh profile fields after a full account history reset',()=>{
+  const {host,a,say,ask}=fixture()
+  say(a,'我叫墨雨')
+  host.chat.reset(a.owner,randomUUID())
+  const fresh=host.chat.roppo(a.owner,host.chat.create(a.owner,undefined,'direct').id)
+  expect(ask(fresh,'我叫')).toEqual([])
+  say(fresh,'我叫雪晴')
+  say(fresh,'我叫什么来着')
+  expect(ask(fresh,'我叫')).toEqual(['我叫雪晴'])
 })

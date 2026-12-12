@@ -120,16 +120,16 @@ export class RoppoMemory {
   }
 
   private books(bot:ChatConversation,exclude?:string):[string,Notebook][]{
-    const profile=sharedId(bot.owner)
+    const profile=sharedId(bot.owner,this.store)
     return [[bot.id,this.notebook(bot,exclude)],[profile,readBook(this.store,profile)??empty()]]
   }
   private retract(bot:ChatConversation,changes:Retraction[]){
     this.host.memory.retractRoppo(bot.owner,changes)
-    this.encoder.clear()
+    this.encoder.invalidate()
   }
   remove(bot:ChatConversation){
     if(bot.roppoDelivery)return
-    const profile=sharedId(bot.owner),changes:Retraction[]=[]
+    const profile=sharedId(bot.owner,this.store),changes:Retraction[]=[]
     if(readBook(this.store,bot.id)||this.store.get('chat-roppo-memory',bot.id))
       changes.push({book:bot.id,keys:[],all:true})
     if(readBook(this.store,profile)?.items.some(e=>e.botId===bot.id))
@@ -144,7 +144,7 @@ export class RoppoMemory {
   // Every turn, including a recovery, must retire stale provider history.
   epoch(bot:ChatConversation){
     const local=readBook(this.store,bot.id)?.epoch??0
-    const shared=readBook(this.store,sharedId(bot.owner))?.epoch??0
+    const shared=readBook(this.store,sharedId(bot.owner,this.store))?.epoch??0
     return Math.max(local,shared)
   }
 
@@ -232,11 +232,11 @@ export class RoppoMemory {
     const profile=d.field&&!privateValue&&!ref.roomId&&!selection
     if(profile&&d.field==='name'&&this.store.get<{preferences?:{name:string}}>('settings','chat-personalization:'+bot.owner)?.preferences?.name)
       return {status:'skipped'}
-    const book=profile?sharedId(bot.owner):bot.id
+    const book=profile?sharedId(bot.owner,this.store):bot.id
     const prior=matches.find(h=>h.book===book)?.entry
     if(prior?.id===ref.id&&prior.kind!=='candidate')return {status:'saved'}
-    if(existing&&(existing.entry.at>source.createdAt||!d.explicit&&!d.correct&&
-      (selection||existing.entry.kind==='profile'&&!profile||!existing.entry.inferred&&!profile)))return {status:'skipped'}
+    if(existing&&(selection||existing.entry.at>source.createdAt||!d.explicit&&!d.correct&&
+      (existing.entry.kind==='profile'&&!profile||!existing.entry.inferred&&!profile)))return {status:'skipped'}
     if(ref.roomId&&existing&&(existing.entry.roomId!==ref.roomId||privateValue))return {status:'skipped'}
     if(selection&&all.some(h=>h.entry.id===ref.id&&h.entry.kind!=='candidate'))return {status:'skipped'}
     if(existing&&d.candidate)return {status:'skipped'}
@@ -277,6 +277,7 @@ export class RoppoMemory {
     if(!source||source.text!==text)return
     if(!readBook(this.store,bot.id))this.notebook(bot,ref.id)
     const receipt=this.update(bot,ref,source)
+    if(receipt?.status==='saved'||receipt?.status==='updated')this.encoder.warm(this.settings)
     if(receipt)this.store.put('roppo-receipt',stableDigest([bot.id,ref.id]),receipt)
   }
   receipt(bot:ChatConversation,id:string){
@@ -287,7 +288,7 @@ export class RoppoMemory {
     if(!message||!this.local(bot)||!shareable(message.text)||!message.text.includes(text)||
         this.receipt(bot,ref.id)?.status==='ambiguous')
       throw new ChatError('roppo_fact_unavailable','Choose an eligible fact from this user message.',400)
-    const saved=this.update(bot,ref,message,text)
+    const saved=this.update(bot,ref,message,text,!ref.roomId&&this.mode(bot)==='auto')
     if(!saved||!['saved','updated'].includes(saved.status))throw new ChatError('roppo_fact_unavailable','Not a durable fact.',400)
     return {remembered:true,scope:saved.scope}
   }
@@ -299,7 +300,7 @@ export class RoppoMemory {
     if(!trigger)return []
     try{
       const scope=this.host.scopes.context(trigger,bot.discussion)
-      if(!scope||!this.host.scopes.scope(scope.route.scopeId).memoryEnabled)return []
+      if(!scope||!this.host.agentMemory.enabled(scope))return []
       return this.host.memory.query(scope,{limit:1000}).items.flatMap(f=>
         f.entryId===scope.route.entryId&&f.owner===scope.actor&&shareable(f.content)&&f.content.length<=400
           ?[{id:f.id,text:f.content,at:f.createdAt,revision:f.revision,scope:'managed' as const,kind:'fact' as const}]:[])
@@ -344,7 +345,8 @@ export class RoppoMemory {
     const epoch=this.epoch(bot)
     const started=performance.now()
     const receipt=room?.sender?undefined:this.receipt(bot,exclude)
-    const initial=allow?this.candidates(bot,target):[]
+    const isControl=receipt&&['reset','configured','forgotten','restricted','ambiguous','missing'].includes(receipt.status)
+    const initial=allow&&!isControl?this.candidates(bot,target):[]
     const scores=browse||receipt||!this.local(bot)||room?.mode==='auto'||!shareable(question)
       ?new Map<string,number>()
       :await this.encoder.score(this.settings,bot.id,untag(question),
@@ -408,7 +410,12 @@ export class RoppoMemory {
       const msg=this.store.get<ChatMessage>('chat-message',ref.id)
       if(!msg||msg.conversationId!==bot.id||msg.runId!==runId||!msg.deliveries?.length||
         this.host.memory.cleanup.blocked('chat-message',ref.id,msg)||!safe(msg.text))return
-      files.push(msg.text.slice(0,120))
+      for(const file of msg.deliveries){
+        const live=this.store.get<{published:boolean;runId:string;conversationId:string;name:string}>('chat-delivery',file.id)
+        if(!live?.published||live.runId!==runId||live.conversationId!==bot.id||live.name!==file.name||
+          this.host.memory.cleanup.blocked('chat-delivery',file.id,live))return
+        files.push(live.name.slice(0,120)+' (/api/chat/conversations/'+bot.id+'/deliveries/'+file.id+')')
+      }
     }
     return new Date(entry.at).toISOString().slice(0,10)+' '+(files.length?'Delivered '+files.join(', '):'User confirmed')
   }

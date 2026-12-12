@@ -30,7 +30,10 @@ export function rank(facts:Fact[],question:string,scores:Scores=new Map(),browse
   for(const {f,body,raw} of documents){
     if(browse||!question){recent.push(f);continue}
     if(f.kind==='profile')profile.push(f)
-    if(f.kind==='rule')rules.push(f)
+    // Older notebooks may classify any "I prefer" sentence as a rule.
+    // Only response/role instructions belong in every unrelated turn.
+    if(f.kind==='rule'&&(!/^(?:我(?:偏好|喜欢|不喜欢|习惯)|i prefer )/iu.test(f.text)||
+        /(?:回答|回复|语气|风格|格式|写作|翻译|输出|行文|解释|措辞|文案|response|answer|format|tone|writing|style)/iu.test(f.text)))rules.push(f)
     if(f.kind==='work'&&workRequest(question))recent.push(f)
     if(!q)continue
     if(subjectTokens.length&&!subjectTokens.some(t=>raw.includes(t))&&(scores.get(factId(f))??0)<.64)continue

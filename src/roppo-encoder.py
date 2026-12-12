@@ -15,3 +15,4 @@ with torch.inference_mode():
         data = tokenizer(request["input"], return_tensors="pt", padding=True, truncation=True, max_length=256)
         vectors = model(**data).last_hidden_state[:, 0]
         print(json.dumps({"id": request["id"], "vectors": vectors.tolist()}, allow_nan=False))
+        del request, data, vectors, line

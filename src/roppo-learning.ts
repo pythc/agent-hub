@@ -52,11 +52,11 @@ export function decide(raw:string,selection?:string,explicitOnly=false):Decision
   if(!safe(request)||hypothetical.test(request)||hypothetical.test(value)||noSave.test(request)&&!remove)return skip
   if(selection&&(remove||personal||!request.includes(selection)||!selection.trim()))return skip
   const relativeLast=/(?:^(?:以后|今后)?(?:只在|只留在|仅限)(?:私聊|私信)(?:中|里)?(?:用|使用|说)?$|这条|刚才|上面|上一条|这件事|这件事情|这个|这项|刚说的|^that$|^it$|the last|what I just|keep (?:that|this|it) private)/iu
-  if(!remove&&/[？?]/u.test(request))return skip
+  if(!remove&&(/[？?]/u.test(request)||!explicit&&/(?:什么|哪里|何处|哪(?:一)?个|是谁|几点|多少|啥|哪天)(?:来着|呀|啊|呢)?[。!！]?$/u.test(request)))return skip
   const statement=strip(value.split(/[。！？\n]|[.!?]\s/u)[0]!)
   if(remove||personal&&!explicit&&(relativeLast.test(request)||!attribute(statement)||!preference.test(statement)&&!change.test(statement))){
     const query=strip(request.replace(forget,'')).replace(/(?:的记忆|这条记忆|这个记忆)$/u,'')
-    return {type:remove?'forget':'restrict',query,last:relativeLast.test(query),all:remove&&/^(?:所有|全部|一切|之前的|所有记忆|全部记忆|所有的记忆|all|everything|all memories)$/iu.test(query)}
+    return {type:remove?'forget':'restrict',query,last:relativeLast.test(query)||remove&&/^(?:这条记忆|这件事)$/u.test(strip(request.replace(forget,''))),all:remove&&/^(?:所有|全部|一切|之前的|所有记忆|全部记忆|所有的记忆|all|everything|all memories)$/iu.test(query)}
   }
   if(temporary.test(request)||/^(?:请问|你还记得|还记得)|(?:吗|么|呢)$/u.test(statement))return skip
   if(explicitOnly&&!explicit)return skip
