@@ -5980,6 +5980,11 @@ it.each(['group','private'])('paginates %s history without overlaps across filte
 it('keeps Roppo memory on the recipient across rooms, including upgrades, forgetting, restricted facts and opt-in group memory', async()=>{
   const f=fixture(async req=>{
     const {message,roppoDelivery:delivery}=JSON.parse(req.input)
+    if(delivery&&delivery.mode==='reply'){
+      const tool=req.tools?.find(t=>t.name==='roppo_manage')
+      expect(JSON.stringify(tool?.inputSchema)).not.toContain('send_user')
+      expect((await req.onTool!('roppo_manage',{action:'send_user',text:'wrong channel'},randomUUID())).success).toBe(false)
+    }
     if(delivery&&message==='不必回复')return '[[SILENT]]'
     return 'ok'
   })
@@ -6014,7 +6019,7 @@ it('keeps Roppo memory on the recipient across rooms, including upgrades, forget
   expect(one).toHaveLength(1)
   expect(one[0].recipientId).toBe(peer.id)
   const quote=rooms.view('owner',room.id).messages.at(-1)!
-  expect((await post('请继续',{replyTo:quote.id}))[0]).toMatchObject({mode:'reply',recipientId:peer.id,replyTo:{id:quote.id,text:'ok'}})
+  expect((await post('接着私聊的内容继续，别私信我',{replyTo:quote.id}))[0]).toMatchObject({mode:'reply',recipientId:peer.id,replyTo:{id:quote.id,text:'ok'}})
   expect(()=>rooms.post('owner',room.id,{clientMessageId:randomUUID(),text:'other',mentions:[bot.id],replyTo:quote.id})).toThrow()
   expect(await post('不必回复')).toHaveLength(2)
   expect(rooms.view('owner',room.id).messages.at(-1)?.text).toBe('不必回复')
@@ -6042,7 +6047,7 @@ it('routes Roppo group attachments, question and form answers to the correct bot
       const result=await req.onTool!('roppo_manage',input,key)
       expect(result.success,JSON.stringify(result.contentItems)).toBe(true)
     }
-    if(message==='read'){
+    if(message==='读文件并私信我'){
       const file=d.attachments[0]
       const content=await req.onTool!('direct_attachment',{id:file.id,offset:0},randomUUID())
       expect(content.success).toBe(true)
@@ -6062,7 +6067,7 @@ it('routes Roppo group attachments, question and form answers to the correct bot
   const group=()=>rooms.create('owner',{name:'group',clientMessageId:randomUUID(),members:[f.c.id,peer.id]})
   const a=group(),b=group()
   const upload=await rooms.uploads.upload(a.id,'owner',randomUUID(),{name:'notes.txt',mimeType:'text/plain'},(async function*(){yield Buffer.from('orange 91')})())
-  const input={text:'read',clientMessageId:randomUUID(),attachments:[upload.id],mentions:[f.c.id]}
+  const input={text:'读文件并私信我',clientMessageId:randomUUID(),attachments:[upload.id],mentions:[f.c.id]}
   expect(()=>rooms.post('owner',b.id,input)).toThrow('File not found')
   expect(()=>rooms.uploads.download(a.id,'other',upload.id)).toThrow('not found')
   const post=rooms.post('owner',a.id,input)
@@ -6121,4 +6126,54 @@ it('accepts only a Roppo owner’s fact from its current message, and never rest
   expect(rooms.memory.context(bot,true)).toHaveLength(1)
   vi.spyOn(f.h.memory.cleanup,'blocked').mockImplementation((kind,id)=>kind==='chat-message'&&id==='user:'+saved)
   expect(rooms.memory.context(bot,true)).toEqual([])
+})
+
+it('keeps Roppo private replies private and forwards only requested current files to a group peer',async()=>{
+  let peer='',outside=''
+  const f=fixture(async req=>{
+    const {message,roppoDelivery:d}=JSON.parse(req.input)
+    const send=async(recipientId:string,id:string)=>(await req.onTool!('roppo_manage',
+      {action:'send_private',recipientId,text:'inspect',attachments:[id]},randomUUID())).success
+    if(!d){
+      expect(JSON.parse(req.input).previousPrivateNote).toEqual({role:'assistant',text:'only for the user'})
+      return 'ok'
+    }
+    if(d.kind==='private'){
+      expect(d.memory).toBeUndefined()
+      expect(d.recipientId).toBe(peer)
+      const read=await req.onTool!('direct_attachment',{id:d.attachments[0].id,offset:0},randomUUID())
+      expect(read.success).toBe(true)
+      expect(JSON.stringify(read)).toContain('sample 42')
+      return 'verified'
+    }
+    if(d.attachments){
+      expect(await send(outside,d.attachments[0].id)).toBe(false)
+      expect(await send(peer,randomUUID())).toBe(false)
+      expect(await send(peer,d.attachments[0].id)).toBe(message==='请私信转发文件给同事')
+      return 'ok'
+    }
+    return 'only for the user'
+  })
+  const {chat,store}=f.h,rooms=chat.roppos
+  peer=chat.createNamedRoppo('owner',{name:'Peer',systemPrompt:'read'}).id
+  outside=chat.createNamedRoppo('owner',{name:'Outside',systemPrompt:'read'}).id
+  const room=rooms.create('owner',{clientMessageId:randomUUID(),members:[f.c.id,peer],name:'Group'})
+  async function post(text:string,attachments?:string[]){
+    const r=rooms.post('owner',room.id,{clientMessageId:randomUUID(),text,attachments,mentions:[f.c.id]})
+    await f.settle(store.get<any>('chat-roppo-message',r.messageId).runs[0].runId)
+    return r
+  }
+  await post('私信我结果')
+  expect(rooms.view('owner',room.id).messages).toHaveLength(1)
+  expect(chat.view(f.c.id,'owner').messages.filter(m=>m.text==='only for the user')).toHaveLength(1)
+  await f.settle(f.send('你刚刚私信了我什么？'))
+  for(const text of ['不要转发文件','请私信转发文件给同事']){
+    const file=await rooms.uploads.upload(room.id,'owner',randomUUID(),{name:'note.txt',mimeType:'text/plain'},(async function*(){yield Buffer.from('sample 42')})())
+    const r=await post(text,[file.id])
+    expect(rooms.uploads.roomRead(room.id,'owner',r.messageId,file.id,0)).toMatchObject({text:'sample 42'})
+    if(text==='不要转发文件')expect(rooms.directory('owner').rooms).toHaveLength(1)
+  }
+  const dm=rooms.directory('owner').rooms.find(r=>r.kind==='private')!
+  await f.wait(()=>rooms.view('owner',dm.id).messages.length===2)
+  expect(rooms.view('owner',dm.id).messages.at(-1)!.text).toBe('verified')
 })
