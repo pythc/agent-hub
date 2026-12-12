@@ -1,0 +1,17 @@
+# Standalone memory experiments
+
+Base commit cb038000b6d5efee217d33283ec1ab42e8721901. This exploratory protocol was written after inspecting formats and corpus sizes and before scoring the public tasks. No benchmark labels enter training. No claims of preregistration or of priority.
+
+## Hypotheses fixed for the first run
+
+1. Max over chunks gives long sessions more chances to win. At rank r of the j-th best chunk of one document, estimate how often a random placement of its m chunks among N visible chunks would put at least j in the first r. Rank by the smallest such tail times the number of trials, j up to 3. Compare just j=1 to isolate the length correction. Main contrast against maximum cosine on LongMemEval-S at session Recall@5. Risk: longer sessions may genuinely contain more evidence and neighboring chunks are correlated. The score is an ordering heuristic, not a calibrated p-value.
+2. Repetitive memories can consume a whole evidence budget. After each choice find its nearest surviving chunk in another document. Erase the component of the query along the pair's normalized sum, scaled by their positive cosine. Compare removing only the chosen vector, and unchanged maximum cosine. Main contrast against maximum cosine for retrieving **all** references in five results on multi-reference LoCoMo. Risk: a shared topic may be exactly the bridge to the next fact.
+3. Check transfer on English and Chinese, individual turns vs sessions, including general retrieval. Secondary data: TimlMemBench English and Chinese canonical evidence turns, PerLTQA Chinese dialogues, BEIR test queries for SciFact, NFCorpus, ArguAna and SCIDOCS. No average across incompatible tasks. No post-hoc tuning on these results. For an exact sequence with repeated cut points use the least favorable tied rank. Measure confidence by resampling whole histories for memory and queries for BEIR.
+
+## Independence
+
+Each run starts at the full visible corpus for a question. No retrieval mixtures, cascades, reranking another method's candidates, query-dependent routing, tuning on held-out answers or fallback to another method. All dense methods get exactly the same normalized BGE vectors. Language follows the fixed dataset language. Only model inputs and corpus statistics may be cached. Lexical controls use literal overlap or BM25, independently. A recent-window control is only meaningful for ordered conversation data. Self matches on BEIR are removed before scoring. No source IDs, evidence labels, session annotations, LLM summaries or gold states appear in the input. LongMemEval uses the S cleaned version with answerable sessions. For LoCoMo use spoken text, exact turn references and no category 5. For Timl use all raw turns in a world, not gold-derived windows. Unanswerable and unresolved references are counted separately. These are retrieval tracks, not official QA leaderboard submissions.
+
+## Secondary reader study
+
+Use new synthetic memory cases and the previously explored 36 diagnostic questions, separately. Compare reading all authorized short notes, a limited recent window, independent structured lookup, literal, BM25 and single-encoder retrieval, and a model that can ask for literal strings in multiple rounds. The model sees only the notes of its own condition. No raw public benchmark or user conversations sent to an external reader. Report source inclusion and answer quality separately. Limitations include artificial cases, single reader, and the information provided to structured methods.
