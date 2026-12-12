@@ -48,8 +48,10 @@ def analyze(data, runs, out):
                 records.append(dict(item,**distinct(item['order'],q.gold,b.starts)))
             methods[method] = {k:np.asarray([r[k] for r in records]) for k in fields}
         multiple = np.asarray([r['run_count']>1 for r in records])
-        for method, results in methods.items():
-            control = 'smooth' if method == 'volume' else 'turn'
+        pairs = [(m,'turn') for m in methods]
+        pairs += [('volume',c) for c in ('smooth','stationary','semantic','defer','cosine')]
+        for method, control in pairs:
+            results = methods[method]
             for subset, valid in [('all',np.ones(len(queries),bool)), ('multiple_runs',multiple)]:
                 if not np.any(valid):
                     continue

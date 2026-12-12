@@ -38,9 +38,30 @@ def correlation(n, j):
     return solveh_banded(band, g, lower=True) / (norms[j] * norms)
 
 
-def volume_order(matrix, query, starts, k):
+def deferred_order(matrix, query, starts, k):
+    """Choose the best non-neighbor while any such turn remains."""
+    scores = (matrix @ query).astype(float)
+    deferred = np.zeros(len(scores), bool)
+    starts = set(starts)
+    chosen = []
+    for _ in range(min(k,len(scores))):
+        allowed = np.where(deferred,-np.inf,scores)
+        j = int(np.argmax(allowed)) if np.isfinite(allowed).any() else int(np.argmax(scores))
+        scores[j] = -np.inf
+        chosen.append(j)
+        if j not in starts:
+            deferred[j-1] = True
+        if j+1 < len(scores) and j+1 not in starts:
+            deferred[j+1] = True
+    return chosen
+
+
+def volume_order(matrix, query, starts, k, kernel='volume'):
     similarity = (matrix @ query).astype(float)
     z = (similarity - similarity.mean()) / max(similarity.std(), 1e-12)
+    if kernel == 'semantic':
+        matrix = matrix.astype(float)
+        matrix /= np.maximum(np.linalg.norm(matrix,axis=1,keepdims=True),1e-12)
     pivots = np.ones(len(z))
     columns, result = [], []
     # Greedy log det of diag(exp(z/2)) C diag(exp(z/2)).
@@ -52,7 +73,17 @@ def volume_order(matrix, query, starts, k):
         sid = bisect_right(starts, j) - 1
         a = starts[sid]
         b = starts[sid+1] if sid+1 < len(starts) else len(z)
-        v = correlation(b-a, j-a)
+        if kernel == 'volume':
+            v = correlation(b-a, j-a)
+        elif kernel == 'stationary':
+            v = (2./3.) ** np.abs(np.arange(a,b)-j)
+        elif kernel == 'semantic':
+            a, b = 0, len(matrix)
+            # Diagonal jitter for repeated utterances, preserving a unit diagonal.
+            v = (matrix @ matrix[j]) / (1.+1e-10)
+            v[j] = 1.
+        else:
+            raise ValueError(kernel)
         for previous in columns:
             if previous[0] == a:
                 t = previous[1]

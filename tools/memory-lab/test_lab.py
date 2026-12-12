@@ -14,7 +14,8 @@ from retrievers import (TextIndex, VectorIndex, TurnIndex, best, path_smooth, ra
 from summarize import interval
 from spans import distinct
 from audit import layout
-from volume import correlation, volume_order
+from volume import correlation, volume_order, deferred_order
+from pairs import trial
 from score_reader import judge
 
 
@@ -160,6 +161,25 @@ class Geometry(unittest.TestCase):
 
 
 class Measurement(unittest.TestCase):
+    def test_pair_assignments_and_repeated_scenes(self):
+        sessions, labels = trial()
+        flat = [x for s in sessions for x in s]
+        import re
+        for i, row in enumerate(labels):
+            first, second = row['sources']
+            self.assertEqual(second==first+1, i%2==0)
+            self.assertTrue(re.search(row['expected'],flat[first]+' '+flat[second]))
+            self.assertFalse(re.search(row['expected'],flat[first]))
+        self.assertEqual(len({x['text'] for x in labels}),24)
+
+    def test_simple_gap_and_semantic_kernel(self):
+        q = np.array([1.,0.])
+        h = np.array([[1.,0.],[1.,0.],[1.,0.],[.99,.1]])
+        self.assertEqual(deferred_order(h,q,(0,2),4),[0,2,1,3])
+        self.assertEqual(volume_order(h,q,(0,2),4,'stationary')[:2],[0,2])
+        self.assertEqual(volume_order(h,q,(0,2),4,'semantic')[:2],[0,3])
+        self.assertEqual(volume_order(h,q,(0,2),4,'volume')[:2],[0,2])
+
     def test_run_credit_preserves_gaps_and_boundaries(self):
         self.assertEqual(layout({1,2},(0,2)),'separated')
         self.assertEqual(layout({1,2},(0,)),'adjacent')

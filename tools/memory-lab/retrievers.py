@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 
 import numpy as np
-from volume import volume_order
+from volume import volume_order, deferred_order
 from scipy.special import gammaln
 
 
@@ -179,7 +179,8 @@ class VectorIndex:
 
 
 # Causal turn representation experiments. A turn has only one indexed vector.
-SNAPSHOT = ('scrambled', 'smooth', 'bridge', 'volume')
+KERNELS = ('volume', 'stationary', 'semantic')
+SNAPSHOT = ('scrambled', 'smooth', 'bridge', 'defer') + KERNELS
 TURN = ('turn', 'pair', 'fixed', 'placebo', 'carry') + SNAPSHOT
 
 
@@ -266,6 +267,8 @@ class TurnIndex:
     def search(self, query, k=10, excluded=-1):
         if excluded >= 0:
             raise ValueError('prepare only the permitted session first')
-        if self.method == 'volume':
-            return volume_order(self.matrix, query, self.starts, k)
+        if self.method == 'defer':
+            return deferred_order(self.matrix, query, self.starts, k)
+        if self.method in KERNELS:
+            return volume_order(self.matrix, query, self.starts, k, self.method)
         return best(self.matrix @ query, k)
