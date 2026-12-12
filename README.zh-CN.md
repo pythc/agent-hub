@@ -13,7 +13,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-181818" alt="Apache 2.0"></a>
 </p>
 
-**告诉 Roppo 你想完成什么，然后验收结果。** Roppo 是一个开源、本地优先的工作空间，帮助你处理代码、研究、文档和定期任务。在普通模式下，一个主 Agent 可以自己完成任务，你也可以为某条消息开启临时助手。在团队模式下，Router 负责协调 Workers。[普通模式使用指南](docs/DIRECT_HARNESS.md)
+**告诉 Roppo 你想完成什么，然后验收结果。** Roppo 是一个开源、本地优先的工作空间，帮助你处理代码、研究、文档和定期任务。从侧栏的 **新线程** 开始，主 Agent 可以独立完成任务。需要分工时，从输入框的 **＋** 菜单为本条消息开启助手。侧栏的 **个人助理** 可以回到持续进行的团队对话。[普通模式使用指南](docs/DIRECT_HARNESS.md)
 
 ## 产品演示
 
@@ -43,6 +43,8 @@
 | 定期任务 | “每个工作日早上九点，汇总未解决的 issue，告诉我哪些需要关注。” |
 
 ### 一个对话，两种视图
+
+新版 Chat 还可以[把多位已有的 Roppo 拉进群聊](docs/roppo-groups.zh-CN.md)，通过 @、引用、私信和表单协作，并沿用各自的记忆。
 
 **群聊模式**把 Router 和 Worker 的发言放在一起。切换到 **Agents 列表**，可以查看每个 Agent 的最近消息与上下文。Worker 的对话只读，派活和追问继续交给 Router。
 
@@ -103,7 +105,7 @@ npm ci
 ./start.sh
 ```
 
-创建账号后即可进入**对话**。新的个人工作区使用本机已登录的 Codex CLI，默认模型为 `gpt-6.2-sol`，思考程度中等。任务默认可联网，助手可直接分工。要处理私有 GitHub 仓库，在**设置 → 连接器 → GitHub** 验证连接一次即可使用本机的 GitHub CLI 账号；写文件、推送和提 PR 时可在网页批准。个人安装保存在 `~/.agent-hub`。
+创建账号后即可进入**对话**。新的个人工作区使用本机已登录的 Codex CLI，默认模型为 `gpt-6.2-sol`，思考程度中等。任务默认可联网，助手可直接分工。在**设置 → 连接器 → GitHub** 跳转 GitHub 官方页面授权后，普通会话即可访问该账号获准使用的仓库。写文件、推送和提 PR 时可在网页批准。个人安装保存在 `~/.roppo`。
 
 使用 Docker？启动 Docker 和 Compose 后执行：
 
@@ -112,6 +114,8 @@ npm ci
 ```
 
 这会构建含 Chromium 和 Bubblewrap 的 Linux 运行环境，创建持久数据卷，并打印本地配置链接。[Docker 部署与升级](docs/DOCKER.md) · [重新打开已有安装](docs/OPERATIONS.md#start-the-right-instance)
+
+普通对话可以将多章节 LaTeX 论文编译成可下载的 PDF。安装时会下载并校验 Tectonic，并准备中文 Fandol 字体、公式与 BibTeX 所需的基础宏包。可以让助手分别撰写章节，由主智能体合并并编译入口文件。
 
 在项目仓库中运行 `npm link` 安装终端命令，执行 `roppo login` 连接账号。输入 `roppo` 续接网页端的个人对话，`roppo lang zh` 可将终端界面设为中文。使用 `roppo --cwd .` 进入当前项目，使用 `roppo --mode direct --cwd .` 打开普通项目会话。[Roppo CLI 使用指南](docs/TERMINAL.md)
 
@@ -137,6 +141,8 @@ Roppo **面向个人使用，仍在持续开发**，每个部署支持一个本�
 | [浏览器](docs/BROWSER.en.md) · [插件](docs/PLUGINS.md) | [插件开发](docs/EXECUTION_PLUGINS.md) · [Webhooks](docs/WEBHOOKS.md) |
 | [Docker](docs/DOCKER.md) · [运行维护](docs/OPERATIONS.md) | [架构与核心来源](docs/PARITY.md) · [路线图](docs/ROADMAP.md) |
 
+独立 TypeScript 运行时支持从命令行执行单 Agent 任务和多助手协作。[Harness SDK 与 CLI](packages/harness/README.md)
+
 ## 一起改进 Roppo
 
 带来一个真实工作场景、报告问题，或者提交改进。欢迎使用中文或英文交流。
@@ -149,4 +155,4 @@ Roppo 基于 [DeepSeek Super Agent](https://github.com/deepseek-ai/dsh-superagen
 
 项目采用 [Apache-2.0](LICENSE) 许可证。第三方组件保留各自许可证，包括采用 MIT 的 DeepSeek 核心。感谢 [assistant-ui](https://github.com/assistant-ui/assistant-ui)、[agent-browser](https://github.com/vercel-labs/agent-browser)、React、Vite 和 MCP SDK。[NOTICE](NOTICE) · [第三方许可证](THIRD_PARTY.md)
 
-仓库和 CLI 继续使用 `agent-hub` 名称。
+命令行工具使用 `roppo`。已有安装继续使用 `~/.agent-hub` 中的配置和数据。GitHub 仓库保留 `pythc/agent-hub`。

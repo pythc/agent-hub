@@ -48,7 +48,7 @@ it('pages exact definitions within the inline result budget',async()=>{
 
 
 it('supplies granted Worker shell and status contracts within the lookup budget and checks each call',async()=>{
- const shell=workerSpecs.find(tool=>tool.name==='superagent_shell')!
+ const shell=workerSpecs.find(tool=>tool.name==='workspace_shell')!
  const tools=[shell,chatStatusTool,workTool]
  const invoke=vi.fn(async()=>({success:true,contentItems:[]}))
  const worker={...request,managed:true,role:'worker' as const,tools,onTool:invoke}
@@ -69,4 +69,18 @@ it('supplies granted Worker shell and status contracts within the lookup budget 
  for(const model of [withProgressiveTools({...worker,role:'router'}),withProgressiveTools({...worker,contextBudget:scopeBudget(4096)})]){
   expect(model.tools?.find(tool=>tool.name===shell.name)?.inputSchema.properties).toEqual({})
  }
+})
+
+it('answers an exact inline tool name from tool_search instead of a spurious summary match',async()=>{
+ const filler=(name:string):ToolSpec=>({type:'function',name,description:'Filler tool '+name+'.',inputSchema:{type:'object',properties:{}}})
+ const inlineTool=filler('resource_read')
+ const many=[inlineTool,...Array.from({length:34},(_,i)=>filler('filler_'+i))]
+ const invoke=vi.fn(async()=>({success:true,contentItems:[]}))
+ const model=withProgressiveTools({...request,tools:many,onTool:invoke})
+ const result=await model.onTool!('tool_search',{query:'resource_read'},'search-inline')
+ expect(result.success).toBe(true)
+ const matches=JSON.parse(result.contentItems[0]!.text!)
+ expect(matches).toEqual([expect.objectContaining({name:'resource_read'})])
+ expect(matches[0].description).toContain('Already available inline')
+ expect(invoke).not.toHaveBeenCalled()
 })

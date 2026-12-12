@@ -1,11 +1,11 @@
 {
-  "name": "agent-hub",
+  "name": "roppo",
   "version": "0.9.0",
   "description": "Delegate and follow background work through a local multi-backend agent host.",
   "skills": "./skills",
   "mcpServers": "./.mcp.json",
   "interface": {
-    "displayName": "AgentHub",
+    "displayName": "Roppo",
     "shortDescription": "跨客户端后台协作",
     "longDescription": "通过可选择模型后端的本地宿主持续处理授权请求并跟进结果。",
     "developerName": "Local",

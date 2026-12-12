@@ -53,9 +53,9 @@ with TemporaryDirectory(prefix='roppo-connectors-') as tmp, sync_playwright() as
         conn = browser.new_context(viewport={'width': width, 'height': 820}, reduced_motion='reduce')
         name, value = info['cookie'].split('=', 1)
         conn.add_cookies([{'name': name, 'value': value, 'url': info['base']}])
-        conn.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN')")
+        conn.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN')")
         if dark:
-            conn.add_init_script("localStorage.setItem('agenthub.configuration.theme','dark')")
+            conn.add_init_script("localStorage.setItem('roppo.configuration.theme','dark')")
         return conn
 
     browser = pw.chromium.launch(channel=os.environ.get('ROPPO_TEST_BROWSER', 'chrome'), headless=True)

@@ -1,5 +1,10 @@
+import {workspaceHistoryPaths} from '#roppo-harness'
 import {existsSync,lstatSync,rmSync} from 'node:fs'
 import {join,resolve,relative,sep,dirname} from 'node:path'
+import {
+ creatingSharedWord,isSharedWordDirectory,removeSharedWordDirectory,sharedWordBusy,
+ sharedWordDirectory,sharedWordDirectoryAbsent,sharedWordRecord,type SharedWord,
+} from './connected-apps/shared-word.ts'
 import {setImmediate as yieldToIO} from 'node:timers/promises'
 import {hasForeignHistoryOwner,type PersonalReset} from './personal-memory-reset.ts'
 import type {Store} from './store.ts'
@@ -13,7 +18,7 @@ export interface HistoryPlan {
  id:string;scopeId:string;at:number;roots:string[];records:[string,string][];
  tickets:string[];triggers:string[];sessions:{threadId:string;cwd:string}[];files:string[];unresolvedSessions?:string[]
 }
-export interface CleanupReceipt {id:string;scopeId:string;status:'processing'|'completed';phase:'quiescing'|'native_history'|'files'|'database'|'verified'|'scope_review';attempts:number;nativeDone:string[];local?:'verified';external:'not_managed';backups:'restore_fenced';error?:string;nextAt?:number;at:number}
+export interface CleanupReceipt {sharedWordRecheck?:boolean;id:string;scopeId:string;status:'processing'|'completed';phase:'quiescing'|'native_history'|'files'|'database'|'verified'|'scope_review';attempts:number;nativeDone:string[];local?:'verified';external:'not_managed';backups:'restore_fenced';error?:string;nextAt?:number;at:number}
 export function protocolTombstone(id:string,value:any){return {id,deleted:true,effectReceipts:value?.effectReceipts??Object.entries(value?.effects??{}).map(([callId,e]:[string,any])=>({callId,digest:e.digest,state:e.state}))}}
 // Configuration, authority identities and memory projections have their own revision
 // semantics. They must never be swept through a free-text or shared-scope join.
@@ -96,7 +101,8 @@ function expandPlan(store:Store,stateDir:string,plan:HistoryPlan):HistoryPlan {
   if(!isHistoryId(r.id)||r.kind===externalCandidateKind||excluded.test(r.kind)||selected.has(r.kind+'\0'+r.id))continue
   if(ids.has(r.id)||references(r.body,ids)){
    selected.set(r.kind+'\0'+r.id,[r.kind,r.id]);ids.add(r.id);changed=true
-   if(r.kind==='chat-conversation'&&isHistoryId(r.body.directSession?.threadId))ids.add(r.body.directSession.threadId)
+   if(r.kind==='chat-conversation')for(const session of [r.body.directSession,...(r.body.previousDirectSessions??[])])
+    if(isHistoryId(session?.threadId))ids.add(session.threadId)
    if(r.kind==='ticket'){for(const a of r.body.assignments??[])if(isHistoryId(a.id))ids.add(a.id)}
    if(['run','work','model-session','router-session','router-result','worker-migration','router-migration','context-handoff'].includes(r.kind))for(const threadId of [r.body.threadId,r.body.from?.threadId,r.body.previousThread])if(isHistoryId(threadId))ids.add(threadId)
   }
@@ -105,8 +111,15 @@ function expandPlan(store:Store,stateDir:string,plan:HistoryPlan):HistoryPlan {
  }
  const sessions=new Map(plan.sessions.map(s=>[s.threadId,s])),unresolved=new Set(plan.unresolvedSessions??[]),files=new Set(plan.files),tickets=new Set(plan.tickets),triggers=new Set(plan.triggers)
  for(const r of all)if(selected.has(r.kind+'\0'+r.id)){
-  if(r.kind==='chat-conversation'&&isHistoryId(r.body.directSession?.threadId)){
-    const {threadId,cwd}=r.body.directSession
+  if(r.kind===sharedWordRecord){
+   const directory=sharedWordDirectory(stateDir,r.id,r.body)
+   if(directory && selected.has('chat-conversation\0'+r.body.conversationId))files.add(directory)
+  }
+  if(r.kind==='chat-conversation' && r.body.executionMode==='direct')for(const path of workspaceHistoryPaths(stateDir,r.id,false))files.add(path)
+  if(r.kind==='chat-conversation')for(const session of [r.body.directSession,...(r.body.previousDirectSessions??[])]){
+    if(!isHistoryId(session?.threadId))continue
+    const {threadId}=session
+    const cwd=session.modelCwd??session.cwd
     if(cwd)sessions.set(threadId,{threadId,cwd});else unresolved.add(threadId)
   }
   if(r.kind==='ticket')tickets.add(r.id)
@@ -122,11 +135,53 @@ function expandPlan(store:Store,stateDir:string,plan:HistoryPlan):HistoryPlan {
   }
   if(r.kind==='asset'&&r.body.path)files.add(dirname(r.body.path))
   if(r.kind==='work'){
+   if(r.body.kind==='agent' && /^[a-f0-9-]{36}$/.test(r.id)){
+    files.add(join(stateDir,'assistant-workspaces',r.id))
+    for(const path of workspaceHistoryPaths(stateDir,r.id,true))files.add(path)
+   }
    for(const suffix of ['.spec.json','.output','.result.json'])files.add(join(stateDir,'jobs',r.id+suffix))
    if(Array.isArray(r.body.patchRoots))for(const index of r.body.patchRoots.keys())files.add(join(stateDir,'jobs',r.id+'.'+index+'.patch'))
   }
  }
  return {...plan,records:[...selected.values()],roots:[...ids],sessions:[...sessions.values()],unresolvedSessions:[...unresolved].filter(id=>!sessions.has(id)),files:[...files],tickets:[...tickets],triggers:[...triggers]}
+}
+
+// Paths in a historical plan do not establish ownership by themselves.
+function sharedCopyOwner(store:Store,plan:HistoryPlan,chats:ReadonlySet<string>,row:SharedWord){
+ const chat=store.get<{id:string;owner:string}>('chat-conversation',row.conversationId)
+ if(!chat||chat.id!==row.conversationId||!isHistoryId(chat.owner)||!chats.has(row.conversationId)||
+     (plan.scopeId.startsWith('@chat:') && '@chat:'+stableDigest(chat.owner)!==plan.scopeId)||
+     (plan.personalReset && 'chat-space:'+chat.owner!==plan.personalReset.settingsKey))
+  throw Error('Cannot verify ownership of a shared Word copy')
+ return chat.owner
+}
+function sharedCopies(store:Store,stateDir:string,plan:HistoryPlan){
+ const chats=new Set(plan.records.filter(([kind])=>kind==='chat-conversation').map(([,id])=>id))
+ const copies=new Map<string,{path:string;remove:()=>void}>()
+ let missing=0
+ for(const [kind,id] of plan.records){
+  if(kind!==sharedWordRecord)continue
+  const row=store.get<SharedWord>(kind,id)
+  if(!row){missing++;continue}
+  const directory=sharedWordDirectory(stateDir,id,row)
+  if(!directory||copies.has(directory))throw Error('Cannot verify a shared Word directory')
+  const owner=sharedCopyOwner(store,plan,chats,row)
+  copies.set(directory,{path:row.path,remove:()=>store.atomic(()=>{
+   const current=store.get<SharedWord>(kind,id)
+   if(!current||current.path!==row.path||current.conversationId!==row.conversationId||sharedCopyOwner(store,plan,chats,current)!==owner)
+    throw Error('Shared Word ownership changed during cleanup')
+   removeSharedWordDirectory(stateDir,directory,current.path)
+  })})
+ }
+ // A replayed revocation can be newer than the restored database. Without a
+ // matching row the only permitted action is verifying absence, never removal.
+ const absent=new Set<string>()
+ if(missing){
+  for(const path of plan.files)if(isSharedWordDirectory(stateDir,path)&&!copies.has(path))absent.add(path)
+  if(absent.size!==missing||[...absent].some(path=>!sharedWordDirectoryAbsent(stateDir,path)))
+   throw Error('Cannot verify a missing shared Word record against storage')
+ }
+ return {chats,copies,absent}
 }
 
 export class HistoryCleanup {
@@ -138,6 +193,19 @@ export class HistoryCleanup {
    if(needsHistoryScopeReview(plan)){this.holdScope(plan);continue}
    const matches=planMatcher(plan)
    if(rows(store).some(r=>matches(r.kind,r.id,r.body)&&JSON.stringify(r.body)!==JSON.stringify(this.filter(r.kind,r.id,r.body))))this.apply(plan)
+   else if(plan.records.some(([kind])=>kind===sharedWordRecord)){
+    // Older releases verified the database only. Recheck the managed copies
+    // without repeating a previously confirmed native history purge.
+    const receipt=store.get<CleanupReceipt>('history-cleanup',plan.id)
+    if(receipt?.status==='completed'){
+     let recheck=true
+     try{
+      const {copies}=sharedCopies(store,stateDir,plan)
+      recheck=[...copies.keys()].some(path=>!sharedWordDirectoryAbsent(stateDir,path))
+     }catch{ /* The cleanup pass reports unverifiable paths without removing them. */ }
+     if(recheck)store.put('history-cleanup',plan.id,{...receipt,sharedWordRecheck:true,status:'processing',phase:'quiescing',local:undefined,nextAt:undefined})
+    }
+   }
   }
  }
  private holdScope(plan:HistoryPlan,reason='Deletion scope contains an empty identity; reconcile ownership before physical cleanup'){
@@ -209,7 +277,7 @@ export class HistoryCleanup {
      this.onExpand?.(plan)
      this.store.put('history-plan',plan.id,plan)
     }
-    for(const session of plan.sessions)this.store.put('backend-delete-pending',session.threadId,{threadId:session.threadId,cleanupId:plan.id})
+    for(const session of plan.sessions)if(!receipt.nativeDone.includes(session.threadId))this.store.put('backend-delete-pending',session.threadId,{threadId:session.threadId,cleanupId:plan.id})
    })
    const save=(patch:Partial<CleanupReceipt>)=>{receipt={...receipt,...patch,at:Date.now()};this.store.put('history-cleanup',plan.id,receipt)}
    let sliceStart=performance.now()
@@ -220,7 +288,11 @@ export class HistoryCleanup {
    }
    try{
     save({attempts:receipt.attempts+1,error:undefined,nextAt:undefined,phase:'quiescing'})
-    if(!await quiesce(plan)){if(quiesceRetryMs>0)save({nextAt:Date.now()+quiesceRetryMs});continue}
+    const {chats,copies,absent}=sharedCopies(this.store,this.stateDir,plan)
+    if(!await quiesce(plan)||creatingSharedWord(this.store,chats)||[...copies.values()].some(copy=>sharedWordBusy(copy.path))){
+     if(quiesceRetryMs>0)save({nextAt:Date.now()+quiesceRetryMs})
+     continue
+    }
     save({phase:'native_history'})
     if(plan.unresolvedSessions?.length)throw Error('Owned history has no verified execution directory; reconcile its session metadata before cleanup can complete')
     for(const session of plan.sessions)if(!receipt.nativeDone.includes(session.threadId)){
@@ -229,9 +301,16 @@ export class HistoryCleanup {
      await serveRequests()
     }
     save({phase:'files'})
-    for(const path of plan.files){
+    for(const path of receipt.sharedWordRecheck?copies.keys():plan.files){
+     if(absent.has(path))continue
+     const copy=copies.get(path)
+     if(copy){
+      copy.remove()
+      await serveRequests()
+      continue
+     }
      const rel=relative(resolve(this.stateDir),resolve(path))
-     if(rel.startsWith('..'+sep)||!['assets','jobs'].includes(rel.split(sep)[0]!)&&!/^(code-projects|work)[\\/]([a-f0-9]{64})$/.test(rel))throw Error('Deletion file is outside managed history storage')
+     if(rel.startsWith('..'+sep)||!['assets','jobs'].includes(rel.split(sep)[0]!)&&!/^assistant-workspaces[\\/][a-f0-9-]{36}$/.test(rel)&&!/^workspace-records[\\/][a-f0-9]{64}\.json$/.test(rel)&&!/^(code-projects|work|session-workspaces|workspace-git|workspace-versions|workspace-integrations|workspace-views|workspace-retained)[\\/]([a-f0-9]{64})$/.test(rel))throw Error('Deletion file is outside managed history storage')
      // Reject symlink ancestors; never traverse into a user workspace.
      const parts=rel.split(sep);for(let n=1;n<parts.length;n++){const parent=join(this.stateDir,...parts.slice(0,n));if(existsSync(parent)&&lstatSync(parent).isSymbolicLink())throw Error('Managed history path contains a symlink')}
      rmSync(path,{force:true,recursive:true});if(existsSync(path))throw Error('Managed file deletion readback failed')
@@ -240,13 +319,14 @@ export class HistoryCleanup {
     save({phase:'database'})
     await yieldToIO()
     this.sweep(plan,true)
+    for(const directory of [...copies.keys(),...absent])if(!sharedWordDirectoryAbsent(this.stateDir,directory))throw Error('Shared Word copy deletion readback failed')
     const matches=planMatcher(plan)
     for(const r of rows(this.store))if(matches(r.kind,r.id,r.body)&&JSON.stringify(r.body)!==JSON.stringify(this.filter(r.kind,r.id,r.body)))throw Error('Body deletion readback failed')
     this.store.db.exec("INSERT INTO memory_search(memory_search) VALUES('rebuild')")
     if(Number(this.store.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy)!==0)throw Error('Database readers must release before physical cleanup')
     this.store.db.exec('VACUUM')
     if(Number(this.store.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy)!==0)throw Error('Database cleanup checkpoint is pending')
-    save({status:'completed',phase:'verified',local:'verified'})
+    save({status:'completed',phase:'verified',local:'verified',sharedWordRecheck:undefined})
    }catch(error){save({status:'processing',error:String(error).slice(0,300),nextAt:Date.now()+Math.min(60000,1000*2**Math.min(receipt.attempts-1,6))})}
   }}finally{this.busy=false}
  }

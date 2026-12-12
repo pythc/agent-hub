@@ -15,7 +15,7 @@ checks = []
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, channel='chrome')
     context = browser.new_context(viewport={'width': 1440, 'height': 1000})
-    context.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN')")
+    context.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN')")
     def sign_in(target):
         response = target.request.post(base + '/account/login', headers={'origin': base},
                                        data={'username': info['username'], 'password': info['password'], 'remember': True})
@@ -143,8 +143,8 @@ with sync_playwright() as p:
     context.close()
 
     narrow = browser.new_context(viewport={'width': 390, 'height': 820}, reduced_motion='reduce')
-    narrow.add_init_script("""localStorage.setItem('agenthub.configuration.language','zh-CN');
-    localStorage.setItem('agenthub.configuration.theme','dark');""")
+    narrow.add_init_script("""localStorage.setItem('roppo.configuration.language','zh-CN');
+    localStorage.setItem('roppo.configuration.theme','dark');""")
     sign_in(narrow)
     page = narrow.new_page()
     page.goto(url)

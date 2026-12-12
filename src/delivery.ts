@@ -1,3 +1,4 @@
+import {canPublishBranch,commitSubject} from './delivery-branch.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import {isRepositorySource} from './repository-source.ts'
@@ -25,7 +26,7 @@ async function draft(runtime:Runtime,id:string,sourceId:string,title:string,body
   if(!source.code.remotes.includes(origin))throw Error('Worktree remote does not match the configured source')
   if(!pushUrls.length||pushUrls.some(url=>!source.code.remotes.includes(url)))throw Error('Push destination does not match the configured source')
   const branch=await git('branch','--show-current')
-  if(!/^superagent\/[a-z0-9-]+$/.test(branch))throw Error('Delivery requires an isolated superagent branch')
+  if(!canPublishBranch(runtime.store,id,branch,runtime.config.delivery))throw Error('Delivery requires an isolated Roppo branch outside protected branches')
   if(approved&&(branch!==approved.branch||await git('rev-parse','HEAD')!==approved.sha||!!(await git('status','--porcelain'))))throw Error('The approved Git branch or commit changed')
   const key=id+':'+branch
   const saved=runtime.store.get<any>('pr-delivery',key)
@@ -42,7 +43,10 @@ async function draft(runtime:Runtime,id:string,sourceId:string,title:string,body
       const stats=await git('diff','--cached','--numstat')
       const lines=stats.split('\n').reduce((sum,line)=>sum+line.split('\t').slice(0,2).reduce((n,v)=>n+(v==='-'?10000:Number(v)),0),0)
       if(lines>runtime.config.delivery.maxDraftLines)throw Error('Draft delivery exceeds configured changed-line limit')
-      await git('-c','user.name='+runtime.config.delivery.commitName,'-c','user.email='+runtime.config.delivery.commitEmail,'-c','commit.gpgsign=false','commit','-m',title)
+      const {commitName,commitEmail,commitStyle}=runtime.config.delivery
+      await git(...(commitName ? ['-c','user.name='+commitName] : []),
+        ...(commitEmail ? ['-c','user.email='+commitEmail] : []),
+        '-c','commit.gpgsign=false','commit','-m',commitSubject(title,commitStyle))
     }
     assertLive()
     const sha=await git('rev-parse','HEAD')
@@ -59,10 +63,10 @@ async function draft(runtime:Runtime,id:string,sourceId:string,title:string,body
       }else{
         if(pushUrls.some(url=>!url.startsWith('https://')))throw Error('Token publication requires HTTPS remotes')
         const token=process.env[credential.variable];if(!token)throw Error('Repository publication credential is unavailable')
-        const scratch=mkdtempSync(join(tmpdir(),'agenthub-git-auth-')),askpass=join(scratch,'askpass')
+        const scratch=mkdtempSync(join(tmpdir(),'roppo-git-auth-')),askpass=join(scratch,'askpass')
         try{
-          writeFileSync(askpass,'#!/bin/sh\ncase "$1" in *Username*) printf "%s\\n" "$AGENTHUB_GIT_USERNAME";; *) printf "%s\\n" "$AGENTHUB_GIT_PASSWORD";; esac\n',{mode:0o700})
-          await exec('git',['-c','core.hooksPath=/dev/null','-c','credential.helper=','-c','http.version=HTTP/1.1','push','origin',sha+':refs/heads/'+branch],{cwd:run.cwd,encoding:'utf8',timeout:60000,env:{...gitEnv,GIT_ASKPASS:askpass,AGENTHUB_GIT_USERNAME:credential.username,AGENTHUB_GIT_PASSWORD:token}})
+          writeFileSync(askpass,'#!/bin/sh\ncase "$1" in *Username*) printf "%s\\n" "$ROPPO_GIT_USERNAME";; *) printf "%s\\n" "$ROPPO_GIT_PASSWORD";; esac\n',{mode:0o700})
+          await exec('git',['-c','core.hooksPath=/dev/null','-c','credential.helper=','-c','http.version=HTTP/1.1','push','origin',sha+':refs/heads/'+branch],{cwd:run.cwd,encoding:'utf8',timeout:60000,env:{...gitEnv,GIT_ASKPASS:askpass,ROPPO_GIT_USERNAME:credential.username,ROPPO_GIT_PASSWORD:token}})
         }catch{throw Object.assign(Error('Repository push did not confirm success; reconcile the remote head before retrying'),{diagnostic:{operation:'tool',reason:'repository_push_unconfirmed'}})}
         finally{rmSync(scratch,{recursive:true,force:true})}
       }

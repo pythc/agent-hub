@@ -278,7 +278,7 @@ it('blocks managed Worker tools if the rule authority is withdrawn during execut
  h=host(config(),{async run(r){
   if(r.role==='worker'){
    h.updateSettings(0,{acceptMode:'off'})
-   try{const result=await r.onTool!('superagent_progress',{summary:'Must not run'},'progress');denied=!result.success}catch{denied=true}
+   try{const result=await r.onTool!('task_progress_update',{summary:'Must not run'},'progress');denied=!result.success}catch{denied=true}
   }
   return delegate.run(r)
  }})
@@ -315,11 +315,11 @@ it.each(['auto','observe'] as const)('rejects a bot attachment to human-owned wo
 it('accepts a real HTTP bot event, runs four Workers under one Router, and sends only the Router summary to the callback',async()=>{
  const delivered:any[]=[],calls:ModelRequest[]=[],callback=createServer(async(req,res)=>{let body='';for await(const part of req)body+=part;delivered.push(JSON.parse(body));res.end('ok')})
  await new Promise<void>(r=>callback.listen(0,'127.0.0.1',r))
- const previous=process.env.AGENTHUB_ROUTER_INGRESS_TOKEN;process.env.AGENTHUB_ROUTER_INGRESS_TOKEN='router-ingress-test'
+ const previous=process.env.ROPPO_ROUTER_INGRESS_TOKEN;process.env.ROPPO_ROUTER_INGRESS_TOKEN='router-ingress-test'
  let endpoint:Awaited<ReturnType<typeof serve>>|undefined,summarized=false
  try{
   const c=config();c.port=0
-  c.sources.push({...c.sources[0]!,id:'events',kind:'webhook',replyUrl:'http://127.0.0.1:'+(callback.address() as any).port,tokenEnv:'AGENTHUB_ROUTER_INGRESS_TOKEN',listenScopes:['engineering']})
+  c.sources.push({...c.sources[0]!,id:'events',kind:'webhook',replyUrl:'http://127.0.0.1:'+(callback.address() as any).port,tokenEnv:'ROPPO_ROUTER_INGRESS_TOKEN',listenScopes:['engineering']})
   c.execution.workers=Array.from({length:4},(_,i)=>({id:'worker-'+i,backend:'codex',model:'sol',effort:'high'}))
   let h:Runtime
   h=host(c,{async run(r){
@@ -356,6 +356,6 @@ it('accepts a real HTTP bot event, runs four Workers under one Router, and sends
  }finally{
   if(endpoint){endpoint.server.closeAllConnections();await new Promise<void>(r=>endpoint!.server.close(()=>r()))}
   callback.closeAllConnections();await new Promise<void>(r=>callback.close(()=>r()))
-  if(previous===undefined)delete process.env.AGENTHUB_ROUTER_INGRESS_TOKEN;else process.env.AGENTHUB_ROUTER_INGRESS_TOKEN=previous
+  if(previous===undefined)delete process.env.ROPPO_ROUTER_INGRESS_TOKEN;else process.env.ROPPO_ROUTER_INGRESS_TOKEN=previous
  }
 })

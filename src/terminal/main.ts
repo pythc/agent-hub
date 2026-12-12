@@ -24,6 +24,8 @@ const help = () =>
   roppo -p "prompt"               Print the result of one request
   git diff | roppo -p "Review"    Send piped text with an instruction
   roppo login | logout | init     Connect an account or start local setup
+  roppo harness --help            Run the standalone local Harness
+  roppo sandbox setup             Prepare the system sandbox on this host
 
   --json                         Return a single JSON result in print mode
   --file PATH                    Attach a file (repeatable)
@@ -31,7 +33,7 @@ const help = () =>
   --timeout SECONDS              Wait limit for print mode (default 600)
   --cwd DIRECTORY                Select a project directory
   --mode direct|team             Select the conversation execution mode
-  --subagents                    Enable temporary assistants for this prompt
+  --subagents                    Request assistants (available by default in Direct)
   --host URL                     Select a local Roppo instance
   roppo lang zh | en              Save the interface language
   --lang zh | en                  Interface language for this invocation
@@ -46,11 +48,13 @@ const help = () =>
   roppo -r [会话 ID]           选择一个已有项目会话
   roppo -p "消息"              运行一次并输出回复，可接收管道输入
   roppo login | logout | init  登录、退出账号或初始化本机实例
+  roppo harness --help         使用独立的本地 Harness
+  roppo sandbox setup          初始化当前系统的沙箱
   roppo lang zh | en           保存界面语言
 
   --lang zh | en               仅切换此次运行的界面语言
   --mode direct|team           选择普通或团队会话
-  --subagents                  允许本条消息使用临时助手
+  --subagents                  请求临时助手（普通会话默认可用）
   --file 路径                  添加附件，可重复使用
   --json                       输出 JSON 结果
   --trust-project              首次使用时注册项目
@@ -433,7 +437,7 @@ async function interactive(client: TerminalClient, c: Conversation, o: Options) 
         if(text==='/subagent'||text.startsWith('/subagent ')){
           if(c.executionMode!=='direct')throw new CliError(ui('Select a direct conversation first.','请先选择普通会话。'))
           allowSubagents=true
-          if(text.trim()==='/subagent')say(ui('Assistants enabled for your next message.','下一条消息允许使用临时助手。'))
+          if(text.trim()==='/subagent')say(ui('Temporary assistants are available to the Direct agent.','普通会话的 Agent 可以调用临时助手。'))
           else await send(text.slice('/subagent '.length))
         }else if (text.startsWith('/') && !text.includes('\n')) {
           if (!text.startsWith('/choose ') && !text.startsWith('/tools --inspect '))
@@ -466,6 +470,34 @@ async function interactive(client: TerminalClient, c: Conversation, o: Options) 
   return 0
 }
 export async function main(args: string[]): Promise<number> {
+  if (args[0] === 'harness') {
+    const cli = await import('#roppo-harness/cli')
+    return cli.main(args.slice(1))
+  }
+  if (args[0] === 'sandbox') {
+    if (args.length !== 2 || args[1] !== 'setup') {
+      console.error('Usage: roppo sandbox setup')
+      return 2
+    }
+    if (process.platform === 'win32') {
+      const { directSandboxCli } = await import('../direct-sandbox.ts')
+      const child = spawn(process.execPath, [directSandboxCli(), 'windows-install', '--skip-profile-grant'], { stdio: 'inherit' })
+      return new Promise(resolve => {
+        child.once('error', error => { console.error(error.message); resolve(1) })
+        child.once('exit', code => resolve(code ?? 1))
+      })
+    }
+    if (process.platform === 'linux') {
+      console.log('Install bubblewrap and socat for native Linux. Interactive terminals also need script (util-linux) and ps. Roppo includes them in its container image.')
+      return 0
+    }
+    if (process.platform === 'darwin') {
+      console.log('The ordinary-mode sandbox is installed with Roppo.')
+      return 0
+    }
+    console.error('The sandbox runtime does not support this platform.')
+    return 1
+  }
   let json = args.includes('--json')
   try {
     configureLanguage()

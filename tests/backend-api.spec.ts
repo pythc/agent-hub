@@ -1,4 +1,6 @@
-import {createServer,type Server} from 'node:http'
+import {channel} from 'node:diagnostics_channel'
+import {createServer,type Server,type ServerResponse} from 'node:http'
+import type {Socket} from 'node:net'
 import {mkdtempSync,rmSync,mkdirSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
@@ -14,7 +16,7 @@ import {TransientModelError} from '../src/model.ts'
 import {ContextBudgetExceeded,scopeBudget} from '../src/context-budget.ts'
 import {routerReadSpec} from '../src/resources.ts'
 const servers:Server[]=[],roots:string[]=[],hosts:Runtime[]=[]
-afterEach(async()=>{for(const h of hosts.splice(0))await h.close();await Promise.all(servers.splice(0).map(s=>new Promise<void>(r=>{s.closeAllConnections();s.close(()=>r())})));for(const p of roots.splice(0))rmSync(p,{recursive:true,force:true});delete process.env.AGENTHUB_FIXTURE_KEY})
+afterEach(async()=>{for(const h of hosts.splice(0))await h.close();await Promise.all(servers.splice(0).map(s=>new Promise<void>(r=>{s.closeAllConnections();s.close(()=>r())})));for(const p of roots.splice(0))rmSync(p,{recursive:true,force:true});delete process.env.ROPPO_FIXTURE_KEY})
 const kinds=['openai-chat','openai-responses','anthropic'] as const
 type Kind=typeof kinds[number]
 function memory():ThreadStore{const records=new Map<string,any>();return {get:(k,id)=>structuredClone(records.get(k+':'+id)),put:(k,id,v)=>{records.set(k+':'+id,structuredClone(v))}}}
@@ -30,6 +32,109 @@ function output(kind:Kind,text:string,calls:{id:string;name:string;args:any}[]=[
 const definition=(kind:Kind,url:string,extra:any={}):ApiDefinition=>backendDefinition.parse({kind,baseUrl:url+'/v1',model:'fixture-model',requestTimeoutMs:3000,...extra}) as ApiDefinition
 const schema={type:'object',additionalProperties:false,properties:{answer:{type:'string'}},required:['answer']}
 const request=(extra:Partial<ModelRequest>={}):ModelRequest=>({cwd:tmpdir(),instructions:'Synthetic test',input:'read marker',schema,managed:true,tools:[{type:'function',name:'read_marker',description:'Read a synthetic marker',inputSchema:{type:'object',additionalProperties:false,properties:{path:{type:'string'}},required:['path']}}],...extra})
+it.each(kinds)('%s restores evidence in a replacement with one reporting step and sends no tools',async kind=>{
+ const fixture=await server(()=>output(kind,'Report from the retained evidence'))
+ const model=new ApiModel('test',definition(kind,fixture.url),memory(),5000)
+ let admissions=0
+ const response=await model.run(request({directTurn:true,role:'subagent',schema:{},
+   objective:{admit(){admissions++;return 'report'},closingEvidence:async()=>'Previous finding from paragraph 42'},
+   onTool:async()=>{throw Error('A closing report cannot dispatch tools')},
+ }))
+ expect(admissions).toBe(1)
+ expect(response.text).toBe('Report from the retained evidence')
+ expect(fixture.requests).toHaveLength(1)
+ expect(fixture.requests[0].body.tools ?? []).toEqual([])
+ expect(JSON.stringify(fixture.requests[0].body)).toContain('Previous finding from paragraph 42')
+})
+
+it('retries a disconnected Direct inference using the same completed tool receipt',async()=>{
+ const requests:string[]=[]
+ const fixture=createServer(async(req,res)=>{
+  let body=''
+  for await(const chunk of req)body+=chunk.toString()
+  requests.push(body)
+  if(requests.length===2){req.socket.destroy();return}
+  const value=requests.length===1
+   ?output('openai-responses','',[{id:'read-once',name:'read_marker',args:{path:'a'}}])
+   :output('openai-responses','Restored from the same tool receipt')
+  res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(value))
+ })
+ servers.push(fixture)
+ await new Promise<void>(resolve=>fixture.listen(0,'127.0.0.1',resolve))
+ const {port}=fixture.address() as {port:number}
+ const model=new ApiModel('test',definition('openai-responses','http://127.0.0.1:'+port),memory(),5000)
+ let dispatched=0
+ const result=await model.run(request({
+  directTurn:true,role:'subagent',schema:{},
+  onTool:async()=>{dispatched++;return {success:true,contentItems:[{type:'inputText',text:'Saved source'}]}},
+ }))
+ expect(result.text).toBe('Restored from the same tool receipt')
+ expect(requests).toHaveLength(3)
+ expect(requests[1]).toBe(requests[2])
+ expect(dispatched).toBe(1)
+})
+
+it('bounds a long Direct Responses assignment while retaining older tool results for recall',async()=>{
+ let step=0
+ const first='FULL EARLIER EVIDENCE '+ 'readable passage '.repeat(1200)
+ const store=memory()
+ const fixture=await server(body=>{
+  expect(body.input.some((item:any)=>item.role==='user' && item.content==='read marker')).toBe(true)
+  const callIds=body.input.filter((item:any)=>item.type==='function_call').map((item:any)=>item.call_id)
+  const resultIds=body.input.filter((item:any)=>item.type==='function_call_output').map((item:any)=>item.call_id)
+  expect(resultIds).toEqual(callIds)
+  if(step===13){
+   expect(callIds).not.toContain('read-0')
+   expect(body.input.some((item:any)=>item.role==='developer' && item.content.includes('Earlier steps'))).toBe(true)
+   step++
+   return output('openai-responses','',[{id:'recall-first',name:'backend_recall',args:{callId:'read-0',limit:120}}])
+  }
+  if(step===14){
+   expect(JSON.stringify(body.input)).toContain('FULL EARLIER EVIDENCE')
+   return output('openai-responses','Preserved sources')
+  }
+  return output('openai-responses','',[{id:'read-'+step++,name:'read_marker',args:{path:'a'}}])
+ })
+ const model=new ApiModel('test',definition('openai-responses',fixture.url,{maxSteps:20}),store,12000)
+ let reads=0
+ const result=await model.run(request({
+  directTurn:true,role:'subagent',schema:{},
+  onTool:async()=>({success:true,contentItems:[{type:'inputText',text:reads++===0 ? first : 'later evidence '.repeat(1360)}]}),
+ }))
+ expect(result.text).toBe('Preserved sources')
+ expect(reads).toBe(13)
+ expect(Buffer.byteLength(JSON.stringify(fixture.requests[13].body.input))).toBeLessThan(192*1024)
+ const original=store.get<any>('backend-thread',result.threadId)
+ expect(original.effects['read-0'].result.contentItems[0].text).toBe(first)
+})
+
+it.each(kinds)('%s publishes an accepted unphased tool preamble once before dispatch',async kind=>{
+ let count=0
+ const f=await server(()=>++count===1?output(kind,'I will read the marker.',[{id:'read',name:'read_marker',args:{path:'marker.txt'}}]):output(kind,'Report with marker.'))
+ const events:string[]=[]
+ const model=new ApiModel('test',definition(kind,f.url),memory(),10000)
+ const result=await model.run(request({directTurn:true,schema:{},
+   onOutput:event=>{if(event.phase==='commentary'&&event.type==='end')events.push(event.text!)},
+   onTool:async()=>{events.push('read_marker');return {success:true,contentItems:[{type:'inputText',text:'marker'}]}}}))
+ expect(events).toEqual(['I will read the marker.','read_marker'])
+ expect(result.text).toBe('Report with marker.')
+})
+it('commits an explicit Responses final before dispatching another call in the same model run',async()=>{
+ let turn=0
+ const report='| A | B |\n|---|---|\n| 1 | 2 |'
+ const f=await server(()=>{
+   if(++turn>1)return output('openai-responses','Verification finished.')
+   const value=output('openai-responses',report,[{id:'read',name:'read_marker',args:{path:'marker.txt'}}])
+   value.output.find((item:any)=>item.type==='message').phase='final_answer'
+   return value
+ })
+ const events:string[]=[]
+ const result=await new ApiModel('test',definition('openai-responses',f.url),memory(),10000)
+   .run(request({directTurn:true,schema:{},onOutput:event=>{if(event.type==='commit')events.push(event.text!)},
+     onTool:async()=>{events.push('dispatch');return {success:true,contentItems:[]}}}))
+ expect(events).toEqual([report,'dispatch'])
+ expect(result.text).toBe('Verification finished.')
+})
 it.each(kinds)('%s integrates streaming text with the managed tool loop without replaying tools',async kind=>{
  const frame=(v:any)=>'data: '+(typeof v==='string'?v:JSON.stringify(v))+'\n\n',requests:any[]=[],deltas:string[]=[],commentary:string[]=[];let tools=0,finalSent=false,sawLive=false
  const fixture=createServer(async(req,res)=>{
@@ -63,7 +168,97 @@ it.each(kinds)('%s integrates streaming text with the managed tool loop without 
   expect(requests[1].input).toContainEqual({type:'message',role:'assistant',phase:'commentary',content:[{type:'output_text',text:'Reading the marker.',annotations:[]}]})
  }
 })
+it('returns a completed API turn before EOF and reuses the connection after Harness cleanup',async()=>{
+ const sockets=new Set<Socket>()
+ const replies:ServerResponse[]=[]
+ const fixture=createServer((req,res)=>{
+  req.once('end',()=>{
+   sockets.add(req.socket)
+   replies.push(res)
+   res.writeHead(200,{'content-type':'text/event-stream'})
+   const response=output('openai-responses','Completed reply.')
+   res.write('data: '+JSON.stringify({type:'response.completed',response})+'\n\n')
+  })
+  req.resume()
+ })
+ servers.push(fixture)
+ await new Promise<void>(resolve=>fixture.listen(0,'127.0.0.1',resolve))
+ const url='http://127.0.0.1:'+(fixture.address() as {port:number}).port
+ const model=new ApiModel('test',definition('openai-responses',url),memory(),5000)
+ const trailers=channel('undici:request:trailers')
+ let drained=0
+ const observe=(event:unknown)=>{
+  const {request}=event as {request?:{origin?:string;path?:string}}
+  if(request?.origin===url&&request.path==='/v1/responses')drained++
+ }
+ trailers.subscribe(observe)
+ try{
+  for(const index of [0,1]){
+   const result=await model.run(request({directTurn:true,schema:{},tools:[],onOutput:()=>{}}))
+   expect(result.text).toBe('Completed reply.')
+   expect(replies[index]?.writableEnded).toBe(false)
+   replies[index]!.end('data: [DONE]\n\n')
+   await expect.poll(()=>drained,{timeout:2000}).toBe(index+1)
+  }
+  expect(sockets.size).toBe(1)
+ }finally{
+  trailers.unsubscribe(observe)
+  for(const reply of replies)if(!reply.writableEnded)reply.end()
+ }
+})
+
+it('closes an unfinished Responses body when the active request is aborted',async()=>{
+ let opened!:()=>void
+ const openedResponse=new Promise<void>(resolve=>{opened=resolve})
+ let closed=false
+ const fixture=createServer((req,res)=>{
+  req.once('end',()=>{
+   res.once('close',()=>{closed=true})
+   res.writeHead(200,{'content-type':'text/event-stream'})
+   res.write('data: {"type":"response.created"}\n\n')
+   opened()
+  })
+  req.resume()
+ })
+ servers.push(fixture)
+ await new Promise<void>(resolve=>fixture.listen(0,'127.0.0.1',resolve))
+ const url='http://127.0.0.1:'+(fixture.address() as {port:number}).port
+ const model=new ApiModel('test',definition('openai-responses',url),memory(),5000)
+ const controller=new AbortController()
+ const stopped=expect(model.run(request({signal:controller.signal,onOutput:()=>{}}))).rejects.toThrow('Operator stopped')
+ await openedResponse
+ controller.abort(Error('Operator stopped'))
+ await stopped
+ await expect.poll(()=>closed,{timeout:1500}).toBe(true)
+})
+
 function results(kind:Kind,b:any){return kind==='openai-chat'?b.messages.filter((m:any)=>m.role==='tool'):kind==='anthropic'?b.messages.flatMap((m:any)=>Array.isArray(m.content)?m.content.filter((c:any)=>c.type==='tool_result'):[]):b.input.filter((i:any)=>i.type==='function_call_output')}
+it.each(kinds)('forks an in-flight %s thread without executing the parent tool twice',async kind=>{
+ let effects=0,parent='',child=''
+ const wire=await server(body=>{
+   const history=JSON.stringify(body.messages ?? body.input)
+   if(history.includes('child query'))return output(kind,JSON.stringify({answer:'child saw parent marker'}))
+   if(results(kind,body).length)return output(kind,JSON.stringify({answer:'parent complete'}))
+   return output(kind,'',[{id:'only-once',name:'read_marker',args:{path:'marker.txt'}}])
+ })
+ const model=new ApiModel('test',definition(kind,wire.url),memory(),10000)
+ const result=await model.run(request({input:'parent marker',onThread:id=>{parent=id},onTool:async()=>{
+   effects++
+   const answer=await model.run(request({forkFromThreadId:parent,input:'child query',onTool:async()=>{throw Error('Replayed parent action')}}))
+   child=answer.threadId
+   return {success:true,contentItems:[{type:'inputText',text:'real parent result'}]}
+ }}))
+ expect(effects).toBe(1)
+ expect(child).not.toBe(parent)
+ expect(result.threadId).toBe(parent)
+ expect(wire.requests).toHaveLength(3)
+ const fork=wire.requests[1]!.body
+ expect(JSON.stringify(fork)).toContain('parent marker')
+ expect(JSON.stringify(results(kind,fork))).toContain('Pending in the parent')
+ expect(JSON.stringify(wire.requests[2]!.body)).toContain('real parent result')
+ expect(JSON.stringify(wire.requests[2]!.body)).not.toContain('child query')
+})
+
 it('writes automatic Chat memory through an API backend',async()=>{
  const kind='openai-responses',text='The project release branch is integration.'
  const wire=await server(()=>output(kind,JSON.stringify({memories:[{
@@ -98,7 +293,7 @@ it('loads Router and Worker built-in definitions on demand through ordinary Chat
  const kind='openai-responses',inspected:string[]=[]
  const wire=await server(body=>{
   if(body.instructions?.includes('Review the Worker report'))return output(kind,'{"reply":"Finished.","decision":"answer","nextStep":""}')
-  const router=body.tools?.some((tool:any)=>tool.name==='worker_manage'),name=router?'worker_manage':'superagent_tools'
+  const router=body.tools?.some((tool:any)=>tool.name==='worker_manage'),name=router?'worker_manage':'connector_tool_search'
   const schema=body.tools?.find((tool:any)=>tool.name===name)?.parameters
   expect(schema).toEqual({type:'object',properties:{},additionalProperties:true})
   const replies=results(kind,body)
@@ -124,13 +319,13 @@ it('loads Router and Worker built-in definitions on demand through ordinary Chat
  }));hosts.push(host)
  const chat=host.chat.create('owner')
  const {runId}=host.chat.send(chat.id,'owner',{clientMessageId:'progressive-chat',text:'Have a Worker inspect its available tool connections.',openingLocale:'en'})
- for(let i=0;i<500&&!host.activity.list().some(call=>call.name==='superagent_tools'&&call.state==='completed');i++){
+ for(let i=0;i<500&&!host.activity.list().some(call=>call.name==='connector_tool_search'&&call.state==='completed');i++){
   await host.tick();await new Promise(resolve=>setTimeout(resolve,5))
  }
- expect(inspected).toEqual(['worker_manage','superagent_tools'])
+ expect(inspected).toEqual(['worker_manage','connector_tool_search'])
  expect(host.chat.opening(runId)).toBeTruthy()
  expect(host.activity.list().filter(call=>call.name==='worker_manage'&&call.state==='completed')).toHaveLength(1)
- expect(host.activity.list().filter(call=>call.name==='superagent_tools'&&call.state==='completed')).toHaveLength(1)
+ expect(host.activity.list().filter(call=>call.name==='connector_tool_search'&&call.state==='completed')).toHaveLength(1)
  expect(host.activity.list().some(call=>call.name==='tool_describe')).toBe(false)
 })
 
@@ -183,7 +378,7 @@ it.each([
    return output(kind,JSON.stringify({state:'ready',summary:'Finished reading.',reply:'',question:null,askedBy:null,decision:null,handbacks:[],files:[]}))
   }
   return output(kind,'',[{id:'script',name:'code_mode',args:{
-   source:'const all=await Promise.all([1,2,3].map(()=>tools.superagent_read({resource:"catalog"}))); return all.map(r=>r.success)',
+   source:'const all=await Promise.all([1,2,3].map(()=>tools.resource_read({resource:"catalog"}))); return all.map(r=>r.success)',
   }}])
  })
  const root=mkdtempSync(join(tmpdir(),'roppo-code-mode-limit-'));roots.push(root)
@@ -198,7 +393,7 @@ it.each([
  for(let i=0;i<500&&host.chat.view(chat.id,'owner').run?.state!=='completed';i++){await host.tick();await new Promise(r=>setTimeout(r,3))}
  expect(host.chat.view(chat.id,'owner').run?.state).toBe('completed')
  expect(observed).toEqual([true,false,false])
- expect(host.activity.list().filter(call=>call.name==='superagent_read'&&call.workerId==='reader'&&call.state==='completed')).toHaveLength(1)
+ expect(host.activity.list().filter(call=>call.name==='resource_read'&&call.workerId==='reader'&&call.state==='completed')).toHaveLength(1)
 })
 
 it.each(kinds)('%s budgets full instructions, tools and provider parameters before HTTP',async kind=>{
@@ -207,6 +402,56 @@ it.each(kinds)('%s budgets full instructions, tools and provider parameters befo
  const receipts:any[]=[]
  await expect(model.run(request({contextBudget:scopeBudget(8000),input:'tiny',instructions:'system'.repeat(500),onBudget:r=>receipts.push(r)}))).rejects.toBeInstanceOf(ContextBudgetExceeded)
  expect(f.requests).toHaveLength(0);expect(receipts.at(-1).bytes).toBeGreaterThan(8000)
+})
+it('projects ordinary chat at the measured 90% boundary and keeps the current tool receipt',async()=>{
+ const previous='Previous context '.repeat(1000), current='Current question', evidence='Current result'
+ const inputs:number[]=[]
+ let calls=0
+ const f=await server((body,path)=>{
+  const contents=body.messages.map((message:any)=>message.content)
+  if(path.endsWith('/input_tokens'))
+   return {input_tokens:contents.includes(current)&&contents.includes(previous)
+    ? contents.includes(evidence)?270000:269999
+    : 500}
+  if(!contents.includes(current))return output('openai-chat','Saved the previous turn')
+  if(!contents.includes(evidence)){
+   expect(contents).toContain(previous)
+   return output('openai-chat','',[{id:'current-result',name:'read_marker',args:{path:'marker'}}])
+  }
+  expect(contents).not.toContain(previous)
+  expect(contents).toContain(current)
+  expect(results('openai-chat',body)).toEqual([{role:'tool',tool_call_id:'current-result',content:evidence}])
+  expect(body.tools.some((tool:any)=>tool.function.name==='backend_recall')).toBe(true)
+  return output('openai-chat','Finished with the current result')
+ })
+ const store=memory()
+ const model=new ApiModel('test',definition('openai-chat',f.url,{
+  maxOutputTokens:768,compaction:{models:{'fixture-model':{context:300000,output:768,triggerRatio:0.9}}},
+ }),store,10000)
+ const first=await model.run(request({directTurn:true,schema:{},input:previous}))
+ const second=await model.run(request({
+  directTurn:true,schema:{},threadId:first.threadId,input:current,
+  onUsage:usage=>{if(usage.requestInputTokens!==undefined)inputs.push(usage.requestInputTokens)},
+  onTool:async()=>{calls++;return {success:true,contentItems:[{type:'inputText',text:evidence}]}},
+ }))
+ expect(second.text).toBe('Finished with the current result')
+ expect(second.threadId).toBe(first.threadId)
+ expect(calls).toBe(1)
+ expect(inputs).toEqual([269999,500])
+ const saved=store.get<any>('backend-thread',second.threadId)
+ expect(saved.messages[0].content).toBe(previous)
+ expect(saved.effects['current-result'].result.contentItems[0].text).toBe(evidence)
+ expect(f.requests.map(r=>r.path.endsWith('/input_tokens'))).toEqual([true,false,true,false,true,true,false])
+})
+it.each([280000,299233])('handles %i irreducible input tokens within the configured context window',async tokens=>{
+ const f=await server((_,path)=>path.endsWith('/input_tokens')?{input_tokens:tokens}:output('openai-chat','Received'))
+ const model=new ApiModel('test',definition('openai-chat',f.url,{
+  maxOutputTokens:768,compaction:{models:{'fixture-model':{context:300000,output:768,triggerRatio:0.9}}},
+ }),memory(),10000)
+ const result=model.run(request({directTurn:true,schema:{}}))
+ if(tokens===280000)expect((await result).text).toBe('Received')
+ else await expect(result).rejects.toThrow('room for 299232')
+ expect(f.requests.filter(r=>!r.path.endsWith('/input_tokens'))).toHaveLength(tokens===280000?1:0)
 })
 it.each(kinds)('%s retains a full oversized tool result and sends a complete receipt reference',async kind=>{
  let effects=0
@@ -222,7 +467,7 @@ it.each(kinds)('%s directs oversized Router results to its available reader',asy
  const model=new ApiModel('test',definition(kind,f.url),memory(),10000),base=request()
  await model.run({...base,role:'router',tools:[...base.tools!,routerReadSpec],contextBudget:scopeBudget(12000),retainToolResult:()=> 'activity:large-list',onTool:async()=>({success:true,contentItems:[{type:'inputText',text:'catalog '.repeat(1000)}]})})
  expect(JSON.stringify(results(kind,f.requests[1].body))).toContain('with router_read and follow nextOffset')
- expect(JSON.stringify(results(kind,f.requests[1].body))).not.toContain('with superagent_read')
+ expect(JSON.stringify(results(kind,f.requests[1].body))).not.toContain('with resource_read')
 })
 
 it.each(['inline','paged'])('uses a real %s Worker catalog, configures its shared Worker and creates Worker eleven',async mode=>{
@@ -279,7 +524,7 @@ it.each(kinds)('%s recovers a reset connection in the same session without repea
   const b=JSON.parse(raw);bodies.push(b)
   if(bodies.length===3){clock+=30000;req.socket.destroy();return}
   const answer=bodies.length===1?output(kind,JSON.stringify({action:'accept',title:'Read marker',scope:'Read marker.txt',reason:'Requested',rules:[],ruleAssessments:[],targetTicketId:null})):
-   bodies.length===2?output(kind,'',[{id:'read-once',name:'superagent_read',args:{resource:'files/marker.txt'}}]):output(kind,JSON.stringify({state:'ready',summary:'Read',reply:'retained-tool-result',question:null,askedBy:null,handbacks:[],decision:null}))
+   bodies.length===2?output(kind,'',[{id:'read-once',name:'resource_read',args:{resource:'files/marker.txt'}}]):output(kind,JSON.stringify({state:'ready',summary:'Read',reply:'retained-tool-result',question:null,askedBy:null,handbacks:[],decision:null}))
   res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(answer))
  });servers.push(fixture);await new Promise<void>(r=>fixture.listen(0,'127.0.0.1',r))
  const url='http://127.0.0.1:'+(fixture.address() as any).port
@@ -299,7 +544,7 @@ it.each(kinds)('%s recovers a reset connection in the same session without repea
  const ticket=host.status().tickets[0]!,thread=host.store.get<any>('backend-thread',ticket.run!.threadId!)
  expect(Object.keys(thread.effects)).toEqual(['read-once'])
  expect(thread.turns.map((t:any)=>t.status)).toEqual(['failed','completed'])
- expect(host.store.list<any>('execution-call').filter(c=>c.name==='superagent_read')).toHaveLength(1)
+ expect(host.store.list<any>('execution-call').filter(c=>c.name==='resource_read')).toHaveLength(1)
 })
 
 it.each(['request timeout','response reset'])('classifies %s as transient but not a user/turn cancellation',async mode=>{
@@ -317,6 +562,31 @@ it.each(['request timeout','response reset'])('classifies %s as transient but no
  }
 })
 
+it('completes a Direct chat turn beyond the host deadline when its deadline is disabled',async()=>{
+ const reply='Completed after the old deadline'
+ const wire=await server(async()=>{
+  await new Promise(resolve=>setTimeout(resolve,1250))
+  return output('openai-chat',reply)
+ })
+ const root=mkdtempSync(join(tmpdir(),'roppo-direct-no-deadline-'));roots.push(root)
+ const cwd=join(root,'project');mkdirSync(cwd)
+ const host=new Runtime(configSchema.parse({
+  stateDir:join(root,'state'),work:{sandboxDriver:'disabled'},turnTimeoutMs:1000,directTurnTimeoutMs:0,
+  backends:{api:definition('openai-chat',wire.url,{requestTimeoutMs:0})},execution:{backend:'api'},
+  sources:[{id:'local',kind:'local',cwd,allowedActors:['operator']}],
+ }));hosts.push(host)
+ const chat=host.chat.create('owner',undefined,'direct',{backendId:'api'})
+ host.chat.send(chat.id,'owner',{clientMessageId:'without-deadline',text:'Reply after waiting'})
+ await expect.poll(async()=>{
+  await host.tick()
+  const state=host.chat.view(chat.id,'owner').run?.state
+  return state==='completed'||state==='failed'
+ },{timeout:4000}).toBe(true)
+ const view=host.chat.view(chat.id,'owner')
+ expect(view.messages.at(-1)?.text).toBe(reply)
+ expect(view.run?.state).toBe('completed')
+})
+
 it.each(kinds)('%s acknowledges source steering only when it enters the next persisted model step',async kind=>{
  let control:any,consumed=0,release!:()=>void,calls=0,threadId=''
  const gate=new Promise<void>(r=>{release=r})
@@ -329,6 +599,24 @@ it.each(kinds)('%s acknowledges source steering only when it enters the next per
  expect(consumed).toBe(0);release()
  expect(JSON.parse((await running).text).answer).toBe('new');expect(consumed).toBe(1);expect(calls).toBe(2)
 })
+it('rejects steering received after output acceptance, even before the host run promise resolves',async()=>{
+ const f=await server(()=>output('openai-chat','{"answer":"done"}'))
+ const backing=memory()
+ let control:Parameters<NonNullable<ModelRequest['onActive']>>[0]
+ let delivered=false,late:Promise<string>|undefined
+ const store:ThreadStore={get:backing.get,put(kind,id,value){
+  backing.put(kind,id,value)
+  if(!late&&kind==='backend-thread'&&(value as any)?.turns.at(-1)?.harnessAudit?.events.at(-1)?.type==='task.completed'){
+   late=control.steer('late input',()=>{delivered=true}).then(()=>'accepted',error=>(error as Error).message)
+  }
+ }}
+ const model=new ApiModel('test',definition('openai-chat',f.url),store,10000)
+ const result=await model.run(request({onActive:c=>{control=c}}))
+ expect(JSON.parse(result.text).answer).toBe('done')
+ expect(await late).toMatch(/no longer accepts input/i)
+ expect(delivered).toBe(false)
+})
+
 it.each(kinds)('%s executes a real HTTP tool loop and resumes persisted history without Codex',async kind=>{
  let calls=0
  const fixture=await server((b,path,h)=>{
@@ -341,7 +629,7 @@ it.each(kinds)('%s executes a real HTTP tool loop and resumes persisted history 
   if(kind==='openai-chat')expect(b.messages.some((m:any)=>m.reasoning_content==='fixture reasoning')).toBe(true)
   return output(kind,'{"answer":"marker-value"}')
  })
- process.env.AGENTHUB_FIXTURE_KEY='synthetic-fixture-key';const store=memory(),d=definition(kind,fixture.url,{apiKeyEnv:'AGENTHUB_FIXTURE_KEY'}),model=new ApiModel('test',d,store,10000);let effects=0
+ process.env.ROPPO_FIXTURE_KEY='synthetic-fixture-key';const store=memory(),d=definition(kind,fixture.url,{apiKeyEnv:'ROPPO_FIXTURE_KEY'}),model=new ApiModel('test',d,store,10000);let effects=0
  const first=await model.run(request({onTool:async(name,args)=>{effects++;expect(name).toBe('read_marker');expect(args).toEqual({path:'marker.txt'});return {success:true,contentItems:[{type:'inputText',text:'marker-value'}]}}}))
  expect(JSON.parse(first.text).answer).toBe('marker-value');expect(effects).toBe(1)
  const resumed=await new ApiModel('test',d,store,10000).run(request({threadId:first.threadId,input:'continue',onTool:async()=>{throw Error('Unexpected replay')}}))
@@ -416,15 +704,19 @@ it.each(kinds)('%s preserves tool/image ordering and applies prompt refresh and 
  })
  await new ApiModel('test',definition(kind,f.url,{images:true}),memory(),10000).run(request({onActive:c=>control=c,onTool:async(_name,args)=>{await control.refresh('updated-instructions');await control.steer('steering-marker');return {success:true,contentItems:(args as any).path==='image'?[{type:'inputImage',imageUrl:png}]:[{type:'inputText',text:'text-marker'}]}}}))
 })
-it('cancels an in-flight API request and retains an interrupted turn',async()=>{
- const f=await server(()=>new Promise(()=>{})),store=memory(),model=new ApiModel('test',definition('openai-chat',f.url),store,5000);let thread=''
- await expect(model.run(request({onThread:id=>thread=id,onActive:c=>{setTimeout(()=>void c.interrupt(),25)}}))).rejects.toThrow()
+it.each([{turn:5000,request:3000},{turn:0,request:0}])('cancels an in-flight API request with deadlines $turn/$request and retains an interrupted turn',async deadlines=>{
+ let received!:()=>void
+ const started=new Promise<void>(resolve=>{received=resolve})
+ const f=await server(()=>{received();return new Promise(()=>{})}),store=memory()
+ const model=new ApiModel('test',definition('openai-chat',f.url,{requestTimeoutMs:deadlines.request}),store,deadlines.turn)
+ let thread=''
+ await expect(model.run(request({onThread:id=>thread=id,onActive:c=>{void started.then(()=>c.interrupt())}}))).rejects.toThrow()
  expect((await model.history(thread,tmpdir())).turns[0].status).toBe('interrupted')
 })
 it('rejects unsafe endpoints and protocol-owned parameter overrides before network access',()=>{
  for(const baseUrl of ['http://example.com/v1','https://key:secret@example.com','https://example.com/v1?api_key=x'])expect(()=>definition('openai-chat',baseUrl)).toThrow()
  for(const parameters of [{messages:[]},{tools:[]},{model:'override'},{store:true},{n:5},{max_completion_tokens:1000000}])expect(()=>definition('openai-chat','https://example.com',{parameters})).toThrow('cannot replace')
- for(const parameters of [{output_config:{format:{}}},{text:{format:{}}}])expect(()=>definition('openai-chat','https://example.com',{parameters})).toThrow('managed by AgentHub')
+ for(const parameters of [{output_config:{format:{}}},{text:{format:{}}}])expect(()=>definition('openai-chat','https://example.com',{parameters})).toThrow('managed by Roppo')
 })
 it.each(['anthropic','openai-responses'] as const)('%s preserves provider output options alongside the managed response schema',async kind=>{
  const parameters=kind==='anthropic'?{thinking:{type:'disabled'},output_config:{effort:'high'}}:{text:{verbosity:'low'}}
@@ -453,12 +745,12 @@ it.each(kinds.flatMap(kind=>[{kind,separate:false},{kind,separate:true}]))('$kin
   if(instructions.includes('"targetTicketId"'))return output(kind,JSON.stringify({action:'accept',title:'Delegate',scope:'Delegate reading input.txt',rules:[],ruleAssessments:[],reason:'Synthetic request',targetTicketId:null}))
   const values=results(kind,b).map((r:any)=>{const text=kind==='openai-chat'?r.content:JSON.stringify(kind==='anthropic'?r.content:r.output);try{return JSON.parse(kind==='openai-chat'?text:(kind==='anthropic'?r.content[0].text:r.output[0].text))}catch{return {raw:text}}})
   const ready={state:'ready',summary:'Delegation complete',reply:'delegated-file-marker',question:null,askedBy:null,handbacks:[],decision:null}
-  if(instructions.includes('You are a managed subagent')){childRequests++;expect(b.model).toBe(separate?'child-model':'parent-model');expect(b.parent_option).toBe(separate?undefined:true);return JSON.stringify(values).includes('delegated-file-marker')?output(kind,JSON.stringify(ready)):output(kind,'',[{id:'child-read',name:'superagent_read',args:{resource:'files/input.txt'}}])}
+  if(instructions.includes('You are a managed subagent')){childRequests++;expect(b.model).toBe(separate?'child-model':'parent-model');expect(b.parent_option).toBe(separate?undefined:true);return JSON.stringify(values).includes('delegated-file-marker')?output(kind,JSON.stringify(ready)):output(kind,'',[{id:'child-read',name:'resource_read',args:{resource:'files/input.txt'}}])}
   const job=values.find((v:any)=>v.id&&v.kind==='agent')
-  if(!job)return output(kind,'',[{id:'spawn',name:'superagent_spawn',args:{prompt:'Read input.txt using resources, report its contents.',requestId:'child-one'}}])
+  if(!job)return output(kind,'',[{id:'spawn',name:'agent_spawn',args:{prompt:'Read input.txt using resources, report its contents.',requestId:'child-one'}}])
   const latest=values.filter((v:any)=>v.id===job.id).at(-1)
   if(latest.state==='completed')return output(kind,JSON.stringify(ready))
-  return output(kind,'',[{id:'wait-'+values.length,name:'superagent_job',args:{id:job.id,action:'wait',yieldMs:1000}}])
+  return output(kind,'',[{id:'wait-'+values.length,name:'job_control',args:{id:job.id,action:'wait',yieldMs:1000}}])
  })
  const config=configSchema.parse({stateDir:join(root,'state'),codex:'/missing/codex',execution:{backend:'api',roles:separate?{subagent:'child'}:{},workers:[{id:'one',backend:'api',model:'parent-model',parameters:{parent_option:true}}]},backends:{api:definition(kind,f.url),child:definition(kind,f.url,{model:'child-model'})},work:{sandboxDriver:'disabled'},sources:[{id:'local',kind:'local',cwd,allowedActors:['operator']}]})
  const host=new Runtime(config);hosts.push(host);host.receive('local','operator',{id:'one',thread:'delegation',addressed:true,text:'Delegate reading input.txt to a managed child'})
@@ -472,7 +764,7 @@ it.each(kinds)('%s runs the actual Runtime routing/file/result/follow-up path wi
   const instructions=kind==='anthropic'?b.system:kind==='openai-responses'?b.instructions:b.messages[0].content
   if(instructions.includes('"targetTicketId"'))return output(kind,JSON.stringify({action:'accept',title:'Read',scope:'Read input.txt',rules:[],ruleAssessments:[],reason:'Synthetic human request',targetTicketId:null}))
   if(JSON.stringify(results(kind,b)).includes('api-backend-file-marker'))return output(kind,JSON.stringify({state:'ready',summary:'Read actual file',reply:'api-backend-file-marker',question:null,askedBy:null,handbacks:[],decision:null}))
-  return output(kind,'',[{id:'read-'+Math.random(),name:'superagent_read',args:{resource:'files/input.txt'}}])
+  return output(kind,'',[{id:'read-'+Math.random(),name:'resource_read',args:{resource:'files/input.txt'}}])
  })
  const config=configSchema.parse({stateDir:join(root,'state'),codex:'/missing/codex',execution:{backend:'api'},backends:{api:definition(kind,f.url)},work:{sandboxDriver:'disabled'},sources:[{id:'local',kind:'local',cwd,allowedActors:['operator']}]})
  let host=new Runtime(config);hosts.push(host);expect((await host.setup.check()).status).toBe('ok')
@@ -492,17 +784,26 @@ it.skipIf(!['darwin','linux'].includes(process.platform)).each(kinds)('%s direct
  const f=await server(b=>{
   const instructions=kind==='anthropic'?b.system:kind==='openai-responses'?b.instructions:b.messages[0].content
   if(instructions.includes('"targetTicketId"'))return output(kind,JSON.stringify({action:'accept',title:'Command',scope:'Write and read result.txt with a sandboxed command',rules:[],ruleAssessments:[],reason:'Synthetic request',targetTicketId:null}))
-  const receipts=JSON.stringify(results(kind,b))
-  if(receipts.includes('shell-api-marker'))return output(kind,JSON.stringify({state:'ready',summary:'Command verified',reply:'shell-api-marker',question:null,askedBy:null,handbacks:[],decision:null}))
-  return output(kind,'',[{id:'shell',name:'superagent_shell',args:{command:'printf shell-api-marker > result.txt; cat result.txt',requestId:'one',yieldMs:1000}}])
+  const receipts=results(kind,b)
+  const latest=receipts.at(-1)
+  if(latest){
+    const job=JSON.parse(kind==='openai-chat'?latest.content:(kind==='anthropic'?latest.content:latest.output)[0].text)
+    if(job.state==='starting'||job.state==='running')return output(kind,'',[{id:'wait-'+receipts.length,name:'job_control',args:{action:'wait',id:job.id,yieldMs:1000}}])
+    if(job.state!=='completed'||job.exitCode!==0||!job.output.includes('shell-api-marker'))throw Error('Shell did not return the expected output')
+    return output(kind,JSON.stringify({state:'ready',summary:'Command verified',reply:'shell-api-marker',question:null,askedBy:null,handbacks:[],decision:null}))
+  }
+  return output(kind,'',[{id:'shell',name:'workspace_shell',args:{command:'printf shell-api-marker > result.txt; cat result.txt',requestId:'one',yieldMs:1000}}])
  })
  const config=configSchema.parse({stateDir:join(root,'state'),codex:'/missing/codex',execution:{backend:'api'},backends:{api:{...definition(kind,f.url),images:true}},work:{sandboxDriver:process.platform==='linux'?'bubblewrap':'seatbelt',network:false},sources:[{id:'local',kind:'local',cwd,sandbox:'workspace-write',allowedActors:['operator']}]})
  const host=new Runtime(config);hosts.push(host);host.receive('local','operator',{id:'one',thread:'shell',addressed:true,text:'Write and read result.txt with a sandboxed command'})
- for(let i=0;i<200&&!host.store.deliveries().some(d=>d.kind==='reply'&&d.status==='sent');i++){await host.tick();await host.flush();await new Promise(r=>setTimeout(r,10))}
+ await expect.poll(async()=>{
+  await host.tick()
+  await host.flush()
+  return host.store.deliveries().filter(d=>d.kind==='reply')
+ },{timeout:10000,interval:25}).toContainEqual(expect.objectContaining({text:'shell-api-marker',status:'sent'}))
  expect(host.work.list()).toEqual([expect.objectContaining({kind:'shell',state:'completed',exitCode:0})])
  expect(host.work.list()[0]!.cwd.startsWith(join(config.stateDir,'work'))).toBe(true)
- expect(host.store.deliveries().some(d=>d.kind==='reply'&&d.text==='shell-api-marker'&&d.status==='sent')).toBe(true)
-})
+},15000)
 
 it.each(kinds)('%s assesses proactive messages, delegates and receives results in one persistent Router conversation',async kind=>{
  let step=0
@@ -560,4 +861,128 @@ it('requires an isolated activation and keeps a plain evidence reader tool-free'
  expect((await model.run(base)).text).toBe('2,4')
  expect(endpoint.requests[0]!.body.instructions).toBe(base.instructions)
  expect(endpoint.requests[0]!.body.tools??[]).toEqual([])
+})
+
+async function answerQuestion(runId:string) {
+ const {liveHarnessTurnStore}=await import('../src/backends/harness-turn-store.ts')
+ await expect.poll(()=>liveHarnessTurnStore(runId)?.pendingCards().length,{timeout:2500,interval:10}).toBe(1)
+ const store=liveHarnessTurnStore(runId)!
+ const card=store.pendingCards()[0]!
+ expect(card.request.question).toBe('Color?')
+ store.decideQuestion(store.principal!,runId,{id:card.id,answer:'blue'})
+}
+
+it('offers SDK questions in Direct API calls and distinguishes answers from rejected calls',async()=>{
+ const kind='openai-chat',runId=crypto.randomUUID()
+ const wire=await server(body=>{
+  const n=results(kind,body).length
+  if(n>1)return output(kind,'finished')
+  return output(kind,'',[{id:'q'+n,name:'ask_user',args:n?{}:{question:'Color?'}}])
+ })
+ const model=new ApiModel('test',definition(kind,wire.url),memory(),5000)
+ const hostCalls:string[]=[]
+ let changes=0
+ const run=model.run(request({directTurn:true,schema:{},onHarnessCardsChanged(){changes++},harnessTask:{runId,sessionId:'chat',taskId:'task'},
+  onTool:async name=>{hostCalls.push(name);throw Error('Not a host question')},
+ }))
+ const [result]=await Promise.all([run,answerQuestion(runId)])
+ expect(result.text).toBe('finished')
+ expect(wire.requests[0].body.tools.map((t:any)=>t.function.name)).toEqual(['read_marker','backend_recall','ask_user'])
+ const [answer,rejection]=results(kind,wire.requests.at(-1).body)
+ expect(JSON.parse(answer.content)).toEqual({answered:true,answer:'blue'})
+ expect(rejection.content).toMatch(/^Tool error:/)
+ expect(hostCalls).toEqual([])
+ expect(changes).toBe(2)
+})
+
+it('offers native Codex the same SDK question and forwards its success and rejection receipts',async()=>{
+ const {runCodexDirect}=await import('../src/backends/codex-direct.ts')
+ const runId=crypto.randomUUID()
+ const run=runCodexDirect({async run(r){
+  expect(r.tools?.map(t=>t.name)).toEqual(['read_marker','ask_user'])
+  const answer=await r.onTool!('ask_user',{question:'Color?'},'native-ask')
+  expect(answer.success).toBe(true)
+  expect(JSON.parse(answer.contentItems[0]!.text!)).toEqual({answered:true,answer:'blue'})
+  expect((await r.onTool!('ask_user',{},'bad')).success).toBe(false)
+  return {text:'finished',threadId:'thread',turnId:'turn'}
+ }},request({directTurn:true,schema:{},harnessTask:{runId,sessionId:'chat',taskId:'task'},signal:AbortSignal.timeout(5000)}),'native')
+ await Promise.all([run,answerQuestion(runId)])
+})
+
+it('does not expose SDK questions outside eligible Direct conversations or in report-only steps',async()=>{
+ const kind='openai-chat'
+ const wire=await server(()=>output(kind,'done'))
+ const model=new ApiModel('test',definition(kind,wire.url),memory(),5000)
+ const harnessTask={runId:'run',sessionId:'chat',taskId:'task'}
+ for(const extra of [{},{harnessTask,harnessQuestions:false},{harnessTask,options:{tools:[]}},
+  {harnessTask,objective:{admit:()=> 'report' as const}}]){
+  await model.run(request({directTurn:true,schema:{},...extra}))
+  expect(JSON.stringify(wire.requests.at(-1).body)).not.toContain('ask_user')
+ }
+})
+
+it.each(kinds)('retains completed %s results in a fork without inheriting the in-flight action',async kind=>{
+ let parent='',child='',hostCalls=0
+ const records=memory()
+ const wire=await server(body=>{
+  const n=results(kind,body).length
+  if(!n)return output(kind,'',[{id:'read',name:'read_marker',args:{path:'read'}}])
+  if(n===1)return output(kind,'',[{id:'delegate',name:'read_marker',args:{path:'delegate'}}])
+  if(n===2&&JSON.stringify(body).includes('child query'))
+   return output(kind,'',[{id:'page',name:'backend_recall',args:{callId:'read'}}])
+  return output(kind,'done')
+ })
+ const model=new ApiModel('test',definition(kind,wire.url,{maxContextBytes:12000}),records,5000)
+ const base=request({directTurn:true,schema:{}})
+ await model.run({...base,onThread:id=>{parent=id},onTool:async(_name,_args,id)=>{
+  hostCalls++
+  if(id==='delegate'){
+   const fork=await model.run({...base,forkFromThreadId:parent,input:'child query'})
+   child=fork.threadId
+  }
+  return {success:true,contentItems:[{type:'inputText',text:JSON.stringify({marker:id+'x'.repeat(3400)})}]}
+ }})
+ expect(hostCalls).toBe(2)
+ const effects=records.get<any>('backend-thread',child).effects
+ expect(effects.read.state).toBe('inherited')
+ expect(effects.delegate).toBeUndefined()
+ expect(effects.page.result.success).toBe(true)
+ expect(effects.page.result.contentItems[0].text).toContain('readxxx')
+ expect(JSON.parse(effects.page.result.contentItems[0].text).nextOffset).toBeGreaterThan(0)
+ expect(records.get<any>('backend-thread',parent).effects.read.state).toBe('completed')
+ expect(records.get<any>('backend-thread',parent).effects.page).toBeUndefined()
+ expect(JSON.stringify(results(kind,wire.requests[2].body))).toContain('callId=read.')
+ expect(JSON.stringify(results(kind,wire.requests[3].body))).toContain('readxxx')
+})
+
+it.each(['read1',undefined])('recalls clipped Gemini results with provided or generated id %s',async id=>{
+ const records=memory()
+ let n=0,retained=''
+ const wire=await server(body=>{
+  const reply=(part:unknown)=>({candidates:[{finishReason:'STOP',content:{role:'model',parts:[part]}}]})
+  if(++n===1)return reply({functionCall:{id,name:'read_marker',args:{path:'marker'}}})
+  if(n===2){
+   retained=body.contents.at(-1).parts[0].functionResponse.response.output.callId
+   return reply({functionCall:{id:'page',name:'backend_recall',args:{callId:retained,limit:180}}})
+  }
+  return reply({text:'done'})
+ })
+ const def=backendDefinition.parse({kind:'gemini',baseUrl:wire.url+'/v1',model:'fixture-model',maxContextBytes:12000}) as ApiDefinition
+ const model=new ApiModel('test',def,records,5000)
+ const result=await model.run(request({directTurn:true,schema:{},onTool:async()=>({
+  success:true,contentItems:[{type:'inputText',text:JSON.stringify({marker:'x'.repeat(3400)})}],
+ })}))
+ expect(retained).toBeTruthy()
+ expect(retained).not.toBe('undefined')
+ if(id)expect(retained).toBe(id)
+ expect(records.get<any>('backend-thread',result.threadId).effects[retained].state).toBe('completed')
+ expect(wire.requests[2].body.contents.at(-1).parts[0].functionResponse.response.output.text).toContain('marker')
+})
+
+it('indexes Gemini web history by its original call ID',async()=>{
+ const {webHistory}=await import('../src/backends/web-history.ts')
+ const text=JSON.stringify({candidates:[{url:'https://example.invalid/',snippet:'x'.repeat(3000)}]})
+ const indexes=webHistory({messages:[{role:'tool',callId:'gemini',content:text}],turns:[{wireStart:1}],
+  effects:{gemini:{webEvidence:'search',result:{success:true,contentItems:[{type:'inputText',text}]}}}},'focused')
+ expect(JSON.parse(indexes.get('gemini')!)).toMatchObject({status:'evidence_index',callId:'gemini'})
 })

@@ -4,7 +4,7 @@ import {spawn} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {Runtime} from '../src/runtime.ts'
 import {configSchema} from '../src/config.ts'
-const root=process.env.MEMORY_ACCEPTANCE_DIR??'/tmp/agenthub-memory-'+Date.now(),phase=process.env.MEMORY_ACCEPTANCE_PHASE
+const root=process.env.MEMORY_ACCEPTANCE_DIR??'/tmp/roppo-memory-'+Date.now(),phase=process.env.MEMORY_ACCEPTANCE_PHASE
 const report=(name:string,value:any)=>writeFileSync(join(root,name+'.json'),JSON.stringify(value,null,2))
 if(!phase){
  if(existsSync(join(root,'state')))throw Error('Fresh directory required');mkdirSync(root,{recursive:true})
@@ -17,7 +17,7 @@ if(!phase){
  })
  report('evidence',{ok:true,phases:['queue','crash','extract','update','verify'],checks:['real native extraction','pending restart','actual in-flight process-group kill and lease recovery','confirmation','active old fact during pending update','second native extraction','new process recalls latest confirmed preference','clear and restart fence'],at:new Date().toISOString()});console.log('MEMORY_NATIVE_PASS');
 }else{
- const config=configSchema.parse({stateDir:join(root,'state'),port:0,codex:process.env.AGENTHUB_CODEX??'codex',acceptMode:'auto',work:{sandboxDriver:'disabled'},execution:{router:{mode:'host',model:'gpt-6.1-terra',effort:'medium'},management:{enabled:true},workers:[{id:'one',backend:'codex'}]},sources:[{id:'local',kind:'local',cwd:root,workspace:{mode:'source'},allowedActors:['operator']}]})
+ const config=configSchema.parse({stateDir:join(root,'state'),port:0,codex:process.env.ROPPO_CODEX??'codex',acceptMode:'auto',work:{sandboxDriver:'disabled'},execution:{router:{mode:'host',model:'gpt-6.1-terra',effort:'medium'},management:{enabled:true},workers:[{id:'one',backend:'codex'}]},sources:[{id:'local',kind:'local',cwd:root,workspace:{mode:'source'},allowedActors:['operator']}]})
  let h=new Runtime(config)
  const context=(id:string)=>{const t=h.store.triggers.get(id)!;return h.scopes.context(t,'local:'+t.threads[0]!.id)!}
  const send=(id:string,text:string)=>context((h.receive('local','operator',{id,scope:'test',thread:id,addressed:true,text}) as any).triggerId)

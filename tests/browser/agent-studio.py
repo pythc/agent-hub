@@ -13,14 +13,14 @@ args = parser.parse_args()
 output = Path(args.output).resolve(); output.mkdir(parents=True, exist_ok=True)
 results = []; errors = []; requests = []
 
-with tempfile.TemporaryDirectory(prefix='agenthub-ui-') as root:
+with tempfile.TemporaryDirectory(prefix='roppo-ui-') as root:
     server = subprocess.Popen(['node', '--import', 'tsx', 'examples/frontend-preview.ts', root, '0'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         info = json.loads(server.stdout.readline()); base = info['url'].removesuffix('/configure')
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             context = browser.new_context(viewport={'width': 1440, 'height': 1000})
-            context.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN');localStorage.setItem('agenthub.entry.role','operator');")
+            context.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN');localStorage.setItem('roppo.entry.role','operator');")
             page = context.new_page(); page.on('pageerror', lambda error: errors.append(str(error)))
             page.on('request', lambda request: requests.append((request.method, request.url, request.post_data)))
 
@@ -231,7 +231,7 @@ with tempfile.TemporaryDirectory(prefix='agenthub-ui-') as root:
             # Exercise the concurrent backend's actual /subscription/* adapter.
             # Network fixtures below represent its contract, never real login.
             native = browser.new_context(viewport={'width':1440,'height':1000})
-            native.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN');localStorage.setItem('agenthub.entry.role','operator');")
+            native.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN');localStorage.setItem('roppo.entry.role','operator');")
             def native_config(route):
                 response=route.fetch();data=response.json();data['editableKeys'].append('backends')
                 data['current']['config']['sources'][0]['allowedActors']=['preview-operator','second-owner']

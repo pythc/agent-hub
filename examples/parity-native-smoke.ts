@@ -7,13 +7,13 @@ import {reportSchema} from '../src/schemas.ts'
 
 const parent=resolve('.local/parity-acceptance');mkdirSync(parent,{recursive:true})
 const root=mkdtempSync(join(parent,'native-'))
-const model=new CodexModel({codex:process.env.AGENTHUB_CODEX??'codex',effort:'low',turnTimeoutMs:120000})
+const model=new CodexModel({codex:process.env.ROPPO_CODEX??'codex',effort:'low',turnTimeoutMs:120000})
 let control:NativeControl|undefined,read=0,calls=0,selectedModel:string|undefined
 const events:string[]=[]
 const correction=JSON.stringify({kind:'source_inputs',inputs:[{id:'correction',event:{text:'Correction: the final reply must be exactly B, replacing the original A.'}}]})
 const result=await model.run({
   cwd:root,sandbox:'read-only',managed:true,privateState:join(root,'private'),archiveOnComplete:true,
-  title:'AgentHub parity: same-turn source correction',schema:reportSchema,
+  title:'Roppo parity: same-turn source correction',schema:reportSchema,
   instructions:'This is a bounded integration check. Call checkpoint exactly once before answering. Apply any later source_inputs correction. Return a ready report with the chosen one-letter reply, no question, askedBy null, and no handbacks. Do not call any other tool.',
   input:'The original requested reply is A. First call checkpoint, then return the current requested reply.',
   tools:[{type:'function',name:'checkpoint',description:'Read the current fixture marker.',inputSchema:{type:'object',properties:{},additionalProperties:false}}],

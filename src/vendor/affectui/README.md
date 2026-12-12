@@ -15,6 +15,6 @@ loading announcements and the source reduced-motion rules are retained.
 
 Agent Graph, Model Picker, Combobox and Integration Picker are Pro components
 per their official pages. Their source is not included. The configurable routing
-diagram is AgentHub code, backed by its real settings and entry inventory. Its
+diagram is Roppo code, backed by its real settings and entry inventory. Its
 canvas renders functional relationship lines; all controls and reading order
 remain native, accessible DOM elements.

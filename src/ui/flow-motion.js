@@ -1,5 +1,5 @@
 /* Adapted from the user-owned Tool Access Map integration module. */
-const AgentHubMotion=(()=>{
+const RoppoMotion=(()=>{
 /**
  * Original DOM/SVG motion extracted from the Tool Access Map study.
  * No fixtures, simulation, network requests, application layout, or business state.

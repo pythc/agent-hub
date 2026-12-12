@@ -44,12 +44,12 @@ const desktopInput = z.object({
 type DesktopInput = z.infer<typeof desktopInput>
 export function desktopObservation(args:unknown){
  const parsed=desktopInput.safeParse(args)
- if(parsed.success&&observations.some(a=>a===parsed.data.action))return {tool:'superagent_desktop',args}
+ if(parsed.success&&observations.some(a=>a===parsed.data.action))return {tool:'desktop_control',args}
 }
 export const desktopNeedsApproval = (action: unknown) => interactions.some(value => value === action) || action === 'start_recording'
 export const desktopToolDefinition = {
-  name:'superagent_desktop',
-  description:'Control native desktop apps using the Roppo desktop runtime. Use superagent_browser for websites. Use schema with arguments.tool to read the installed driver schema first. Omit host-managed fields such as session. A session name does not select a separate OS desktop. Discover apps and windows, then prefer get_window_state with include_screenshot:false for structured observation. For a window PNG set include_screenshot:true; get_desktop_state captures the primary display. Both return a task attachment; set inlineImage only if the model accepts images. Start_recording records the primary display and stops at durationMs (default 60 seconds) or when stopped. Stop_recording returns the finalized MP4 attachment. Verify the visible result after actions. If desktop permissions are missing, direct the user to Settings > Browser > Desktop control. Reuse requestId for identical inputs. Inspect uncertain actions before issuing a new write.',
+  name:'desktop_control',
+  description:'Control native desktop apps using the Roppo desktop runtime. Use browser_control for websites. Use schema with arguments.tool to read the installed driver schema first. Omit host-managed fields such as session. A session name does not select a separate OS desktop. Discover apps and windows, then prefer get_window_state with include_screenshot:false for structured observation. For a window PNG set include_screenshot:true; get_desktop_state captures the primary display. Both return a task attachment; set inlineImage only if the model accepts images. Start_recording records the primary display and stops at durationMs (default 60 seconds) or when stopped. Stop_recording returns the finalized MP4 attachment. Verify the visible result after actions. If desktop permissions are missing, direct the user to Settings > Browser > Desktop control. Reuse requestId for identical inputs. Inspect uncertain actions before issuing a new write.',
   validator:desktopInput,
   schema:{type:'object',additionalProperties:false,required:['action','requestId'],properties:{
     action:{type:'string',enum:actions},
@@ -87,10 +87,10 @@ export class CuaDesktop {
     check()
     const config = await this.config()
     check()
-    const tools = await this.host.toolConnections.inspectManaged(connectionId,config,{},signal)
+    const tools = await this.host.connectorMcp.inspectManaged(connectionId,config,{},signal)
     const tool = tools.find(tool => tool.name === name)
     if(!tool)throw new BrowserError('cua_driver_tool_missing','The installed Cua Driver does not advertise '+name+'.',503)
-    const call = await this.host.toolConnections.invokeManaged(connectionId,config,{},tool,args,check,signal)
+    const call = await this.host.connectorMcp.invokeManaged(connectionId,config,{},tool,args,check,signal)
     if('invalid' in call)return {ok:false,images:[],value:{code:'cua_driver_arguments',message:'The action was not sent. Check the installed tool schema.'}}
     const result = call.result
     const content = 'content' in result && Array.isArray(result.content) ? result.content : []
@@ -98,7 +98,7 @@ export class CuaDesktop {
     const value:Record<string,unknown> = structured && typeof structured==='object' ? {...structured} :
       {message:content.filter(item=>item.type==='text').map(item=>item.text).join('\n')}
     return {value, ok:result.isError !== true && value.ok !== false && value.status !== 'refused',
-      images:content.filter(item=>item.type==='image'&&item.mimeType===imageMime)}
+      images:content.filter(item=>item.type==='image').filter(item=>item.mimeType===imageMime)}
   }
 
   egoWindowTool(action: 'list_windows'|'get_window_state'|'click'|'scroll'|'drag'|'type_text'|'press_key'|'hotkey',
@@ -114,7 +114,7 @@ export class CuaDesktop {
     if(action==='schema'){
       const config=await this.config()
       check()
-      const tools=await this.host.toolConnections.inspectManaged(connectionId,config,{},signal)
+      const tools=await this.host.connectorMcp.inspectManaged(connectionId,config,{},signal)
       return output({provider:'cua-driver',hostManagedArguments:[...reserved],tools:args.tool ? tools.filter(t=>t.name===args.tool) : tools.map(t=>t.name)})
     }
     if(!desktopNeedsApproval(action))return this.perform(owner,input,check,signal)

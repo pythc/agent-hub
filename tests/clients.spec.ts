@@ -6,16 +6,16 @@ import {parse} from 'jsonc-parser'
 import {clientConfig,clientIds,installClient,restoreClient} from '../src/clients.ts'
 const roots:string[]=[]
 afterEach(()=>{for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true})})
-function fixture(){const root=mkdtempSync(join(tmpdir(),'agenthub-clients-'));roots.push(root);return {root,file:join(root,'client.json'),backupDir:join(root,'backups'),client:'cursor' as const,tokenFile:join(root,'private-token'),node:process.execPath}}
+function fixture(){const root=mkdtempSync(join(tmpdir(),'roppo-clients-'));roots.push(root);return {root,file:join(root,'client.json'),backupDir:join(root,'backups'),client:'cursor' as const,tokenFile:join(root,'private-token'),node:process.execPath}}
 it.each(clientIds)('generates the documented %s stdio schema with literal path arguments',client=>{
  const o=fixture(),c=clientConfig({...o,client,root:join(o.root,'中文 space'),tokenFile:join(o.root,'token with spaces')})
- const entry=(c.config as any)[c.info.root]['agent-hub']
+ const entry=(c.config as any)[c.info.root]['roppo']
  if(client==='opencode'){expect(entry.type).toBe('local');expect(entry.command).toEqual([c.server.command,...c.server.args]);expect(entry.enabled).toBe(true)}
  else {expect(entry.command).toBe(process.execPath);expect(entry.args).toEqual(c.server.args)}
  if(['vscode','copilot','claude-code','workbuddy'].includes(client))expect(entry.type).toBe('stdio')
  expect(c.server.args.at(-1)).toBe(join(o.root,'token with spaces'))
  expect(c.text).not.toContain('Bearer ')
- if(client==='codex')expect(c.text).toContain('[mcp_servers.agent-hub]')
+ if(client==='codex')expect(c.text).toContain('[mcp_servers.roppo]')
  else expect(JSON.parse(c.text)).toEqual(c.config)
 })
 it('preserves JSONC comments, other servers and top-level settings, then restores exact bytes and mode',()=>{
@@ -31,7 +31,7 @@ it('preserves JSONC comments, other servers and top-level settings, then restore
  expect(readFileSync(o.file,'utf8')).toBe(before);expect(statSync(o.file).mode&0o777).toBe(0o666)
 })
 it('treats reordered JSON keys as an unchanged server',()=>{
- const o=fixture(),c=clientConfig(o);writeFileSync(o.file,JSON.stringify({mcpServers:{'agent-hub':{args:c.server.args,command:c.server.command}}}))
+ const o=fixture(),c=clientConfig(o);writeFileSync(o.file,JSON.stringify({mcpServers:{'roppo':{args:c.server.args,command:c.server.command}}}))
  expect(installClient(o).changed).toBe(false)
  expect(existsSync(o.backupDir)).toBe(false)
 })
@@ -45,7 +45,7 @@ it('refuses rollback after a user edit',()=>{
  expect(readFileSync(o.file,'utf8')).toBe('{"userEdit":true}\n')
 })
 it.each([null,false,{command:'different'}])('requires explicit replacement even for an existing falsy entry %j',entry=>{
- const o=fixture(),before=JSON.stringify({mcpServers:{'agent-hub':entry}});writeFileSync(o.file,before)
+ const o=fixture(),before=JSON.stringify({mcpServers:{'roppo':entry}});writeFileSync(o.file,before)
  expect(()=>installClient(o)).toThrow('already exists');expect(readFileSync(o.file,'utf8')).toBe(before)
  expect(installClient({...o,replace:true}).changed).toBe(true)
 })
@@ -61,8 +61,8 @@ it.each(['https://example.com','http://localhost:4326/path','http://user:pass@lo
  expect(()=>clientConfig({...fixture(),url})).toThrow('loopback')
 })
 it('supports a distinct server name without overwriting other entries',()=>{
- const o=fixture();installClient({...o,name:'agent-hub-test'})
- expect(parse(readFileSync(o.file,'utf8')).mcpServers['agent-hub-test']).toBeDefined()
+ const o=fixture();installClient({...o,name:'roppo-test'})
+ expect(parse(readFileSync(o.file,'utf8')).mcpServers['roppo-test']).toBeDefined()
  expect(()=>clientConfig({...o,name:'invalid.name'})).toThrow('Invalid server name')
 })
 it('uses project scopes and refuses undocumented scopes or TOML rewriting',()=>{

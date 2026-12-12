@@ -1,6 +1,6 @@
 /* Both standalone activities and cards inside a reply follow the message text. */
 .transcript-inner {
-  --chat-reply-inset: 32px;
+  --chat-reply-inset: 0px;
   --chat-card-measure: 648px;
   --chat-card-inset: 14px;
   --chat-card-heading: 40px;
@@ -20,20 +20,12 @@
   width: min(100%, var(--chat-card-measure));
   max-width: 100%;
 }
-.transcript .message-card-line { position: relative; }
-.transcript .message-card-line > .message-surface {
+.transcript .message-card-line > .message-stack { width: 100%; max-width: 100%; }
+.transcript .message-card-line .message-surface {
   width: 100%;
   max-width: 100%;
   display: grid;
   gap: var(--chat-card-gap);
-}
-.transcript .message-card-line > .message-actions {
-  position: absolute;
-  inset: 0 auto auto 100%;
-  translate: none;
-}
-:root[data-appearance-full-width="true"] .transcript .message-card-line > .message-actions {
-  inset: auto 0 calc(100% + 2px) auto;
 }
 .transcript .message-surface :is(.team-file, .delivery-local-file) { width: 100%; }
 .transcript .message-surface :is(.team-file, .delivery-local-file) + :is(.team-file, .delivery-local-file) { margin: 0; }
@@ -112,17 +104,79 @@
 .transcript .chat-approval-status { margin-inline-start: auto; }
 .transcript .chat-approval-head > :first-child { font-weight: 600; }
 
-/* With the inspector open, the card can already fill the reading column.
-   Keep message actions reachable on the speaker row without narrowing the card. */
-@container chat-thread (max-width: 860px) {
-  .transcript .message-card-line > .message-actions {
-    display: flex;
-    inset: auto 0 calc(100% + 2px) auto;
-    background: var(--team-paper);
-    border-radius: 7px;
-  }
-}
 @container chat-thread (max-width: 520px) {
   .transcript-inner { --chat-reply-inset: 0px; --chat-card-inset: 12px; --chat-card-heading: 44px; }
   .transcript .patch-inline-head { min-height: 44px; }
 }
+
+.chat-todo {
+  --todo-accent: var(--lg-accent, var(--c-text));
+  --todo-check: color-mix(in srgb, var(--lg-emerald, var(--c-success)) 78%, var(--c-text));
+  overflow: hidden;
+  font-size: calc(var(--roppo-font-meta, 12px) + 1px);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.chat-todo button { background: none; padding: 0; border: 0; cursor: pointer; }
+.chat-todo button:focus-visible { outline-offset: -2px; }
+.chat-todo .chat-todo__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--chat-card-heading);
+  padding: 6px var(--chat-card-inset);
+  font-weight: 600;
+}
+.chat-todo__toggle:hover { background: var(--lg-glass-subtle, var(--c-hover)); }
+.chat-todo__toggle > svg:last-child { color: var(--c-muted); transition: transform .18s ease; }
+.chat-todo__toggle[aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
+.chat-todo__count, .chat-todo__parallel > div, .chat-todo__status, .chat-todo .chat-todo__agent {
+  color: var(--c-muted);
+  font-size: var(--roppo-font-meta, 12px);
+  font-weight: 450;
+}
+.chat-todo__progress {
+  margin-inline-start: auto;
+  width: min(18%, 68px);
+  height: 4px;
+  border-radius: 3px;
+  background: var(--lg-glass-inset, var(--c-line));
+  overflow: hidden;
+}
+.chat-todo__progress i {
+  display: block;
+  height: 100%;
+  background: var(--todo-check);
+  transform-origin: left;
+  transition: transform .24s ease-out;
+}
+.chat-todo ol { list-style: none; margin: 0; padding: 0; }
+.chat-todo > ol { padding: 0 var(--chat-card-inset) 9px; }
+.chat-todo__row, .chat-todo__parallel > div { display: flex; gap: 8px; align-items: center; min-height: 30px; }
+.chat-todo__icon { flex: none; display: grid; place-items: center; width: 15px; color: var(--c-muted); }
+.chat-todo__text { min-width: 0; flex: auto; overflow-wrap: anywhere; }
+.chat-todo__status { flex: none; }
+.chat-todo__row[data-state=completed] .chat-todo__text { color: var(--c-muted); }
+.chat-todo__row[data-state=completed] .chat-todo__icon svg { color: var(--todo-check); stroke-width: 2.4; }
+.chat-todo__row[data-state=running][data-live=true] .chat-todo__icon { color: var(--todo-accent); }
+.chat-todo__row[data-state=running][data-live=true] .chat-todo__text { font-weight: 550; }
+.chat-todo__row[data-state=blocked] .chat-todo__icon { color: var(--lg-amber, var(--c-muted)); }
+.chat-todo__parallel > div > span { font-variant-numeric: tabular-nums; }
+.chat-todo__parallel ol { margin-inline-start: 7px; padding-inline-start: 15px; border-inline-start: 1px solid var(--c-line); }
+.chat-todo .chat-todo__agent {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  max-width: 35%;
+  min-height: 26px;
+  padding: 2px 5px;
+  margin-inline-end: -5px;
+  border-radius: 6px;
+}
+.chat-todo__agent span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-todo__agent select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.chat-todo__agent:focus-within { outline: 2px solid var(--rp-focus); outline-offset: -2px; }
+.chat-todo .chat-todo__agent:hover { color: var(--c-text); background: var(--c-hover); }

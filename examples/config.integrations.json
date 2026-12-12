@@ -18,7 +18,7 @@
     {
       "id": "team", "kind": "team-events", "options": {"tenant": "demo"},
       "cwd": "..", "workspace": {"mode": "source"}, "allowedActors": ["example-operator"],
-      "listenScopes": ["work"], "tokenEnv": "AGENTHUB_TEAM_EVENTS_TOKEN",
+      "listenScopes": ["work"], "tokenEnv": "ROPPO_TEAM_EVENTS_TOKEN",
       "capabilities": {"events": true, "replies": false, "resources": false}
     }
   ]

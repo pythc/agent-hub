@@ -100,7 +100,7 @@ function languagePicker() {
   language.onchange = () => {
     lang = language.value
     try {
-      localStorage.setItem('agenthub.configuration.language', lang)
+      localStorage.setItem('roppo.configuration.language', lang)
     } catch {}
     render()
   }

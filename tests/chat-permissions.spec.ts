@@ -9,7 +9,8 @@ import {
   permissionCard,
   type PermissionActor,
 } from '../src/chat-permissions.ts'
-import { toolTrace } from '../src/tool-trace.ts'
+import { resultSites } from '../src/tool-sites.ts'
+import { toolReceipt, toolTrace } from '../src/tool-trace.ts'
 
 const databases: { root: string; store: Store }[] = []
 function fixture() {
@@ -161,29 +162,54 @@ it('invalidates consent when a bound destination revision changes', async () => 
 })
 
 it('keeps file and command labels useful without persisting queries, shell arguments or tool output', () => {
-  expect(toolTrace('superagent_read', { resource: 'files/src/test.ts' })).toEqual({
+  expect(toolTrace('direct_read', {path:'src/readme.md'})).toEqual({kind:'read',label:'readme.md'})
+  expect(toolTrace('direct_edit', {path:'src/input.ts',newText:'secret contents'})).toEqual({kind:'resource',label:'input.ts'})
+  expect(toolTrace('direct_search', {directory:'src/views',query:'private query'})).toEqual({kind:'search',label:'views'})
+  expect(toolTrace('resource_read', { resource: 'files/src/test.ts' })).toEqual({
     kind: 'read',
     label: 'test.ts',
   })
-  expect(toolTrace('superagent_shell', { command: "sed -n '4,6p' src/file.ts" })).toEqual({
+  expect(toolTrace('workspace_shell', { command: "sed -n '4,6p' src/file.ts" })).toEqual({
     kind: 'read',
     label: 'file.ts',
   })
-  expect(toolTrace('superagent_shell', { command: 'git status --short' })).toEqual({
+  expect(toolTrace('workspace_shell', { command: 'git status --short' })).toEqual({
     kind: 'command',
     label: 'git status --short',
   })
-  expect(toolTrace('superagent_shell', {command: 'rg -n "private value" src/store.ts'})).toEqual({
+  expect(toolTrace('workspace_shell', {command: 'rg -n "private value" src/store.ts'})).toEqual({
     kind: 'search',
     label: 'store.ts',
   })
-  expect(toolTrace('superagent_shell', {command: 'npm run build'})).toEqual({kind: 'command', label: 'npm run build'})
+  expect(toolTrace('workspace_shell', {command: 'npm run build'})).toEqual({kind: 'command', label: 'npm run build'})
   for (const [name, args] of [
-    ['superagent_shell', { command: 'rg private-value' }],
-    ['superagent_shell', { command: 'node -e private-value' }],
+    ['workspace_shell', { command: 'rg private-value' }],
+    ['workspace_shell', { command: 'node -e private-value' }],
     ['router_read', { resource: 'model-tool-receipt/private-value' }],
   ] as const)
     expect(JSON.stringify(toolTrace(name, args))).not.toContain('private-value')
+})
+
+it('retains only explicit public site names for single and batched web calls',()=>{
+  const urls=['https://docs.docker.com/private?q=secret','https://github.com/example','https://docs.docker.com/other',
+    'https://user:password@example.com','http://127.0.0.1','https://app.internal/ignored']
+  expect(toolTrace('connector_tool_call',{connection:'browser',tool:'webfetch_batch',arguments:{urls}}))
+    .toEqual({kind:'website',sites:['docs.docker.com','github.com']})
+  expect(toolTrace('web_search',{queries:['site:docs.gitlab.com plan','private phrase']})).toEqual({kind:'website',sites:['docs.gitlab.com']})
+  expect(toolTrace('browser_control',{action:'fill',text:urls[0]})).toBeUndefined()
+  expect(toolTrace('web_search',{query:'ordinary private query'})).toEqual({kind:'website'})
+  expect(toolTrace('web.run',{search_query:[{q:'one',domains:['github.com']},{q:'site:docs.gitlab.com two'}]}))
+    .toEqual({kind:'website',sites:['github.com','docs.gitlab.com']})
+  expect(resultSites([{type:'inputText',text:JSON.stringify({results:urls.map(url=>({url,body:'secret'}))})}]))
+    .toEqual(['docs.docker.com','github.com'])
+})
+it('summarizes direct tool pages without recording their contents', () => {
+  const page = (value: unknown) => [{type:'inputText',text:JSON.stringify(value)}]
+  expect(toolReceipt('direct_list',page({files:['private.txt','other.txt']}))).toEqual({kind:'files',count:2})
+  expect(toolReceipt('direct_search',page({matches:[{text:'secret'}]}))).toEqual({kind:'matches',count:1})
+  expect(toolReceipt('direct_read',page({text:'测试'}))).toEqual({kind:'bytes',count:6})
+  expect(toolReceipt('direct_read',[{type:'inputText',text:'Private error'}])).toBeUndefined()
+  expect(toolReceipt('external_tool',page({files:['private.txt']}))).toBeUndefined()
 })
 
 it('shows the classified clone result and keeps legacy approvals readable', async()=>{
@@ -203,7 +229,7 @@ it('reads the exit status of historical shell approvals and follows their backgr
   const { store, permissions } = fixture()
   const worker = { ...actor, ticketId: 'ticket', mode: 'full' as const }
   const original = { id: 'job-1', ticketId: 'ticket', state: 'failed', exitCode: 2 }
-  await permissions.run(worker, 'superagent_shell', { command: 'check' }, {}, async () => ({
+  await permissions.run(worker, 'workspace_shell', { command: 'check' }, {}, async () => ({
     success: true, contentItems: [{ type: 'inputText', text: JSON.stringify(original) }],
   }))
   const action = permissions.forChat('chat')[0]!
@@ -222,7 +248,7 @@ it('keeps the first authored notice without changing the approval identity on re
   const { permissions } = fixture()
   const args = {command:'check'}
   for (const notice of ['This check needs approval.', 'Please approve the same check.'])
-    await permissions.run(actor, 'superagent_shell', args, {}, async () => receipt, undefined, notice)
+    await permissions.run(actor, 'workspace_shell', args, {}, async () => receipt, undefined, notice)
   const actions = permissions.forChat('chat')
   expect(actions).toHaveLength(1)
   expect(permissionCard(actions[0]!).notice).toBe('This check needs approval.')

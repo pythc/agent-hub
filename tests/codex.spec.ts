@@ -6,10 +6,10 @@ import {CodexModel,nativeProtocolHistory} from '../src/codex.ts'
 import {workerSpecs} from '../src/worker-tools.ts'
 import {scopeBudget} from '../src/context-budget.ts'
 import type {BackendIssue} from '../src/backends/plugin-contract.ts'
-const readTool=workerSpecs.find(tool=>tool.name==='superagent_read')!
+const readTool=workerSpecs.find(tool=>tool.name==='resource_read')!
 const roots:string[]=[]
-const originalEnvFile=process.env.AGENTHUB_ENV_FILE
-afterEach(()=>{for(const r of roots.splice(0))rmSync(r,{recursive:true,force:true});if(originalEnvFile===undefined)delete process.env.AGENTHUB_ENV_FILE;else process.env.AGENTHUB_ENV_FILE=originalEnvFile})
+const originalEnvFile=process.env.ROPPO_ENV_FILE
+afterEach(()=>{for(const r of roots.splice(0))rmSync(r,{recursive:true,force:true});if(originalEnvFile===undefined)delete process.env.ROPPO_ENV_FILE;else process.env.ROPPO_ENV_FILE=originalEnvFile})
 it('budgets native response items and system tools without counting duplicate telemetry',()=>{
  const root=mkdtempSync(join(tmpdir(),'native-budget-'));roots.push(root);const path=join(root,'history.jsonl')
  writeFileSync(path,[{type:'session_meta',payload:{base_instructions:{text:'base'},dynamic_tools:[{name:'host_tool'}]}},{type:'response_item',payload:{type:'additional_tools',tools:[{name:'native_tool',description:'native definition'}]}},{type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:'current request'}]}},{type:'event_msg',payload:{type:'user_message',text:'duplicate telemetry'}},{type:'world_state',payload:{text:'duplicate world'}}].map(x=>JSON.stringify(x)).join('\n')+'\n')
@@ -52,6 +52,26 @@ it('forwards scoped native assistant deltas before terminal and keeps commentary
  expect(events.find(e=>e.id==='c'&&e.type==='end')).toMatchObject({phase:'commentary',text:'Public progress'})
  expect(JSON.stringify(events)).not.toContain('private')
 })
+it('preserves consecutive native final-answer items in an ordinary turn',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'native-finals-'));roots.push(root)
+ const binary=join(root,'codex'),events:any[]=[]
+ writeFileSync(binary,'#!'+process.execPath+`\nconst send=x=>console.log(JSON.stringify(x))
+ require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+   const m=JSON.parse(line)
+   if(!m.id)return
+   send({id:m.id,result:m.method==='turn/start'?{turn:{id:'t'}}:m.method==='thread/start'?{thread:{id:'s'}}:{}})
+   if(m.method!=='turn/start')return
+   for(const [id,text] of [['one','full report'],['two','short update']]){
+     const item={id,type:'agentMessage',phase:'final_answer',text}
+     for(const method of ['item/started','item/completed'])send({method,params:{threadId:'s',turnId:'t',item}})
+   }
+   send({method:'turn/completed',params:{threadId:'s',turn:{id:'t',status:'completed'}}})
+ })\n`,{mode:0o700})
+ const model=new CodexModel({codex:binary,effort:'high',turnTimeoutMs:10000})
+ const result=await model.run({cwd:root,directTurn:true,instructions:'test',input:'test',schema:{},onOutput:e=>events.push(e)})
+ expect(events.filter(e=>e.type==='commit')).toEqual([{id:'one',text:'full report',type:'commit',phase:'answer'}])
+ expect(result.text).toBe('short update')
+})
 it('confirms a steered source input from native history, not the RPC acknowledgement',async()=>{
  const root=mkdtempSync(join(tmpdir(),'native-inbox-'));roots.push(root)
  const binary=join(root,'codex');let consumed=0,acknowledgedBeforeRead=false
@@ -79,7 +99,7 @@ it('waits for a native writer to release, resuming the same thread without forki
 })
 it('does not create invalid startup entries for absent MCP aliases and disables only actual managed capabilities',async()=>{
  const root=mkdtempSync(join(tmpdir(),'native-config-'));roots.push(root)
- const envFile=join(root,'credentials.env');writeFileSync(envFile,'SYNTHETIC_ONLY=1');process.env.AGENTHUB_ENV_FILE=envFile
+ const envFile=join(root,'credentials.env');writeFileSync(envFile,'SYNTHETIC_ONLY=1');process.env.ROPPO_ENV_FILE=envFile
  const binary=join(root,'codex'),log=join(root,'rpc.jsonl')
  writeFileSync(binary,'#!'+process.execPath+`\nconst fs=require('node:fs');if(process.argv.slice(2).some(x=>x.startsWith('mcp_servers.')))process.exit(1);const send=x=>console.log(JSON.stringify(x));require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(${JSON.stringify(log)},line+'\\n');if(!m.id)return;const result=m.method==='config/read'?{config:{mcp_servers:{existing:{command:'safe'}},plugins:{example:{enabled:true}}}}:m.method==='thread/start'?{thread:{id:'native-managed'}}:m.method==='mcpServerStatus/list'?{data:[]}:m.method==='turn/start'?{turn:{id:'turn-managed'}}:{};send({id:m.id,result});if(m.method==='turn/start'){send({method:'item/completed',params:{threadId:'native-managed',item:{type:'agentMessage',text:'done'}}});send({method:'turn/completed',params:{threadId:'native-managed',turn:{id:'turn-managed',status:'completed'}}})}})\n`,{mode:0o700})
  const model=new CodexModel({codex:binary,effort:'high',turnTimeoutMs:10000})
@@ -96,9 +116,9 @@ it('does not create invalid startup entries for absent MCP aliases and disables 
  const next=readFileSync(log,'utf8').trim().split('\n').map(s=>JSON.parse(s)).filter(c=>c.method==='thread/start').at(-1).params.config
  expect(next.web_search).toBe('cached');expect(next.features.shell_tool).toBe(false)
  expect(config.features.shell_tool).toBe(false)
- expect(config.permissions['superagent-managed'].filesystem[envFile]).toBe('deny')
- expect(config.permissions['superagent-managed'].filesystem[privateState]).toBe('deny')
- expect(config.permissions['superagent-managed'].filesystem[attachment]).toBe('read')
+ expect(config.permissions['roppo-managed'].filesystem[envFile]).toBe('deny')
+ expect(config.permissions['roppo-managed'].filesystem[privateState]).toBe('deny')
+ expect(config.permissions['roppo-managed'].filesystem[attachment]).toBe('read')
 })
 
 it('binds native output to the acknowledged turn even when notifications share its stdout chunk',async()=>{

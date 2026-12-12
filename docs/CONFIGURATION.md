@@ -1,6 +1,6 @@
-# Connect AgentHub to your work software / 接入工作软件
+# Connect Roppo to your work software / 接入工作软件
 
-AgentHub runs in the background. Give it work in Feishu, WeCom, a connected AI client or GitHub, and receive results there. The website is for deployment, access and attention items. English is the initial UI language; 简体中文 is available throughout.
+Roppo runs in the background. Give it work in Feishu, WeCom, a connected AI client or GitHub, and receive results there. The website is for deployment, access and attention items. English is the initial UI language; 简体中文 is available throughout.
 
 ## First deployment
 
@@ -11,9 +11,15 @@ npm ci
 ./start.sh setup
 ```
 
-Open the temporary management link printed by the terminal. No JSON, source IDs or copied access token are required. Setup creates `~/.agent-hub/config.json`, a private state directory and a dedicated read-only work folder. The OS chooses a free port on first launch; setup remembers it. Run the same command again to obtain a fresh link for the existing host. An optional directory argument creates a separate deployment.
+Open the temporary management link printed by the terminal. No JSON, source IDs or copied access token are required. Setup creates `~/.roppo/config.json`, a private state directory and a dedicated read-only work folder. The OS chooses a free port on first launch; setup remembers it. Run the same command again to obtain a fresh link for the existing host. An optional directory argument creates a separate deployment.
 
 An existing deployment still starts with `./start.sh serve CONFIG.json`. Keep using its original configuration and state directory. Do not start a second writer on the same state.
+
+## Upgrading an existing installation
+
+New personal installations use `~/.roppo`. If an earlier installation has `~/.agent-hub/config.json` and there is no new configuration, the launcher and CLI continue using the earlier directory. Explicit configuration and state paths take precedence. Use `ROPPO_ENV_FILE` for new deployments. Existing `AGENTHUB_ENV_FILE` values still work.
+
+New managed Git tasks use `roppo/` followed by the task hash unless you select a different prefix in Git settings. A change to the prefix applies to future tasks. Existing checkouts, branch bindings, pull requests and commit history stay in place.
 
 ## Two different audiences
 
@@ -29,14 +35,14 @@ MCP connections are currently personal operator connections. They are not scoped
 | --- | --- | --- |
 | Feishu | Check the existing bot sign-in; select bot-visible chats; review and save. Without CLI sign-in, enter the app owner's App ID/Secret and check them. | Send the generated test in the selected chat and inspect the original topic reply. |
 | WeCom | Have an administrator create an API-mode smart bot using a long connection. Enter its Bot ID and Secret locally. | Send a bot DM, or mention it in a configured group; inspect the same conversation. |
-| Codex | Add the connection from the page. AgentHub uses the official `codex mcp add` command and keeps a private backup. | Use the named MCP server from an actual Codex chat and retrieve its completed reply. |
+| Codex | Add the connection from the page. Roppo uses the official `codex mcp add` command and keeps a private backup. | Use the named MCP server from an actual Codex chat and retrieve its completed reply. |
 | Cursor / VS Code / WorkBuddy | Install the named client entry from the page; retain other settings. Complete the client's restart, trust and tool confirmation steps. | Send and retrieve a task in that client's actual chat. |
 | GitHub | Reuse the host's GitHub login; enter the repository and save. Explicitly choose who may issue requests. | Use the configured command in an Issue or PR discussion and inspect its reply there. |
 | Other MCP clients | Pick a documented profile or generic MCP, inspect the generated config and follow the linked client guide. | Use the actual client. Config generation and an SDK handshake alone are not product acceptance. |
 
 Feishu app-credential mode polls the selected chats every five seconds; CLI mode supports the existing bot long connection. They have different event prerequisites. Both require appropriate platform message permissions. Neither a successful credential check nor listing a chat proves that incoming messages and replies work. See [office setup](OFFICE.md).
 
-Platform app creation, permission review and client first-use trust remain real prerequisites. AgentHub does not bypass them. This enterprise currently denies creating the WeCom smart bot, so real WeCom acceptance remains pending; its adapter, official SDK and isolated tests are separate evidence.
+Platform app creation, permission review and client first-use trust remain real prerequisites. Roppo does not bypass them. This enterprise currently denies creating the WeCom smart bot, so real WeCom acceptance remains pending; its adapter, official SDK and isolated tests are separate evidence.
 
 ## Reuse or add an AI connection
 
@@ -151,7 +157,7 @@ The host also recognizes an exact, registered short test code as a connectivity 
 
 “Share with users” produces copyable English/Chinese usage text containing the selected software and available location. Paste that into your existing team conversation. Employees need no operator credentials.
 
-The optional localhost guide link only works on the host computer or through a corresponding secure tunnel. It is not a public team portal. Client installation changes the computer running AgentHub, not an arbitrary computer viewing the page. For a remote host, use an SSH local forward with the **same port** and the printed loopback address. The bridge, token-file path and command must exist on the client computer; host paths cannot be copied across machines. Do not expose the single-user host publicly to work around setup.
+The optional localhost guide link only works on the host computer or through a corresponding secure tunnel. It is not a public team portal. Client installation changes the computer running Roppo, not an arbitrary computer viewing the page. For a remote host, use an SSH local forward with the **same port** and the printed loopback address. The bridge, token-file path and command must exist on the client computer; host paths cannot be copied across machines. Do not expose the single-user host publicly to work around setup.
 
 ## Sessions, advanced controls and recovery
 

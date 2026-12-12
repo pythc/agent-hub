@@ -8,7 +8,7 @@
 
 - 独立 Bubblewrap 驱动运行真实命令，Codex 路径为不存在的文件。
 - 工作目录写入、只读拒绝写入、宿主私有状态隔离、状态目录下当前工作区与分配附件可读、其他工作区不可读。
-- 模型/来源凭据环境变量不转发给命令；`AGENTHUB_ENV_FILE` 指向的凭据文件在允许读取的目录中也被单独屏蔽，符号链接按真实目标处理，原文件不能改写。任务文件资源接口同样拒绝读取该文件。
+- 模型/来源凭据环境变量不转发给命令；`ROPPO_ENV_FILE` 指向的凭据文件在允许读取的目录中也被单独屏蔽，符号链接按真实目标处理，原文件不能改写。任务文件资源接口同样拒绝读取该文件。
 - 网络关闭时不能访问父进程的回环 HTTP 服务；明确开启时可以访问。测试容器本身无公网网络。
 - 等待子进程实际产生启动标记后结束 Assignment，确认后代进程不能继续落盘。
 - 后台期限、交接豁免、作业去重和完成通知、停止及子代理回收。
@@ -40,7 +40,7 @@ node --import tsx examples/linux-acceptance.ts
 
 团队常驻部署优先用独立 Linux VM/主机及专用普通用户，安装 Node 22.19+、Bubblewrap 和所需任务依赖，把 `work.sandboxDriver` 设为 `bubblewrap`。API 后端不需要 Codex；选择原生 Codex 后端才需要该机器上的 CLI 和登录。飞书 CLI 需要在 Linux 上单独安装和配置，不能复制 macOS 可执行文件。
 
-提供 [systemd 服务模板](../deployment/agent-hub.service.example)。它需要管理员先准备专用账号、安装路径、配置和私有凭据文件权限，再审核安装；当前未完成 systemd 实机启动验收，不会自动写入系统目录。模板保留 supervisor 和正常停止流程，不在配置中关闭用户命名空间保护来掩盖启动失败。
+提供 [systemd 服务模板](../deployment/roppo.service.example)。它需要管理员先准备专用账号、安装路径、配置和私有凭据文件权限，再审核安装；当前未完成 systemd 实机启动验收，不会自动写入系统目录。模板保留 supervisor 和正常停止流程，不在配置中关闭用户命名空间保护来掩盖启动失败。
 
 ```sh
 ./start.sh check /absolute/path/to/config.json

@@ -1,5 +1,5 @@
 import {z} from 'zod'
-import {createHash} from 'node:crypto'
+import {matchesTaskBranch} from './delivery-branch.ts'
 import type {Source} from './sources.ts'
 import type {Store} from './store.ts'
 import type {Engine} from './vendor/dsh-core/index.ts'
@@ -59,8 +59,9 @@ export function observeRepository(source:Source,store:Store,engine:Engine,value:
  const update=repositoryUpdateSchema.parse(value)
  if(!isRepositorySource(source)||!source.config.enabled||!source.config.capabilities.events||source.code.id!==update.repository)throw Error('Repository observation is outside its connection')
  repositoryNumber(source,update.thread)
- if(update.pull&&update.branch){
-  const ticket=store.tickets.open().find(t=>t.mandate.actor.source===source.config.id&&update.branch==='superagent/'+createHash('sha256').update(t.id).digest('hex').slice(0,20))
+ const {branch}=update
+ if(update.pull&&branch){
+  const ticket=store.tickets.open().find(t=>t.mandate.actor.source===source.config.id&&matchesTaskBranch(store,t.id,branch))
   if(ticket&&!ticket.follows?.some(f=>f.thread===source.config.id+':'+update.thread))engine.bindThread(ticket.id,{source:source.config.id,id:update.thread},true)
  }
  if(update.state!=='open')engine.threadClosed({source:source.config.id,id:update.thread},update.state,update.at)

@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite'
 import type {ExecutionContext} from './execution-activity.ts'
 import {normalizeUsage,sumUsage,usageFields,type ModelUsage,type TokenCounts} from './model-usage.ts'
 import type {UsagePurpose,UsageSummary,UsageGroup,UsagePeriod,UsageStatistics} from './usage-contract.ts'
-import {aggregateUsage,usageCalendar} from './usage-statistics.ts'
+import {aggregateUsage,usageCalendar,usageOverview} from './usage-statistics.ts'
 export type {UsagePurpose,UsageSummary,UsageGroup} from './usage-contract.ts'
 
 type UsageContext=ExecutionContext & {budgetTriggerId?:string}
@@ -33,11 +33,13 @@ export class UsageLedger {
  record(id:string,attempt:number,value:unknown){
   const usage=normalizeUsage(value),r=this.store.get<UsageRecord>('model-usage',id);if(!usage||!r?.steps)return // History cleanup can remove detail; never restore it from a late event.
   const key=attempt+':'+usage.id
+  const requestInputTokens=r.steps[key]?.requestInputTokens
+  if(usage.requestInputTokens===undefined&&requestInputTokens!==undefined)usage.requestInputTokens=requestInputTokens
   if(JSON.stringify(r.steps[key])===JSON.stringify(usage))return
   r.steps[key]=usage
   const current=attempt>=Math.max(...Object.keys(r.attempts??{}).map(Number))
     && Object.keys(r.steps).findLast(k=>k.startsWith(attempt+':'))===key
-  if(current)r.latestReading={key,at:Date.now()}
+  if(current&&(usage.inputTokens!==undefined||usage.requestInputTokens!==undefined))r.latestReading={key,at:Date.now()}
   this.store.put('model-usage',id,r)
   return current
  }
@@ -52,9 +54,10 @@ export class UsageLedger {
    try{return {records:usageRows(db,window).map(record=>({...record,purpose:'watchdog'}))}}finally{db.close()}
   }catch(error){return {records:[],unavailable:(error as NodeJS.ErrnoException).code!=='ENOENT'}}
  }
- statistics(period:UsagePeriod,timeZone:string,now=Date.now()):UsageStatistics{
-  const calendar=usageCalendar(period,timeZone,now),watchdog=this.watchdogUsage(calendar)
-  return {...aggregateUsage([...usageRows(this.store.db,calendar),...watchdog.records],calendar),...(watchdog.unavailable?{watchdogUnavailable:true}:{})}
+ statistics(period:UsagePeriod,timeZone:string,now=Date.now(),overview=false):UsageStatistics{
+  const calendar=usageCalendar(overview?365:period,timeZone,now),watchdog=this.watchdogUsage(calendar)
+  const records=[...usageRows(this.store.db,calendar),...watchdog.records]
+  return {...(overview?usageOverview(records,calendar,period):aggregateUsage(records,calendar)),...(watchdog.unavailable?{watchdogUnavailable:true}:{})}
  }
  summary(sourceId?:string):UsageSummary{
   const watchdog=this.watchdogUsage(),watchdogUnavailable=watchdog.unavailable

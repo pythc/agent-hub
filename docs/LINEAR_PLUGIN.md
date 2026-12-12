@@ -1,6 +1,6 @@
 # Linear source plugin
 
-Linear is an external AgentHub v2 source package. Its implementation and manifest live under `plugins/linear`; loading it does not add a Linear branch to core routing, authorization or task acceptance.
+Linear is an external Roppo v2 source package. Its implementation and manifest live under `plugins/linear`; loading it does not add a Linear branch to core routing, authorization or task acceptance.
 
 ## Behavior
 
@@ -8,7 +8,7 @@ Linear is an external AgentHub v2 source package. Its implementation and manifes
 - Polling reads changed issues and issue comments with server-side team/issue filters. `/agent` at the beginning addresses the Router. Other admitted messages remain context, subject to the host's existing policies.
 - A new, unmodified issue can provide an initial instruction. An issue already modified before its first observation is context only: attributing its current description to the creator would be unsafe. Post a new `/agent` comment to initiate work on an existing issue.
 - Edited or archived messages produce invalidation facts rather than new instructions. Exact source reads recheck the original content and actual issue/team. Moving an issue outside the configured scope prevents subsequent reads and replies.
-- `message_read`, `issue_read` and paginated `thread_read` require an existing task-authorized `triggerId`. They cannot browse arbitrary issue IDs. Issue reads include the current workflow state and project reference; those values do not complete AgentHub goals or alter acceptance criteria.
+- `message_read`, `issue_read` and paginated `thread_read` require an existing task-authorized `triggerId`. They cannot browse arbitrary issue IDs. Issue reads include the current workflow state and project reference; those values do not complete Roppo goals or alter acceptance criteria.
 - The Router's outbox writes a comment on the original issue. In package 1.1, an operator can also link an exact issue to a Roppo entry for approved status changes. Workers can inspect a linked issue and propose a change. The host submits the change after approval and reads the resulting issue state.
 
 ## Authentication and configuration
@@ -38,7 +38,7 @@ Use the emitted digest in your config. Replace every placeholder; team, workspac
       "workspaceId": "WORKSPACE_UUID",
       "teams": ["TEAM_UUID"],
       "issueIds": ["OPTIONAL_SELECTED_ISSUE_UUID"],
-      "tokenEnv": "AGENTHUB_LINEAR_TOKEN",
+      "tokenEnv": "ROPPO_LINEAR_TOKEN",
       "authType": "api-key",
       "command": "/agent"
     }
@@ -67,7 +67,7 @@ In the host scope setup, bind the conversation entry and include this Linear sou
 }]
 ```
 
-The Worker lists or inspects `ci-issue` through `superagent_workflow` and can propose one transition. **Needs your attention** shows the verified account, issue and before/after state. An authorized manager can also reply with the displayed approval or decline code in the originating conversation. A signed CI event sends its request back to the conversation that granted its authority.
+The Worker lists or inspects `ci-issue` through `issue_workflow` and can propose one transition. **Needs your attention** shows the verified account, issue and before/after state. An authorized manager can also reply with the displayed approval or decline code in the originating conversation. A signed CI event sends its request back to the conversation that granted its authority.
 
 Approval survives a host restart. Immediately before submitting, the host rechecks the grant and the plugin rereads the issue revision. Linear's mutation and the preceding read are separate requests, so a concurrent edit in that interval can still win. A confirmed receipt includes the issue ID, observed state and Linear revision. An ambiguous write can be reconciled using **Check remote state**, which only reads. Observing the desired state confirms its presence and leaves the writer unattributed.
 
@@ -92,7 +92,7 @@ npm run typecheck
 npx vitest run tests/linear-plugin.spec.ts tests/personal-workflows.spec.ts
 ```
 
-`examples/plugin-live-linear.ts` runs against one selected test issue. Supply `AGENTHUB_LIVE_SEND=1`, `AGENTHUB_LINEAR_TOKEN`, optional `AGENTHUB_LINEAR_AUTH_TYPE`, and the three explicit UUIDs `AGENTHUB_TEST_LINEAR_WORKSPACE`, `AGENTHUB_TEST_LINEAR_TEAM`, `AGENTHUB_TEST_LINEAR_ISSUE`.
+`examples/plugin-live-linear.ts` runs against one selected test issue. Supply `ROPPO_LIVE_SEND=1`, `ROPPO_LINEAR_TOKEN`, optional `ROPPO_LINEAR_AUTH_TYPE`, and the three explicit UUIDs `ROPPO_TEST_LINEAR_WORKSPACE`, `ROPPO_TEST_LINEAR_TEAM`, `ROPPO_TEST_LINEAR_ISSUE`.
 
 1. Run `node --import tsx examples/plugin-live-linear.ts listen /absolute/fresh/evidence`. Post `ready.json`'s `liveMarker` as a new comment using another authorized connection.
 2. Wait for the process to exit and `restart-ready.json` to appear. Post its `offlineMarker` on the same issue while the process is stopped.

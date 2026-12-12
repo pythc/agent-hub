@@ -34,7 +34,7 @@ Configure an ID distinct from reserved `codex`:
       "kind": "plugin",
       "plugin": "codex-cli",
       "config": {"command": "/absolute/codex", "args": ["-c", "project_doc_max_bytes=0"]},
-      "env": {"CODEX_HOME": "AGENTHUB_CODEX_PROFILE"},
+      "env": {"CODEX_HOME": "ROPPO_CODEX_PROFILE"},
       "readPaths": ["/absolute/cli-directory", "/absolute/dedicated-codex-profile"],
       "writePaths": ["/absolute/dedicated-codex-profile"]
     }
@@ -44,9 +44,9 @@ Configure an ID distinct from reserved `codex`:
 }
 ```
 
-This fragment must be merged into a full AgentHub config with sources. Use `bubblewrap` on Linux. A disabled or unavailable sandbox fails closed. CLI executable/dependency paths must be explicitly readable. Network proxies, when required, must also be explicit environment references declared by the manifest. No ambient credentials are inherited; `HOME` is scratch space. Prefer a dedicated CLI profile with only the intended account and no unrelated integrations. Never commit credentials.
+This fragment must be merged into a full Roppo config with sources. Use `bubblewrap` on Linux. A disabled or unavailable sandbox fails closed. CLI executable/dependency paths must be explicitly readable. Network proxies, when required, must also be explicit environment references declared by the manifest. No ambient credentials are inherited; `HOME` is scratch space. Prefer a dedicated CLI profile with only the intended account and no unrelated integrations. Never commit credentials.
 
-The macOS Codex reference configuration above disables Codex's automatic parent-directory AGENTS discovery: its nested filesystem sandbox helper cannot run inside Seatbelt. AgentHub supplies the managed instructions and authorized task context. Include required repository instructions in the host's instructions/context explicitly before using this configuration. This flag is an explicit operator choice, not an automatic fallback. Native legacy Codex behavior is unchanged. The current CLI also requires `default_permissions` alongside the host's named permission profile; the reference adapter supplies both. Native shell, unrelated MCP servers, apps, memory, plugins, browser and subagents remain disabled for managed turns.
+The macOS Codex reference configuration above disables Codex's automatic parent-directory AGENTS discovery: its nested filesystem sandbox helper cannot run inside Seatbelt. Roppo supplies the managed instructions and authorized task context. Include required repository instructions in the host's instructions/context explicitly before using this configuration. This flag is an explicit operator choice, not an automatic fallback. Native legacy Codex behavior is unchanged. The current CLI also requires `default_permissions` alongside the host's named permission profile; the reference adapter supplies both. Native shell, unrelated MCP servers, apps, memory, plugins, browser and subagents remain disabled for managed turns.
 
 ## Protocol and role admission
 
@@ -110,9 +110,9 @@ Each session pins its creation digest. Updating the configured version affects n
 
 ## Reference adapters and validation boundaries
 
-- **Claude Code, Gemini CLI and OpenCode:** separate native CLI packages with host MCP tools, native resume, full request budget checks and retry-safe local purge. See [configuration and validation boundaries](NATIVE_CLI_PLUGINS.md). Real CLI protocol tests and real provider acceptance are reported separately; these packages are not automatically installed into a running Roppo.
+- **Claude Code and Gemini CLI:** separate native CLI packages with host MCP tools, native resume, full request budget checks and retry-safe local purge. See [configuration and validation boundaries](NATIVE_CLI_PLUGINS.md). Real CLI protocol tests and real provider acceptance are reported separately; these packages are not automatically installed into a running Roppo.
 - **Codex:** full managed reference. Uses official app-server APIs, independent host tools and native persisted history. Both legacy and external package paths exist.
 - **ZCode:** experimental single-prompt reference using the official `--prompt --json --mode plan` path. No managed role, tool forwarding, history, resume, budget, model/effort override or native takeover is advertised. Version probing reports authentication as unknown. Its CLI has no `--model` switch; settings belong to the official CLI profile. A desktop-hosted success does not prove independent CLI access. HTTP 405/business 3012 is `provider_rejected`, HTTP 429/business 1113 is `quota_exhausted`; neither is retried as a transient error.
 - **Independent test adapter:** `tests/fixtures/execution-backend.ts` demonstrates adding a provider without editing core. It exercises actual sandboxed IPC with synthetic model output; this is not real-provider acceptance.
 
-Run `tests/backend-plugins.spec.ts`, `tests/zcode-backend.spec.ts`, Codex and sandbox regressions. Real multi-stage acceptance can use `AGENTHUB_SMOKE_BACKEND_CONFIG=/absolute/config.json` with `examples/goal-verification-smoke.ts` or `examples/goal-replanning-smoke.ts`. Each uses a fresh isolated state/workspace and real models; the verification fixture deliberately injects incorrect output, requires independent rejection and repair, and restarts host processes. Credentials and raw histories remain private.
+Run `tests/backend-plugins.spec.ts`, `tests/zcode-backend.spec.ts`, Codex and sandbox regressions. Real multi-stage acceptance can use `ROPPO_SMOKE_BACKEND_CONFIG=/absolute/config.json` with `examples/goal-verification-smoke.ts` or `examples/goal-replanning-smoke.ts`. Each uses a fresh isolated state/workspace and real models; the verification fixture deliberately injects incorrect output, requires independent rejection and repair, and restarts host processes. Credentials and raw histories remain private.

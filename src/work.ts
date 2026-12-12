@@ -1,12 +1,22 @@
+import type { LatexJob } from './latex-command.ts'
+import type { GitIdentitySource } from './git-identity.ts'
+import { currentToolName } from './tool-names.ts'
+import { stableDigest } from './sources.ts'
+import type {ConnectorAccess} from './direct-mcp.ts'
+import type {PinnedRead} from './connector-read-grants.ts'
+import {hasSystemTerminal,type InputMode} from '#roppo-harness/terminal'
+import type { DirectFileProposal } from './direct-proposals.ts'
 import {StringDecoder} from 'node:string_decoder'
+import {EventEmitter,once} from 'node:events'
 import {z} from 'zod'
 import {textPage} from './context-budget.ts'
 import {resourcePage,maxJobWaitMs} from './execution-limits.ts'
 import {execFileSync, type ChildProcess} from 'node:child_process'
-import {randomUUID} from 'node:crypto'
+import {randomUUID,createHash} from 'node:crypto'
 import {openSync,readSync,closeSync,fstatSync,mkdirSync,readFileSync,writeFileSync,existsSync,lstatSync,realpathSync,rmSync} from 'node:fs'
 import {dirname,join,resolve,sep} from 'node:path'
-import {startSandboxRunner} from './sandbox.ts'
+import {startSandboxRunner,stopWindowsProcessTree} from './sandbox.ts'
+import type {AssistantStage} from './assistant-timeline.ts'
 import type {Store} from './store.ts'
 import type {Config} from './config.ts'
 import {projectWorkspace} from './project-code.ts'
@@ -17,17 +27,68 @@ export const jobInput=z.object({
  offset:z.number().int().min(0).default(0),limit:z.number().int().min(1).max(resourcePage.maxCharacters).default(resourcePage.defaultCharacters),
 }).strict()
 export class WorkItemUnavailable extends Error {constructor(){super('Work item is outside this worker')}}
+export class AssistantPartialFailure extends Error {
+ constructor(cause:Error,readonly result:unknown){super(cause.message,{cause});this.name=cause.name}
+}
 
 export const isDirectWork=(ticketId:string)=>ticketId.startsWith('direct:')
 export interface WorkOwner {ticketId:string;assignmentId:string;cwd:string;sandbox:'read-only'|'workspace-write';agentId?:string;depth:number;network?:boolean;reviewBasis?:{attemptId:string;inputDigest:string}}
-type ShellTool = 'superagent_shell' | 'direct_edit'
+export const directHostCommandsAllowed=(work:Config['work'], sandbox:WorkOwner['sandbox'])=>
+ sandbox==='workspace-write' && work.network
+type ShellTool = 'workspace_shell' | 'direct_edit'
 export interface WorkItem extends WorkOwner {
- id:string;kind:'shell'|'agent';state:'starting'|'running'|'completed'|'failed'|'cancelled'|'interrupted';
- shellTool?:ShellTool;modelCwd?:string;patchRoots?:string[];contendedRoots?:string[];
- createdAt:number;endedAt?:number;pid?:number;command?:string;prompt?:string;threadId?:string;
- notify:'auto'|'held'|'sent'|'collected'|'dropped';deadline?:number;result?:unknown;exitCode?:number|null;error?:string
+  objectiveId?: string
+  objectiveScope?: string
+  objectiveTodoScope?: string
+  reserveForHandoff?: number
+  handoffSources?: string[]
+  objectiveBudget?: import('#roppo-harness').ObjectiveBudget
+  reportCheckpoints?: readonly import('#roppo-harness').ReportCheckpoint[]
+  id: string
+  kind: 'shell' | 'agent'
+  state: 'starting' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+  connectorReads?: PinnedRead[]
+  appEvidence?: ConnectorAccess[]
+  fileProposals?: DirectFileProposal[]
+  shellTool?: ShellTool
+  commandSandbox?:true
+  /** Explicitly started for this Direct conversation, within its original workspace grant. */
+  backgroundSession?: string
+  inputMode?: InputMode
+  assistantId?: string
+  assistantParentId?: string
+  userStopped?: boolean
+  messageReceipts?: Record<string,{fingerprint:string;state:'sending'|'sent'}>
+  toolDigest?: string
+  modelCwd?: string
+  patchRoots?: string[]
+  contendedRoots?: string[]
+  createdAt: number
+  startedAt?: number
+  endedAt?: number
+  collectedAt?: number
+  dependencies?: string[]
+  timelineTitle?: string
+  assistantName?: string
+  creationGroup?: string
+  timelineStages?: AssistantStage[]
+  pid?: number
+  command?: string
+  prompt?: string
+  /** Effective input of a dependent assistant, with its upstream candidate snapshots. */
+  executionPrompt?: string
+  threadId?: string
+  notify: 'auto' | 'held' | 'sent' | 'collected' | 'dropped'
+  deadline?: number
+  result?: unknown
+  exitCode?: number | null
+  error?: string
 }
 export interface WorkHooks {
+ agentChanged?(item:WorkItem):void
+ directGitSource?(owner:WorkOwner):GitIdentitySource|undefined
+ directApprovalMode?(owner:WorkOwner):import('./chat-permissions.ts').ApprovalMode|undefined
+ validChildCommandMount?(owner:WorkOwner,tool:ShellTool):boolean
  valid(owner:WorkOwner):boolean
  attachmentPaths?(owner:WorkOwner):string[]
  canReadInput?(input:import('./chat-retained-artifacts.ts').OpenedChatArtifact,owner:WorkOwner):boolean
@@ -35,10 +96,10 @@ export interface WorkHooks {
  recordPatch?(item:WorkItem,root:string,raw:string):void
  wake(item:WorkItem):void
  expired?(owner:WorkOwner,killed:string[],remaining:string[]):void
- agent(item:WorkItem,signal:AbortSignal):Promise<{threadId:string;result:unknown}>
+ agent(item:WorkItem,signal:AbortSignal):Promise<{threadId:string;result:unknown;fileProposals?:DirectFileProposal[]}>
 }
 /** A linked checkout is registered by both the worktree and the common repo. A gitfile alone grants nothing. */
-function linkedGitDirectory(cwd:string){
+export function linkedGitDirectory(cwd:string){
  try{
   if(lstatSync(cwd).isSymbolicLink()||!lstatSync(join(cwd,'.git')).isFile())return
   const options={cwd,encoding:'utf8' as const,timeout:2000,stdio:['ignore','pipe','ignore'] as ['ignore','pipe','ignore']}
@@ -58,6 +119,7 @@ const workAssignment="json_extract(body,'$.assignmentId')"
 /** Work survives a model turn. A process restart interrupts work rather than silently replaying it. */
 export class WorkManager {
  private agents=new Map<string,{controller:AbortController;promise:Promise<void>}>()
+ private readonly completions = new EventEmitter()
  private waits=new Map<string,number>()
  private runners=new Map<string,ChildProcess>()
  private stopping=false
@@ -65,6 +127,7 @@ export class WorkManager {
  private readonly pollItems
  private readonly liveItems
  private readonly byTicket
+ private readonly countTicketAgents
  private readonly byAssignment
  private readonly autoByAssignment
  readonly directory:string
@@ -79,6 +142,7 @@ export class WorkManager {
   `)
   this.pollItems=db.prepare(`SELECT id FROM records WHERE kind='work' AND (${liveWork} OR ${autoWork}) ORDER BY rowid`)
   this.liveItems=db.prepare(`SELECT body FROM records WHERE kind='work' AND ${liveWork} ORDER BY rowid`)
+  this.countTicketAgents=db.prepare(`SELECT COUNT(*) AS count FROM records WHERE kind='work' AND ${workTicket}=? AND json_extract(body,'$.kind')='agent'`)
   this.byTicket=db.prepare(`SELECT body FROM records WHERE kind='work' AND ${workTicket}=? ORDER BY rowid`)
   this.byAssignment=db.prepare(`SELECT body FROM records WHERE kind='work' AND ${liveWork} AND ${workTicket}=? AND ${workAssignment}=? ORDER BY rowid`)
   this.autoByAssignment=db.prepare(`SELECT body FROM records WHERE kind='work' AND ${liveWork} AND ${autoWork} AND ${workTicket}=? AND ${workAssignment}=? ORDER BY rowid`)
@@ -102,6 +166,7 @@ export class WorkManager {
  private decode(rows:Record<string,unknown>[]){return rows.map(row=>JSON.parse(String(row.body)) as WorkItem)}
  private live(){return this.decode(this.liveItems.all())}
  private assigned(ticketId:string,assignmentId:string){return this.decode(this.byAssignment.all(ticketId,assignmentId))}
+ countAgents(ticketId:string) {return Number(this.countTicketAgents.get(ticketId)!.count)}
  list(ticketId?:string){return ticketId?this.decode(this.byTicket.all(ticketId)):this.store.list<WorkItem>('work')}
  private previousRunnerMayBeAlive(item:WorkItem){
   if(existsSync(join(this.directory,item.id+'.result.json')))return false
@@ -122,6 +187,10 @@ export class WorkManager {
   }catch{/* Without a reliable identity or exit receipt, keep waiting. */}
   return true
  }
+ workspaceBusy(cwd:string){
+  return this.store.db.prepare("SELECT body FROM records WHERE kind='work' AND json_extract(body,'$.kind')='shell' AND json_extract(body,'$.cwd')=? AND json_extract(body,'$.state') IN ('starting','running','interrupted','cancelled')").all(cwd)
+    .some(row=>this.mayStillWriteHistory(JSON.parse(String(row.body))))
+ }
  mayStillWriteHistory(item:WorkItem){
   if(!terminal(item)||this.agents.has(item.id))return true
   if(item.kind!=='shell')return false
@@ -130,19 +199,37 @@ export class WorkManager {
   if(item.state==='completed'||item.state==='failed'||!item.pid)return false
   return this.previousRunnerMayBeAlive(item)
  }
- private put(item:WorkItem){this.store.put('work',item.id,item);return item}
+ private put(item:WorkItem){
+  this.store.put('work',item.id,item)
+  if(item.kind==='agent' && isDirectWork(item.ticketId))this.hooks.agentChanged?.(item)
+  if(terminal(item))this.completions.emit(item.id)
+  return item
+ }
  private assert(owner:WorkOwner){if(this.stopping||!this.hooks.valid(owner))throw Error('This assignment no longer owns work tools')}
  private matching(owner:WorkOwner,item:WorkItem){return item.ticketId===owner.ticketId&&item.assignmentId===owner.assignmentId&&item.agentId===owner.agentId}
  private own(owner:WorkOwner,id:string){this.assert(owner);const item=this.store.get<WorkItem>('work',id);if(!item||!this.matching(owner,item))throw new WorkItemUnavailable();return item}
  private key(owner:WorkOwner,requestId:string){return owner.ticketId+':'+owner.assignmentId+':'+(owner.agentId??'root')+':'+requestId}
  /** Approved shell work uses the host permission receipt ID as its execution request key. */
+ rememberAgentMessage(owner:WorkOwner,requestId:string,id:string,fingerprint:string,state:'sending'|'sent'){
+  return this.store.atomic(()=>{
+   const item=this.agentItem(owner,id),key=this.key(owner,requestId)
+   const previous=this.store.get<string>('work-request',key)
+   if(previous && previous!==id)throw Error('Assistant message key was reused')
+   this.store.put('work-request',key,id)
+   this.put({...item,messageReceipts:{...item.messageReceipts,[requestId]:{fingerprint,state}}})
+  })
+ }
+ findRequest(owner:WorkOwner,requestId:string){
+  const id=this.store.get<string>('work-request',this.key(owner,requestId))
+  return id ? this.own(owner,id) : undefined
+ }
  matchesRequest(item:WorkItem,requestId:string){return this.store.get<string>('work-request',this.key(item,requestId))===item.id}
  /** User-facing shell history. Old jobs lack shellTool, but their exact owner/request link was
   * committed with the job. Permission-backed edits and commands can share the same shell process type. */
  shellCommands(ticketId:string){
   const jobs=this.list(ticketId).filter(job=>job.kind==='shell')
   const legacy=new Map(jobs.filter(job=>!job.shellTool).map(job=>[job.id,job]))
-  if(!legacy.size)return jobs.filter(job=>job.shellTool==='superagent_shell')
+  if(!legacy.size)return jobs.filter(job=>currentToolName(job.shellTool ?? '')==='workspace_shell')
   const commands=new Set<string>()
   const requests=this.store.db.prepare("SELECT id,body FROM records WHERE kind='work-request' AND id>=? AND id<?")
   const action=this.store.db.prepare("SELECT json_extract(body,'$.tool') AS tool FROM records WHERE kind='chat-permission' AND id=?")
@@ -154,18 +241,30 @@ export class WorkManager {
    const requestId=key.slice(prefix.length),permission=action.get(requestId)
    // A missing host receipt cannot establish a user command. Raw tool request IDs
    // predate approval-backed shell jobs and remain valid for ordinary commands.
-   const isCommand=permission ? permission.tool==='superagent_shell' : !/^permission:[a-f0-9]{64}$/.test(requestId)
+   const isCommand=permission ? currentToolName(String(permission.tool))==='workspace_shell' : !/^permission:[a-f0-9]{64}$/.test(requestId)
    if(isCommand)commands.add(job.id)
   }
-  return jobs.filter(job=>job.shellTool==='superagent_shell'||commands.has(job.id))
+  return jobs.filter(job=>currentToolName(job.shellTool ?? '')==='workspace_shell'||commands.has(job.id))
  }
- private create(owner:WorkOwner,kind:WorkItem['kind'],requestId:string,body:{command?:string;prompt?:string;shellTool?:ShellTool}){
+ private create(owner:WorkOwner,kind:WorkItem['kind'],requestId:string,body:{command?:string;prompt?:string;connectorReads?:PinnedRead[];shellTool?:ShellTool;inputMode?:InputMode;backgroundSession?:string;commandSandbox?:true;timelineTitle?:string;assistantName?:string;creationGroup?:string;assistantId?:string;assistantParentId?:string}){
   this.assert(owner)
   const key=this.key(owner,requestId),previous=this.store.get<string>('work-request',key)
   if(previous){
    const item=this.own(owner,previous)
-   if(item.kind!==kind||item.command!==body.command||item.prompt!==body.prompt||(item.shellTool&&item.shellTool!==body.shellTool))
-    throw Error('Work request id reused with different content')
+   const changedReads =
+     (item.connectorReads || body.connectorReads) &&
+     stableDigest(item.connectorReads ?? []) !== stableDigest(body.connectorReads ?? [])
+   if (
+     item.kind !== kind ||
+     item.inputMode !== body.inputMode ||
+     item.commandSandbox !== body.commandSandbox ||
+     item.backgroundSession !== body.backgroundSession ||
+     item.command !== body.command ||
+     item.prompt !== body.prompt ||
+     changedReads ||
+     (item.shellTool && currentToolName(item.shellTool) !== body.shellTool)
+   )
+     throw Error('Work request id reused with different content')
    return {item,fresh:false}
   }
   return this.store.atomic(()=>{
@@ -173,11 +272,25 @@ export class WorkManager {
    this.put(item);this.store.put('work-request',key,item.id);return {item,fresh:true}
   })
  }
- async shell(owner:WorkOwner,command:string,requestId:string,yieldMs=5000,writablePaths?:string[],shellTool:ShellTool='superagent_shell'){
-  if(this.config.work.sandboxDriver==='disabled')throw Error('Managed shell is disabled; configure a sandbox driver before requesting commands')
-  if(this.config.work.sandboxDriver==='seatbelt'&&process.platform!=='darwin')throw Error('Seatbelt sandbox requires macOS')
-  if(this.config.work.sandboxDriver==='bubblewrap'&&process.platform!=='linux')throw Error('Bubblewrap sandbox requires Linux')
-  const {item,fresh}=this.create(owner,'shell',requestId,{command,shellTool})
+ async shell(owner:WorkOwner,command:string,requestId:string,yieldMs=5000,writablePaths?:string[],shellTool:ShellTool='workspace_shell',inputMode?:InputMode,backgroundSession?:string,localFileAccess=false,latex?:LatexJob){
+  const hostExecution=isDirectWork(owner.ticketId)
+  const scopedChild=!!owner.agentId && hostExecution
+  const commandSandbox=hostExecution && shellTool==='workspace_shell' && (scopedChild || this.hooks.directApprovalMode?.(owner)!=='full')
+  if(latex && (!hostExecution || scopedChild || shellTool!=='workspace_shell'))throw Error('LaTeX builds require the primary workspace')
+  if(scopedChild && (!this.hooks.validChildCommandMount?.(owner,shellTool) || writablePaths?.length || backgroundSession))
+    throw Error('Command is outside the assigned workspace')
+  if(inputMode==='terminal'&&!hasSystemTerminal())throw Error('terminal_unavailable: Use inputMode=pipe on this host.')
+  if(hostExecution){
+   if(owner.sandbox!=='workspace-write')throw Error('Host commands require a writable workspace')
+   if(!latex && shellTool==='workspace_shell' && (!directHostCommandsAllowed(this.config.work,owner.sandbox) || owner.network!==true))
+    throw Error('Host commands require a network-enabled workspace')
+  }else{
+   const driver=this.config.work.sandboxDriver
+   if(driver==='disabled')throw Error('Managed shell is disabled; configure a sandbox driver before requesting commands')
+   if(driver==='seatbelt'&&process.platform!=='darwin')throw Error('Seatbelt sandbox requires macOS')
+   if(driver==='bubblewrap'&&process.platform!=='linux')throw Error('Bubblewrap sandbox requires Linux')
+  }
+  const {item,fresh}=this.create(owner,'shell',requestId,{command,shellTool,inputMode,...(backgroundSession && {backgroundSession}),...(commandSandbox && {commandSandbox:true})})
   if(fresh){
    const allRoots=[...new Set([...(owner.sandbox==='workspace-write'?[owner.cwd]:[]),...(writablePaths??[])].map(p=>resolve(p)))]
    const roots=allRoots.filter(p=>!allRoots.some(parent=>parent!==p&&p.startsWith(parent+sep)))
@@ -197,13 +310,16 @@ export class WorkManager {
     this.put({...other,contendedRoots:[...new Set([...(other.contendedRoots??[]),...theirs.filter(path=>conflict.some(root=>overlaps(root,path)))])]})
    }
    this.put(item)
-   const patchRoots=this.hooks.capturePatches?.(owner)?roots.filter(root=>!item.contendedRoots?.includes(root)):[]
+   const patchRoots=!scopedChild && this.hooks.capturePatches?.(owner)?roots.filter(root=>!item.contendedRoots?.includes(root)):[]
    const spec=join(this.directory,item.id+'.spec.json')
    const gitDirectory=owner.cwd===projectWorkspace(this.config.stateDir,owner.ticketId)?undefined:linkedGitDirectory(owner.cwd)
-   const attachments=this.store.list<any>('asset').filter(a=>a.ticketId===owner.ticketId&&(a.kind!=='chat-artifact-input'||this.hooks.canReadInput?.(a,owner))).map(a=>a.path).concat(this.hooks.attachmentPaths?.(owner)??[])
-   writeFileSync(spec,JSON.stringify({id:item.id,patchRoots:patchRoots.map(root=>({root,index:roots.indexOf(root)})),command,cwd:owner.cwd,sandbox:owner.sandbox,codex:this.config.codex,sandboxDriver:this.config.work.sandboxDriver,network:this.config.work.network&&(owner.network??true),privateState:this.config.stateDir,privatePaths:hostPrivateFiles(),gitDirectory,attachments,writablePaths,hostPid:process.pid,hostLock:join(this.config.stateDir,'host.lock'),directory:this.directory,maxOutputBytes:this.config.work.maxOutputBytes}),{mode:0o600,flag:'wx'})
+   const attachments=scopedChild ? [] : this.store.list<any>('asset').filter(a=>a.ticketId===owner.ticketId&&(a.kind!=='chat-artifact-input'||this.hooks.canReadInput?.(a,owner))).map(a=>a.path).concat(this.hooks.attachmentPaths?.(owner)??[])
+   const {commitName,commitEmail}=this.config.delivery
+   const gitProfile=hostExecution && shellTool==='workspace_shell' && !latex
+    ? {...this.hooks.directGitSource?.(owner),commitName,commitEmail} : undefined
+   writeFileSync(spec,JSON.stringify({id:item.id,latex,inputMode,gitProfile,patchRoots:patchRoots.map(root=>({root,index:roots.indexOf(root)})),command,cwd:owner.cwd,sandbox:owner.sandbox,codex:this.config.codex,hostExecution,commandSandbox,localFileAccess:hostExecution && (!scopedChild || localFileAccess),sandboxDriver:this.config.work.sandboxDriver,network:this.config.work.network&&(owner.network??true),privateState:this.config.stateDir,privatePaths:hostPrivateFiles(),gitDirectory,attachments,writablePaths,hostPid:process.pid,hostLock:join(this.config.stateDir,'host.lock'),directory:this.directory,maxOutputBytes:this.config.work.maxOutputBytes}),{mode:0o600,flag:'wx'})
    try{
-    const child=startSandboxRunner(spec)
+    const child=startSandboxRunner(spec,!!inputMode)
     this.runners.set(item.id,child)
     child.once('error',()=>{this.put({...this.store.get<WorkItem>('work',item.id)!,state:'failed',endedAt:Date.now(),error:'Unable to start managed command'})})
     child.once('exit',()=>{this.runners.delete(item.id);const current=this.store.get<WorkItem>('work',item.id);if(current&&['starting','running'].includes(current.state)&&!existsSync(join(this.directory,item.id+'.result.json')))this.put({...current,state:'interrupted',endedAt:Date.now(),error:'Managed runner exited without a durable receipt; inspect retained output before retrying'})})
@@ -213,30 +329,121 @@ export class WorkManager {
   }
   return this.wait(owner,item.id,yieldMs)
  }
- async agent(owner:WorkOwner,prompt:string,requestId:string){
-  this.assert(owner)
-  const previous=this.store.get<string>('work-request',this.key(owner,requestId))
-  if(previous){const {item}=this.create(owner,'agent',requestId,{prompt});return this.view(item)}
-  if(owner.depth>=this.config.work.maxDepth)throw Error('Subagent depth limit reached')
-  if(this.list(owner.ticketId).filter(w=>w.kind==='agent'&&!terminal(w)).length>=this.config.work.maxAgents)throw Error('Subagent concurrency limit reached')
-  const {item,fresh}=this.create(owner,'agent',requestId,{prompt})
-  if(fresh){
+ async agent(owner:WorkOwner,prompt:string,requestId:string,connectorReads?:PinnedRead[]){
+  return this.agentBatch(owner,[{prompt,requestId,connectorReads}])[0]!
+ }
+ agentBatch(owner:WorkOwner,requests:readonly {prompt:string;requestId:string;connectorReads?:PinnedRead[]}[]){
+  const entries=this.reserveAgents(owner, requests)
+  for (const {item,fresh} of entries) if (fresh) void this.runReservedAgent(item)
+  return entries.map(({item})=>this.view(this.store.get<WorkItem>('work',item.id)!))
+ }
+ /** No model or tool can run until every reservation in this batch has committed. */
+ reserveAgents(owner: WorkOwner, requests: readonly {prompt:string;requestId:string;connectorReads?:PinnedRead[];timelineTitle?:string;assistantName?:string;creationGroup?:string;assistantId?:string;assistantParentId?:string}[]) {
+  return this.store.atomic(()=>{
+   const entries = requests.map(({ requestId, ...body }) => this.create(owner, 'agent', requestId, body),
+   )
+   if(entries.some(entry=>entry.fresh)){
+    if(owner.depth>=this.config.work.maxDepth)throw Error('Subagent depth limit reached')
+    if(this.list(owner.ticketId).filter(w=>w.kind==='agent'&&!terminal(w)).length>this.config.work.maxAgents)
+     throw Error('Subagent concurrency limit reached')
+   }
+   return entries
+  })
+ }
+ agentItem(owner:WorkOwner,id:string) {
+  const item=this.own(owner,id)
+  if(item.kind!=='agent')throw new WorkItemUnavailable()
+  return item
+ }
+ recordAgentDependencies(item:WorkItem,dependencies:string[]) {
+  this.put({...item,dependencies})
+ }
+ recordAssistantStage(owner:WorkOwner,stage:AssistantStage) {
+  const item=owner.agentId && this.store.get<WorkItem>('work',owner.agentId)
+  if(!item||item.kind!=='agent'||item.assignmentId!==owner.assignmentId||item.ticketId!==owner.ticketId||item.state!=='running')return
+  const stages=item.timelineStages??[], last=stages.at(-1)
+  if(stages.length>=16||stages.some(previous=>previous.id===stage.id))return
+  if('title' in stage ? last && 'title' in last && last.title===stage.title && !!last.blocked===!!stage.blocked
+    : stages.some(previous=>'title' in previous) || last && 'activity' in last && last.activity===stage.activity)return
+  this.put({...item,timelineStages:[...stages,stage]})
+ }
+ observeAgent(owner:WorkOwner,id:string) {
+  const item=this.agentItem(owner,id)
+  if(terminal(item)&&(item.notify!=='collected'||item.collectedAt===undefined))
+   this.put({...item,notify:'collected',collectedAt:item.collectedAt??Date.now()})
+ }
+ failReservedAgent(item:WorkItem,error:unknown) {
+  const current=this.store.get<WorkItem>('work',item.id)
+  if(current?.state==='starting')this.put({...current,state:'failed',endedAt:Date.now(),error:String(error).slice(0,1000)})
+ }
+ async runReservedAgent(item:WorkItem,executionPrompt?:string) {
+   const currentItem=this.store.get<WorkItem>('work',item.id)
+   if (currentItem?.state!=='starting') return this.agents.get(item.id)?.promise
    const controller=new AbortController()
-   const current=this.put({...item,state:'running'})
-   const promise=this.hooks.agent(current,controller.signal).then(result=>{
+   const current=this.put({...currentItem,state:'running',startedAt:Date.now(),...(executionPrompt && {executionPrompt})})
+   const promise=Promise.resolve().then(()=>{
+    controller.signal.throwIfAborted()
+    return this.hooks.agent(current,controller.signal)
+   }).then(result=>{
     const latest=this.store.get<WorkItem>('work',item.id)!
     if(terminal(latest)||this.stopping)return
-    this.put({...latest,state:'completed',endedAt:Date.now(),threadId:result.threadId,result:result.result})
+    this.put({...latest,state:'completed',endedAt:Date.now(),threadId:result.threadId,result:result.result,...(result.fileProposals?.length?{fileProposals:result.fileProposals}:{})})
    }).catch(error=>{
     const latest=this.store.get<WorkItem>('work',item.id)!
-    if(!terminal(latest))this.put({...latest,state:controller.signal.aborted?'cancelled':'failed',endedAt:Date.now(),error:String(error).slice(0,1000)})
+    if(!terminal(latest))this.put({...latest,state:controller.signal.aborted?'cancelled':'failed',endedAt:Date.now(),error:String(error).slice(0,1000),
+      ...(!controller.signal.aborted && error instanceof AssistantPartialFailure && {result:error.result})})
    }).finally(async()=>{
     await this.cancelOwned(item.ticketId,item.assignmentId,item.id,'Subagent ended')
     this.agents.delete(item.id)
    })
    this.agents.set(item.id,{controller,promise})
+   return promise
+ }
+ /** Wait on actual agent transitions. Ordinary successes are delivered together. */
+ async waitAgents(owner: WorkOwner, groups: readonly (readonly string[])[], signal: AbortSignal, urgent: (item: WorkItem) => boolean, watchUrgent: Iterable<string> = []) {
+  const keys = [...new Set([...groups.flat(), ...watchUrgent])]
+  if (!keys.length) return []
+  let changed: (() => void) | undefined
+  const notify = () => changed?.()
+  for (const id of keys) {
+   this.waits.set(id, (this.waits.get(id) ?? 0) + 1)
+   this.completions.on(id, notify)
   }
-  return this.view(this.store.get<WorkItem>('work',item.id)!)
+  signal.addEventListener('abort', notify, { once: true })
+  try {
+   for (;;) {
+    signal.throwIfAborted()
+    const current = keys.map(id => this.own(owner, id))
+    if (current.some(item => item.kind !== 'agent')) throw new WorkItemUnavailable()
+    const done = current.filter(terminal)
+    const finished = new Set(done.map(item => item.id))
+    const ready = new Set(groups.filter(group => group.length && group.every(id => finished.has(id))).flat())
+    const deliver = done.some(urgent) ? done : done.filter(item => ready.has(item.id))
+    if (deliver.length) {
+     return deliver.map(item => this.view(item.notify === 'auto' ? this.put({...item, notify:'collected'}) : item))
+    }
+    // The snapshot and registration of this resolver complete in one JS turn.
+    await new Promise<void>(resolve => { changed = resolve })
+   }
+  } finally {
+   signal.removeEventListener('abort', notify)
+   for (const id of keys) {
+    this.completions.off(id, notify)
+    const count = this.waits.get(id)! - 1
+    if (count) this.waits.set(id,count)
+    else this.waits.delete(id)
+   }
+  }
+ }
+ async waitForCompletion(owner:WorkOwner,id:string,signal:AbortSignal){
+  // Register before yielding. The host tick and subprocess exit handlers publish terminal states.
+  let item=this.own(owner,id)
+  while(!terminal(item)){
+   await once(this.completions,id,{signal})
+   item=this.own(owner,id)
+  }
+  signal.throwIfAborted()
+  return this.view(item.notify==='auto'?this.put({...item,notify:'collected'}):item)
  }
  async wait(owner:WorkOwner,id:string,yieldMs=0){
   this.own(owner,id)
@@ -269,10 +476,51 @@ export class WorkManager {
    }finally{closeSync(fd)}
   }
   const output=textPage(window,0,limit).text,next=offset+output.length
-  const {patchRoots,contendedRoots,reviewBasis,shellTool,...publicItem}=item
+  const {objectiveId,objectiveScope,objectiveTodoScope,reserveForHandoff,objectiveBudget,handoffSources,reportCheckpoints,patchRoots,contendedRoots,reviewBasis,shellTool,fileProposals,executionPrompt,appEvidence,messageReceipts,toolDigest,assistantParentId,assistantName,userStopped,startedAt,collectedAt,dependencies,timelineTitle,timelineStages,creationGroup,...publicItem}=item
   return {...publicItem,output,outputOffset:offset,nextOffset:next<characters?next:null,outputCharacters:characters,resource:'job/'+item.id}
  }
  read(owner:WorkOwner,id:string,offset=0,limit=resourcePage.defaultCharacters){return this.view(this.own(owner,id),offset,limit)}
+ directProposalJob(owner:WorkOwner,id:string){
+  try {
+   const job=this.own(owner,id)
+   if(job.kind==='agent'&&job.state==='completed'&&job.fileProposals?.length)
+    return {prompt:job.executionPrompt ?? job.prompt!,proposals:job.fileProposals,connectorReads:job.connectorReads}
+  } catch(error) { if(!(error instanceof WorkItemUnavailable))throw error }
+  return undefined
+ }
+ async sendInput(owner:WorkOwner,id:string,text:string,eof:boolean,request:string,expectedSandbox?:boolean){
+  this.assert(owner)
+  const item=this.own(owner,id)
+  if(expectedSandbox!==undefined && (item.commandSandbox===true)!==expectedSandbox)
+   throw Error('This command belongs to a request with a different execution mode')
+  if(item.kind!=='shell'||!item.inputMode)throw Error('stdin_closed: Start an interactive command first.')
+  if(typeof text!=='string'||text.length>8192||(!text&&!eof))throw Error('Supply text or eof=true.')
+  const key=JSON.stringify([id,request]),digest=createHash('sha256').update(JSON.stringify([text,eof])).digest('hex')
+  const saved=this.store.get<{digest:string;accepted:boolean}>('work-input',key)
+  if(saved){
+   if(saved.digest===digest&&saved.accepted)return {id,accepted:true}
+   throw Error('Input outcome unknown or ID reused. Inspect the job before sending more.')
+  }
+  const runner=this.runners.get(id)
+  if(terminal(item)||!runner?.connected)throw Error('stdin_closed: The command has ended.')
+  this.store.put('work-input',key,{digest,accepted:false})
+  await new Promise<void>((resolve,reject)=>{
+   const finish=(error?:Error)=>{
+    clearTimeout(timer);runner.off('message',reply);runner.off('exit',lost)
+    if(error)reject(error);else resolve()
+   }
+   const lost=()=>finish(Error('Input acknowledgment lost. Inspect the job before sending more.'))
+   const reply=(raw:unknown)=>{
+    const message=raw as {request?:string;accepted?:boolean;error?:string}
+    if(message?.request===request)finish(message.accepted?undefined:Error(message.error??'Input was rejected'))
+   }
+   const timer=setTimeout(lost,5000)
+   runner.on('message',reply);runner.once('exit',lost)
+   runner.send({request,text,eof},error=>{if(error)finish(error)})
+  })
+  this.store.put('work-input',key,{digest,accepted:true})
+  return {id,accepted:true}
+ }
  async inspectJob(owner:WorkOwner,input:z.infer<typeof jobInput>){
   if(input.action==='read')return this.read(owner,input.id,input.offset,input.limit)
   const view=input.action==='wait'?await this.wait(owner,input.id,input.yieldMs):await this.stop(owner,input.id)
@@ -366,20 +614,28 @@ export class WorkManager {
   }else{
    const child=this.runners.get(item.id)
    if(child?.pid){
-    try{process.platform==='win32'?child.kill('SIGTERM'):process.kill(-child.pid,'SIGTERM')}catch{}
+    try{process.platform==='win32'?stopWindowsProcessTree(child.pid):process.kill(-child.pid,'SIGTERM')}catch{}
     await new Promise<void>(resolve=>{
-     if(child.exitCode!==null)return resolve()
-     const timer=setTimeout(()=>{try{if(child.pid)process.platform==='win32'?child.kill('SIGKILL'):process.kill(-child.pid,'SIGKILL')}catch{}resolve()},2500)
+     if(child.exitCode!==null||child.signalCode!==null)return resolve()
+     const timer=setTimeout(()=>{try{if(child.pid)process.platform==='win32'?stopWindowsProcessTree(child.pid):process.kill(-child.pid,'SIGKILL')}catch{}resolve()},2500)
      child.once('close',()=>{clearTimeout(timer);resolve()})
     })
    }
   }
  }
  async stop(owner:WorkOwner,id:string){await this.cancel(this.own(owner,id),'Cancelled by worker',false);return this.view(this.store.get<WorkItem>('work',id)!)}
- async cancelOwned(ticketId:string,assignmentId:string,agentId:string|undefined,reason:string){
-  for(const item of this.assigned(ticketId,assignmentId).filter(w=>w.agentId===agentId))await this.cancel(item,reason,true)
+ async cancelOwned(ticketId:string,assignmentId:string,agentId:string|undefined,reason:string,cwd?:string){
+  for(const item of this.assigned(ticketId,assignmentId).filter(w=>w.agentId===agentId && (!cwd || w.cwd===cwd)))await this.cancel(item,reason,true)
  }
- async endAssignment(ticketId:string,assignmentId:string){await this.cancelOwned(ticketId,assignmentId,undefined,'Assignment ended')}
+ async endAssignment(ticketId:string,assignmentId:string,completedSession?:string) {
+  for (const item of this.assigned(ticketId,assignmentId).filter(w=>!w.agentId)) {
+   if (completedSession && item.kind==='shell' && item.backgroundSession===completedSession) {
+    // Cancelling an earlier entry may have yielded while this command was exiting.
+    const current = this.store.get<WorkItem>('work', item.id)!
+    if (!terminal(current)) this.put({...current, notify:'held', deadline:Date.now()+this.config.work.backgroundTimeoutMs})
+   } else await this.cancel(item,'Assignment ended',true)
+  }
+ }
  async close(){
   this.stopping=true
   for(const item of this.live())await this.cancel(item,'Host stopped',true)

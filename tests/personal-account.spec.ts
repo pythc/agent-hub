@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Script } from 'node:vm'
 import { configurationPage } from '../src/ui/configuration.ts'
 import { accountPage } from '../src/ui/account.ts'
+import { workspaceUiPage } from '../src/ui/workspace-ui-page.ts'
 import { afterEach, it, expect } from 'vitest'
 import { configSchema } from '../src/config.ts'
 import { Runtime } from '../src/runtime.ts'
@@ -110,7 +111,12 @@ it('requires local bootstrap authorization, claims once, hides secrets, and gate
   expect((await f.request('/configuration', undefined, account.cookie)).status).toBe(200)
   const workspacePage=(await f.request('/configure', undefined, account.cookie)).body
   expect(workspacePage).toContain('id="root"')
-  expect((await f.request('/chat', undefined, account.cookie)).body).toBe(workspacePage)
+  const preparedChat = workspaceUiPage()
+  const chat = await f.request('/chat', undefined, account.cookie)
+  expect(chat.status).toBe(200)
+  expect(chat.body).toBe(preparedChat ?? workspacePage)
+  if (preparedChat) expect(chat.body).toContain('<title>Chat · Roppo</title>')
+  expect((await f.request('/chat?view=classic', undefined, account.cookie)).body).toBe(workspacePage)
   const publicStatus = await f.request('/account/status')
   expect((await f.request('/connect-info')).status).toBe(401)
   expect(publicStatus.body).toEqual({ configured: true, authenticated: false, setupAllowed: false })

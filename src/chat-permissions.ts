@@ -1,4 +1,7 @@
+import { storedToolIdentity, currentToolName } from './tool-names.ts'
+import { HostedApprovalGate, type HostedApproval } from '#roppo-harness'
 import { stableDigest } from './sources.ts'
+import { terminalFacts, terminalInput } from './terminal-contract.ts'
 import type { Store } from './store.ts'
 import type { ToolContent } from './model.ts'
 import type { ApprovalOrigin } from './approvals.ts'
@@ -69,7 +72,21 @@ export function operationResult(value: ToolResult): ToolResult {
       return {success:(decision==='complete'||decision==='executing')&&value.success,contentItems:[{type:'inputText',text}]}
     }
   }
-  return operation
+  // Preserve the host-owned connector mark on an already public read result.
+  return 'permission' in value ? operation : value
+}
+
+/** Retry IDs and display-only facts are excluded from the durable identity of a Chat operation. */
+export function permissionActionId(actor: PermissionActor, tool: string, args: Record<string,unknown>, facts: Record<string,string>) {
+  const {requestId, operationId, yieldMs, ...effect} = args
+  const {change, ...boundFacts} = facts
+  return 'permission:' + stableDigest([
+    actor.conversationId, actor.runId, actor.triggerId, actor.ticketId, actor.workerId, actor.agentId, storedToolIdentity(tool), effect, boundFacts,
+  ])
+}
+
+export function chatShellCallKey(actor: PermissionActor, callId: string) {
+  return stableDigest([actor.conversationId, actor.runId, actor.triggerId, actor.ticketId, actor.workerId, actor.agentId, callId])
 }
 
 /** A decision authorizes one immutable operation at a particular task origin. No effect runs on the HTTP response path. */
@@ -148,7 +165,7 @@ export class ChatPermissions {
     })
   }
   private shellAction(actor: PermissionActor, baseId: string, callId: string, local: boolean, expectedId?: string) {
-    const key = stableDigest([actor.conversationId, actor.runId, actor.triggerId, actor.ticketId, actor.workerId, actor.agentId, callId])
+    const key = chatShellCallKey(actor, callId)
     const prior = this.store.get<{ baseId: string; id: string }>('chat-shell-call', key)
     if (prior) {
       if (prior.baseId !== baseId) throw Error('Shell call identity was reused with different arguments')
@@ -189,96 +206,100 @@ export class ChatPermissions {
     shellCallId?: string,
     readShell?: (id: string) => ToolResult | Promise<ToolResult>
   ): Promise<ToolResult> {
-    // Transport retry IDs carry no authority. Bind external effects to immutable arguments.
-    const { requestId, operationId, yieldMs, ...effect } = args
-    const { change, ...boundFacts } = facts
-    const baseId =
-      'permission:' +
-      stableDigest([
-        actor.conversationId,
-        actor.runId,
-        actor.triggerId,
-        actor.ticketId,
-        actor.workerId,
-        actor.agentId,
-        tool,
-        effect,
-        boundFacts,
-      ])
-    // The immutable call binding, decision and claim reach SQLite together.
-    const claim = this.store.atomic(() => {
-      let id = baseId
-      if (tool === 'superagent_shell' && shellCallId)
-        id = this.shellAction(actor, id, shellCallId, !facts.target && facts.access !== 'network' && !args.network && !args.writePaths && args.access !== 'network', expectedId)
-      let action = this.get(id)
-      // A revised Router may propose the same unexecuted action again. Older approval jobs stay bound to their own decision.
-      while (action?.phase === 'cancelled' && action.supersededByInput) {
-        id = 'permission:' + stableDigest([id,action.supersededByInput])
-        action = this.get(id)
-      }
-      let retryTrigger:string|undefined
-      while(action?.phase==='complete'&&action.receipt?.success===false){
-        const retry=this.store.get<{triggerId:string}>('github-refusal-retry',id)
-        if(!retry)break
-        retryTrigger=retry.triggerId
-        id='permission:'+stableDigest([id,retryTrigger])
-        action=this.get(id)
-      }
-      if (expectedId && expectedId !== id) {
-        this.cancel(expectedId)
-        return { reply: result('cancelled', expectedId, 'The target or revision changed; request a new decision.') }
-      }
-      const automatic=actor.mode==='full'
-      if (!action) {
-        action = this.save({
-          id,
-          actor,
-          tool,
-          args,
-          facts,
-          ...(notice&&!automatic ? {notice} : {}),
-          phase: automatic ? 'approved' : 'pending',
-          ...(retryTrigger?{retryTrigger}:{}),
-          ...(id === baseId && shellCallId ? { latestShellAction: id } : {}),
-          automatic,
-          approved: automatic ? true : undefined,
-          createdAt: Date.now(),
-        })
-      }else if(automatic&&action.phase==='pending'){
-        action=this.save({...action,actor,notice:undefined,automatic:true,phase:'approved',approved:true})
-      }
-      if (action.phase !== 'approved') {
-        if (action.phase === 'complete' && action.jobId && readShell) {
-          const shell = shellReceipt(action)
-          if (typeof shell?.output !== 'string' || shell.state === 'starting' || shell.state === 'running')
-            return { readId: action.jobId }
+    return this.approvalGate.run(this.action(() => actor, tool, args, facts, perform, expectedId, notice, shellCallId, readShell))
+  }
+  private readonly approvalGate = new HostedApprovalGate()
+  action(
+    currentActor: () => PermissionActor,
+    tool: string,
+    args: Record<string, unknown>,
+    facts: Record<string, string>,
+    perform: (id: string) => Promise<ToolResult>,
+    expectedId?: string,
+    notice?: string,
+    shellCallId?: string,
+    readShell?: (id: string) => ToolResult | Promise<ToolResult>
+  ): HostedApproval<ToolResult> {
+    const claimAction = () => {
+      const actor = currentActor()
+      const baseId = permissionActionId(actor, tool, args, facts)
+      // The immutable call binding, decision and claim reach SQLite together.
+      const claim = this.store.atomic(() => {
+        let id = baseId
+        if (tool === 'workspace_shell' && shellCallId)
+          id = this.shellAction(actor, id, shellCallId, !facts.target && facts.access !== 'network' && !args.network && !args.writePaths && args.access !== 'network', expectedId)
+        let action = this.get(id)
+        // A revised Router may propose the same unexecuted action again. Older approval jobs stay bound to their own decision.
+        while (action?.phase === 'cancelled' && action.supersededByInput) {
+          id = 'permission:' + stableDigest([id,action.supersededByInput])
+          action = this.get(id)
         }
-        return { reply: action.receipt ?? result(action.phase, id) }
-      }
-      return { action: this.save({ ...action, phase: 'executing' }) }
-    })
-    if (claim.reply) return claim.reply
-    if (claim.readId) return readShell!(claim.readId)
-    const action = claim.action!
-    const id = action.id
-    try {
-      const receipt = await perform(id)
-      // Retain the outcome, not a second copy of images or full external documents.
-      const shell = shellReceipt({...action, receipt})
-      const short =
-        JSON.stringify(receipt).length <= 12000 &&
-        receipt.contentItems.every((item) => item.type === 'inputText')
-          ? receipt
-          : shell?.id
-            ? { success: receipt.success, contentItems: [{type:'inputText' as const,text:JSON.stringify({
-                id:shell.id,state:shell.state,exitCode:shell.exitCode,nextOffset:0
-              })}] }
-            : { ...result('complete', id), success: receipt.success }
-      this.save({ ...action, phase: receipt.permission==='uncertain'?'uncertain':'complete', receipt: short, ...(shell?.id ? {jobId:shell.id} : {}) })
-      return receipt
-    } catch (error) {
-      this.save({ ...action, phase: 'uncertain' })
-      throw error
+        let retryTrigger:string|undefined
+        while(action?.phase==='complete'&&action.receipt?.success===false){
+          const retry=this.store.get<{triggerId:string}>('github-refusal-retry',id)
+          if(!retry)break
+          retryTrigger=retry.triggerId
+          id='permission:'+stableDigest([id,retryTrigger])
+          action=this.get(id)
+        }
+        if (expectedId && expectedId !== id) {
+          this.cancel(expectedId)
+          return { reply: result('cancelled', expectedId, 'The target or revision changed; request a new decision.') }
+        }
+        const automatic=actor.mode==='full'
+        if (!action) {
+          action = this.save({
+            id,
+            actor,
+            tool,
+            args,
+            facts,
+            ...(notice&&!automatic ? {notice} : {}),
+            phase: automatic ? 'approved' : 'pending',
+            ...(retryTrigger?{retryTrigger}:{}),
+            ...(id === baseId && shellCallId ? { latestShellAction: id } : {}),
+            automatic,
+            approved: automatic ? true : undefined,
+            createdAt: Date.now(),
+          })
+        }else if(automatic&&action.phase==='pending'){
+          action=this.save({...action,actor,notice:undefined,automatic:true,phase:'approved',approved:true})
+        }
+        if (action.phase !== 'approved') {
+          if (action.phase === 'complete' && action.jobId && readShell) {
+            const shell = shellReceipt(action)
+            if (typeof shell?.output !== 'string' || shell.state === 'starting' || shell.state === 'running')
+              return { readId: action.jobId }
+          }
+          return { reply: action.receipt ?? result(action.phase, id), pendingId: action.phase === 'pending' ? id : undefined }
+        }
+        return { action: this.save({ ...action, phase: 'executing' }) }
+      })
+      if (claim.reply) return claim.pendingId
+        ? { state: 'pending' as const, id: claim.pendingId, result: claim.reply }
+        : { state: 'resolved' as const, result: claim.reply }
+      if (claim.readId) return { state: 'resolved' as const, result: readShell!(claim.readId) }
+      return { state: 'approved' as const, id: claim.action!.id }
+    }
+    return {
+      claim: claimAction, pending: id => this.get(id)?.phase === 'pending', execute: perform,
+      complete: (id, receipt) => {
+        const action = this.get(id)!
+        // Retain the outcome, not a second copy of images or full external documents.
+        const shell = shellReceipt({...action, receipt})
+        const short =
+          JSON.stringify(receipt).length <= 12000 &&
+          receipt.contentItems.every((item) => item.type === 'inputText')
+            ? receipt
+            : shell?.id
+              ? { success: receipt.success, contentItems: [{type:'inputText' as const,text:JSON.stringify({
+                  id:shell.id,state:shell.state,exitCode:shell.exitCode,nextOffset:0
+                })}] }
+              : { ...result('complete', id), success: receipt.success }
+        this.save({ ...action, phase: receipt.permission==='uncertain'?'uncertain':'complete', receipt: short, ...(shell?.id ? {jobId:shell.id} : {}) })
+      },
+      notExecuted: id => this.save({ ...this.get(id)!, phase: 'cancelled', receipt: result('cancelled',id,'The operation was not sent.') }),
+      uncertain: id => this.save({ ...this.get(id)!, phase: 'uncertain' }),
     }
   }
   cancel(id: string) {
@@ -296,7 +317,7 @@ export class ChatPermissions {
 
 type ShellOutcome = {id?:string; ticketId?:string; state?:string; exitCode?:number; output?:string}
 function shellReceipt(a: PermissionAction): ShellOutcome | undefined {
-  if (a.tool !== 'superagent_shell') return
+  if (currentToolName(a.tool) !== 'workspace_shell') return
   try { return JSON.parse(a.receipt?.contentItems[0]?.text ?? 'null') ?? undefined } catch { return }
 }
 function cloneReceipt(a:PermissionAction){
@@ -307,9 +328,19 @@ function cloneReceipt(a:PermissionAction){
     return {attempts:Number(outcome.attempts),status:String(outcome.status).slice(0,40)}
   }catch{return}
 }
+function fragmentLineCount(text: string) {
+  return String(text ? text.replace(/\n$/, '').split('\n').length : 0)
+}
+
 export function permissionCard(a: PermissionAction, store?:Store) {
+  const facts: Record<string,string> = { tool: currentToolName(a.tool), ...a.facts }
+  // The approval identity includes persisted facts. Derive the preview from the original request on read.
+  if (a.tool === 'direct_edit' && typeof a.args.oldText === 'string' && typeof a.args.newText === 'string') {
+    facts.oldLines = fragmentLineCount(a.args.oldText)
+    facts.newLines = fragmentLineCount(a.args.newText)
+  }
   let executionState:Phase|'failed' = a.phase === 'complete' && a.receipt?.success === false ? 'failed' : a.phase
-  if (a.phase === 'complete' && a.tool === 'superagent_shell') {
+  if (a.phase === 'complete' && currentToolName(a.tool) === 'workspace_shell') {
     const receipt = shellReceipt(a)
     const jobId = a.jobId ?? receipt?.id
     const job = jobId && store?.get<ShellOutcome>('work',jobId)
@@ -339,7 +370,7 @@ export function permissionCard(a: PermissionAction, store?:Store) {
     notice: a.notice,
     state: state as 'pending' | 'approved' | 'denied' | 'expired',
     method: 'roppo/tool',
-    facts: { tool: a.tool, ...a.facts } as Record<string, string>,
+    facts,
     questions: [],
     expiresAt: null,
   }
@@ -348,22 +379,25 @@ export function permissionCard(a: PermissionAction, store?:Store) {
 const interactiveBrowser = new Set(['click', 'fill', 'press', 'login'])
 const routerActions: Readonly<Record<string, ReadonlySet<string>>> = {
   workspace_browser: interactiveBrowser,
+  workspace_terminal: new Set(['open', 'run', 'interrupt', 'close']),
   worker_manage: new Set(['destroy', 'cancel', 'retire', 'rebuild']),
   router_knowledge: new Set(['delete', 'restore']),
   router_manage: new Set(['run.cancel']),
   router_goal: new Set(['cancel']),
 }
 export function routerRisk(tool: string, args: Record<string, unknown>) {
+  if (tool==='workspace_terminal' && routerActions.workspace_terminal!.has(String(args.action)))
+    return terminalFacts(terminalInput.parse(args))
   if (routerActions[tool]?.has(String(args.action))) return actionFacts(tool, args)
 }
 export function actionFacts(tool: string, args: Record<string, unknown>): Record<string, string> {
   const { requestId, operationId, yieldMs, ...argsToShow } = args
   const facts: Record<string, string> = { tool }
   if (typeof args.action === 'string') facts.action = args.action
-  if (tool === 'workspace_browser' || tool === 'superagent_browser') {
+  if (tool === 'workspace_browser' || tool === 'browser_control') {
     for (const field of ['sessionId', 'tabId', 'ref', 'revision', 'key'])
       if (args[field] != null) facts[field] = String(args[field])
-  } else if (tool === 'superagent_desktop') {
+  } else if (tool === 'desktop_control') {
     const target = args.arguments as Record<string,unknown> | undefined
     for (const field of ['app','pid','window_id'])
       if (typeof target?.[field] === 'string' || typeof target?.[field] === 'number') facts[field] = String(target[field])
@@ -377,9 +411,9 @@ export function actionFacts(tool: string, args: Record<string, unknown>): Record
 }
 export function workerRisk(tool: string, args: Record<string, unknown>) {
   if (
-    ['superagent_publish', 'superagent_review'].includes(tool) ||
-    (tool === 'superagent_desktop' && desktopNeedsApproval(args.action)) ||
-    (tool === 'superagent_browser' && interactiveBrowser.has(String(args.action)))
+    ['draft_pr_publish', 'pr_review_respond'].includes(tool) ||
+    (tool === 'desktop_control' && desktopNeedsApproval(args.action)) ||
+    (tool === 'browser_control' && interactiveBrowser.has(String(args.action)))
   )
     return actionFacts(tool, args)
 }

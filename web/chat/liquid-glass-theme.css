@@ -39,9 +39,6 @@
   --lg-rose: #e11d48;
   --lg-rose-soft: #fdebf0;
 
-  --lg-user-bubble-bg: linear-gradient(180deg, #e8f3ff 0%, #ddeeff 100%);
-  --lg-user-bubble-rim: #c4ddff;
-
   --lg-cta-bg: linear-gradient(180deg, #272c36 0%, #11141a 100%);
   --lg-cta-hover: linear-gradient(180deg, #323846 0%, #191d26 100%);
   --lg-cta-ink: #ffffff;
@@ -157,9 +154,6 @@
   --lg-amber-border: #594420;
   --lg-rose: #fb7185;
   --lg-rose-soft: #331922;
-
-  --lg-user-bubble-bg: linear-gradient(180deg, #1d3454 0%, #172b47 100%);
-  --lg-user-bubble-rim: #2c4c78;
 
   --lg-cta-bg: linear-gradient(180deg, #ffffff 0%, #e5e8f0 100%);
   --lg-cta-hover: linear-gradient(180deg, #ffffff 0%, #d8dde8 100%);
@@ -495,7 +489,6 @@ select.rp-select-field:not([multiple]) {
 
 .floating-chat .chat-float:hover {
   background: var(--lg-glass-strong);
-  box-shadow: var(--lg-shadow-floating);
 }
 
 .floating-chat .chat-float .icon-button,
@@ -531,7 +524,7 @@ select.rp-select-field:not([multiple]) {
 
 /* Top-Center Roppo Companion Capsule */
 .floating-chat .chat-float-center {
-  min-width: 92px;
+  min-width: 0;
   padding: 0 !important;
   background: transparent !important;
   backdrop-filter: none !important;
@@ -558,7 +551,6 @@ select.rp-select-field:not([multiple]) {
 .floating-chat .chat-float-center .chat-companion:hover {
   background: var(--lg-glass-strong);
   transform: translateY(-1.5px) scale(1.015);
-  box-shadow: var(--lg-shadow-floating);
 }
 
 .floating-chat .chat-float-center .chat-companion[aria-expanded='true'] {
@@ -691,12 +683,7 @@ select.rp-select-field:not([multiple]) {
   -webkit-backdrop-filter: var(--lg-blur);
   border: 0 !important;
   box-shadow: var(--lg-shadow-pill) !important;
-  transition: transform 200ms var(--lg-spring), opacity 180ms ease, box-shadow 200ms ease !important;
-}
-
-.scroll-bottom:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--lg-shadow-floating) !important;
+  transition: transform 200ms var(--lg-spring), opacity 180ms ease !important;
 }
 
 /* ============================================================================
@@ -704,16 +691,11 @@ select.rp-select-field:not([multiple]) {
  * ========================================================================== */
 
 .user-bubble {
-  background: var(--lg-user-bubble-bg) !important;
-  border: 1px solid var(--lg-user-bubble-rim);
   border-radius: 20px 20px 6px 20px !important;
   padding: 10px 16px !important;
-  box-shadow: inset 0 1px 0 var(--lg-specular), 0 4px 14px -4px rgba(0, 122, 255, 0.14);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
 }
 
-.assistant-body pre {
+.assistant-body pre:not(.code-frame > pre) {
   background: var(--lg-glass-code) !important;
   border: 1px solid var(--lg-rim) !important;
   border-radius: 14px !important;
@@ -746,7 +728,6 @@ select.rp-select-field:not([multiple]) {
 .worker-file-diff:hover {
   background: var(--lg-glass-strong) !important;
   transform: translateY(-1px);
-  box-shadow: var(--lg-shadow-floating) !important;
 }
 
 .tool-call[data-state='running'],
@@ -764,16 +745,6 @@ select.rp-select-field:not([multiple]) {
   width: 38%;
   background: linear-gradient(90deg, transparent, var(--lg-accent), transparent);
   animation: lg-progress-scan 1.7s ease-in-out infinite;
-}
-
-.message-actions {
-  opacity: 0.72;
-  transition: opacity 160ms ease;
-}
-
-.assistant-message:hover .message-actions,
-.user-message:hover .message-actions {
-  opacity: 1;
 }
 
 /* ============================================================================
@@ -842,7 +813,6 @@ select.rp-select-field:not([multiple]) {
 .bench-tile:hover {
   background: var(--lg-glass-strong) !important;
   transform: translateY(-2px);
-  box-shadow: var(--lg-shadow-floating) !important;
 }
 
 /* ============================================================================
@@ -1276,36 +1246,6 @@ select.rp-select-field:not([multiple]) {
   color: var(--lg-ink);
 }
 
-.rt-live-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  background: var(--lg-accent-soft);
-  color: var(--lg-accent);
-  border: 1px solid var(--lg-accent-border);
-}
-
-.rt-live-dot {
-  position: relative;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.rt-live-dot::after {
-  content: '';
-  position: absolute;
-  inset: -3px;
-  border-radius: 50%;
-  border: 1.5px solid currentColor;
-  animation: lg-beacon 1.9s ease-out infinite;
-}
-
 .rt-controls {
   display: flex;
   align-items: center;
@@ -1384,7 +1324,6 @@ select.rp-select-field:not([multiple]) {
 
 .rt-router-card:hover {
   transform: translateY(-1.5px);
-  box-shadow: var(--lg-shadow-floating);
 }
 
 .rt-router-card.is-active::after {
@@ -1495,7 +1434,6 @@ select.rp-select-field:not([multiple]) {
 
 .rt-worker-node:hover {
   transform: translateY(-2px);
-  box-shadow: var(--lg-shadow-floating);
 }
 
 .rt-worker-node[data-state='running']::after {
@@ -1537,37 +1475,6 @@ select.rp-select-field:not([multiple]) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.rt-status-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  width: fit-content;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
-}
-
-.rt-status-chip[data-state='done'] {
-  background: var(--lg-emerald-soft);
-  color: var(--lg-emerald);
-}
-
-.rt-status-chip[data-state='running'] {
-  background: var(--lg-accent-soft);
-  color: var(--lg-accent);
-}
-
-.rt-status-chip[data-state='waiting'] {
-  background: var(--lg-amber-soft);
-  color: var(--lg-amber);
-}
-
-.rt-status-chip[data-state='idle'] {
-  background: var(--lg-glass-inset);
-  color: var(--lg-ink-muted);
 }
 
 .rt-subtasks {
@@ -1651,7 +1558,6 @@ select.rp-select-field:not([multiple]) {
 @media (prefers-reduced-motion: reduce) {
   .rt-radar-ring,
   .rt-edge-path,
-  .rt-live-dot::after,
   .rt-worker-node[data-state='running']::after,
   .rt-router-card.is-active::after,
   .floating-chat .chat-companion[data-busy='true']::after,
@@ -1849,7 +1755,6 @@ input::-webkit-calendar-picker-indicator {
 .team-config-member[data-kind='router']:hover {
   background: var(--lg-glass-strong) !important;
   transform: translateY(-1.5px);
-  box-shadow: var(--lg-shadow-floating);
 }
 
 .team-config-roster {
@@ -1879,7 +1784,6 @@ input::-webkit-calendar-picker-indicator {
 .team-config-roster .team-config-member:hover {
   background: var(--lg-glass-strong) !important;
   transform: translateY(-2px);
-  box-shadow: var(--lg-shadow-floating);
 }
 
 .team-config-name-row {
@@ -1963,7 +1867,6 @@ input::-webkit-calendar-picker-indicator {
 .lg-dir-card:hover {
   background: var(--lg-glass-strong);
   transform: translateY(-2px);
-  box-shadow: var(--lg-shadow-floating);
 }
 
 .lg-dir-card > svg:last-child {
@@ -2066,7 +1969,6 @@ input::-webkit-calendar-picker-indicator {
 
 .templates-page .template-card:hover {
   transform: translateY(-2px);
-  box-shadow: var(--lg-shadow-floating) !important;
 }
 
 /* 100% Coverage for Embedded Operator Workspace Pages (#models, #prompts, #connections, #tasks/history, etc.) */
@@ -2308,15 +2210,6 @@ input::-webkit-calendar-picker-indicator {
   animation: lg-spring-in 260ms var(--lg-spring) both;
 }
 
-/* ChatCompanionPill subtle kinetic float */
-.floating-chat .chat-float-center .chat-companion {
-  animation: ah-float-idle 4.6s ease-in-out infinite;
-}
-
-.floating-chat .chat-float-center .chat-companion:hover {
-  animation-play-state: paused;
-}
-
 /* StarterActionsBar micro-bounce */
 .floating-chat .starter-actions button:hover svg {
   transform: scale(1.12);
@@ -2544,7 +2437,6 @@ input::-webkit-calendar-picker-indicator {
 
 .rp-file:hover {
   transform: translateY(-2px);
-  box-shadow: var(--lg-shadow-floating) !important;
 }
 
 .rp-file-thumb {
@@ -2596,16 +2488,32 @@ input::-webkit-calendar-picker-indicator {
  * 11. UNIFIED CODEX-STYLE DIRECT HARNESS + ROPPO 24H AI HUB (DOTS PORTAL)
  * ========================================================================== */
 
+.chat-shell.studio-shell.floating-chat {
+  --rail-duration: 210ms;
+  grid-template-columns: 0 minmax(0, 1fr) !important;
+  transition: grid-template-columns var(--rail-duration) ease-out;
+}
+
 .chat-shell.studio-shell.floating-chat.workspace-rail-open {
   grid-template-columns: 262px minmax(0, 1fr) !important;
 }
 
-.chat-shell.studio-shell.floating-chat.workspace-rail-open .chat-main {
+.chat-shell.studio-shell.floating-chat .chat-main {
   grid-column: 2 !important;
 }
 
-.chat-shell.studio-shell.floating-chat:not(.workspace-rail-open) .ws-rail {
-  display: none;
+.ws-rail {
+  box-sizing: border-box;
+  width: 262px;
+  transform: translateX(-100%);
+  visibility: hidden;
+  transition: transform var(--rail-duration) ease-out, visibility 0s linear var(--rail-duration);
+}
+
+.ws-rail[data-open] {
+  transform: translateX(0);
+  visibility: visible;
+  transition-delay: 0s;
 }
 
 /* Left Workspace Rail */
@@ -2682,139 +2590,30 @@ input::-webkit-calendar-picker-indicator {
   transform: scale(0.98);
 }
 
-/* Signature Dedicated Portal Card: Roppo 24h AI Hub (Dots-inspired) */
 .ws-hub-portal {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
   width: 100%;
-  padding: 10px 12px;
-  border-radius: 16px;
-  background: var(--lg-glass);
-  border: 1px solid var(--lg-rim);
-  color: var(--lg-ink);
+  min-height: 36px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--lg-ink-secondary);
+  font-weight: 560;
   text-align: left;
-  box-shadow: var(--lg-shadow-card);
-  overflow: hidden;
-  transition: transform 200ms var(--lg-spring), border-color 160ms ease, box-shadow 200ms var(--lg-spring), background-color 160ms ease;
 }
 
-.ws-hub-portal:hover:not(:disabled) {
-  background: var(--lg-glass-strong);
-  border-color: var(--lg-rim-strong);
-  transform: translateY(-1.5px);
-  box-shadow: var(--lg-shadow-floating);
-}
-
+.ws-hub-portal:hover,
 .ws-hub-portal[data-active='true'] {
-  background: var(--lg-glass-strong);
-  border-color: var(--lg-accent);
-  box-shadow: 0 0 0 2px var(--lg-accent-soft), var(--lg-shadow-card);
-}
-
-.ws-hub-portal[data-busy='true']::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 2px;
-  width: 40%;
-  background: linear-gradient(90deg, transparent, var(--lg-accent), transparent);
-  animation: lg-progress-scan 1.7s ease-in-out infinite;
-}
-
-.ws-hub-avatar {
-  position: relative;
-  width: 38px;
-  height: 38px;
-  flex-shrink: 0;
-  border-radius: 12px;
   background: var(--lg-glass-inset);
-  border: 1px solid var(--lg-rim);
-  display: grid;
-  place-items: center;
-  overflow: visible;
-}
-
-.ws-hub-avatar .roppo-character {
-  width: 30px !important;
-  height: 30px !important;
-  margin: 0 !important;
-}
-
-.ws-hub-avatar .roppo-body {
-  width: 30px !important;
-  height: 30px !important;
-  inset: 0 !important;
-}
-
-.ws-hub-avatar .roppo-laptop {
-  width: 20px !important;
-  height: 13px !important;
-}
-
-.ws-hub-online-dot {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--lg-emerald);
-  border: 2px solid var(--lg-glass);
-}
-
-.ws-hub-copy {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-  flex: 1;
-}
-
-.ws-hub-copy strong {
-  font-size: 13.5px;
-  font-weight: 640;
   color: var(--lg-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ws-hub-portal[data-active='true'] .ws-hub-copy strong {
-  color: var(--lg-accent);
-}
-
-.ws-hub-copy small {
-  font-size: 11.5px;
-  color: var(--lg-ink-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ws-hub-count {
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 999px;
-  display: inline-grid;
-  place-items: center;
-  background: var(--lg-accent);
-  color: #ffffff;
-  font-size: 11px;
-  font-weight: 650;
-  flex-shrink: 0;
 }
 
 .ws-hub-chevron {
+  margin-left: auto;
   color: var(--lg-ink-muted);
-  flex-shrink: 0;
-  transition: transform 180ms var(--lg-spring), color 150ms ease;
-}
-
-.ws-hub-portal:hover .ws-hub-chevron {
-  transform: translateX(2.5px);
-  color: var(--lg-ink);
 }
 
 /* Quick Codex-style Workspace Links */
@@ -2838,6 +2637,13 @@ input::-webkit-calendar-picker-indicator {
   color: var(--lg-ink-secondary);
   text-decoration: none;
   transition: background-color 140ms ease, color 140ms ease;
+}
+
+button.ws-quick-link {
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
 }
 
 .ws-quick-link:hover {
@@ -2930,6 +2736,11 @@ input::-webkit-calendar-picker-indicator {
   color: var(--lg-ink-muted);
 }
 
+.ws-thread-item {
+  position: relative;
+  --ws-thread-actions-space: 62px;
+}
+
 .ws-thread-row {
   display: flex;
   align-items: center;
@@ -2981,6 +2792,72 @@ input::-webkit-calendar-picker-indicator {
   font-variant-numeric: tabular-nums;
 }
 
+.ws-thread-actions {
+  display: flex;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 5px;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ws-thread-actions .rp-icon-button {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+}
+
+.ws-thread-item:is(:hover, :has(:focus-visible)) .ws-thread-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ws-thread-item:is(:hover, :has(:focus-visible)) .ws-thread-time {
+  display: none;
+}
+
+.ws-thread-item:is(:hover, :has(:focus-visible)) .ws-thread-row {
+  padding-inline-end: var(--ws-thread-actions-space);
+}
+
+@media (hover: none) {
+  .ws-thread-item { --ws-thread-actions-space: 76px; }
+  .ws-thread-actions { opacity: 1; pointer-events: auto; }
+  .ws-thread-actions .rp-icon-button { width: 32px; height: 32px; }
+  .ws-thread-time { display: none; }
+  .ws-thread-row { padding-inline-end: var(--ws-thread-actions-space); }
+}
+
+.ws-thread-delete.rp-icon-button:hover,
+.ws-thread-delete.rp-button[data-tone='secondary'],
+.ws-thread-error {
+  color: var(--lg-rose);
+}
+
+.ws-project-option {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  gap: 4px 12px;
+  width: 100%;
+  margin-block: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--lg-rim);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--lg-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.ws-project-option:hover { background: var(--lg-glass-inset); }
+.ws-project-option small { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.ws-project-option span, .ws-project-option small { color: var(--lg-ink-secondary); }
+.ws-thread-dialog .rp-input { width: 100%; }
+.ws-thread-dialog form p { margin: 0; overflow-wrap: anywhere; }
+.ws-thread-dialog form .ws-thread-error { margin-top: 8px; }
+
 .ws-threads-empty {
   padding: 14px 8px;
   font-size: 12.5px;
@@ -3027,6 +2904,7 @@ input::-webkit-calendar-picker-indicator {
 }
 
 /* Direct Harness Stage Topbar (Codex Desktop Workbench) */
+.direct-harness-mode { --conversation-toolbar-height: 54px; }
 .direct-harness-mode .conversation-lane {
   flex-direction: column !important;
 }
@@ -3045,7 +2923,7 @@ input::-webkit-calendar-picker-indicator {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 54px;
+  min-height: var(--conversation-toolbar-height);
   padding: 0 18px;
   border-bottom: 1px solid var(--lg-rim);
   background: var(--lg-canvas);
@@ -3069,7 +2947,6 @@ input::-webkit-calendar-picker-indicator {
   text-overflow: ellipsis;
 }
 
-.dh-mode-badge,
 .dh-project-pill {
   display: inline-flex;
   align-items: center;
@@ -3079,12 +2956,6 @@ input::-webkit-calendar-picker-indicator {
   font-size: 11.5px;
   font-weight: 580;
   flex-shrink: 0;
-}
-
-.dh-mode-badge {
-  background: var(--lg-glass);
-  border: 1px solid var(--lg-rim);
-  color: var(--lg-ink-secondary);
 }
 
 .dh-project-pill {
@@ -3128,80 +2999,6 @@ input::-webkit-calendar-picker-indicator {
 
 .dh-empty-state {
   gap: 14px !important;
-}
-
-.dh-empty-badge {
-  width: 46px;
-  height: 46px;
-  border-radius: 15px;
-  display: inline-grid;
-  place-items: center;
-  background: var(--lg-glass);
-  border: 1px solid var(--lg-rim);
-  color: var(--lg-ink);
-  box-shadow: var(--lg-shadow-card);
-}
-
-/* Organic Per-Turn Sub-Agent Toggle Pill inside Composer Toolbar */
-.dh-subagent-pill {
-  gap: 6px !important;
-  border: 1px solid transparent;
-  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, transform 160ms var(--lg-spring) !important;
-}
-
-.dh-subagent-pill[aria-pressed='true'] {
-  background: var(--lg-accent-soft) !important;
-  border-color: var(--lg-accent-border) !important;
-  color: var(--lg-accent) !important;
-  font-weight: 590;
-}
-
-.dh-subagent-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-/* Rebuilt DirectModelPicker inside Composer Popover */
-.direct-model-panel {
-  display: grid;
-  gap: 12px;
-  width: 286px;
-  max-width: calc(100vw - 36px);
-  padding: 10px 10px 8px;
-}
-
-.direct-model-field {
-  display: grid;
-  gap: 6px;
-}
-
-.direct-model-field > span {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--lg-ink-secondary);
-}
-
-.direct-model-loading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 12px;
-  color: var(--lg-ink-muted);
-  font-size: 13px;
-}
-
-.direct-model-error {
-  margin: 0;
-  font-size: 12px;
-  color: var(--lg-rose);
-}
-
-.roppo-ui.composer-palette:has(.direct-model-panel) {
-  height: auto !important;
-  max-height: none !important;
-  overflow: visible !important;
 }
 
 /* Kinetic Scoped Sub-Agents Strip (DirectAssistantsStrip) */
@@ -3257,26 +3054,6 @@ input::-webkit-calendar-picker-indicator {
   color: var(--lg-ink-secondary);
 }
 
-.da-icon[data-state='running'] {
-  background: var(--lg-accent-soft);
-  color: var(--lg-accent);
-}
-
-.da-icon[data-state='done'] {
-  background: var(--lg-emerald-soft);
-  color: var(--lg-emerald);
-}
-
-.da-icon[data-state='error'] {
-  background: var(--lg-rose-soft);
-  color: var(--lg-rose);
-}
-
-.da-icon[data-state='warning'] {
-  background: var(--lg-amber-soft);
-  color: var(--lg-amber);
-}
-
 .da-title-wrap {
   display: grid;
   gap: 2px;
@@ -3296,36 +3073,17 @@ input::-webkit-calendar-picker-indicator {
   color: var(--lg-ink);
 }
 
-.da-state-pill {
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  background: var(--lg-glass-inset);
-  color: var(--lg-ink-muted);
-}
-
-.da-state-pill[data-state='running'] {
-  background: var(--lg-accent-soft);
-  color: var(--lg-accent);
-}
-
-.da-state-pill[data-state='done'] {
-  background: var(--lg-emerald-soft);
-  color: var(--lg-emerald);
-}
-
-.da-state-pill[data-state='error'] {
-  background: var(--lg-rose-soft);
-  color: var(--lg-rose);
-}
-
 .da-task {
   font-size: 12.5px;
   color: var(--lg-ink-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.da-task[data-open] {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .da-chevron {
@@ -3379,6 +3137,10 @@ input::-webkit-calendar-picker-indicator {
   color: var(--lg-ink-secondary);
 }
 
+.da-body form { display:flex; gap:8px; margin-block:6px; }
+.da-body form input { flex:1; min-width:0; padding:5px 8px; border:1px solid var(--lg-rim); border-radius:6px; color:inherit; background:transparent; }
+.da-body form button { padding-inline:8px; }
+
 .da-report,
 .da-error {
   margin: 0;
@@ -3391,11 +3153,12 @@ input::-webkit-calendar-picker-indicator {
 }
 
 /* Mobile Responsive Slide-Over Rail */
-@media (max-width: 900px) {
+@media (max-width: 800px) {
+  .chat-shell.studio-shell.floating-chat,
   .chat-shell.studio-shell.floating-chat.workspace-rail-open {
     grid-template-columns: minmax(0, 1fr) !important;
   }
-  .chat-shell.studio-shell.floating-chat.workspace-rail-open .chat-main {
+  .chat-shell.studio-shell.floating-chat .chat-main {
     grid-column: 1 !important;
   }
   .ws-rail {
@@ -3404,7 +3167,12 @@ input::-webkit-calendar-picker-indicator {
     bottom: 0;
     left: 0;
     width: min(286px, 84vw);
-    z-index: 35;
+    z-index: 45;
     box-shadow: var(--lg-shadow-floating);
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-shell.studio-shell.floating-chat { --rail-duration: 0ms; }
+}
+:root[data-appearance-motion='on'] .chat-shell.studio-shell.floating-chat { --rail-duration: 0ms; }

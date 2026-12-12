@@ -37,9 +37,12 @@ versions and integrity hashes are retained in package-lock.json.
   No paid Affect UI component source is included.
 - Chat uses assistant-ui, React, Lucide, and Vite. Versions, attribution, and
   bundled notices are recorded in [docs/THIRD_PARTY_CHAT.md](docs/THIRD_PARTY_CHAT.md).
+- Workspace terminals use xterm.js and its official addons for rendering, search and replay, and node-pty for the native PTY. Both projects distribute their MIT notices with the installed packages. [xterm.js](https://github.com/xtermjs/xterm.js) · [node-pty](https://github.com/microsoft/node-pty)
 - Browser execution uses agent-browser (Apache-2.0) and ws (MIT). See
   [docs/THIRD_PARTY_BROWSER.md](docs/THIRD_PARTY_BROWSER.md).
-- Roppo includes OpenCode 1.19.5 for managed file tools. Its MIT notice ships in the installed opencode-ai package. [OpenCode](https://github.com/anomalyco/opencode)
+- Ordinary-mode sandboxing uses [Anthropic Sandbox Runtime](https://github.com/anthropics/sandbox-runtime)
+  and the [VS Code ripgrep package](https://github.com/microsoft/vscode-ripgrep).
+  Both retain the notices included in their installed npm packages.
 - The MCP SDK and other installed dependencies retain the licenses shipped
   in their npm packages. This list is not a replacement for those notices.
 
@@ -49,3 +52,17 @@ isolated local fixture. They are not screenshots copied from another product.
 ## Product demonstration
 
 The optional `demos/roppo-concept-video` project uses Remotion 4.0.541. Its license is preserved in [docs/licenses/remotion-LICENSE.md](docs/licenses/remotion-LICENSE.md); the repository Apache-2.0 license does not relicense Remotion. React and other packages retain their installed notices and are pinned in the demo lockfile. Feishu branding identifies a staged integration and does not imply endorsement.
+
+## Tectonic and TeX resources
+
+Roppo installs Tectonic 0.17.0 from the official release for the host platform.
+Archive SHA-256 digests are pinned in bin/latex/install.mjs. The upstream project
+license is in docs/licenses/TECTONIC-LICENSE. Tectonic includes third-party
+components under their respective licenses. The TeX Live macros and Fandol fonts
+downloaded from the Tectonic bundle retain their respective licenses. Fandol is
+available with source and license information at https://ctan.org/pkg/fandol.
+Upstream https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0
+
+## Workspace avatar engine
+
+The original implementation notes identify the Grok Bot renderer as the reference for the avatar playback logic and motion data in `web/workspace-ui/src/engine/`. The Roppo filenames and API names are local to this project.

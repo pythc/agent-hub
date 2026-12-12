@@ -7,10 +7,12 @@ import {afterEach,expect,it,vi} from 'vitest'
 import {Runtime} from '../src/runtime.ts'
 import {configSchema} from '../src/config.ts'
 import {GithubReader} from '../src/github-read.ts'
+import {developmentConnection} from '../src/connected-apps/development.ts'
+import {ConnectorManager} from '#roppo-harness'
 import {githubRateLimitDelay} from '../src/github-errors.ts'
 import {loadManagedConfig,managedConnections,managedSecrets,prepareManagedConfig,recoverManagedFiles} from '../src/managed-config.ts'
 import {serve} from '../src/server.ts'
-import * as githubCli from '../src/github-cli.ts'
+import {connectFixtureGithub,fixtureGithubClient,seedGithubGrant} from './fixtures/github-oauth.ts'
 import type {Tool} from '@modelcontextprotocol/sdk/types.js'
 import type {Model} from '../src/model.ts'
 
@@ -35,14 +37,6 @@ const compare={repository,action:'compare',base:sha,head:mergeSha}
 const patch='@@ -1 +1 @@\n-old line\n+new line'
 const comparedFile={filename:'src/main.ts',status:'modified',additions:1,deletions:1,patch}
 const comparison=(files:unknown[])=>({status:'ahead',ahead_by:1,behind_by:0,total_commits:1,files})
-function legacyConnection(host:Runtime){
- const id=randomUUID(),state=host.config.stateDir
- const key='AGENTHUB_SETUP_GITHUB_ACCESS_'+id.replaceAll('-','').toUpperCase()
- const files=prepareManagedConfig(state,id,managedConnections(state),{[key]:token},true)
- host.store.put('github-access','current',{id,account:'fixture-user',repositories:[repository],tools:[],checkedAt:Date.now()})
- host.store.put('github-connection-change',id,{action:'connect',at:Date.now()})
- files.finish()
-}
 
 it('returns exact unified diffs and pages the files and large patches in an authorized comparison',async()=>{
  const largePatch=patch+'\n'+' '.repeat(7970)+'🙂\n+last line\n'
@@ -87,12 +81,12 @@ it('shares authenticated REST and native MCP reads and serves subsequent pages f
  })
  vi.stubGlobal('fetch',fetcher)
  const host=hostFor({async run(){throw Error('Unexpected turn')}})
- legacyConnection(host)
- const inspect=vi.spyOn(host.toolConnections,'inspectManaged').mockResolvedValue([{
+ seedGithubGrant(host,'fixture-user',token)
+ const inspect=vi.spyOn(host.connectorMcp,'inspectManaged').mockResolvedValue([{
   name:'pull_request_read',annotations:{readOnlyHint:true},
   inputSchema:{type:'object',properties:{owner:{type:'string'},repo:{type:'string'}}},
  }])
- const invoke=vi.spyOn(host.toolConnections,'invokeManaged').mockImplementation(async(_id,_config,_headers,_tool,_input,authorize)=>{
+ const invoke=vi.spyOn(host.connectorMcp,'invokeManaged').mockImplementation(async(_id,_config,_headers,_tool,_input,authorize)=>{
   authorize()
   return {result:{content:[{type:'text',text:diff}]}}
  })
@@ -202,11 +196,11 @@ it('shares cooldown between MCP and REST and advertises only usable GitHub actio
  const fetcher=vi.fn<typeof fetch>()
  vi.stubGlobal('fetch',fetcher)
  const host=hostFor({async run(){throw Error('Unexpected turn')}})
- legacyConnection(host)
- vi.spyOn(host.toolConnections,'inspectManaged').mockResolvedValue([{
+ seedGithubGrant(host,'fixture-user',token)
+ vi.spyOn(host.connectorMcp,'inspectManaged').mockResolvedValue([{
   name:'pull_request_read',annotations:{readOnlyHint:true},inputSchema:{type:'object'},
  }])
- const invoke=vi.spyOn(host.toolConnections,'invokeManaged').mockResolvedValue({
+ const invoke=vi.spyOn(host.connectorMcp,'invokeManaged').mockResolvedValue({
   result:{isError:true,content:[{type:'text',text:'HTTP 429: rate limit'}]},
  })
  const githubTools=host.availableWorkerSpecs({githubConnector:false}).filter(s=>s.name.startsWith('github_'))
@@ -224,10 +218,8 @@ it('shares cooldown between MCP and REST and advertises only usable GitHub actio
  expect(fetcher).not.toHaveBeenCalled()
 })
 
-it('reuses CLI credentials for concurrent reads and fetches current data after a connector write',async()=>{
+it('reuses authorized reads for concurrent reads and fetches current data after a connector write',async()=>{
  let title='Before',gets=0,writes=0
- const credential=vi.spyOn(githubCli,'githubCliToken').mockResolvedValue(token)
- cleanups.push(async()=>{credential.mockRestore()})
  vi.stubGlobal('fetch',async(_input:RequestInfo|URL,init?:RequestInit)=>{
   if(init?.method==='PATCH'){
    writes++
@@ -236,21 +228,17 @@ it('reuses CLI credentials for concurrent reads and fetches current data after a
   return json({number:1,title})
  })
  const host=hostFor({async run(){throw Error('Unexpected turn')}})
- legacyConnection(host)
- host.store.put('github-access','current',{...host.store.get<object>('github-access','current'),source:'cli'})
+ seedGithubGrant(host,'fixture-user',token)
  const check=()=>{}
  const get=(fresh=false)=>host.github.read({repository,action:'api',apiPath:'repos/'+repository+'/pulls/1',fresh},true,check).then(output)
  expect(await Promise.all(Array.from({length:20},()=>get()))).toEqual(Array(20).fill(expect.objectContaining({data:{number:1,title:'Before'}})))
- expect(credential).toHaveBeenCalledTimes(1)
  expect(gets).toBe(1)
  const plan=await host.github.prepare('github_write',{repository,action:'api',apiPath:'pulls/1',verb:'PATCH',arguments:{title:'After'}})
  expect(output(await host.github.execute(plan,check))).toMatchObject({status:'complete'})
  expect(await get()).toMatchObject({data:{title:'After'}})
  expect(gets).toBe(2)
  expect(writes).toBe(1)
- const n=credential.mock.calls.length
  await get(true)
- expect(credential.mock.calls.length).toBe(n+1)
  expect(gets).toBe(3)
  host.github.disconnect(check)
  expect(await get()).toMatchObject({status:'unconfigured'})
@@ -334,7 +322,7 @@ it('delegates comparisons with the saved token and answers a new Chat message wh
   expect(output(assignment)).toHaveProperty('ticketId')
   return {threadId,turnId,text:'{"reply":"Assigned the comparison."}'}
  }},true)
- legacyConnection(host)
+ seedGithubGrant(host,'fixture-user',token)
  const outside=await host.github.read(compare,false,()=>{})
  expect(output(outside).status).toBe('access_denied')
  const chat=host.chat.create('owner')
@@ -373,7 +361,7 @@ it('uses GitHub repository discovery for commit history and accepts a repository
   throw Error('Unexpected repository request '+path)
  })
  const host=hostFor({async run(){throw Error('Model unused')}})
- legacyConnection(host)
+ seedGithubGrant(host,'fixture-user',token)
  const signal=new AbortController().signal
  const result=await host.chat.commitHistory('owner',{repository:'github:fixture/other'},()=>{},signal)
  expect(result).toMatchObject({repository:'github:fixture/other',branch:'main',repositories:[
@@ -445,7 +433,7 @@ it('reads the public tree and links a commit-pinned excerpt when anonymous API q
 
 it('recovers interrupted connector setup and keeps committed GitHub tokens out of the host environment',async()=>{
  const host=hostFor({async run(){throw Error('Model unused')}}),state=host.config.stateDir
- const name='AGENTHUB_SETUP_GITHUB_ACCESS_FIXTURE'
+ const name='ROPPO_SETUP_GITHUB_ACCESS_FIXTURE'
  const credentials={[name]:token}
  prepareManagedConfig(state,'abandoned-github-connection',managedConnections(state),credentials,true)
  expect(managedSecrets(state)).toEqual(credentials)
@@ -466,6 +454,10 @@ it('connects with a token alone, writes across repositories and never repeats an
  const readTokens:string[]=[]
  vi.stubGlobal('fetch',async(input:URL|string|Request,init?:RequestInit)=>{
   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url)
+  if(url.href==='https://github.com/login/oauth/access_token'){
+   expect(new URLSearchParams(String(init?.body)).get('code')).toBe('test-code')
+   return json({access_token:token,token_type:'bearer',scope:'repo,workflow'})
+  }
   if(url.hostname==='api.github.com'){
    const auth=new Headers(init?.headers).get('authorization')??''
    readTokens.push(auth)
@@ -532,9 +524,19 @@ it('connects with a token alone, writes across repositories and never repeats an
  const credentials={token},endpoint='/api/connectors/github/'
  expect((await post(endpoint+'setup',{},credentials)).status).toBe(401)
  const headers={authorization:'Bearer '+readFileSync(http.tokenPath,'utf8').trim()}
- const connected=await post(endpoint+'setup',headers,credentials)
- expect(connected.status).toBe(200)
- const snapshot=await connected.json()
+ expect((await post(endpoint+'setup',headers,credentials)).status).toBe(410)
+ expect((await post(endpoint+'setup',headers,{source:'cli'})).status).toBe(410)
+ const start='/api/connected-apps/github/'
+ expect((await post(start+'client',headers,fixtureGithubClient)).status).toBe(200)
+ const flow=await post(start+'start',headers,{})
+ const oauth=new URL((await flow.json()).url)
+ const cookie=flow.headers.get('set-cookie')!.split(';')[0]!
+ const callback=new URL(oauth.searchParams.get('redirect_uri')!)
+ callback.search=new URLSearchParams({code:'test-code',state:oauth.searchParams.get('state')!}).toString()
+ const landed=await fetch(callback,{headers:{cookie},redirect:'manual'})
+ expect(landed.headers.get('location')).toBe('/configure#connectors/apps')
+ const snapshot=host.github.snapshot()
+ expect(host.connectedApps.settings('local-operator').bindings).toEqual([expect.objectContaining({id:'app:github',resource:''})])
  expect(snapshot).toMatchObject({status:'connected',account:'fixture-user'})
  expect(snapshot).not.toHaveProperty('repositories')
  expect(JSON.stringify(snapshot)).not.toContain(token)
@@ -567,9 +569,7 @@ it('connects with a token alone, writes across repositories and never repeats an
  expect(Object.values(managedSecrets(host.config.stateDir))).not.toContain(token)
 })
 
-it('uses the selected CLI login without saving its token and probes repository write access without writing',async()=>{
- const getToken=vi.spyOn(githubCli,'githubCliToken').mockResolvedValue(token)
- cleanups.push(async()=>{getToken.mockRestore()})
+it('probes repository write access with the consenting OAuth identity without writing',async()=>{
  let denied=true
  vi.stubGlobal('fetch',async(input:URL|string,init?:RequestInit)=>{
   const url=new URL(input)
@@ -584,23 +584,19 @@ it('uses the selected CLI login without saving its token and probes repository w
   return url.pathname==='/user'?json({login:'fixture-user'}):json([])
  })
  const host=hostFor({async run(){throw Error('Unexpected turn')}})
- vi.spyOn(host.toolConnections,'inspectManaged').mockResolvedValue([{name:'add_issue_comment',inputSchema:{type:'object'}}])
+ vi.spyOn(host.connectorMcp,'inspectManaged').mockResolvedValue([{name:'add_issue_comment',inputSchema:{type:'object'}}])
  const authorize=()=>{}
- await expect(host.github.connect({source:'cli',account:'another-user'},authorize)).rejects.toMatchObject({code:'auth_required'})
- expect(host.github.snapshot()).toEqual({status:'disconnected'})
- expect(await host.github.connect({source:'cli'},authorize)).toMatchObject({source:'cli',account:'fixture-user',status:'connected',taskAccess:'ready'})
- expect(getToken).toHaveBeenLastCalledWith(undefined,expect.any(AbortSignal))
+ expect(await connectFixtureGithub(host,token)).toMatchObject({source:'oauth',account:'fixture-user',status:'connected',taskAccess:'ready'})
  host.config.work.network=false
  expect(host.github.taskConnection()).toEqual({account:'fixture-user',state:'network_disabled'})
  host.config.work.network=true
- expect(Object.values(managedSecrets(host.config.stateDir))).not.toContain(token)
+ expect(Object.values(managedSecrets(host.config.stateDir))).toContain(token)
  expect(await host.github.permissions({repository},authorize)).toMatchObject({
   read:{contents:{status:'allowed'},pullRequests:{status:'allowed'},issues:{status:'allowed'},actions:{status:'allowed'}},
   push:{status:'denied',httpStatus:403},
  })
  denied=false
  expect(await host.github.permissions({repository},authorize)).toMatchObject({push:{status:'allowed',httpStatus:200}})
- expect(getToken).toHaveBeenLastCalledWith('fixture-user',expect.any(AbortSignal))
  expect(host.github.disconnect(authorize)).toEqual({status:'disconnected'})
 })
 
@@ -614,7 +610,7 @@ it('keeps a successful merge uncertain when GitHub refuses the subsequent confir
   return json({message:'Resource not accessible'},403)
  })
  const host=hostFor({async run(){throw Error('Unexpected turn')}})
- legacyConnection(host)
+ seedGithubGrant(host,'fixture-user',token)
  const plan=await host.github.prepare('github_write',{repository,action:'merge_pull',number:1,expectedHead:sha})
  const result=await host.github.execute(plan,()=>{})
  expect(result.permission).toBe('uncertain')
@@ -633,14 +629,14 @@ it('separates GitHub tool reads from writes and returns real provider errors for
   return json({message:'Resource not accessible'},403)
  })
  const host=hostFor({async run(){throw Error('Unexpected turn')}})
- legacyConnection(host)
+ seedGithubGrant(host,'fixture-user',token)
  const target={type:'object' as const,properties:{owner:{type:'string'},repo:{type:'string'}}}
  const tools:Tool[]=[
   {name:'pull_request_read',annotations:{readOnlyHint:true},inputSchema:target},
   {name:'actions_run_trigger',annotations:{readOnlyHint:false},inputSchema:target},
  ]
- const inspect=vi.spyOn(host.toolConnections,'inspectManaged').mockResolvedValue(tools)
- const invoke=vi.spyOn(host.toolConnections,'invokeManaged').mockImplementation(async(_id,_config,_headers,_tool,args,beforeSend)=>{
+ const inspect=vi.spyOn(host.connectorMcp,'inspectManaged').mockResolvedValue(tools)
+ const invoke=vi.spyOn(host.connectorMcp,'invokeManaged').mockImplementation(async(_id,_config,_headers,_tool,args,beforeSend)=>{
   expect(args).toMatchObject({owner:'fixture',repo:'project',method:'get_files',pullNumber:1})
   beforeSend()
   return {result:{content:[{type:'text',text:'[{"filename":"src/main.ts"}]'}]}}
@@ -684,12 +680,12 @@ it('uses one connected Git approval when a Chat worker requests a plain private 
    await call('chat_opening',{text:'I will clone your repository.'})
    await call('worker_manage',{action:'assign',id:'research',revision:0,requestId:'clone',text:'Clone fixture/project'})
   }else if(request.role==='worker'){
-   await call('superagent_shell',{command:'GIT_TERMINAL_PROMPT=0 git clone --branch main -- https://github.com/fixture/project.git project',
+   await call('workspace_shell',{command:'GIT_TERMINAL_PROMPT=0 git clone --branch main -- https://github.com/fixture/project.git project',
     access:'network',requestId:'clone',pendingNotice:'Please approve the repository clone.'})
   }
   return {threadId,turnId,text:request.role==='worker'?JSON.stringify({state:'waiting',summary:'Requested clone',reply:'',question:null,askedBy:null,handbacks:[]}):'{"reply":"Assigned."}'}
  }},true,true)
- legacyConnection(host)
+ seedGithubGrant(host,'fixture-user',token)
  const execute=vi.spyOn(host.github,'execute').mockResolvedValue({success:true,contentItems:[{type:'inputText',text:JSON.stringify({status:'complete',attempts:1,sha})}]})
  const chat=host.chat.create('owner')
  host.chat.send(chat.id,'owner',{clientMessageId:randomUUID(),text:'Clone the fixture repository.'})
@@ -705,4 +701,123 @@ it('uses one connected Git approval when a Chat worker requests a plain private 
  await waitFor(()=>host.permissions.get(approval!.id)?.phase==='complete')
  expect(execute).toHaveBeenCalledTimes(1)
  expect(host.permissions.forChat(chat.id)).toHaveLength(1)
+})
+
+it('retains verified REST access when the optional write MCP is unavailable and distinguishes rejected comments',async()=>{
+ const fetcher=vi.fn<typeof fetch>().mockImplementation(async(input,init)=>{
+  const url=new URL(String(input))
+  if(url.pathname==='/user')return json({login:'fixture-user'})
+  expect(url.pathname).toBe('/repos/'+repository+'/issues/7/comments')
+  expect(init?.method).toBe('POST')
+  return json({message:'Forbidden'},403)
+ })
+ vi.stubGlobal('fetch',fetcher)
+ const host=hostFor({async run(){throw Error('Unexpected turn')}})
+ host.config.work.network=true
+ vi.spyOn(host.connectorMcp,'inspectManaged').mockRejectedValue(Error('Provider unreachable'))
+ const linked=await connectFixtureGithub(host,token)
+ expect(linked).toMatchObject({account:'fixture-user',tools:[],taskAccess:'ready'})
+ await expect(host.github.prepare('github_write',{repository,action:'comment',number:7,body:'Fixture'})).rejects.toMatchObject({code:'unsupported'})
+ const revision=host.github.issueBinding('fixture-user')!
+ const signal=new AbortController().signal
+ await expect(host.github.boundComment('fixture-user',revision,repository,7,'Fixture',signal)).rejects.toMatchObject({name:'ToolNotExecutedError'})
+ await expect(host.github.boundRepositoryRead('fixture-user',revision,repository,'/../../user',signal)).rejects.toMatchObject({code:'invalid_request'})
+ expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
+it('constructs repository file GETs from validated path segments and keeps the ref in the query string',async()=>{
+ const calls:string[]=[]
+ vi.stubGlobal('fetch',async(input:RequestInfo|URL)=>{
+  const url=new URL(String(input))
+  calls.push(url.pathname)
+  expect(url.pathname).toBe('/repos/fixture/project/contents/src/a%20%23b%3F.ts')
+  expect(url.searchParams.get('ref')).toBe('fix/123')
+  return json({type:'file'})
+ })
+ const host=hostFor({async run(){throw Error('Unexpected turn')}})
+ host.config.work.network=true
+ seedGithubGrant(host,'fixture-user',token)
+ const account='fixture-user',revision=host.github.issueBinding(account)!,signal=new AbortController().signal
+ await host.github.boundRepositoryFile(account,revision,repository,'src/a #b?.ts','fix/123',signal)
+ for (const path of ['/a','../a','a//b','a/%2F/file','a/../b','a\\b'])
+  await expect(host.github.boundRepositoryFile(account,revision,repository,path,undefined,signal)).rejects.toMatchObject({code:'invalid_request'})
+ expect(calls).toHaveLength(1)
+})
+
+it.each([403,404])('revalidates a protected bound PR before releasing retained evidence, and evicts it on HTTP %i',async(status)=>{
+ const etags:(string|null)[]=[],privateTag='"private-version-1"'
+ vi.stubGlobal('fetch',async(input:RequestInfo|URL,init?:RequestInit)=>{
+  expect(String(input)).toBe('https://api.github.com/repos/'+repository+'/pulls/7')
+  const h=new Headers(init?.headers)
+  expect(h.get('authorization')).toBe('Bearer '+token)
+  etags.push(h.get('if-none-match'))
+  if(etags.length===1)return Response.json({number:7,title:'Private work',base:{sha},head:{sha:mergeSha}},
+   {headers:{etag:privateTag,'cache-control':'private, max-age=600'}})
+  if(etags.length===2)return new Response(null,{status:304})
+  return Response.json({message:status===403?'Forbidden':'Not Found'},{status})
+ })
+ const host=hostFor({async run(){throw Error('Unexpected turn')}})
+ host.config.work.network=true
+ seedGithubGrant(host,'fixture-user',token,'actor')
+ const app=developmentConnection(host,'github','actor',repository)!,manager=new ConnectorManager()
+ manager.register(app)
+ const [tool]=manager.bind('actor',[{connection:app.id,tool:'pull_get',where:{number:7}}]).tools
+ const signal=new AbortController().signal,ctx={principal:'actor',taskId:'pr',operationId:'verify',runId:'run',signal}
+ const value=await tool!.execute({number:7},ctx)
+ expect(value).toMatchObject({number:7,title:'Private work'})
+ const proof=app.accessResource!('pull_get',{number:7},value)!
+ await app.verifyResource!('pull_get',proof,signal)
+ expect(etags).toEqual([null,privateTag])
+ const expected={code:status===403?'access_denied':'not_found'}
+ await expect(app.verifyResource!('pull_get',proof,signal)).rejects.toMatchObject(expected)
+ await expect(tool!.execute({number:7},ctx)).rejects.toMatchObject(expected)
+ expect(etags).toEqual([null,privateTag,privateTag,null])
+})
+
+it('rechecks a bound GET at most once after pre-header ECONNRESET within the original deadline and never replays a write',async()=>{
+ const reset=()=>new TypeError('fetch failed',{cause:Object.assign(Error(),{code:'ECONNRESET'})})
+ const calls:{method:string;etag:string|null;signal:AbortSignal|null|undefined}[]=[]
+ vi.stubGlobal('fetch',async(_input:RequestInfo|URL,init?:RequestInit)=>{
+  calls.push({method:init?.method??'GET',etag:new Headers(init?.headers).get('if-none-match'),signal:init?.signal})
+  if(calls.length===1)return Response.json({number:7,title:'Private work',base:{sha},head:{sha:mergeSha}},{headers:{etag:'"rev"'}})
+  if(calls.length===3)return new Response(null,{status:304})
+  throw reset()
+ })
+ const host=hostFor({async run(){throw Error('Unexpected turn')}})
+ host.config.work.network=true
+ seedGithubGrant(host,'fixture-user',token)
+ const account='fixture-user',revision=host.github.issueBinding(account)!,signal=new AbortController().signal
+ const read=()=>host.github.boundRepositoryRead(account,revision,repository,'/pulls/7',signal)
+ expect(await read()).toMatchObject({title:'Private work'})
+ expect(await read()).toMatchObject({title:'Private work'})
+ expect(calls.slice(1,3).map(c=>c.etag)).toEqual(['"rev"','"rev"'])
+ expect(calls[1]!.signal).toBe(calls[2]!.signal)
+ await expect(read()).rejects.toMatchObject({code:'unavailable'})
+ expect(calls).toHaveLength(5)
+ await expect(host.github.boundComment(account,revision,repository,7,'Approved',signal)).rejects.toThrow()
+ expect(calls.filter(c=>c.method==='POST')).toHaveLength(1)
+})
+
+it('rechecks live authorization and stops the GET retry if the grant changes after a reset',async()=>{
+ const check=vi.fn(),denied=Error('revoked')
+ const fetcher=vi.fn(async()=>{
+  check.mockImplementation(()=>{throw denied})
+  throw new TypeError('fetch failed',{cause:Object.assign(Error(),{code:'ECONNRESET'})})
+ })
+ const reader=new GithubReader(fetcher)
+ await expect(reader.readRest('repos/fixture/project/pulls/7',token,{fresh:true,retryReadOnReset:true,check})).rejects.toBe(denied)
+ expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('does not retry a DNS error, an HTTP denial or an error after response headers',async()=>{
+ const options={fresh:true,retryReadOnReset:true}
+ for(const reply of [
+  async()=>{throw new TypeError('fetch failed',{cause:Object.assign(Error(),{code:'ENOTFOUND'})})},
+  async()=>Response.json({message:'Forbidden'},{status:403}),
+  async()=>new Response(new ReadableStream({start(controller){controller.error(new TypeError('body failed',{cause:Object.assign(Error(),{code:'ECONNRESET'})}))}})),
+ ]){
+  const fetcher=vi.fn(reply),reader=new GithubReader(fetcher)
+  await expect(reader.readRest('repos/fixture/project/pulls/7',token,options)).rejects.toThrow()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+ }
 })

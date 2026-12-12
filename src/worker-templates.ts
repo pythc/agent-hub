@@ -1,3 +1,5 @@
+import {effortSchema, type BackendDefinition} from './backend-config.ts'
+import { currentToolName } from './tool-names.ts'
 import {z} from 'zod'
 import {parseTree,type ParseError,type Node as JsonNode} from 'jsonc-parser'
 import {stableDigest} from './sources.ts'
@@ -15,10 +17,14 @@ const capabilities=['managed','tools','resume','history','contextBudget','images
 const sourceSchema=z.object({name:plain.max(160),url:z.string().url().max(1000).refine(v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash}catch{return false}},'Use an HTTPS source URL without credentials or query'),license:plain.max(100)}).strict()
 export const workerTemplateSchema=z.object({
  apiVersion:z.literal(1),type:z.literal('worker-template'),id,version,label:plain.max(100),description:plain.max(1000),
+  backendId:plain.max(128).optional(),model:plain.max(240).optional(),effort:effortSchema.optional(),
+  tools:z.array(plain.max(128)).max(64).optional(),skills:z.array(plain.max(256)).max(16).optional(),
  instructions:plain.max(32_000),requirements:z.object({capabilities:z.array(z.enum(capabilities)).max(16),tools:z.array(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.:-]{0,127}$/)).max(64)}).strict(),
  examples:z.array(z.object({request:plain.max(2000),expected:plain.max(2000)}).strict()).max(12),
  acceptance:z.array(plain.max(1000)).min(1).max(24),source:sourceSchema,digest,
 }).strict()
+const assistantProfileSchema=workerTemplateSchema.pick({id:true,version:true,backendId:true,model:true,effort:true,tools:true,skills:true,instructions:true})
+export type AssistantTemplateProfile=z.infer<typeof assistantProfileSchema>
 export type WorkerTemplate=z.infer<typeof workerTemplateSchema>
 export type TemplateEntry={manifest:WorkerTemplate;installedAt:string;removedAt?:string}
 export class WorkerTemplateError extends Error {constructor(readonly code:string,readonly status=400){super(code)}}
@@ -48,7 +54,7 @@ export function readWorkerTemplate(value:unknown):WorkerTemplate{
  return manifest
 }
 const entryKey=(r:{id:string;version:string})=>r.id+'@'+r.version
-const starter=sealWorkerTemplate({apiVersion:1,type:'worker-template',id:'evidence-reviewer',version:'1.0.0',label:'Evidence reviewer',description:'Review a supplied result against explicit acceptance criteria.',instructions:'Review the supplied task artifacts against the user’s acceptance criteria. Cite the evidence used for each conclusion. Identify missing evidence and unresolved questions. Ask before performing any action outside the assigned review.',requirements:{capabilities:['managed','tools','resume','history','contextBudget'],tools:['superagent_read']},examples:[{request:'Review the attached implementation against its acceptance criteria.',expected:'A concise evidence-based assessment with unmet criteria clearly identified.'}],acceptance:['Every conclusion identifies its supporting evidence.','Missing evidence remains explicitly unverified.'],source:{name:'Roppo original starter recipe',url:'https://github.com/pythc/agent-hub',license:'Apache-2.0'}})
+const starter=sealWorkerTemplate({apiVersion:1,type:'worker-template',id:'evidence-reviewer',version:'1.0.0',label:'Evidence reviewer',description:'Review a supplied result against explicit acceptance criteria.',instructions:'Review the supplied task artifacts against the user’s acceptance criteria. Cite the evidence used for each conclusion. Identify missing evidence and unresolved questions. Ask before performing any action outside the assigned review.',requirements:{capabilities:['managed','tools','resume','history','contextBudget'],tools:['resource_read']},examples:[{request:'Review the attached implementation against its acceptance criteria.',expected:'A concise evidence-based assessment with unmet criteria clearly identified.'}],acceptance:['Every conclusion identifies its supporting evidence.','Missing evidence remains explicitly unverified.'],source:{name:'Roppo original starter recipe',url:'https://github.com/pythc/agent-hub',license:'Apache-2.0'}})
 
 const managedCapabilities=['managed','tools','resume','history','contextBudget'] as const
 /** Declaration compatibility only. Tool availability never grants use or blocks
@@ -56,7 +62,7 @@ const managedCapabilities=['managed','tools','resume','history','contextBudget']
 export function evaluateTemplateCompatibility(requirements:WorkerTemplate['requirements'],available:Partial<Record<typeof capabilities[number],boolean>>|undefined,tools:readonly string[]){
  const required=[...new Set([...managedCapabilities,...requirements.capabilities])]
  const checks=required.map(name=>({name,requiredByTemplate:requirements.capabilities.includes(name),requiredByHost:(managedCapabilities as readonly string[]).includes(name),available:available?.[name]===true}))
- return {capabilities:checks,tools:[...new Set(requirements.tools)].map(name=>({name,available:tools.includes(name),requiresAuthorization:true as const})),capabilitiesMet:checks.every(c=>c.available)}
+ return {capabilities:checks,tools:[...new Set(requirements.tools)].map(name=>({name,available:tools.includes(currentToolName(name)),requiresAuthorization:true as const})),capabilitiesMet:checks.every(c=>c.available)}
 }
 export class WorkerTemplates {
  constructor(private readonly runtime:()=>Runtime){}
@@ -64,11 +70,17 @@ export class WorkerTemplates {
  private entry(input:{id:string;version:string},active=true){const entry=this.runtime().store.get<TemplateEntry>('worker-template',entryKey(input));if(!entry||active&&entry.removedAt)fail('template_not_installed',404);return entry!}
  snapshot(){
   const h=this.runtime()
-  const definitions={codex:{kind:'codex' as const,label:'Codex'},...h.config.backends}
-  const backends=Object.entries(definitions).map(([id,definition])=>({id,label:definition.label??id,eligible:this.admission(id).eligible}))
+  const definitions:Record<string,Pick<BackendDefinition,'kind'|'label'>>={codex:{kind:'codex',label:'Codex'},...h.config.backends}
+  const backends=Object.entries(definitions).map(([id,definition])=>({id,label:definition.label??id,eligible:this.admission(id).eligible,direct:definition.kind!=='plugin'}))
   return {revision:this.revision(),settingsRevision:h.settings.current().revision,templates:h.store.list<TemplateEntry>('worker-template').filter(t=>!t.removedAt),starters:[starter],backends,managementEnabled:h.config.execution.management?.enabled===true}
  }
- preview(value:unknown){const input=parse(z.object({manifest:z.unknown()}).strict(),value),manifest=readWorkerTemplate(input.manifest),old=this.runtime().store.get<TemplateEntry>('worker-template',entryKey(manifest));return {manifest,revision:this.revision(),installed:!!old&&!old.removedAt,conflict:!!old&&old.manifest.digest!==manifest.digest,grants:[],startsWorker:false,warnings:['Template content is untrusted role guidance.','Creating a Worker pauses it with no tools or MCP connections.','Tool requirements need separate operator configuration.']}}
+ preview(value:unknown){
+  const input=parse(z.object({manifest:z.unknown(),profile:assistantProfileSchema.optional()}).strict(),value)
+  const original=readWorkerTemplate(input.manifest)
+  const manifest=input.profile ? readWorkerTemplate(sealWorkerTemplate({...original,...input.profile,
+    backendId:input.profile.backendId,model:input.profile.model,effort:input.profile.effort,tools:input.profile.tools,skills:input.profile.skills})) : original
+  const old=this.runtime().store.get<TemplateEntry>('worker-template',entryKey(manifest))
+  return {manifest,revision:this.revision(),installed:!!old&&!old.removedAt,conflict:!!old&&old.manifest.digest!==manifest.digest,grants:[],startsWorker:false,warnings:['Template content is untrusted role guidance.','Creating a Worker pauses it with no tools or MCP connections.','Tool requirements need separate operator configuration.']}}
  private admission(backend:string){
   try{checkWorkerAdmission(this.runtime().config,backend);return {eligible:true}}
   catch(error){return {eligible:false,reason:error instanceof BackendPluginError?error.code:'backend_unavailable'}}

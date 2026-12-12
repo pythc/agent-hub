@@ -23,7 +23,9 @@ export const HISTORY_SCOPE_REPAIR_SCHEMA=22
 export const WORKFLOW_COMMITMENTS_DB_SCHEMA=24
 export const GOAL_UPDATE_SOURCES_DB_SCHEMA=25
 export const DIRECT_CHAT_DB_SCHEMA=26
-export const MAX_DB_SCHEMA=DIRECT_CHAT_DB_SCHEMA
+export const ROPPO_CHAT_DB_SCHEMA=27
+export const ROPPO_MEMORY_DB_SCHEMA=28
+export const MAX_DB_SCHEMA=ROPPO_MEMORY_DB_SCHEMA
 
 export interface Job { id: string; kind: string; payload: unknown; state: string; attempts: number; nextAt: number }
 export interface Delivery extends OutboundMessage { inquiryId?:string; inquiryReadback?:boolean; taskResult?:number; status: string; attempts: number; nextAt: number; error?: string }
@@ -64,8 +66,10 @@ export class Store implements Repositories {
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON')
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, body TEXT NOT NULL, PRIMARY KEY(kind,id));
+      CREATE INDEX IF NOT EXISTS office_chat_messages ON records(json_extract(body,'$.source'),json_extract(body,'$.meta.chat')) WHERE kind='trigger';
       CREATE INDEX IF NOT EXISTS chat_native_approval_page ON records(json_extract(body,'$.chat.conversationId'),json_extract(body,'$.createdAt') DESC,id DESC) WHERE kind='approval';
       CREATE INDEX IF NOT EXISTS chat_model_receipt_activity ON records(json_extract(body,'$.activity')) WHERE kind='model-tool-receipt';
+      CREATE INDEX IF NOT EXISTS direct_assistant_page_tickets ON records(kind,json_extract(body,'$.ticketId')) WHERE kind='work' AND json_extract(body,'$.kind')='agent';
       CREATE INDEX IF NOT EXISTS chat_managed_approval_page ON records(json_extract(body,'$.actor.conversationId'),json_extract(body,'$.createdAt') DESC,id DESC) WHERE kind='chat-permission';
       CREATE INDEX IF NOT EXISTS chat_file_approval_page ON records(json_extract(body,'$.conversationId'),json_extract(body,'$.createdAt') DESC,id DESC) WHERE kind='chat-message' AND json_type(body,'$.fileReview')='object';
       CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL,
@@ -137,6 +141,10 @@ export class Store implements Repositories {
     return row ? JSON.parse(String(row.body)) as T : undefined
   }
   requireDirectChatSchema(){retainWebhookProtocol(this.db);this.db.exec('PRAGMA user_version='+Math.max(DIRECT_CHAT_DB_SCHEMA,Number(this.db.prepare('PRAGMA user_version').get()!.user_version)))}
+  /** Older versions cannot honor personal memory restrictions after restore. */
+  requireRoppoMemorySchema(){retainWebhookProtocol(this.db);this.db.exec('PRAGMA user_version='+ROPPO_MEMORY_DB_SCHEMA)}
+  /** Older hosts would expose private delivery sessions as ordinary chats and replay them with wider grants. */
+  requireRoppoChatSchema(){retainWebhookProtocol(this.db);this.db.exec('PRAGMA user_version='+Math.max(ROPPO_CHAT_DB_SCHEMA,Number(this.db.prepare('PRAGMA user_version').get()!.user_version)))}
   /** Older hosts cannot reconcile an input already claimed by the active Chat task. */
   requireChatInterjectionSchema(){this.db.exec('PRAGMA user_version='+Math.max(CHAT_INTERJECTION_DB_SCHEMA,Number(this.db.prepare('PRAGMA user_version').get()!.user_version)))}
   requireHistoryScopeRepairSchema(){this.db.exec('PRAGMA user_version='+Math.max(HISTORY_SCOPE_REPAIR_SCHEMA,Number(this.db.prepare('PRAGMA user_version').get()!.user_version)))}
@@ -216,7 +224,7 @@ export class Store implements Repositories {
     this.db.prepare('UPDATE jobs SET state=?,error=? WHERE id=?').run(state, error ?? null, id)
   }
   recoverJobs(): void {
-    this.db.prepare("UPDATE jobs SET state=CASE WHEN kind IN ('execute','direct') THEN 'uncertain' ELSE 'pending' END WHERE state='running'").run()
+    this.db.prepare("UPDATE jobs SET state=CASE WHEN kind IN ('execute','direct') THEN 'uncertain' ELSE 'pending' END WHERE state='running' OR (kind='direct' AND state='background')").run()
   }
   recoverDeliveries():void {this.db.prepare("UPDATE outbox SET status='uncertain',error='Host stopped during delivery; reconcile destination before retry' WHERE status='sending'").run()}
   deliveryStarted(id:string):boolean{return this.db.prepare("UPDATE outbox SET status='sending' WHERE id=? AND status='pending'").run(id).changes===1}

@@ -1,22 +1,21 @@
-import { useMemo, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ChevronRight,
+  FolderOpen,
   MessageSquare,
-  Moon,
+  CalendarClock,
+  Orbit,
   PanelLeftClose,
+  Pencil,
   Plug,
   Search,
   Settings,
   Sparkles,
   SquarePen,
-  Sun,
-  Workflow,
+  Trash2,
   X,
 } from 'lucide-react';
-import { Brand, IconButton } from '../ui';
-import { RoppoCharacter } from './roppo-character.tsx';
-import type { CompanionPhase } from './companion-state.ts';
-import { useAppearance, useAppearanceMode } from './appearance-store.ts';
+import { Brand, Button, Dialog, IconButton, TextField } from '../ui';
 
 export type WorkspaceThreadItem = {
   id: string;
@@ -25,7 +24,10 @@ export type WorkspaceThreadItem = {
   archived?: boolean;
   project?: string;
   executionMode?: 'direct' | 'team';
+  forkedFrom?: { conversation:string; point:string };
 };
+
+export type DirectProject = {id:string;label:string;cwd:string;sandbox:'read-only'|'workspace-write'};
 
 type Localize = (en: string, zh: string) => string;
 
@@ -58,14 +60,14 @@ export function WorkspaceRail({
   activeMode,
   activeId,
   threads,
-  hubPendingCount,
-  hubBusy,
-  hubPhase,
   switching,
   user,
   onNewDirectThread,
+  onListProjects,
   onOpenRoppoHub,
   onSelectThread,
+  onRenameThread,
+  onDeleteThread,
 }: {
   L: Localize;
   open: boolean;
@@ -74,60 +76,117 @@ export function WorkspaceRail({
   activeMode: 'direct' | 'team';
   activeId: string | null;
   threads: WorkspaceThreadItem[];
-  hubPendingCount: number;
-  hubBusy: boolean;
-  hubPhase: CompanionPhase;
   switching: boolean;
   user: string;
-  onNewDirectThread: () => void;
+  onNewDirectThread: (project?:string) => void;
+  onListProjects: () => Promise<DirectProject[]>;
   onOpenRoppoHub: () => void;
   onSelectThread: (id: string) => void;
+  onRenameThread: (id: string, title: string) => Promise<void>;
+  onDeleteThread: (id: string) => Promise<void>;
 }) {
+  const [projectPicker,setProjectPicker]=useState(false);
+  const [projects,setProjects]=useState<DirectProject[]|null>(null);
+  const [projectError,setProjectError]=useState(false);
+  const openProjects = async () => {
+    setProjectPicker(true);
+    setProjects(null);
+    setProjectError(false);
+    try { setProjects(await onListProjects()); } catch { setProjectError(true); }
+  };
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
-  const [, setAppearance] = useAppearance();
-  const currentTheme = useAppearanceMode();
+  const [action, setAction] = useState<{kind: 'rename' | 'delete'; id: string; title: string} | null>(null);
+  const [name, setName] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const formId = useId();
+  const actionForm = useRef<HTMLFormElement>(null);
+  const actionButton = useRef<HTMLButtonElement>(null);
+  const rail = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (action?.kind !== 'rename') return;
+    const input = actionForm.current?.querySelector('input');
+    input?.focus({preventScroll: true});
+    input?.select();
+  }, [action]);
 
   const directThreads = useMemo(() => {
     const q = query.trim().toLowerCase();
     return threads
-      .filter((t) => t.executionMode === 'direct' && !t.archived)
+      .filter((t) => (t.executionMode === 'direct' || t.forkedFrom) && !t.archived)
       .filter((t) => !q || (t.title || '').toLowerCase().includes(q));
   }, [threads, query]);
 
+  const hubActive = activeMode === 'team' && !threads.find(t=>t.id===activeId)?.forkedFrom;
   const todayThreads = directThreads.filter((t) => isToday(t.updatedAt));
   const earlierThreads = directThreads.filter((t) => !isToday(t.updatedAt));
 
-  const toggleTheme = () => {
-    setAppearance((previous) => ({ ...previous, mode: currentTheme === 'dark' ? 'light' : 'dark' }));
-  };
+  function openAction(kind: 'rename' | 'delete', thread: WorkspaceThreadItem, title: string, button: HTMLButtonElement) {
+    actionButton.current = button;
+    setName(thread.title);
+    setError('');
+    setAction({kind, id:thread.id, title});
+  }
+
+  async function submitAction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!action || saving || (action.kind === 'rename' && !name.trim())) return;
+    setSaving(true);
+    setError('');
+    try {
+      if (action.kind === 'rename') await onRenameThread(action.id, name.trim());
+      else await onDeleteThread(action.id);
+      setAction(null);
+    } catch (issue) {
+      if (issue instanceof Error && issue.message === 'conversation_busy') {
+        setError(L('Stop the current work before deleting this conversation.', '请先停止当前任务，再删除会话。'));
+      } else {
+        setError(action.kind === 'rename'
+          ? L('Couldn’t rename the conversation. Try again.', '重命名失败，请重试。')
+          : L('Couldn’t delete the conversation. Try again.', '删除失败，请重试。'));
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
 
   const renderThreadRow = (thread: WorkspaceThreadItem) => {
-    const selected = activeMode === 'direct' && activeId === thread.id;
+    const selected = activeId === thread.id;
     const title = thread.title?.trim() || L('New thread', '新线程');
     return (
-      <button
-        key={thread.id}
-        type="button"
-        className="ws-thread-row"
-        data-active={selected || undefined}
-        aria-current={selected ? 'page' : undefined}
-        onClick={() => {
-          onSelectThread(thread.id);
-          if (mobile) onCollapse();
-        }}
-      >
-        <MessageSquare size={14} className="ws-thread-icon" aria-hidden="true" />
-        <span className="ws-thread-title">{title}</span>
-        <time className="ws-thread-time" dateTime={new Date(thread.updatedAt).toISOString()}>
-          {formatRelativeTime(thread.updatedAt, L)}
-        </time>
-      </button>
+      <div className="ws-thread-item" key={thread.id}>
+        <button
+          type="button"
+          className="ws-thread-row"
+          data-active={selected || undefined}
+          aria-current={selected ? 'page' : undefined}
+          onClick={() => {
+            onSelectThread(thread.id);
+            if (mobile) onCollapse();
+          }}
+        >
+          <MessageSquare size={14} className="ws-thread-icon" aria-hidden="true" />
+          <span className="ws-thread-title">{title}</span>
+          <time className="ws-thread-time" dateTime={new Date(thread.updatedAt).toISOString()}>
+            {formatRelativeTime(thread.updatedAt, L)}
+          </time>
+        </button>
+        <div className="ws-thread-actions">
+          <IconButton label={L('Rename ', '重命名 ') + title} onClick={event => openAction('rename', thread, title, event.currentTarget)}>
+            <Pencil size={14} aria-hidden="true" />
+          </IconButton>
+          <IconButton className="ws-thread-delete" label={L('Delete ', '删除 ') + title} onClick={event => openAction('delete', thread, title, event.currentTarget)}>
+            <Trash2 size={14} aria-hidden="true" />
+          </IconButton>
+        </div>
+      </div>
     );
   };
 
   return (
     <aside
+      ref={rail}
       id="workspace-rail"
       className="ws-rail roppo-ui"
       data-open={open || undefined}
@@ -162,54 +221,38 @@ export function WorkspaceRail({
           <span>{L('New thread', '新线程')}</span>
         </button>
 
-        {/* Dedicated Signature Entry: Roppo 24h AI Hub (Dots-inspired Portal) */}
         <button
           type="button"
           className="ws-hub-portal"
-          data-active={activeMode === 'team' || undefined}
-          data-busy={hubBusy || undefined}
+          data-active={hubActive || undefined}
           disabled={switching}
-          aria-current={activeMode === 'team' ? 'page' : undefined}
+          aria-current={hubActive ? 'page' : undefined}
           onClick={() => {
             onOpenRoppoHub();
             if (mobile) onCollapse();
           }}
         >
-          <span className="ws-hub-avatar" aria-hidden="true">
-            <RoppoCharacter phase={hubPhase} />
-            <i className="ws-hub-online-dot" />
-          </span>
-          <span className="ws-hub-copy">
-            <strong>{L('Roppo 24h Hub', 'Roppo 24h 中枢')}</strong>
-            <small>
-              {hubPendingCount > 0
-                ? L(`${hubPendingCount} pending`, `${hubPendingCount} 项待处理`)
-                : hubBusy
-                  ? L('Team active', '团队协同中')
-                  : L('24/7 AI assistant', '全天候多 Agent 中枢')}
-            </small>
-          </span>
-          {hubPendingCount > 0 ? (
-            <span className="ws-hub-count" aria-hidden="true">
-              {hubPendingCount > 99 ? '99+' : hubPendingCount}
-            </span>
-          ) : (
-            <ChevronRight size={15} className="ws-hub-chevron" aria-hidden="true" />
-          )}
+          <Orbit size={17} aria-hidden="true" />
+          <span>{L('Personal assistant', '个人助理')}</span>
+          <ChevronRight size={14} className="ws-hub-chevron" aria-hidden="true" />
         </button>
       </div>
 
       {/* Quick Codex-style Workspace Links */}
       <nav className="ws-quick-nav" aria-label={L('Workspace tools', '工作区快捷入口')}>
-        <a href="/configure#automations" className="ws-quick-link">
-          <Workflow size={15} aria-hidden="true" />
-          <span>{L('Automations', '自动化')}</span>
+        <button type="button" className="ws-quick-link" disabled={switching} onClick={()=>void openProjects()}>
+          <FolderOpen size={15} aria-hidden="true" />
+          <span>{L('Open existing project','打开已有项目')}</span>
+        </button>
+        <a href="/chat#schedules" className="ws-quick-link" onClick={mobile ? onCollapse : undefined}>
+          <CalendarClock size={15} aria-hidden="true" />
+          <span>{L('Scheduled tasks', '定时任务')}</span>
         </a>
-        <a href="/configure#worker-templates" className="ws-quick-link">
+        <a href="/configure#worker-templates" className="ws-quick-link" onClick={mobile ? onCollapse : undefined}>
           <Sparkles size={15} aria-hidden="true" />
           <span>{L('Templates & skills', '技能与模板')}</span>
         </a>
-        <a href="/configure#connectors" className="ws-quick-link">
+        <a href="/configure#connectors" className="ws-quick-link" onClick={mobile ? onCollapse : undefined}>
           <Plug size={15} aria-hidden="true" />
           <span>{L('Connectors', '连接与工具')}</span>
         </a>
@@ -265,7 +308,10 @@ export function WorkspaceRail({
               {query ? (
                 <span>{L('No matching threads', '未找到匹配线程')}</span>
               ) : (
-                <button type="button" className="ws-threads-start" disabled={switching} onClick={onNewDirectThread}>
+                <button type="button" className="ws-threads-start" disabled={switching} onClick={() => {
+                  onNewDirectThread();
+                  if (mobile) onCollapse();
+                }}>
                   {L('Start your first thread', '新建第一个编程线程')}
                 </button>
               )}
@@ -276,7 +322,7 @@ export function WorkspaceRail({
 
       {/* Rail Footer */}
       <footer className="ws-rail-footer">
-        <a href="/configure#general" className="ws-footer-settings">
+        <a href="/configure#general" className="ws-footer-settings" onClick={mobile ? onCollapse : undefined}>
           <Settings size={15} aria-hidden="true" />
           <span>{L('Settings', '设置')}</span>
         </a>
@@ -285,21 +331,47 @@ export function WorkspaceRail({
             <span className="account-initial">{Array.from(user)[0]?.toUpperCase() || 'R'}</span>
             <span>{user}</span>
           </a>
-          <button
-            type="button"
-            className="studio-theme-toggle"
-            onClick={toggleTheme}
-            aria-label={
-              currentTheme === 'dark' ? L('Switch to light mode', '切换浅色外观') : L('Switch to dark mode', '切换深色外观')
-            }
-            title={
-              currentTheme === 'dark' ? L('Switch to light mode', '切换浅色外观') : L('Switch to dark mode', '切换深色外观')
-            }
-          >
-            {currentTheme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-          </button>
         </div>
       </footer>
+      <Dialog open={projectPicker} className="ws-thread-dialog" title={L('Open existing project','打开已有项目')}
+        closeLabel={L('Close','关闭')} onClose={()=>setProjectPicker(false)}>
+        {projectError ? <p role="alert">{L('Could not load projects.','无法加载项目。')}</p>
+          : projects===null ? <p role="status">{L('Loading projects…','正在加载项目…')}</p>
+          : projects.length===0 ? <p>{L('No accessible project folders.','没有可打开的项目目录。')}</p>
+          : projects.map(p=><button key={p.id} type="button" className="ws-project-option"
+              onClick={()=>{setProjectPicker(false);onNewDirectThread(p.id);if(mobile)onCollapse();}}>
+              <strong>{p.label}</strong><span>{p.sandbox==='read-only'?L('Read only','只读'):L('Writable','可写')}</span>
+              <small>{p.cwd}</small>
+            </button>)}
+      </Dialog>
+      <Dialog open={action !== null} className="ws-thread-dialog"
+        role={action?.kind === 'delete' ? 'alertdialog' : 'dialog'}
+        title={action?.kind === 'delete' ? L('Delete conversation?', '删除会话？') : L('Rename conversation', '重命名会话')}
+        closeLabel={L('Close', '关闭')}
+        onClose={() => { if (!saving) setAction(null); }}
+        onAfterClose={() => {
+          const opener = actionButton.current;
+          const fallback = rail.current?.querySelector<HTMLButtonElement>('.ws-thread-row[data-active=true]') ??
+            rail.current?.querySelector<HTMLButtonElement>('.ws-new-thread');
+          (opener?.isConnected ? opener : fallback)?.focus({preventScroll: true});
+        }}
+        footer={<>
+          <Button disabled={saving} onClick={() => setAction(null)}>{L('Cancel', '取消')}</Button>
+          <Button className={action?.kind === 'delete' ? 'ws-thread-delete' : undefined}
+            type="submit" form={formId} tone={action?.kind === 'rename' ? 'primary' : 'secondary'}
+            busy={saving} disabled={action?.kind === 'rename' && !name.trim()}>
+            {action?.kind === 'delete' ? L('Delete', '删除') : L('Save', '保存')}
+          </Button>
+        </>}>
+        {action && <form ref={actionForm} id={formId} onSubmit={submitAction}>
+          {action.kind === 'rename'
+            ? <TextField label={L('Conversation name', '会话名称')} required maxLength={100}
+                disabled={saving} value={name} onChange={event => setName(event.target.value)} />
+            : <p>{L('“' + action.title + '” will be removed from the conversation list and its link will no longer open.',
+              '「' + action.title + '」将从会话列表移除，原会话链接会失效。')}</p>}
+          {error && <p className="ws-thread-error" role="alert">{error}</p>}
+        </form>}
+      </Dialog>
     </aside>
   );
 }

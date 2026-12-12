@@ -1,6 +1,6 @@
 // Live call metadata drives the Tool Access Map motion; this file never executes tools.
-const executionToolLabels={worker_manage:['Manage Workers','管理 Worker'],superagent_tools:['Discover external tools','发现外部工具'],superagent_tool:['Call external tool','调用外部工具'],superagent_read:['Read resources','读取资源'],superagent_shell:['Shell','命令执行'],superagent_job:['Background jobs','后台任务'],superagent_spawn:['Subagents','子智能体'],superagent_ack:['Acknowledge','确认收到'],superagent_progress:['Progress','进展记录'],superagent_publish:['Publish draft','发布草稿'],superagent_review:['Code review','代码评审'],superagent_follow:['Follow context','跟进上下文']}
-const executionRouterTools=()=>[...new Set(['superagent_read',...(S.base?.config.execution?.management?.enabled?['worker_manage']:[]),...executionCalls().filter(call=>call.kind==='tool'&&executionCalls().some(parent=>parent.id===call.parentId&&parent.kind==='router')).map(call=>call.name)])]
+const executionToolLabels={worker_manage:['Manage Workers','管理 Worker'],connector_tool_search:['Discover external tools','发现外部工具'],connector_tool_call:['Call external tool','调用外部工具'],resource_read:['Read resources','读取资源'],workspace_shell:['Shell','命令执行'],job_control:['Background jobs','后台任务'],agent_spawn:['Subagents','子智能体'],message_acknowledge:['Acknowledge','确认收到'],task_progress_update:['Progress','进展记录'],draft_pr_publish:['Publish draft','发布草稿'],pr_review_respond:['Code review','代码评审'],thread_follow:['Follow context','跟进上下文']}
+const executionRouterTools=()=>[...new Set(['resource_read',...(S.base?.config.execution?.management?.enabled?['worker_manage']:[]),...executionCalls().filter(call=>call.kind==='tool'&&executionCalls().some(parent=>parent.id===call.parentId&&parent.kind==='router')).map(call=>call.name)])]
 const executionCalls=()=>operator.work?.architecture?.activity||[]
 const executionState=state=>({running:L('Running','执行中'),completed:L('Completed','已完成'),failed:L('Failed','失败'),interrupted:L('Interrupted','已中断')})[state]||L('No calls','尚无调用')
 const executionCallState=call=>call.kind==='tool'&&call.state==='completed'?L('Returned','已返回'):executionState(call.state)
@@ -78,9 +78,9 @@ function executionRoute(edge,rects,bounds){
   const bus=pool.left-bounds.left-18
   return executionPath(vertical?[[queue.x,queue.bottom],[queue.x,pool.top-bounds.top-20],[bus,pool.top-bounds.top-20],[bus,to.y],[to.left,to.y]]:[[from.right,from.y],[bus,from.y],[bus,to.y],[to.left,to.y]])
  }
- if(edge.id.startsWith('app:')&&vertical)return AgentHubMotion.roundedConnector({x:(sources.left+sources.right)/2-bounds.left,y:sources.bottom-bounds.top},{x:to.x,y:to.top},{axis:'y'})
- if(edge.id.startsWith('app:'))return AgentHubMotion.roundedConnector({x:from.right,y:from.y},{x:to.left,y:to.y})
- if(edge.id==='router-queue')return AgentHubMotion.roundedConnector(vertical?{x:from.x,y:from.bottom}:{x:from.right,y:from.y},vertical?{x:to.x,y:to.top}:{x:to.left,y:to.y},{axis:vertical?'y':'x'})
+ if(edge.id.startsWith('app:')&&vertical)return RoppoMotion.roundedConnector({x:(sources.left+sources.right)/2-bounds.left,y:sources.bottom-bounds.top},{x:to.x,y:to.top},{axis:'y'})
+ if(edge.id.startsWith('app:'))return RoppoMotion.roundedConnector({x:from.right,y:from.y},{x:to.left,y:to.y})
+ if(edge.id==='router-queue')return RoppoMotion.roundedConnector(vertical?{x:from.x,y:from.bottom}:{x:from.right,y:from.y},vertical?{x:to.x,y:to.top}:{x:to.left,y:to.y},{axis:vertical?'y':'x'})
  if(edge.id.startsWith('tool:')&&b.left<pool.right)return ''
  if(edge.id.startsWith('tool:')&&edge.from==='router'){
   const bus=pool.left-bounds.left-18,right=to.left-18,top=-20
@@ -101,7 +101,7 @@ function executionMount(root){
  if(!root.isConnected)return
  executionUnmount();executionView.root=root
  if(root.querySelector('.execution-call-overview'))executionMountCallMap()
- else{executionView.motion=AgentHubMotion.createFlowMotion({root:root.querySelector('.execution-graph'),svg:root.querySelector('.execution-wires'),pathForEdge:executionRoute});executionSelectTools()}
+ else{executionView.motion=RoppoMotion.createFlowMotion({root:root.querySelector('.execution-graph'),svg:root.querySelector('.execution-wires'),pathForEdge:executionRoute});executionSelectTools()}
  const instructions=root.querySelector('#execution-instructions');if(instructions&&!instructions.open)instructions.showModal()
  const calls=root.querySelector('#execution-call-dialog');if(calls&&!calls.open){calls.showModal();executionView.motion.details(calls);calls.querySelector('.execution-detail-close').focus()}
 }

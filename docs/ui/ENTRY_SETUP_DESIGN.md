@@ -4,7 +4,7 @@ Status: UI implementation complete and frozen for host integration, 2026-11-05. 
 
 ## Product and roles
 
-AgentHub is a resident assistant reached from the software a person already uses. The website serves deployment management and work that needs human attention. Preserve the existing restrained green, white, system-font design.
+Roppo is a resident assistant reached from the software a person already uses. The website serves deployment management and work that needs human attention. Preserve the existing restrained green, white, system-font design.
 
 The initial screen offers two explicit actions.
 
@@ -52,7 +52,7 @@ Client installation always identifies the host device. Manual config is a separa
 
 ## Host names and client instances
 
-Client installation and verification use the host-provided client.serverName. The UI displays that name for selecting the correct MCP server when a user has multiple AgentHub deployments. Verification instruction text is supplied by the host and copied exactly, including a configured command prefix. The UI does not synthesize a web request to stand in for client evidence.
+Client installation and verification use the host-provided client.serverName. The UI displays that name for selecting the correct MCP server when a user has multiple Roppo deployments. Verification instruction text is supplied by the host and copied exactly, including a configured command prefix. The UI does not synthesize a web request to stand in for client evidence.
 
 - Generic/manual MCP must expose verification after showing manual configuration even when installation cannot be auto-detected. The frontend now does so, retaining pending stages until real client evidence. The host should also recognize verified manual clients in its entry status; inspectClient(generic).installed is always false, so using it as the only configured predicate would keep a proven client in not-configured.
 
@@ -76,7 +76,7 @@ Browser checks used cua_repl only, on isolated paused hosts 4341 and 4342. They 
 - Advanced execution, sources, policy, background work, delivery, prompts and history remain reachable; returning to the new overview works.
 - Desktop 1440px and narrow 390px/320px layouts; no horizontal overflow in the checked English/Chinese states. Temporary viewport overrides were reset after capture.
 
-First deployment now points to `./start.sh setup` from the AgentHub checkout and the terminal's one-time link. Existing deployments are reused. A host-reported missing AI connection automatically opens the AI-service disclosure with an inline form for a saved connection, local Codex sign-in, or an API provider; the flow no longer relies on the advanced settings page to add a connection. Existing usable connections remain reused.
+First deployment now points to `./start.sh setup` from the Roppo checkout and the terminal's one-time link. Existing deployments are reused. A host-reported missing AI connection automatically opens the AI-service disclosure with an inline form for a saved connection, local Codex sign-in, or an API provider; the flow no longer relies on the advanced settings page to add a connection. Existing usable connections remain reused.
 
 ### Evidence and remaining host work
 

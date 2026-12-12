@@ -77,7 +77,7 @@ const server=createServer(async(req,res)=>{
     if(path==='/preview-sign-in'){
       const id=url.searchParams.get('id'),signin=id&&signins.get(id)
       if(signin){signin.state='connected'}
-      res.writeHead(200,{'content-type':'text/html; charset=utf-8'});res.end('<!doctype html><html lang="zh-CN"><title>协议预览</title><h1>协议预览已完成</h1><p>这是本机 UI 夹具，没有登录服务商，也没有获得订阅授权。请返回 AgentHub 检查状态。</p></html>');return
+      res.writeHead(200,{'content-type':'text/html; charset=utf-8'});res.end('<!doctype html><html lang="zh-CN"><title>协议预览</title><h1>协议预览已完成</h1><p>这是本机 UI 夹具，没有登录服务商，也没有获得订阅授权。请返回 Roppo 检查状态。</p></html>');return
     }
     const match=/^\/workspaces\/([a-zA-Z0-9_-]+)(\/.*)$/.exec(path)
     if(!match){json(404,{error:'Preview route not implemented'});return}

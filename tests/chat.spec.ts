@@ -23,15 +23,43 @@ import {blockedByRouterRecovery} from '../src/router-operation-recovery.ts'
 const roots:string[]=[],hosts:Runtime[]=[],servers:Server[]=[]
 afterEach(async()=>{for(const s of servers.splice(0)){s.closeAllConnections();await new Promise<void>(r=>s.close(()=>r()))}for(const h of hosts.splice(0))await h.close();for(const p of roots.splice(0))rmSync(p,{recursive:true,force:true})})
 const report={state:'ready',summary:'Worker checked the evidence',reply:'Worker result',question:null,askedBy:null,handbacks:[]}
-function fixture(run?:(r:ModelRequest)=>Promise<unknown>,writable=false){
+function fixture(run?:(r:ModelRequest)=>Promise<unknown>,writable=false,separateWorkspace=false){
   const root=mkdtempSync(join(tmpdir(),'roppo-chat-'));roots.push(root)
-  const config=configSchema.parse({stateDir:join(root,'state'),port:0,work:{sandboxDriver:writable?(process.platform==='darwin'?'seatbelt':'bubblewrap'):'disabled'},execution:{router:{mode:'host',model:'router-one',effort:'medium'},management:{enabled:true},workers:[{id:'research',label:'Research',backend:'codex'},{id:'review',label:'Review',backend:'codex'}]},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator'],...(writable?{sandbox:'workspace-write'}:{})}]})
+  const cwd=separateWorkspace?join(root,'project'):root
+  if(separateWorkspace)mkdirSync(cwd)
+  const config=configSchema.parse({stateDir:join(root,'state'),port:0,work:{sandboxDriver:writable?(process.platform==='darwin'?'seatbelt':'bubblewrap'):'disabled'},execution:{router:{mode:'host',model:'router-one',effort:'medium'},management:{enabled:true},workers:[{id:'research',label:'Research',backend:'codex'},{id:'review',label:'Review',backend:'codex'}]},sources:[{id:'local',kind:'local',cwd,allowedActors:['operator'],...(writable?{sandbox:'workspace-write'}:{})}]})
   const calls:ModelRequest[]=[]
   const model={async run(r:ModelRequest){calls.push(r);const threadId=r.threadId??randomUUID(),turnId=randomUUID();r.onThread?.(threadId);r.onTurn?.(turnId);return {threadId,turnId,text:JSON.stringify(run?await run(r):{reply:'Router reply: '+JSON.parse(r.input).trigger.text})}}}
   const h=new Runtime(config,{model});hosts.push(h)
   return {h,config,model,calls,root}
 }
 const send=(h:Runtime,id:string,text='Hello Router',clientMessageId=randomUUID())=>h.chat.send(id,'owner',{text,clientMessageId})
+it.skipIf(process.platform!=='darwin')('lets the PA read the user terminal and start a separate terminal for the same chat',async()=>{
+  let verified=false
+  const {h}=fixture(async r=>{
+    const call=async(args:unknown)=>{
+      const result=await r.onTool!('workspace_terminal',args,randomUUID())
+      if(!result.success)throw Error(result.contentItems[0]?.text)
+      return JSON.parse(result.contentItems[0]!.text!)
+    }
+    expect((await call({action:'read'})).text).toContain('PA=323')
+    const session=await call({action:'open',label:'review'})
+    await call({action:'run',sessionId:session.id,command:'echo PA_RESULT=$((7*11))'})
+    await expect.poll(async()=>(await call({action:'read',sessionId:session.id})).text).toContain('PA_RESULT=77')
+    verified=true
+    return {reply:'Verified.'}
+  },true,true)
+  const chat=h.chat.create('owner')
+  h.chat.setApprovalMode('owner','full')
+  const scope=await h.chat.prepareTerminal(chat.id,'owner')
+  const user=h.terminals.open(scope,'user',randomUUID())
+  h.terminals.write(scope,user.id,'echo PA=$((17*19))\r',randomUUID())
+  await expect.poll(()=>h.terminals.agent(scope,{action:'read'})).toMatchObject({text:expect.stringContaining('PA=323')})
+  send(h,chat.id,'Read my terminal and start a separate shell for your check.')
+  await settle(h,()=>verified)
+  expect(h.terminals.list(scope).selectedId).toBe(user.id)
+})
+
 it('requires two planning answers and the latest proposal confirmation before admitting work',async()=>{
   const {h,calls}=fixture(async request=>{
     const input=JSON.parse(request.input)
@@ -303,12 +331,12 @@ it('recovers a saved plan and a completed local command without replay before an
    first=false
    const plan={title:'Review existing work',steps:[{id:'review',title:'Review work',state:'running'}]}
    const assigned={action:'assign',id:'research',requestId:'real-assignment',revision:0,text:'Review existing work'}
-   const planResult=await r.onTool!('superagent_plan',plan,'plan')
+   const planResult=await r.onTool!('chat_plan_update',plan,'plan')
    const assignmentResult=await r.onTool!('worker_manage',assigned,'assigned')
    expect(planResult.success&&assignmentResult.success).toBe(true)
    // Both operations committed, but the backend stopped before saving either reply.
    receiptIds=interruptedOpenCode(f.h,r,[
-    {id:'plan',name:'superagent_plan',args:plan},
+    {id:'plan',name:'chat_plan_update',args:plan},
     {id:'assigned',name:'worker_manage',args:assigned},
    ],true).effectIds
    throw new BackendPluginError('cancelled','codex')
@@ -316,7 +344,7 @@ it('recovers a saved plan and a completed local command without replay before an
   if(input.kind==='worker_result')return {reply:''}
   expect(input.trigger.text).toBe('进度如何')
   expect(input.continuity.recovery).toMatchObject({pending:[],confirmed:[
-   {tool:'superagent_plan',success:true},{tool:'worker_manage',success:true},
+   {tool:'chat_plan_update',success:true},{tool:'worker_manage',success:true},
   ]})
   return {reply:'我已核对，正在等证据。'}
  })
@@ -496,7 +524,7 @@ it('keeps the plan through a decision and reuses the latest measured Router inpu
   const {h}=fixture(async r=>{
     const input=JSON.parse(r.input),first=input.trigger.text==='Prepare the guide'
     const stage=first?'running':'completed'
-    await r.onTool!('superagent_plan',{title:'Guide',steps:[{id:'draft',title:'Write the guide',state:stage}]},'plan')
+    await r.onTool!('chat_plan_update',{title:'Guide',steps:[{id:'draft',title:'Write the guide',state:stage}]},'plan')
     if(first)await r.onTool!('chat_request_decision',{question:'Which language?',options:[{label:'English'},{label:'Chinese'}]},'ask')
     r.onUsage?.({id:'earlier',inputTokens:600,outputTokens:40})
     r.onUsage?.({id:'latest',inputTokens:first?321:123,outputTokens:12,contextWindowTokens:2048})
@@ -554,6 +582,41 @@ it('keeps the plan through a decision and reuses the latest measured Router inpu
   h.config.execution.router!.model='other-model'
   expect(()=>h.chat.contextUsage(c.id,'owner',latest.activity!)).toThrow('not found')
   expect(h.chat.contextUsage(c.id,'owner')).toMatchObject({activity:latest.activity,model:'router-one',inputTokens:123,capacity:2048,previous:true})
+})
+
+it('keeps the latest measured Direct context between tool steps and queued messages',()=>{
+  const {h}=fixture(), chat=h.chat.create('owner',undefined,'direct')
+  function call(id:string,text:string,startedAt:number,state:'running'|'completed'){
+    const {runId}=send(h,chat.id,text)
+    h.store.put('chat-call',id,{id,kind:'direct',backend:'codex',conversationId:chat.id,runId,startedAt,state})
+    h.usage.begin(id,'direct',{triggerId:runId})
+    h.usage.attempt(id,0,'running')
+  }
+  call('old','First chat turn',1,'completed')
+  h.usage.record('old',0,{id:'first',inputTokens:39268,cachedInputTokens:38700,contextWindowTokens:300000})
+  call('active','Read more files',2,'running')
+  h.usage.record('active',0,{id:'current',inputTokens:67913,cachedInputTokens:67357,contextWindowTokens:300000})
+  expect(h.chat.contextUsage(chat.id,'owner')).toMatchObject({activity:'active',inputTokens:67913,previous:false})
+  h.usage.record('active',0,{id:'next'})
+  expect(h.chat.contextUsage(chat.id,'owner')).toMatchObject({activity:'active',inputTokens:67913,cachedInputTokens:67357,capacity:300000,previous:false})
+  send(h,chat.id,'Continue after that')
+  expect(h.chat.contextUsage(chat.id,'owner')).toMatchObject({activity:'active',inputTokens:67913,previous:true})
+  h.usage.record('active',0,{id:'next',requestInputTokens:71000})
+  expect(h.chat.contextUsage(chat.id,'owner')).toMatchObject({activity:'active',inputTokens:71000,cachedInputTokens:null,previous:true})
+  expect(h.usage.summary().tokens.inputTokens).toBe(39268+67913)
+  h.usage.record('active',0,{id:'next',outputTokens:44})
+  expect(h.chat.contextUsage(chat.id,'owner')).toMatchObject({activity:'active',inputTokens:71000,cachedInputTokens:null})
+  h.usage.record('active',0,{id:'next',inputTokens:29000,cachedInputTokens:0,contextWindowTokens:300000})
+  expect(h.chat.contextUsage(chat.id,'owner')).toMatchObject({activity:'active',inputTokens:29000,cachedInputTokens:0,previous:true})
+  const active=h.store.get<{runId:string}>('chat-call','active')!
+  for(let i=0;i<201;i++){
+    const id='tool-'+i
+    h.store.put('chat-call',id,{id,kind:'tool',name:'Read file',conversationId:chat.id,runId:active.runId,startedAt:3+i,state:'completed'})
+  }
+  h.chat.usageChanged('active')
+  const view=h.chat.view(chat.id,'owner')
+  expect(view.calls.filter(call=>call.runId===active.runId)).toHaveLength(202)
+  expect(view.contextActivity).toEqual({id:'active',runId:active.runId,usageRevision:1})
 })
 
 it('recovers unanswered cards beyond the transcript window and reconciles earlier inline cards',async()=>{
@@ -758,7 +821,7 @@ it.skipIf(process.platform!=='darwin'&&process.platform!=='linux')('runs full-ac
       worker=request
       const args={command:'printf x >> "'+target+'/once.txt"',writePaths:[target]}
       for(const id of ['first-write','retry-write']){
-        const result=await request.onTool!('superagent_shell',{...args,requestId:id},id)
+        const result=await request.onTool!('workspace_shell',{...args,requestId:id},id)
         expect(result).toMatchObject({success:true})
         expect(result).not.toHaveProperty('permission')
       }
@@ -785,7 +848,7 @@ it.skipIf(process.platform!=='darwin'&&process.platform!=='linux')('runs full-ac
   const router=f.calls.find(request=>request.role==='router'&&request.activity?.triggerId===runId)!
   for(const request of [router,worker!]){
     expect(request.instructions).not.toMatch(/permission mode|native_permission_decision|Chat approval policy/)
-    expect(request.tools!.find(tool=>tool.name===(request.role==='router'?'worker_manage':'superagent_shell'))?.inputSchema.properties)
+    expect(request.tools!.find(tool=>tool.name===(request.role==='router'?'worker_manage':'workspace_shell'))?.inputSchema.properties)
       .not.toHaveProperty('pendingNotice')
   }
   expect(h.chat.view(c.id,'owner').approvals).toEqual([])
@@ -799,12 +862,12 @@ it.skipIf(process.platform!=='darwin'&&process.platform!=='linux')('resumes a Wo
     const input=JSON.parse(r.input)
     if(r.role==='worker'){
       if(!input.permissionReceipts?.length&&!input.inputs?.some((i:any)=>i.text?.includes('approval_decision'))){
-        const ack=await r.onTool!('superagent_ack',{triggerId:userTrigger,text:'Working on it'},'ack')
+        const ack=await r.onTool!('message_acknowledge',{triggerId:userTrigger,text:'Working on it'},'ack')
         expect(ack.success).toBe(false)
         expect(JSON.parse(ack.contentItems[0]!.text!)).toMatchObject({code:'router_owned',dispatch:'not_dispatched'})
 
-        await r.onTool!('superagent_shell',{command:'printf x >> "'+target+'/receipt.txt"',writePaths:[target],requestId:'write'},'write')
-        const independent=await r.onTool!('superagent_shell',{command:'printf verified > independent.txt',requestId:'local-check'},'local-check')
+        await r.onTool!('workspace_shell',{command:'printf x >> "'+target+'/receipt.txt"',writePaths:[target],requestId:'write'},'write')
+        const independent=await r.onTool!('workspace_shell',{command:'printf verified > independent.txt',requestId:'local-check'},'local-check')
         expect(independent.success).toBe(true)
       }
       return report
@@ -1678,6 +1741,18 @@ it.each(['client','assessment'] as const)('does not silently replace %s Router m
   expect(()=>h.chat.create('owner')).toThrow('host Router')
   expect(config.execution.router!.mode).toBe(mode)
 })
+it('reports new-thread readiness for the selected surface before a conversation exists',async()=>{
+  const {h,config}=fixture()
+  config.execution.router!.mode='assessment'
+  const host=await serve(h);servers.push(host.server)
+  const endpoint=host.url+'/api/chat/readiness',headers={authorization:'Bearer '+readFileSync(host.tokenPath,'utf8').trim()}
+  const readiness=(query:string)=>fetch(endpoint+query,{headers})
+  expect(await (await readiness('?mode=direct')).json()).toMatchObject({ready:true,routerLabel:'Roppo',workers:[]})
+  for(const query of ['', '?mode=team']){
+    expect(await (await readiness(query)).json()).toMatchObject({ready:false,code:'host_router_required'})
+  }
+  expect((await readiness('?mode=unknown')).status).toBe(400)
+})
 it('blocks paused/unavailable ingress and rolls back messages rejected by policy',()=>{
   const {h,config}=fixture(),c=h.chat.create('owner');h.pause(true)
   expect(()=>send(h,c.id)).toThrow('not ready');h.pause(false)
@@ -1736,6 +1811,18 @@ it('serves authenticated APIs, validates ownership and synchronizes durable revi
   expect((await fetch(host.url+'/api/chat/conversations/'+c.id,{method:'PATCH',headers:{...headers,origin:'https://wrong.example'},body:JSON.stringify({title:'Bad'})})).status).toBe(403)
   expect((await call('/conversations/'+c.id+'/messages',{clientMessageId:randomUUID(),text:' '})).status).toBe(400)
   const wrong=h.chat.create('another');expect((await call('/conversations/'+wrong.id)).status).toBe(404)
+  expect((await call('/conversations/'+wrong.id,{},'DELETE')).status).toBe(404)
+  expect((await call('/conversations/'+c.id,{},'DELETE')).status).toBe(409)
+  const other=h.chat.create('local-operator',undefined,'direct'),path='/conversations/'+other.id
+  const rename=await call(path,{title:'  Local name  '},'PATCH')
+  expect(rename.status).toBe(200)
+  expect(await (await call(path)).json()).toMatchObject({conversation:{title:'Local name',titleEdited:true}})
+  expect((await fetch(host.url+'/api/chat'+path,{method:'DELETE',headers:{...headers,origin:'https://wrong.example'}})).status).toBe(403)
+  for(let i=0;i<2;i++)expect(await (await call(path,{},'DELETE')).json()).toEqual({deleted:true})
+  expect((await call(path)).status).toBe(404)
+  expect((await call(path,{archived:false},'PATCH')).status).toBe(404)
+  expect(h.chat.list('local-operator').map(row=>row.id)).toContain(c.id)
+  expect(h.chat.list('local-operator',true)).toEqual([])
 })
 
 it('reads actual task files only within the owning conversation, including paginated text',async()=>{
@@ -2078,11 +2165,11 @@ it('streams model-authored task status through the current chat activity without
  let request:ModelRequest|undefined, observed:any
  const {h}=fixture(async r=>{
   request=r
-  expect(r.tools?.some(t=>t.name==='superagent_status')).toBe(true)
-  const result=await r.onTool!('superagent_status',{phase:'reviewing',label:'正在审查输入组件'},'status-1')
+  expect(r.tools?.some(t=>t.name==='chat_status_update')).toBe(true)
+  const result=await r.onTool!('chat_status_update',{phase:'reviewing',label:'正在审查输入组件'},'status-1')
   expect(result.success).toBe(true)
   observed=h.chat.view(c.id,'owner')
-  await expect(r.onTool!('superagent_status',{phase:'completed',label:'完成'},'invalid-status')).rejects.toThrow()
+  await expect(r.onTool!('chat_status_update',{phase:'completed',label:'完成'},'invalid-status')).rejects.toThrow()
   return {reply:'Checked the input component.'}
  }),c=h.chat.create('owner')
  send(h,c.id)
@@ -2090,7 +2177,7 @@ it('streams model-authored task status through the current chat activity without
  expect(observed.run.state).toBe('running')
  expect(observed.calls.find((call:any)=>call.kind==='router').status).toMatchObject({phase:'reviewing',label:'正在审查输入组件'})
  const before=h.chat.view(c.id,'owner').calls.find(call=>call.kind==='router')!.status
- expect((await request!.onTool!('superagent_status',{phase:'working',label:'迟到进度'},'late-status')).success).toBe(false)
+ expect((await request!.onTool!('chat_status_update',{phase:'working',label:'迟到进度'},'late-status')).success).toBe(false)
  expect(h.chat.view(c.id,'owner').calls.find(call=>call.kind==='router')!.status).toEqual(before)
 })
 
@@ -2098,8 +2185,8 @@ it('keeps explicit Agent tool selection when offering the Chat status tool',asyn
  const {h,calls}=fixture();h.config.execution.router!.tools=['worker_manage']
  const c=h.chat.create('owner');send(h,c.id)
  await settle(h,()=>h.chat.view(c.id,'owner').run?.state==='completed')
- expect(calls[0]!.tools?.some(t=>t.name==='superagent_status')).toBe(false)
- expect(calls[0]!.instructions).not.toContain('use superagent_status')
+ expect(calls[0]!.tools?.some(t=>t.name==='chat_status_update')).toBe(false)
+ expect(calls[0]!.instructions).not.toContain('use chat_status_update')
 })
 
 
@@ -2441,7 +2528,7 @@ it('keeps every resolved approval on a transcript page containing more than 100 
     for(let i=0;i<101;i++){
       const id='permission-'+String(i).padStart(3,'0')
       h.store.put('chat-permission',id,{id,createdAt,phase:'complete',automatic:false,
-        actor:{conversationId:c.id,workerId:'router',runId},tool:'superagent_shell',args:{},
+        actor:{conversationId:c.id,workerId:'router',runId},tool:'workspace_shell',args:{},
         facts:{command:'historical command contents'},notice:`Approval for operation ${i}.`})
     }
   })
@@ -2457,7 +2544,7 @@ it('pages retained approval history across tied timestamps and looks up older re
   const {h}=fixture(), c=h.chat.create('owner'),foreign=h.chat.create('other')
   const save=(id:string,conversationId:string,createdAt:number)=>{
     h.store.put('chat-permission',id,{id,createdAt,phase:'complete',automatic:false,actor:{conversationId,workerId:'research',runId:'run',ticketId:'ticket'},
-      tool:'superagent_shell',facts:{command:'historical command contents'},args:{},notice:'Review this operation for approval.'})
+      tool:'workspace_shell',facts:{command:'historical command contents'},args:{},notice:'Review this operation for approval.'})
   }
   for(let n=0;n<42;n++)save('record-'+String(n).padStart(2,'0'),c.id,5)
   save('foreign',foreign.id,8)
@@ -2498,4 +2585,91 @@ it.each([true,false])('answers an explicit question once with a text-only recove
  expect(calls).toBe(2);expect(answer).toHaveLength(1)
  expect(answer[0]!.text).toBe(replies?'在，我收到了。':'我在，已收到你这条消息。')
  expect(f.h.store.tickets.list()).toHaveLength(0)
+})
+
+it('continues a personal assistant checkpoint in its own discussion and retains the personal hub',async()=>{
+  const {h,calls,root}=fixture()
+  const project=join(root,'workspace')
+  mkdirSync(project)
+  h.config.sources[0]!.cwd=project
+  const owner='owner', original=h.chat.space(owner,true,'team').conversation!
+  const first=send(h,original.id,'before this checkpoint').runId
+  await settle(h,()=>h.chat.view(original.id,owner).messages.some(m=>m.runId===first&&m.role==='assistant'&&m.status==='complete'))
+  const point=h.chat.checkpoints(original.id,owner).records.at(-1)!
+  const later=send(h,original.id,'later message belongs only to the original').runId
+  await settle(h,()=>h.chat.view(original.id,owner).messages.some(m=>m.runId===later&&m.role==='assistant'&&m.status==='complete'))
+  const child=await h.chat.forkCheckpoint(original.id,owner,point.id,randomUUID())
+  expect(child.executionMode).toBe('team')
+  expect(h.chat.space(owner,true,'team').conversation?.id).toBe(original.id)
+  expect(h.chat.workbenchRoot(child.id,owner)).toBe(h.chat.workbenchRoot(original.id,owner))
+  const sidebar=h.chat.workspaceConversations(owner)
+  expect(sidebar.find(c=>c.id===original.id)?.preview).toBe('Router reply: later message belongs only to the original')
+  expect(sidebar.find(c=>c.id===child.id)).toMatchObject({
+    title:child.title,preview:'Router reply: before this checkpoint',forkedFrom:{conversation:original.id,point:point.id},
+  })
+  expect(h.chat.workspacePreviews('another owner')).toEqual([])
+  expect(()=>h.chat.workspacePreview(child.id,'another owner')).toThrow()
+  const run=send(h,child.id,'a fresh instruction').runId
+  await settle(h,()=>h.chat.view(child.id,owner).messages.some(m=>m.runId===run&&m.role==='assistant'&&m.status==='complete'))
+  const request=calls.find(r=>JSON.parse(r.input).trigger?.id===run)!
+  const payload=JSON.parse(request.input)
+  expect(request.threadId).toBeUndefined()
+  expect(payload.chat.checkpointContext.records.map((p:{text:string})=>p.text)).toEqual(['before this checkpoint','Router reply: before this checkpoint'])
+  expect(request.input).not.toContain('later message belongs only to the original')
+  expect(h.chat.workspacePreview(child.id,owner)).toBe('Router reply: a fresh instruction')
+  h.chat.update(original.id,owner,{archived:true})
+  expect(h.chat.space(owner).conversation).toBeNull()
+  expect(h.chat.space(owner,true,'team').conversation?.id).not.toBe(child.id)
+})
+
+it('pages checkpoints with tied timestamps, filters internal events and preserves the selected historical prefix',async()=>{
+  const {h}=fixture(),owner='owner',source=h.chat.create(owner)
+  const at=1710000000000
+  const put=(id:string,sequence:number,extra:Record<string,unknown>={})=>h.store.put('chat-message',id,{
+    id,sequence,conversationId:source.id,runId:'pagination',role:'user',status:'complete',text:id,createdAt:at,...extra,
+  })
+  const ids=Array.from({length:136},(_,i)=>'point-'+i)
+  h.store.atomic(()=>{
+    ids.forEach((id,i)=>put(id,i))
+    put('still-drafting',137,{role:'assistant',status:'streaming'})
+    put('commentary',138,{role:'assistant',commentary:true})
+    put('worker:failure:hidden',139,{role:'assistant'})
+    put('stream-ended-later',140,{role:'assistant',createdAt:at-1000,checkpointAt:at+1000})
+  })
+  const first=h.chat.checkpoints(source.id,owner)
+  expect(first.records).toHaveLength(60)
+  expect(first.records.at(-1)?.text).toBe('stream-ended-later')
+  const second=h.chat.checkpoints(source.id,owner,first.before)
+  const third=h.chat.checkpoints(source.id,owner,second.before)
+  expect(third.before).toBeUndefined()
+  expect([...third.records,...second.records,...first.records].map(p=>p.text)).toEqual([...ids,'stream-ended-later'])
+  const child=await h.chat.forkCheckpoint(source.id,owner,'m:point-109',randomUUID())
+  const secondChild=await h.chat.forkCheckpoint(source.id,owner,'m:point-109',randomUUID())
+  expect(secondChild.title).toBe(child.title+' (2)')
+  expect(h.chat.checkpoints(source.id,owner).branches.map(b=>b.id)).toEqual([child.id,secondChild.id])
+  expect(h.chat.workspacePreview(child.id,owner)).toBe('point-109')
+  expect(h.chat.workspacePreview(secondChild.id,owner)).toBe('point-109')
+  const origin=h.chat.checkpointOrigin(child.id,owner)!
+  expect(origin.truncated).toBe(true)
+  expect(origin.records.map(p=>p.text)).toEqual(ids.slice(10,110))
+  // Later source activity can never extend the frozen prefix, even with an old timestamp.
+  put('new-source-message',141,{createdAt:at-2000})
+  expect(h.chat.checkpointOrigin(child.id,owner)).toEqual(origin)
+  expect(h.chat.workspacePreview(child.id,owner)).toBe('point-109')
+  put('point-98',98,{text:'changed since the fork'})
+  expect(()=>h.chat.checkpointOrigin(child.id,owner)).toThrow('selected checkpoint')
+})
+
+it('keeps the eventual content of an older streamed reply out of an intervening checkpoint',async()=>{
+  const {h}=fixture(),owner='owner',source=h.chat.create(owner)
+  const runId='legacy',conversationId=source.id
+  h.store.put('chat-message','request',{conversationId,runId,id:'request',role:'user',sequence:1,createdAt:100,text:'Read the file'})
+  h.store.put('chat-message','reply:legacy',{conversationId,runId,id:'reply:legacy',role:'assistant',sequence:2,
+    createdAt:111,status:'complete',text:'Eventual reply with future context'})
+  h.store.put('chat-call','model',{conversationId,runId,id:'model',kind:'direct',name:'direct',
+    startedAt:110,endedAt:210,state:'completed'})
+  h.store.put('chat-call','read',{conversationId,runId,id:'read',kind:'tool',name:'direct_read',
+    startedAt:120,endedAt:130,state:'completed',trace:{kind:'read',label:'note.txt'}})
+  const child=await h.chat.forkCheckpoint(source.id,owner,'t:read',randomUUID())
+  expect(h.chat.checkpointOrigin(child.id,owner)?.records.map(point=>point.text)).toEqual(['Read the file','note.txt'])
 })

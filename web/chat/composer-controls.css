@@ -115,6 +115,13 @@
   border-radius: 8px;
   background: var(--c-soft);
 }
+.composer-skill.composer-team {
+  max-width: calc(100% - 8px);
+  width: fit-content;
+  padding-right: 8px;
+  color: var(--c-muted);
+}
+.composer-team:has(button) { padding-right: 3px; color: var(--c-text); }
 .composer-skill span, .message-skill span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-skill svg, .message-skill svg { flex: none; }
 .composer-skill button { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 6px; color: var(--c-muted); }

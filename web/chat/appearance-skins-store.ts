@@ -35,7 +35,7 @@ export class AppearanceSkinError extends Error {
   }
 }
 
-const storageKey = 'agenthub.configuration.appearance-skins'
+const storageKey = 'roppo.configuration.appearance-skins'
 const listeners = new Set<() => void>()
 const defaultState = (): AppearanceSkinState => ({
   version: 1,

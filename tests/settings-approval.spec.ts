@@ -4,7 +4,9 @@ import {tmpdir} from 'node:os'
 import {afterEach,it,expect} from 'vitest'
 import {Store} from '../src/store.ts'
 import {Settings} from '../src/settings.ts'
+import {branchKey, canPublishBranch, commitSubject, managedBranch, taskBranch} from '../src/delivery-branch.ts'
 import {configSchema} from '../src/config.ts'
+import {directConnectionEnabled} from '../src/connector-config.ts'
 import {Approvals,withinNativeTask} from '../src/approvals.ts'
 const roots:string[]=[],stores:Store[]=[]
 function store(){const r=mkdtempSync(join(tmpdir(),'agent-setting-'));roots.push(r);const s=new Store(join(r,'state.db'));stores.push(s);return s}
@@ -17,6 +19,26 @@ it('preserves prompt versions and refuses stale writes',()=>{
  expect(()=>settings.save(0,{concurrency:3})).toThrow('conflict')
  const restored=new Settings(s,configSchema.parse({sources:[{id:'local',kind:'local',allowedActors:['operator'],cwd:'.'}]}))
  expect(restored.config.prompts.shared).toBe('Use Chinese')
+})
+it('restores MCP settings without inheriting a live grant on a changed deployment',()=>{
+ const s=store()
+ const startup=(command:string)=>configSchema.parse({
+  sources:[{id:'local',kind:'local',allowedActors:['operator'],cwd:'.'}],
+  toolConnections:{docs:{transport:{kind:'stdio',command},allowedTools:['echo']}},
+ })
+ const config=startup('docs-server')
+ const settings=new Settings(s,config)
+ const connection={...config.toolConnections.docs!,label:'Docs'}
+ settings.save(0,{},{id:'docs',connection,direct:true})
+ settings.save(1,{},{id:'ui-owned',connection,direct:true})
+ const unchanged=new Settings(s,startup('docs-server'))
+ expect(unchanged.config.toolConnections.docs!.label).toBe('Docs')
+ expect(directConnectionEnabled(unchanged.config,'docs')).toBe(true)
+ expect(directConnectionEnabled(unchanged.config,'ui-owned')).toBe(true)
+ const changed=new Settings(s,startup('other-docs-server'))
+ expect(changed.config.toolConnections.docs!.transport).toMatchObject({command:'other-docs-server'})
+ expect(directConnectionEnabled(changed.config,'docs')).toBe(false)
+ expect(directConnectionEnabled(changed.config,'ui-owned')).toBe(true)
 })
 it('binds approvals to a live native request and refuses replay',async()=>{
  const s=store(),approvals=new Approvals(s)
@@ -107,4 +129,43 @@ it('keeps native permission expansion inside the configured task, including syml
  expect(can({fileSystem:{write:[work]}})).toBe(false)
  expect(can({fileSystem:{read:[join(work,'alias')]}})).toBe(false)
  expect(can({network:{enabled:true}})).toBe(false)
+})
+
+it('persists explicit MCP removal and drops grants without hiding a replacement from startup',()=>{
+ const s=store()
+ const startup=(command:string)=>configSchema.parse({
+  sources:[{id:'local',kind:'local',allowedActors:['operator'],cwd:'.'}],
+  execution:{direct:{toolConnections:['docs']}},
+  toolConnections:{docs:{transport:{kind:'stdio',command},allowedTools:['echo'],availableTools:['echo','other']}},
+ })
+ const config=startup('initial')
+ const settings=new Settings(s,config)
+ settings.save(0,{},{id:'docs',connection:null,direct:false})
+ expect(config.toolConnections.docs).toBeUndefined()
+ expect(config.execution.direct?.toolConnections).toEqual([])
+ expect(new Settings(s,startup('initial')).config.toolConnections.docs).toBeUndefined()
+ const changed=new Settings(s,startup('replacement'))
+ expect(changed.config.toolConnections.docs?.allowedTools).toEqual(['echo'])
+ expect(directConnectionEnabled(changed.config,'docs')).toBe(true)
+})
+it('pins task branches across live settings changes and checks branch exclusions before publication',()=>{
+ const s=store()
+ const initial=()=>configSchema.parse({sources:[{id:'local',kind:'local',allowedActors:['operator'],cwd:'.'}]})
+ const config=initial()
+ const settings=new Settings(s,config)
+ const pinned=managedBranch('a','codex/')
+ s.put(branchKey,'a',pinned)
+ const update={...config.delivery,branchPrefix:'roppo/',protectedBranches:['main','release/*']}
+ settings.save(0,{directTurnTimeoutMs:600000,delivery:update})
+ const restored=new Settings(s,initial()).config
+ expect(restored.directTurnTimeoutMs).toBe(600000)
+ expect(restored.delivery.branchPrefix).toBe('roppo/')
+ expect(taskBranch(s,'a')).toBe(pinned)
+ expect(canPublishBranch(s,'a',pinned,config.delivery)).toBe(true)
+ expect(canPublishBranch(s,'a',managedBranch('b','codex/'),config.delivery)).toBe(false)
+ expect(canPublishBranch(s,'a',pinned,{...config.delivery,protectedBranches:['codex/*']})).toBe(false)
+ expect(canPublishBranch(s,'a',pinned,{...config.delivery,protectedBranches:[pinned]})).toBe(false)
+ expect(commitSubject('New feature','conventional')).toBe('chore: New feature')
+ expect(commitSubject('fix: trim','conventional')).toBe('fix: trim')
+ for(const branchPrefix of ['../','--force/','a//','main',''])expect(()=>settings.save(1,{delivery:{...update,branchPrefix}})).toThrow()
 })

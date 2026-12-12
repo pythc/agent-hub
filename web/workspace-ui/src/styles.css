@@ -1,0 +1,161 @@
+:root {
+  --bg-canvas: #ffffff;
+  --bg-sidebar: #f7f7f7;
+  --bg-sidebar-hover: #efefef;
+  --bg-sidebar-active: #eaeaea;
+  --bg-bot-bubble: #f3f3f4;
+  --bg-user-bubble: #19191b;
+  --bg-pill: rgba(244, 244, 245, 0.86);
+  --border-hairline: #ebebeb;
+  --border-card: #ececee;
+  --text-primary: #141416;
+  --text-secondary: #6e6e73;
+  --text-tertiary: #9a9aa0;
+  --accent-blue: #248bf5;
+  --accent-green: #22c55e;
+  --accent-amber: #f59e0b;
+  --shadow-popover: 0 10px 32px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.03);
+  --shadow-composer: 0 4px 24px rgba(0, 0, 0, 0.045), 0 1px 3px rgba(0, 0, 0, 0.02);
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.025);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
+    'Hiragino Sans GB', 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.01em;
+}
+
+button,
+input,
+textarea {
+  font-family: inherit;
+  border: none;
+  outline: none;
+  background: none;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Ultra-clean minimalist scrollbars */
+.clean-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.clean-scroll:hover {
+  scrollbar-color: rgba(0, 0, 0, 0.14) transparent;
+}
+
+.clean-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.clean-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.clean-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.clean-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.14);
+}
+
+/* Subtle shimmer for running virtual desktop screen */
+@keyframes screenPulse {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: translateX(-8%) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translateX(8%) scale(1.04);
+  }
+}
+
+.computer-thumb-glow {
+  animation: screenPulse 3.6s ease-in-out infinite;
+}
+
+@keyframes voiceBar {
+  0%,
+  100% {
+    transform: scaleY(0.42);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+:root[data-settings-theme='dark'] {
+  color-scheme: dark;
+  --bg-canvas: #151516;
+  --bg-sidebar: #101011;
+  --bg-sidebar-hover: #232325;
+  --bg-sidebar-active: #29292b;
+  --bg-bot-bubble: #232325;
+  --bg-user-bubble: #126bc4;
+  --bg-pill: rgba(43, 43, 46, .92);
+  --border-hairline: #333335;
+  --border-card: #38383b;
+  --text-primary: #f4f4f5;
+  --text-secondary: #ababaf;
+  --text-tertiary: #99999e;
+  --lum-surface: var(--bg-canvas);
+  --lum-surface-elevated: var(--bg-bot-bubble);
+  --lum-surface-inset: var(--bg-sidebar-hover);
+  --lum-surface-inset-hover: var(--bg-sidebar-active);
+  --lum-rim: var(--border-hairline);
+  --lum-rim-strong: var(--border-card);
+  --lum-ink: var(--text-primary);
+  --lum-ink-secondary: var(--text-secondary);
+  --lum-ink-tertiary: var(--text-tertiary);
+  --c-text: var(--text-primary);
+  --c-side: var(--bg-sidebar);
+  --c-muted: var(--text-secondary);
+  --c-hover: var(--bg-sidebar-hover);
+  --c-line: var(--border-hairline);
+  --roppo-surface: #222224;
+  --roppo-ink: var(--text-primary);
+  --roppo-muted: var(--text-secondary);
+  --roppo-line: var(--border-card);
+  --roppo-track: #303032;
+  --roppo-hover: #38383c;
+  --roppo-active: #e7e7e9;
+  --roppo-on-active: #1c1c1e;
+  --workspace-border: var(--border-card);
+  --workspace-control: #242426;
+  --workspace-control-hover: #323235;
+  --workspace-control-ink: var(--text-primary);
+  --workspace-subtle: var(--text-secondary);
+}
+[data-settings-density='compact'] { --workspace-font-delta: -1px; }
+[data-settings-density='comfortable'] { --workspace-font-delta: 1px; }
+[data-settings-reduced-motion] .conversation-stage *, [data-settings-reduced-motion] .conversation-sidebar * {
+  animation-duration: .001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+}

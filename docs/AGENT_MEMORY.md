@@ -1,8 +1,8 @@
-# AgentHub 长期记忆
+# Roppo 长期记忆
 
 新增的 `adaptive` 模式、渐进冷启动、带适用条件的偏好、验收经验与格式 3 升级说明见 [在任务中学习协作偏好](PERSONAL_MEMORY_ADAPTATION.md)。下文的全部候选确认流程描述既有 `auto` 模式；新模式可自动启用工作偏好和有验收来源的经验，其他事实与删除建议仍需确认。
 
-本轮把 WeKnora 的提取、候选更新、召回、整理、主题积累与遗忘生命周期融入 AgentHub，按现有 Router / Worker、来源权限和持久状态重新实现。研究基线是 WeKnora `e3fb2335bf3f8cadd32142380c60b2677a27bf99`；本轮没有新增复制上游实现。此前已有的 `vendor/weknora/primitives.ts` 继续提供基础文本能力。
+本轮把 WeKnora 的提取、候选更新、召回、整理、主题积累与遗忘生命周期融入 Roppo，按现有 Router / Worker、来源权限和持久状态重新实现。研究基线是 WeKnora `e3fb2335bf3f8cadd32142380c60b2677a27bf99`；本轮没有新增复制上游实现。此前已有的 `vendor/weknora/primitives.ts` 继续提供基础文本能力。
 
 记忆提供带来源的背景。原始目标、授权范围、依赖图、验收规则及完成状态仍由现有任务系统管理。记忆提取、确认和整理均不直接修改这些契约。
 
@@ -65,14 +65,14 @@ npm run typecheck
 npm test -- --maxWorkers=4
 
 # 使用真实配置的 Codex CLI；每次指定全新目录。
-AGENTHUB_CODEX=/path/to/codex \
-MEMORY_ACCEPTANCE_DIR=/tmp/agenthub-memory-native \
+ROPPO_CODEX=/path/to/codex \
+MEMORY_ACCEPTANCE_DIR=/tmp/roppo-memory-native \
 node --import tsx examples/agent-memory-smoke.ts
 
 # 启动隔离的真实 HTTP/SQLite 应用壳与记忆设置，再在另一终端跑浏览器脚本。
-MEMORY_BROWSER_DIR=/tmp/agenthub-memory-browser \
+MEMORY_BROWSER_DIR=/tmp/roppo-memory-browser \
 node --import tsx examples/agent-memory-browser.ts
-MEMORY_BROWSER_DIR=/tmp/agenthub-memory-browser \
+MEMORY_BROWSER_DIR=/tmp/roppo-memory-browser \
 python3 tests/browser/agent-memory.py
 ```
 
@@ -85,11 +85,11 @@ python3 tests/browser/agent-memory.py
 补充复跑脚本（均使用新的隔离目录）：
 
 ```sh
-MEMORY_CONSOLIDATION_DIR=/tmp/agenthub-consolidation-acceptance \
-  AGENTHUB_CODEX=/path/to/codex \
+MEMORY_CONSOLIDATION_DIR=/tmp/roppo-consolidation-acceptance \
+  ROPPO_CODEX=/path/to/codex \
   node --import tsx examples/agent-memory-consolidation.ts
 
-MEMORY_SEMANTIC_DIR=/tmp/agenthub-semantic-acceptance \
+MEMORY_SEMANTIC_DIR=/tmp/roppo-semantic-acceptance \
   MEMORY_EMBEDDING_PYTHON=/path/to/isolated/python \
   MEMORY_EMBEDDING_SNAPSHOT=/path/to/cached/potion/snapshot \
   node --import tsx examples/agent-memory-semantic.ts

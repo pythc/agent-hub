@@ -1,3 +1,4 @@
+import {managedBranch} from '../src/delivery-branch.ts'
 import {it,expect} from 'vitest'
 import {mergeEligibility} from '../src/merge.ts'
 import {configSchema} from '../src/config.ts'
@@ -40,10 +41,10 @@ const fixtures:{root:string;store:Store;merger:Merger}[]=[]
 afterEach(async()=>{for(const f of fixtures.splice(0)){await f.merger.close();f.store.close();rmSync(f.root,{recursive:true,force:true})}})
 function integration(){
  const root=mkdtempSync(join(tmpdir(),'merge-acceptance-'))
- execFileSync('git',['init','-b','superagent/test',root],{stdio:'ignore'})
+ execFileSync('git',['init','-b',managedBranch('task'),root],{stdio:'ignore'})
  const config=configSchema.parse({stateDir:join(root,'state'),delivery:{autoMerge:true,mergeGh:'merge-only'},sources:[{id:'github',kind:'github',repository:'test/repo',cwd:root,allowedActors:['reviewer']}]})
  const store=new Store(join(config.stateDir,'state.sqlite')),source=new GithubSource(config.sources[0]!),s:any=snapshot()
- Object.assign(s.pull,{number:1,base:{ref:'main',repo:{full_name:'test/repo'}},head:{sha:'a'.repeat(40),ref:'superagent/test',repo:{full_name:'test/repo'}}})
+ Object.assign(s.pull,{number:1,base:{ref:'main',repo:{full_name:'test/repo'}},head:{sha:'a'.repeat(40),ref:managedBranch('task'),repo:{full_name:'test/repo'}}})
  s.reviews[0].commit_id=s.pull.head.sha;s.checks.head=s.pull.head.sha
  source.mergeSnapshot=async()=>s
  const ticket:any={id:'task',ended:undefined,mandate:{actor:{source:'github'}},follows:[{thread:'github:test/repo#1',own:true}],assignments:[{id:'a',state:'running',report:{state:'ready'}}],undelivered:[]}
@@ -62,10 +63,10 @@ it('submits one atomic expected-head merge and keeps distinct accounts',async()=
  expect(f.store.get<any>('run','task').phase).toBe('idle')
 })
 it('withdraws authorization before push and fences a revocation during preflight',async()=>{
- const f=integration();await f.authorize();await f.merger.beforePush('task','github','superagent/test');await f.merger.tick()
+ const f=integration();await f.authorize();await f.merger.beforePush('task','github',managedBranch('task'));await f.merger.tick()
  expect(f.calls).toEqual([])
  await f.authorize();f.reset()
- const request=f.api.request.bind(f.api);f.api.request=async(...args)=>{if(args[0]==='GET')await f.merger.beforePush('task','github','superagent/test');return request(...args)}
+ const request=f.api.request.bind(f.api);f.api.request=async(...args)=>{if(args[0]==='GET')await f.merger.beforePush('task','github',managedBranch('task'));return request(...args)}
  await f.merger.tick();expect(f.calls.some(c=>c.method==='PUT')).toBe(false)
 })
 it.each(['policy','input','authority','grant'])('rechecks %s after a repository plugin queues the write',async changed=>{
@@ -98,7 +99,7 @@ it('retains uncertain write intent through restart and never retries a possible 
 })
 it('does not submit after shutdown begins or silently approve a different branch',async()=>{
  const f=integration();f.s.pull.head.ref='main';await expect(f.authorize()).rejects.toThrow('outside')
- f.s.pull.head.ref='superagent/test';await f.authorize()
+ f.s.pull.head.ref=managedBranch('task');await f.authorize()
  f.api.request=async()=>{void f.merger.close();return {login:'merge-service'}}
  await f.merger.tick();expect(f.calls.some(c=>c.method==='PUT')).toBe(false)
  await expect(f.authorize()).rejects.toThrow('stopping')
@@ -111,7 +112,7 @@ it('supports explicit team-policy automatic authorization without a per-head ope
 })
 it('retains uncertain merge intent when a new push or revoke is attempted',async()=>{
  const f=integration();await f.authorize();f.store.put('merge-attempt','github:1',{phase:'uncertain',id:'github:1',head:'a'.repeat(40),at:0})
- await expect(f.merger.beforePush('task','github','superagent/test')).rejects.toThrow('submitting')
+ await expect(f.merger.beforePush('task','github',managedBranch('task'))).rejects.toThrow('submitting')
  expect(f.store.get<any>('merge-attempt','github:1').phase).toBe('uncertain')
 })
 it('blocks disabled policy, pauses, stopped work and expired authorizations',async()=>{

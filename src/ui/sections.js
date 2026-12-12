@@ -111,7 +111,7 @@ function renderWork() {
   return [add(el('div', 'settings-columns'),
     group(L('Task limits', '任务限制'), null,
       scaledNumber('work.backgroundTimeoutMs', L('Background task deadline (seconds)', '后台任务时限（秒）'), 1000, 100),
-      num('work.maxAgents', L('Concurrent subagents per task', '单任务并发子代理上限'), 1, 128),
+      num('work.maxAgents', L('Concurrent subagents per task', '单任务并发子代理上限'), 1, 8),
       num('work.maxDepth', L('Subagent depth', '子代理嵌套深度'), 1, 16),
       scaledNumber('work.maxOutputBytes', L('Output limit (KiB)', '输出上限（KiB）'), 1024, 1024, 67108864),
       toggle('work.autoRecover', L('Automatic recovery', '自动恢复'))),
@@ -149,8 +149,8 @@ function renderDelivery() {
   return [add(el('div', 'settings-columns'),
     add(el('div', 'settings-stack'), publish,
       group(L('Commit identity', '提交身份'), null,
-        inputField('delivery.commitName', L('Author name', '作者名称')),
-        inputField('delivery.commitEmail', L('Commit email', '提交邮箱')))),
+        inputField('delivery.commitName', L('Author name', '作者名称'), { optional:true, placeholder:L('Use Git configuration','跟随 Git 配置') }),
+        inputField('delivery.commitEmail', L('Commit email', '提交邮箱'), { optional:true, placeholder:L('Use Git configuration','跟随 Git 配置') }))),
     add(el('div', 'settings-stack'), merge,
       group(L('Automated review', '自动审核'), null,
         listField('delivery.automatedReviewers', L('Reviewers', '审核者')),
@@ -321,7 +321,7 @@ function accessPanel() {
       if (selected.size > 32768) throw Error()
       const data = JSON.parse(await selected.text())
       if (
-        data.application !== 'agent-hub' ||
+        !['roppo','agent-hub'].includes(data.application) ||
         data.version !== 1 ||
         typeof data.accessToken !== 'string' ||
         !data.accessToken.trim()
@@ -330,8 +330,8 @@ function accessPanel() {
       if (data.url !== location.origin) {
         setNotice(
           'error',
-          'This file belongs to another AgentHub address. Choose the file for this page.',
-          '此文件属于其他 AgentHub 地址。请选择当前页面对应的连接文件。'
+          'This file belongs to another Roppo address. Choose the file for this page.',
+          '此文件属于其他 Roppo 地址。请选择当前页面对应的连接文件。'
         )
         render()
         revealRecovery()
@@ -341,8 +341,8 @@ function accessPanel() {
     } catch {
       setNotice(
         'error',
-        'Choose the connection.json created by AgentHub on this computer.',
-        '请选择 AgentHub 在这台电脑上生成的 connection.json。'
+        'Choose the connection.json created by Roppo on this computer.',
+        '请选择 Roppo 在这台电脑上生成的 connection.json。'
       )
       render()
       revealRecovery()
@@ -402,13 +402,13 @@ function accessPanel() {
   const manual = detail(L('Use an access token instead', '改用访问令牌'), form)
   return add(
     el('section', 'panel access'),
-    el('h2', '', L('Connect this browser to AgentHub', '让此浏览器连接 AgentHub')),
+    el('h2', '', L('Connect this browser to Roppo', '让此浏览器连接 Roppo')),
     el(
       'p',
       'hint',
       L(
-        'Choose the connection file that AgentHub created at startup. It gives this tab permission to apply your setup.',
-        '选择 AgentHub 启动时生成的连接文件，授权当前标签页应用设置。'
+        'Choose the connection file that Roppo created at startup. It gives this tab permission to apply your setup.',
+        '选择 Roppo 启动时生成的连接文件，授权当前标签页应用设置。'
       )
     ),
     path

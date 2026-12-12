@@ -33,9 +33,9 @@ async function scenario(){
     if(req.url==='/callback'){res.writeHead(204);res.end();return}
     const {query,variables}=JSON.parse(text);let data
     const revision=()=>new Date(1700000000000+version*1000).toISOString()
-    if(query.includes('AgentHubIdentity'))data={viewer:{id:bot,active:true,app:true},organization:{id:workspace}}
-    else if(query.includes('AgentHubWorkflowState'))data={issue:{id:issue,identifier:'OPS-7',title:'Broken CI',updatedAt:revision(),team:{id:team},state},team:{id:team,states:{nodes:[todo,started]}}}
-    else if(query.includes('AgentHubWorkflowUpdate')){
+    if(query.includes('RoppoIdentity'))data={viewer:{id:bot,active:true,app:true},organization:{id:workspace}}
+    else if(query.includes('RoppoWorkflowState'))data={issue:{id:issue,identifier:'OPS-7',title:'Broken CI',updatedAt:revision(),team:{id:team},state},team:{id:team,states:{nodes:[todo,started]}}}
+    else if(query.includes('RoppoWorkflowUpdate')){
       if(variables.id!==issue||variables.input.stateId!==started.id)throw Error('Unexpected mutation')
       state=started;version++;writes++
       if(loseReply){res.destroy();return}
@@ -65,7 +65,7 @@ async function scenario(){
     r.onThread?.(threadId);r.onTurn?.(turnId)
     let output:any={reply:''}
     if(r.role==='worker'){
-      const result=await r.onTool!('superagent_workflow',{action:'propose',sourceId:'tracker',target:'ci-issue',stateId:started.id,requestId:'investigate'},'status')
+      const result=await r.onTool!('issue_workflow',{action:'propose',sourceId:'tracker',target:'ci-issue',stateId:started.id,requestId:'investigate'},'status')
       const proposal=JSON.parse((result.contentItems[0] as any).text),done=['applied','observed'].includes(proposal.state)
       if(done)writeFileSync(join(r.cwd,'result.json'),JSON.stringify(proposal.receipt))
       output={state:'ready',summary:done?'CI diagnosis and Linear receipt retained':'Waiting for a status decision',question:null,reply:'',askedBy:null,handbacks:[]}

@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright, expect
 
 output = Path('.local/theme-browser-evidence'); output.mkdir(parents=True, exist_ok=True)
 checks = []; errors = []; writes = []; screenshots = []
-with tempfile.TemporaryDirectory(prefix='agenthub-themes-') as root:
+with tempfile.TemporaryDirectory(prefix='roppo-themes-') as root:
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         port = listener.getsockname()[1]
@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='agenthub-themes-') as root:
         with sync_playwright() as p:
             browser=p.chromium.launch(headless=True)
             context=browser.new_context(viewport={'width':1440,'height':1000},color_scheme='dark')
-            context.add_init_script("if(!localStorage.getItem('agenthub.configuration.language'))localStorage.setItem('agenthub.configuration.language','zh-CN')")
+            context.add_init_script("if(!localStorage.getItem('roppo.configuration.language'))localStorage.setItem('roppo.configuration.language','zh-CN')")
             context.on('request',lambda r:writes.append(r.url) if r.method=='POST' and urlsplit(r.url).path.endswith('/settings') else None)
             page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
             # The preview opens a conversation with a persistent event stream.

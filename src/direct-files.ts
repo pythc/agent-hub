@@ -1,46 +1,32 @@
-import { createHash } from 'node:crypto'
-import { posix, join } from 'node:path'
-import { linePage, searchText } from './workspace-text.ts'
+import { applyTextReplacements, planTextReplacements, patchMismatch, createPagedWorkspace, workspaceReadDefinitions, fileDefinition, pathSchema } from '#roppo-harness'
+import { lstat, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 import { z } from 'zod'
 import { openWorkbenchFile, visibleWorkbenchPath, workbenchDirectory } from './chat-workbench-files.ts'
-import { validRetainedPath } from './chat-file-handoff.ts'
+import { listInput as workspaceListInput, readInput as workspaceReadInput, searchInput as workspaceSearchInput } from '#roppo-harness'
+import { localFilePath } from './local-files.ts'
 import { isHostPrivateFile } from './private-files.ts'
 
-const pathSchema = z.string().refine(validRetainedPath, 'Choose a relative workspace file')
-const pageOffset = z.number().int().nonnegative().default(0)
-const limit = z.number().int().min(1).max(200).default(60)
-export const listInput = z
-  .object({
-    directory: z.string().default(''),
-    pattern: z.string().max(200).optional(),
-    glob: z.string().min(1).max(200).optional(),
-    offset: pageOffset,
-    limit
-  })
-  .strict()
-export const searchInput = z
-  .object({
-    directory: z.string().default(''),
-    query: z.string().min(1).max(200),
-    pattern: z.string().max(200).optional(),
-    glob: z.string().min(1).max(200).optional(),
-    offset: pageOffset,
-    lineOffset: pageOffset
-  })
-  .strict()
-export const readInput = z
-  .object({
-    path: pathSchema,
-    offset: pageOffset,
-    limit: z.number().int().min(4).max(20000).default(10000),
-    startLine: z.number().int().positive().optional(),
-    lineCount: z.number().int().min(1).max(1000).optional()
-  })
-  .strict()
-const editBlock = z.object({ oldText: z.string().max(48000), newText: z.string().max(48000) }).strict()
+export const listInput = workspaceListInput
+export const readInput = workspaceReadInput.extend({ path:localFilePath })
+export const searchInput = workspaceSearchInput.extend({ path:localFilePath.optional(), paths:z.array(localFilePath).max(24).optional() })
+
+const lineBounds = { startLine: z.number().int().positive().optional(), endLine: z.number().int().positive().optional() }
+const editBlock = z.object({ ...lineBounds, oldText: z.string().max(48000), newText: z.string().max(48000) }).strict()
+const validPatchText = (text: string) => !/[\u0000\uD800-\uDFFF]/u.test(text)
+const patchBlock = z.object({
+  ...lineBounds,
+  oldText: editBlock.shape.oldText.refine(validPatchText, 'Expected UTF-8 text without NUL'),
+  newText: editBlock.shape.newText.refine(validPatchText, 'Expected UTF-8 text without NUL')
+}).strict()
+export const patchInput = z.object({
+  path: localFilePath,
+  revision: z.string().regex(/^(new|[a-f0-9]{64})$/),
+  edits: z.array(patchBlock).min(1).max(32)
+}).strict()
 export const editInput = z
   .object({
-    path: pathSchema,
+    path: localFilePath,
     revision: z.string().regex(/^(new|[a-f0-9]{64})$/),
     oldText: editBlock.shape.oldText.optional(),
     newText: editBlock.shape.newText.optional(),
@@ -54,247 +40,48 @@ export const editInput = z
         : input.oldText !== undefined && input.newText !== undefined,
     'Use oldText and newText, or an edits array'
   )
-function fileDefinition<S extends z.ZodObject>(name: string, description: string, validator: S) {
-  const { $schema, ...schema } = z.toJSONSchema(validator, { target: 'draft-7', io: 'input' })
-  return {
-    name,
-    description,
-    validator,
-    schema,
-    spec: { type: 'function' as const, name, description, inputSchema: schema }
-  }
-}
 export const workspaceFileDefinitions = {
-  list: fileDefinition(
-    'direct_list',
-    'List visible workspace files. Use glob for shell-style patterns (e.g. src/**/*.ts); plain pattern is a path substring. Continue with nextOffset.',
-    listInput
-  ),
-  read: fileDefinition(
-    'direct_read',
-    'Read UTF-8 text. Use startLine (1-based) and lineCount, or offset in bytes. Continue with nextLine or nextOffset. Editable files include a revision.',
-    readInput
-  ),
-  search: fileDefinition(
-    'direct_search',
-    'Find literal text in visible UTF-8 files, optionally restricted by directory and glob. Results include line numbers. Continue with nextOffset and nextLineOffset.',
-    searchInput
-  ),
+  ...workspaceReadDefinitions,
   edit: fileDefinition(
     'direct_edit',
     'Apply oldText/newText or an edits array atomically to one file at the revision returned by direct_read. Every oldText must match exactly once in the original. For a new file use revision new and one empty oldText.',
+    editInput.safeExtend({ path: pathSchema })
+  )
+} as const
+export const localWorkspaceFileDefinitions = {
+  list: fileDefinition('direct_list', workspaceReadDefinitions.list.description +
+    ' Supply an absolute directory to list local files when granted.', listInput),
+  read: fileDefinition('direct_read', workspaceReadDefinitions.read.description +
+    ' Accepts workspace-relative paths and, when granted, absolute paths on this computer.', readInput),
+  search: fileDefinition('direct_search', workspaceReadDefinitions.search.description +
+    ' Accepts absolute local paths and directories when granted.', searchInput),
+  edit: fileDefinition(
+    'direct_edit',
+    workspaceFileDefinitions.edit.description,
     editInput
   )
 } as const
 export const workspaceFileNames = new Set(Object.values(workspaceFileDefinitions).map((tool) => tool.name))
 export type EditInput = z.infer<typeof editInput>
-export const fileDigest = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
-const editableBytes = 512 * 1024
+export { fileDigest, readSnapshot } from '#roppo-harness'
+const workspace = createPagedWorkspace({
+  list: async (root, directory) => (await workbenchDirectory(root, directory)).map(entry => ({
+    name: entry.name, directory: entry.resource.startsWith('chat-directory/')
+  })),
+  open: openWorkbenchFile
+})
+export const { listPage, readPage, searchFiles, fileBytes, sourceText } = workspace
 
-// Use the same visibility, directory identity and credential checks as the workbench,
-// but walk sorted entries a directory at a time. Its UI index has a separate 5,000 entry limit.
-async function* pathsIn(
-  root: string,
-  directory: string,
-  pattern?: string,
-  glob?: string,
-  signal?: AbortSignal
-) {
-  const patternGlob = pattern && /[*?{}\[\]]/.test(pattern) ? pattern : undefined
-  async function* visit(dir: string): AsyncGenerator<string> {
-    signal?.throwIfAborted()
-    let entries
-    try {
-      entries = await workbenchDirectory(root, dir)
-    } catch (error) {
-      if (dir === directory) throw error
-      return
-    }
-    const names = entries
-      .map((entry) => entry.name + (entry.resource.startsWith('chat-directory/') ? '/' : ''))
-      .sort()
-    for (const name of names) {
-      signal?.throwIfAborted()
-      const path = dir ? dir + '/' + name : name
-      if (name.endsWith('/')) {
-        yield* visit(path.slice(0, -1))
-        continue
-      }
-      const relative = directory ? path.slice(directory.length + 1) : path
-      const matches = (matcher: string) => posix.matchesGlob(matcher.includes('/') ? relative : name, matcher)
-      if (glob && !matches(glob)) continue
-      if (pattern && !path.includes(pattern) && !(patternGlob && matches(patternGlob))) continue
-      yield path
-    }
+export async function newFileSnapshot(root: string, path: string) {
+  if (!visibleWorkbenchPath(path) || isHostPrivateFile(join(root, path))) throw Error('File is unavailable')
+  const parent = join(root, ...path.split('/').slice(0, -1))
+  if (await realpath(parent) !== parent || !(await lstat(parent)).isDirectory()) throw Error('Choose an existing workspace directory')
+  try { await lstat(join(root, path)) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { path, revision: 'new', text: '' }
+    throw error
   }
-  yield* visit(directory)
-}
-
-export async function listPage(root: string, input: z.infer<typeof listInput>, signal?: AbortSignal) {
-  const files: string[] = []
-  let offset = 0
-  for await (const path of pathsIn(root, input.directory, input.pattern, input.glob, signal)) {
-    if (offset++ < input.offset) continue
-    if (files.length === input.limit)
-      return { files, truncated: false, nextOffset: input.offset + files.length }
-    files.push(path)
-  }
-  return { files, truncated: false, nextOffset: null }
-}
-
-export async function fileBytes(root: string, path: string, max: number) {
-  const file = await openWorkbenchFile(root, path)
-  try {
-    if (file.size > max) throw Error('File exceeds the size limit for this operation')
-    const bytes = await readBytes(file, 0, file.size)
-    await file.verify()
-    return bytes
-  } finally {
-    await file.handle.close()
-  }
-}
-export async function sourceText(root: string, path: string) {
-  const bytes = await fileBytes(root, path, editableBytes)
-  if (bytes.includes(0)) throw Error('Binary file; choose a text file')
-  return {
-    path,
-    revision: fileDigest(bytes),
-    text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-  }
-}
-
-type OpenFile = Awaited<ReturnType<typeof openWorkbenchFile>>
-async function readBytes(file: OpenFile, start: number, length: number) {
-  const bytes = Buffer.alloc(length)
-  let offset = 0
-  while (offset < bytes.length) {
-    const part = await file.handle.read(bytes, offset, bytes.length - offset, start + offset)
-    if (!part.bytesRead) throw Error('File changed during the read')
-    offset += part.bytesRead
-  }
-  return bytes
-}
-type ReadInput = z.infer<typeof readInput>
-async function* decodeFile(file: OpenFile, signal?: AbortSignal) {
-  const buffer = Buffer.allocUnsafe(64 * 1024)
-  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-  for (let offset = 0; offset < file.size; ) {
-    signal?.throwIfAborted()
-    const { bytesRead } = await file.handle.read(
-      buffer,
-      0,
-      Math.min(buffer.length, file.size - offset),
-      offset
-    )
-    if (!bytesRead) throw Error('File changed during the read')
-    const bytes = buffer.subarray(0, bytesRead)
-    if (bytes.includes(0)) throw Error('Binary file; choose a text file')
-    yield decoder.decode(bytes, { stream: true })
-    offset += bytesRead
-  }
-  yield decoder.decode()
-}
-
-function byLine(input: ReadInput) {
-  const use = input.startLine !== undefined || input.lineCount !== undefined
-  if (use && input.offset) throw Error('Use a line number or byte offset, not both')
-  return use
-}
-function bytePage(bytes: Buffer, input: ReadInput, size: number) {
-  const end = input.offset + bytes.length
-  if (bytes.includes(0)) throw Error('Binary file; use a file delivery or an appropriate reader')
-  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes, {
-    stream: end < size
-  })
-  const next = input.offset + Buffer.byteLength(text)
-  return { text, nextOffset: next < size ? next : null }
-}
-export async function readSnapshot(file: { path: string; revision: string; text: string }, input: ReadInput) {
-  const bytes = Buffer.from(file.text)
-  if (input.offset > bytes.length) throw Error('Offset is beyond the end of the file')
-  const page = byLine(input)
-    ? await linePage([file.text], bytes.length, input.startLine ?? 1, input.lineCount ?? 100, input.limit)
-    : bytePage(bytes.subarray(input.offset, input.offset + input.limit), input, bytes.length)
-  return { path: file.path, revision: file.revision, size: bytes.length, ...page }
-}
-
-export async function readPage(root: string, input: ReadInput, signal?: AbortSignal) {
-  const file = await openWorkbenchFile(root, input.path)
-  try {
-    if (input.offset > file.size) throw Error('Offset is beyond the end of the file')
-    if (file.size <= editableBytes) {
-      const bytes = await readBytes(file, 0, file.size)
-      await file.verify()
-      if (byLine(input)) {
-        if (bytes.includes(0)) throw Error('Binary file; choose a text file')
-        const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-        return readSnapshot({ path: input.path, revision: fileDigest(bytes), text }, input)
-      }
-      return {
-        path: input.path,
-        revision: fileDigest(bytes),
-        size: file.size,
-        ...bytePage(bytes.subarray(input.offset, input.offset + input.limit), input, file.size)
-      }
-    }
-    if (byLine(input)) {
-      const page = await linePage(
-        decodeFile(file, signal),
-        file.size,
-        input.startLine ?? 1,
-        input.lineCount ?? 100,
-        input.limit
-      )
-      await file.verify()
-      return { path: input.path, size: file.size, ...page }
-    }
-    const buffer = await readBytes(file, input.offset, Math.min(input.limit, file.size - input.offset))
-    await file.verify()
-    return { path: input.path, size: file.size, ...bytePage(buffer, input, file.size) }
-  } finally {
-    await file.handle.close()
-  }
-}
-
-export async function searchFiles(root: string, input: z.infer<typeof searchInput>, signal?: AbortSignal) {
-  const matches: { path: string; line: number; text: string }[] = []
-  let scanned = 0,
-    unreadable = 0,
-    offset = 0
-  for await (const path of pathsIn(root, input.directory, input.pattern, input.glob, signal)) {
-    if (offset++ < input.offset) continue
-    if (scanned === 64 || matches.length === 60)
-      return { matches, scanned, unreadable, truncated: false, nextOffset: offset - 1, nextLineOffset: 0 }
-    scanned++
-    try {
-      const file = await openWorkbenchFile(root, path)
-      try {
-        const result = await searchText(
-          decodeFile(file, signal),
-          input.query,
-          scanned === 1 ? input.lineOffset : 0,
-          60 - matches.length
-        )
-        await file.verify()
-        matches.push(...result.matches.map((match) => ({ path, ...match })))
-        if (result.nextLine)
-          return {
-            matches,
-            scanned,
-            unreadable,
-            truncated: false,
-            nextOffset: offset - 1,
-            nextLineOffset: result.nextLine
-          }
-      } finally {
-        await file.handle.close()
-      }
-    } catch {
-      signal?.throwIfAborted()
-      unreadable++
-    }
-  }
-  return { matches, scanned, unreadable, truncated: false, nextOffset: null, nextLineOffset: 0 }
+  throw Error('destination_exists: Select a new path or grant the existing file.')
 }
 
 function editBlocks(input: EditInput) {
@@ -303,28 +90,16 @@ function editBlocks(input: EditInput) {
 function editPlan(input: EditInput, current?: { revision: string; text: string }) {
   const blocks = editBlocks(input)
   if (!current) {
-    if (input.revision !== 'new' || blocks.length !== 1 || blocks[0]!.oldText !== '')
+    if (input.revision !== 'new' || blocks.length !== 1 || blocks[0]!.oldText !== '' || blocks[0]!.startLine !== undefined || blocks[0]!.endLine !== undefined)
       throw Error('Creating a file requires revision new and one empty oldText')
     return [{ at: 0, end: 0, text: blocks[0]!.newText }]
   }
   if (input.revision !== current.revision)
-    throw Error('File changed. Read its current revision before editing')
-  const operations = blocks
-    .map(({ oldText, newText }) => {
-      const at = current.text.indexOf(oldText)
-      if (!oldText || at < 0 || current.text.indexOf(oldText, at + 1) !== -1)
-        throw Error('Each oldText must match exactly once')
-      return { at, end: at + oldText.length, text: newText }
-    })
-    .sort((a, b) => b.at - a.at)
-  for (let i = 1; i < operations.length; i++)
-    if (operations[i]!.end > operations[i - 1]!.at) throw Error('Edit blocks overlap in the original file')
-  return operations
+    throw patchMismatch(current.text, blocks[0]!.oldText, 0, current.revision, 'revision-conflict')
+  return planTextReplacements(current.text, blocks, current.revision)
 }
 export function validateEdit(input: EditInput, current?: { revision: string; text: string }) {
-  let text = current?.text ?? ''
-  for (const op of editPlan(input, current)) text = text.slice(0, op.at) + op.text + text.slice(op.end)
-  return text
+  return applyTextReplacements(current?.text ?? '', editPlan(input, current))
 }
 export function editFacts(input: EditInput) {
   return {
@@ -336,18 +111,23 @@ export function editFacts(input: EditInput) {
 // The mutation runs in the same OS sandbox as a project command. Check the revision
 // again inside the sandbox, including after a human has spent time reviewing the edit.
 export async function editCommand(root: string, input: EditInput) {
-  if (!visibleWorkbenchPath(input.path) || isHostPrivateFile(join(root, input.path)))
-    throw Error('File is unavailable')
   if (input.revision === 'new') await workbenchDirectory(root, input.path.split('/').slice(0, -1).join('/'))
   const operations = editPlan(
     input,
     input.revision === 'new' ? undefined : await sourceText(root, input.path)
   )
+  return versionedEditCommand(root, input.path, input.revision, operations)
+}
+export function versionedEditCommand(root: string, path: string, revision: string, operations: ReturnType<typeof planTextReplacements>) {
+  if (!visibleWorkbenchPath(path) || isHostPrivateFile(join(root, path))) throw Error('File is unavailable')
   const program = `
     const fs=require('node:fs'),crypto=require('node:crypto'),p=require('node:path')
     const {expectedRoot,path,revision,operations}=JSON.parse(Buffer.from(process.argv[1],'base64'))
     const parent=p.dirname(path),file=p.resolve(path),root=fs.realpathSync('.')
     if(root!==expectedRoot||!file.startsWith(root+p.sep)||fs.realpathSync(parent)!==p.dirname(file))throw Error('Parent directory changed')
+    const lock=p.join(p.dirname(file),'.roppo-lock-'+crypto.createHash('sha256').update(p.basename(file).normalize('NFC').toLowerCase()).digest('hex'))
+    const lockFd=fs.openSync(lock,'wx',0o600)
+    try{
     if(revision==='new'){
       const newText=operations[0].text
       const temp=p.join(p.dirname(file),'.roppo-edit-'+crypto.randomUUID())
@@ -375,10 +155,11 @@ export async function editCommand(root: string, input: EditInput) {
       }finally{fs.closeSync(fd)}
     }
     console.log(JSON.stringify({path,revision:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')}))
+    }finally{fs.closeSync(lockFd);fs.unlinkSync(lock)}
   `
   const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'"
   const encoded = Buffer.from(
-    JSON.stringify({ expectedRoot: root, path: input.path, revision: input.revision, operations })
+    JSON.stringify({ expectedRoot: root, path, revision, operations })
   ).toString('base64')
   // WorkManager uses /bin/sh -c, whose single argument must fit in the host's exec limit.
   if (encoded.length + program.length > (process.platform === 'linux' ? 120_000 : 240_000))

@@ -1,3 +1,4 @@
+import type {OriginalQuote,OriginalRef} from './memory-originals.ts'
 import {resourcePage,memoryCapacity} from './execution-limits.ts'
 import {protocolBytes} from './context-budget.ts'
 import {z} from 'zod'
@@ -17,6 +18,7 @@ import {assertNoMemorySecret,memoryLearningSchema,type MemoryLearning} from './m
 import {HistoryCleanup,planHistory,planChatHistory,type CleanupReceipt,type HistoryPlan} from './history-cleanup.ts'
 import {detectExplicitMemory,renderMemory,type MemoryKind} from './vendor/weknora/primitives.ts'
 
+import {applyRetractions,type Retraction} from './roppo-memory-store.ts'
 const id=z.string().min(1).max(300)
 export const memoryCategories=['preference','fact','project_decision','method'] as const
 export type MemoryCategory=typeof memoryCategories[number]
@@ -25,7 +27,7 @@ export interface MemoryFact {id:string;revision:number;tenantId:string;scopeId:s
 export interface MemoryProjection extends MemoryFact {taskRecord?:{state:'open'|'completed'|'merged'|'closed'|'dropped'|'stopped';updatedAt:string;newerThanMemory:boolean};freshness:{status:'verified'|'unverified'|'unavailable'|'stale';capturedAt:number;checkedAt?:number;sourceVersions:{id:string;version:number}[]};access:{audienceEntry:string;sourceEntry:string;mode:'origin'|'published_revision';revision:number;shareId?:string}}
 export interface MemoryShare {id:string;factId:string;revision:number;targetEntry:string;active:boolean;expiresAt?:number;publishedAt?:number}
 export interface MemoryCapture {tenantId:string;scopeId:string;generation:number;epoch:number;sourceVersions:{id:string;version:number}[]}
-export interface ContextManifest {id:string;triggerId:string;actor:string;tenantId:string;scopeId:string;entryId:string;routerId:string;epoch:number;generation:number;facts:{id:string;revision:number}[];evidence:{id:string;version:number}[];inputEvidence?:{id:string;version:number}[];knowledge?:{documentId:string;revision:number}[];taskOwners:{id:string;epoch:number;dataRevision?:number}[];bytes:number;truncated:boolean;retrieval?:{status:string;reason?:string};at:number;backend:string;sessionKey:string}
+export interface ContextManifest {id:string;triggerId:string;actor:string;tenantId:string;scopeId:string;entryId:string;routerId:string;epoch:number;generation:number;facts:{id:string;revision:number}[];evidence:{id:string;version:number}[];inputEvidence?:{id:string;version:number}[];originals?:OriginalRef[];discussion?:string;knowledge?:{documentId:string;revision:number}[];taskOwners:{id:string;epoch:number;dataRevision?:number}[];bytes:number;truncated:boolean;retrieval?:{status:string;reason?:string};at:number;backend:string;sessionKey:string}
 const base={operationId:id,expectedRevision:z.number().int().min(0)}
 export const memoryCommandSchema=z.discriminatedUnion('action',[
  z.object({action:z.literal('remember'),...base,id:id.optional(),subject:id,content:z.string().min(1).max(memoryCapacity.noteCharacters),sourceIds:z.array(id).max(30),derivedFrom:z.array(id).max(20).default([]),relation:z.enum(['independent','joint']).default('joint'),visibility:z.enum(['group','private','task']).default('group'),ticketId:id.optional(),expiresAt:z.number().int().positive().optional(),candidate:z.boolean().default(true),kind:z.enum(['profile','preference','fact','task','interest']).default('fact'),category:z.enum(memoryCategories).optional(),importance:z.number().int().min(1).max(5).default(3),origin:z.enum(['explicit','manual','extracted','consolidated','experience']).optional(),learning:memoryLearningSchema.optional(),replaces:z.array(z.object({id,revision:z.number().int().positive()}).strict()).max(20).optional(),proposalAction:z.enum(['replace','forget']).default('replace'),topicAliases:z.array(z.string().min(1).max(100)).max(12).optional(),capture:z.object({tenantId:id,scopeId:id,generation:z.number(),epoch:z.number(),sourceVersions:z.array(z.object({id,version:z.number()}).strict())}).strict().optional()}).strict(),
@@ -45,7 +47,7 @@ export const memoryToolSpecs:ToolSpec[]=[{type:'function',name:'router_memory',d
 interface MemorySuppression {id:string;factId:string;scopeId:string;owner:string;subjectHash:string;contentHash:string;evidenceHashes:string[];evidenceIds:string[];dependencyIds:string[];topicHashes?:string[];revision:number;active:boolean;at:number}
 const suppressionHash=(s:string)=>stableDigest(s.normalize('NFKC').toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu,''))
 /** Append-only, content-free deletion fence survives restoring an older SQLite snapshot. */
-export interface Revocation {seq:number;previous:string;tenantId:string;scopeId:string;action:'forget'|'clear'|'source.delete'|'unshare'|'history.delete'|'history.extend'|'source.change'|'suppression.remove';id?:string;targetEntry?:string;generation:number;at:number;hash:string;cleanup?:HistoryPlan;scopeRepairOf?:string;sourceChange?:SourceChange&{sourceId:string};suppression?:MemorySuppression}
+export interface Revocation {roppo?:Retraction[];seq:number;previous:string;tenantId:string;scopeId:string;action:'forget'|'clear'|'source.delete'|'unshare'|'history.delete'|'history.extend'|'source.change'|'suppression.remove'|'roppo.retract';id?:string;targetEntry?:string;generation:number;at:number;hash:string;cleanup?:HistoryPlan;scopeRepairOf?:string;sourceChange?:SourceChange&{sourceId:string};suppression?:MemorySuppression}
 export function readRevocations(stateDir:string):Revocation[]{
  const file=join(stateDir,'memory-revocations.jsonl');if(!existsSync(file))return []
  const rows=readFileSync(file,'utf8').split('\n').filter(Boolean).map(l=>JSON.parse(l) as Revocation);let previous='',seq=0
@@ -56,6 +58,8 @@ export class RouterMemory {
  private readOnlyDepth=0
  private verifiedLedger?:{stamp:string;rows:Revocation[]}
  readonly cleanup:HistoryCleanup
+ recallOriginals?:(context:ScopeContext,query:string)=>OriginalQuote[]
+ validateOriginals?:(context:ScopeContext,refs:OriginalRef[])=>void
  recall?:(context:ScopeContext,query:string)=>{items:MemoryProjection[];status:string;reason?:string}
  onMutation?:()=>void
  learning?:(context:ScopeContext)=>{mode:string;enabled:boolean;coldStart:boolean}
@@ -211,6 +215,21 @@ export class RouterMemory {
   const entry=this.scopes.binding(e.entryId)
   const cutoff=this.store.get<any>('source-entry-state',entry.id)?.historyCutoff??0
   return this.scopes.sourceActive(entry)&&e.entryId===c.route.entryId&&e.capturedAt>cutoff&&(!entry.privateActor||entry.privateActor===c.actor)
+ }
+ originalVisible(e:MemoryEvidence,c:ScopeContext){return this.canEvidence(e,c)}
+ excludedOriginals(c:ScopeContext){
+  const excluded=new Set<string>(), hashes=new Set<string>()
+  const add=(id:string)=>{excluded.add(id);const parent=this.evidence(id)?.parentId;if(parent)excluded.add(parent)}
+  // Confirmed facts and every revision, dispute or withdrawal stay on their governed projection path.
+  const factSources=this.store.db.prepare(`SELECT DISTINCT json_extract(s.value,'$.id') AS id,json_extract(e.body,'$.parentId') AS parent
+   FROM records f JOIN json_each(f.body,'$.sources') s LEFT JOIN records e ON e.kind='memory-evidence' AND e.id=json_extract(s.value,'$.id')
+   WHERE f.kind IN ('memory-fact','memory-version') AND json_extract(f.body,'$.scopeId')=?`)
+  for(const row of factSources.iterate(c.route.scopeId)){excluded.add(String(row.id));if(row.parent)excluded.add(String(row.parent))}
+  for(const r of this.suppressionRecords())if(r.active!==false&&r.scopeId===c.route.scopeId){
+   for(const id of r.evidenceIds??[])add(id)
+   for(const hash of r.evidenceHashes??[])hashes.add(hash)
+  }
+  return (e:MemoryEvidence)=>excluded.has(e.id)||hashes.size>0&&hashes.has(suppressionHash(e.text))
  }
  private supported(f:MemoryFact,seen=new Set<string>()):boolean{
   if(seen.has(f.id))return false
@@ -436,7 +455,23 @@ export class RouterMemory {
    this.applyRevocation(r)
   }})
  }
+ retractRoppo(owner:string,changes:Retraction[]){
+  if(!changes.length)return
+  this.reconcile()
+  const previous=this.ledger().at(-1),scopeId='@chat:'+stableDigest(owner)
+  const body={seq:(previous?.seq??0)+1,previous:previous?.hash??'',tenantId:scopeId,scopeId,
+   at:Date.now(),generation:0,action:'roppo.retract' as const,roppo:changes}
+  const event={...body,hash:stableDigest(body)}
+  this.appendRevocation(event)
+  this.applyRevocation(event)
+ }
  private applyRevocation(r:Revocation){
+  if(r.action==='roppo.retract'){
+   if(!r.roppo?.length)throw Error('Missing Roppo revocation')
+   applyRetractions(this.store,r.roppo,r.seq)
+   this.store.put('memory-revocation-head','current',{seq:r.seq,hash:r.hash})
+   return
+  }
   if(r.suppression)this.store.put('memory-suppression',r.suppression.id,r.suppression)
   if(r.action==='suppression.remove'){const old=this.store.get<MemorySuppression>('memory-suppression',r.id!);if(old)this.store.put('memory-suppression',r.id!,{...old,active:false,revision:(old.revision??1)+1});this.store.put('memory-revocation-head','current',{seq:r.seq,hash:r.hash});return}
   if(r.action==='source.change'){this.applySourceChange(r);this.store.put('memory-revocation-head','current',{seq:r.seq,hash:r.hash});return}
@@ -467,7 +502,7 @@ export class RouterMemory {
   if(r.cleanup)this.cleanup.apply(r.cleanup)
   this.scopes.bump(r.tenantId);this.store.put('memory-revocation-head','current',{seq:r.seq,hash:r.hash})
  }
- build(c:ScopeContext,input:unknown,backend:string,inputBudget?:number):{input:string;manifest:ContextManifest}{
+ build(c:ScopeContext,input:unknown,backend:string,inputBudget?:number,originalMode:'include'|'omit'='include'):{input:string;manifest:ContextManifest}{
   this.scopes.assertCurrent(c);const s=this.scopes.scope(c.route.scopeId),required=JSON.stringify(input)
   const max=Math.min(inputBudget??s.contextBytes,s.contextBytes)
   if(Buffer.byteLength(required)>max)throw Error('Current request exceeds context budget; shorten it before retrying')
@@ -487,8 +522,19 @@ export class RouterMemory {
    const enriched=JSON.stringify({...JSON.parse(rendered),memory:{...JSON.parse(rendered).memory,personalization}})
    if(Buffer.byteLength(enriched)<=max)rendered=enriched
   }
+  const originals:OriginalRef[]=[]
+  const quoted:OriginalQuote[]=[]
+  for(const quote of originalMode==='include' ? this.recallOriginals?.(c,c.trigger.text.slice(0,512))??[] : []){
+   const envelope=JSON.parse(rendered)
+   envelope.memory.originals=[...quoted,quote]
+   const next=JSON.stringify(envelope)
+   if(Buffer.byteLength(next)>max){truncated=true;continue}
+   rendered=next;quoted.push(quote)
+   if(!originals.some(r=>r.id===quote.id))originals.push({id:quote.id,version:quote.version})
+  }
   if(Buffer.byteLength(rendered)>max)throw Error('Context budget is insufficient for the request envelope')
   const manifest:ContextManifest={id:'context-'+randomUUID(),triggerId:c.trigger.id,actor:c.actor,tenantId:c.route.tenantId,scopeId:s.id,entryId:c.route.entryId,routerId:s.routerId,epoch:c.route.epoch,generation:this.generation(s.id),facts:facts.map(f=>({id:f.id,revision:f.revision})),evidence:facts.flatMap(f=>f.sources.map(e=>({id:e.id,version:e.version}))),taskOwners:c.route.taskId?[{id:c.route.taskId,epoch:c.route.ownerEpoch!,dataRevision:this.scopes.ownership(c.route.taskId)?.dataRevision??1}]:[],bytes:Buffer.byteLength(rendered),truncated,retrieval:{status:retrieval.status,...(retrieval.reason?{reason:retrieval.reason}:{})},at:Date.now(),backend,sessionKey:stableDigest([s.routerId,c.route.entryId,c.route.discussion,c.route.epoch,backend])}
+  if(originals.length){manifest.originals=originals;manifest.discussion=c.route.discussion}
   this.store.put('context-manifest',manifest.id,manifest);return {input:rendered,manifest}
  }
  bindInputs(c:ScopeContext,manifest:ContextManifest,ids:string[]){
@@ -518,6 +564,11 @@ export class RouterMemory {
   target.facts=merge(target.facts,source.facts,x=>x.id)
   target.evidence=merge(target.evidence,source.evidence,x=>x.id)
   target.inputEvidence=merge(target.inputEvidence??[],source.inputEvidence??[],x=>x.id)
+  if(source.originals?.length){
+   if(target.actor!==source.actor||(target.discussion??this.store.get<{discussion:string}>('router-route',target.triggerId)?.discussion)!==source.discussion)throw Error('Original memory audience changed')
+   target.discussion=source.discussion
+   target.originals=merge(target.originals??[],source.originals,x=>x.id)
+  }
   target.knowledge=merge(target.knowledge??[],source.knowledge??[],x=>x.documentId)
   target.taskOwners=merge(target.taskOwners,source.taskOwners,x=>x.id)
   this.validate(target);this.store.put('context-manifest',target.id,target)
@@ -528,7 +579,8 @@ export class RouterMemory {
   const trigger=this.store.triggers.get(manifest.triggerId)
   if(!trigger)throw Error('Context source unavailable')
   this.scopes.assertTrigger(trigger)
-  const context:ScopeContext={trigger,actor:manifest.actor,route:{triggerId:trigger.id,discussion:trigger.source+':'+trigger.threads[0]!.id,entryId:manifest.entryId,tenantId:manifest.tenantId,scopeId:manifest.scopeId,routerId:manifest.routerId,epoch:manifest.epoch,bindingRevision:this.scopes.binding(manifest.entryId).revision}}
+  const context:ScopeContext={trigger,actor:manifest.actor,route:{triggerId:trigger.id,discussion:manifest.discussion??trigger.source+':'+trigger.threads[0]!.id,entryId:manifest.entryId,tenantId:manifest.tenantId,scopeId:manifest.scopeId,routerId:manifest.routerId,epoch:manifest.epoch,bindingRevision:this.scopes.binding(manifest.entryId).revision}}
+  if(manifest.originals?.length){if(!this.validateOriginals)throw Error('Original memory validator unavailable');this.validateOriginals(context,manifest.originals)}
   this.validateUse?.(context,manifest.facts,maintenance)
   this.validateKnowledge?.(context,manifest.knowledge??[])
   for(const ref of manifest.inputEvidence??[]){

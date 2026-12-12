@@ -1,3 +1,4 @@
+import {directConnectionEnabled} from './connector-config.ts'
 import {chatStatusTool} from './chat-status.ts'
 import {codeModeTool} from './code-mode.ts'
 import {evidenceTools} from './goal-evidence.ts'
@@ -14,8 +15,6 @@ import {memoryContexts} from './memory-workspace.ts'
 import {marketState} from './plugin-market-state.ts'
 import {viewCatalog} from './workspace-view-package.ts'
 import {backendPackages} from './backends/plugin-package.ts'
-import {bundledCLI} from './backends/bundled-opencode.ts'
-import {openCodeTools,supportsOpenCodeTools} from '../plugins/backend-opencode/native-tools.ts'
 import {isApiBackend} from './backend-config.ts'
 import {nativeToolFor} from './cli-native-tools.ts'
 import {verifyCliMcpGrant} from './cli-mcp-profile.ts'
@@ -45,7 +44,7 @@ function hostEntries(host:Runtime,owner:string,bridgeTools:CapabilityTool[]){
   function put(source:string,key:string,item:Omit<Entry,'id'|'source'>){
     const id=identifier(source,item.kind,key);rows.set(id,{...item,id,source})
   }
-  put('Roppo','operator',{kind:'mcp',name:'AgentHub MCP',status:'builtin',tools:bridgeTools,facts:['stdio'],roles:['Operator']})
+  put('Roppo','operator',{kind:'mcp',name:'Roppo MCP',status:'builtin',tools:bridgeTools,facts:['stdio'],roles:['Operator']})
   const router=config.execution.router
   const routerBackend=router?.backend??config.execution.roles.router??config.execution.backend
   const assigned=(role:{backend?:string;tools?:string[];toolConnections?:string[]},backend:string,key:'tools'|'toolConnections')=>role[key]??config.backends[backend]?.defaults?.[key]
@@ -61,6 +60,7 @@ function hostEntries(host:Runtime,owner:string,bridgeTools:CapabilityTool[]){
   for(const [id,c] of Object.entries(config.toolConnections)){
     const t=c.transport
     const roles=workers.filter(w=>w.state!=='retiring'&&w.state!=='paused'&&assigned(w,w.backend,'toolConnections')?.includes(id)&&(t.kind!=='cli-mcp'||t.workers.includes(w.id))).map(w=>w.id)
+    if(directConnectionEnabled(config,id))roles.unshift('Direct')
     let valid=c.enabled
     if(valid&&t.kind==='cli-mcp')try{verifyCliMcpGrant(t,c.allowedTools)}catch{valid=false}
     put('Roppo','connection/'+id,{kind:t.kind==='plugin'?'tool':'mcp',name:c.label??id,sourceGroup:t.kind==='cli-mcp'?clientGroup(t.cli==='claude'?'claude-code':t.cli):undefined,status:!c.enabled?'disabled':valid?'configured':'unavailable',tools:c.allowedTools.map(name=>({name})),facts:[id,t.kind,...(t.kind==='cli-mcp'?[t.cli,t.server]:[])],roles,inspectable:valid})
@@ -103,21 +103,8 @@ function hostEntries(host:Runtime,owner:string,bridgeTools:CapabilityTool[]){
   const backends=new Set([...Object.keys(config.backends),config.execution.backend,routerBackend,...workers.map(w=>w.backend)])
   for(const id of backends){
     const d=config.backends[id],native=nativeToolFor(d)
-    const manifest=d?.kind==='plugin'?packages.get(d.plugin)?.manifest:undefined
-    if(manifest&&supportsOpenCodeTools(manifest)){
-      const roles=workers.filter(w=>w.backend===id&&w.state!=='paused'&&w.state!=='retiring'&&assigned(w,id,'tools')===undefined).map(w=>w.id)
-      for(const name of openCodeTools(config.work.network,supportsOpenCodeTools(manifest,3)))put('CLI · '+id,name,{kind:'tool',name,status:roles.length?'conditional':'disabled',roles,version:manifest.version})
-      continue
-    }
     const roles=workers.filter(w=>w.backend===id&&w.nativeTool===native&&w.state!=='paused'&&w.state!=='retiring').map(w=>w.id)
     if(native)put('CLI · '+id,native,{kind:'tool',name:native,status:roles.length?'conditional':'disabled',roles})
-  }
-  const eligible=[...backends].filter(id=>{const d=config.backends[id];return d&&isApiBackend(d)&&!d.images})
-  if(eligible.length&&bundledCLI){
-    const roles=workers.filter(w=>eligible.includes(w.backend)&&w.state!=='paused'&&w.state!=='retiring'&&assigned(w,w.backend,'tools')===undefined).map(w=>w.id)
-    for(const name of openCodeTools(config.work.network)){
-      put('OpenCode harness',name,{kind:'tool',name,status:roles.length&&config.work.sandboxDriver!=='disabled'?'conditional':'disabled',roles,version:bundledCLI.cliVersion,facts:eligible.map(id=>config.backends[id]?.label??id)})
-    }
   }
   const managedTools=[...rows.values()].filter(e=>e.source==='Roppo'&&e.kind==='tool'&&e.roles?.length&&e.status==='conditional')
   const bridgeFor=(source:string,name:string,roles:string[],enabled:boolean)=>{
@@ -126,17 +113,16 @@ function hostEntries(host:Runtime,owner:string,bridgeTools:CapabilityTool[]){
     put(source,'bridge/'+name,{kind:'mcp',name,status:enabled&&tools.size?'conditional':'disabled',roles,tools:[...tools.values()]})
   }
   const roleIds=(id:string)=>[...(id===routerBackend?['Router']:[]),...workers.filter(w=>w.backend===id&&w.state!=='paused'&&w.state!=='retiring').map(w=>w.id)]
-  if(eligible.length&&bundledCLI)bridgeFor('OpenCode harness','roppo',eligible.flatMap(roleIds),config.work.sandboxDriver!=='disabled')
   for(const id of backends){
     const d=config.backends[id],roles=roleIds(id),source='CLI · '+id
     if(d?.kind==='codex'||id==='codex'&&!d||d?.kind==='plugin'&&d.plugin==='codex-cli'){
       if(roles.includes('Router'))bridgeFor(source,'roppo-router',['Router'],true)
       if(roles.some(r=>r!=='Router'))bridgeFor(source,'roppo-worker',roles.filter(r=>r!=='Router'),true)
-    }else if(d?.kind==='plugin'&&['gemini-cli','claude-code','opencode-cli'].includes(d.plugin))bridgeFor(source,'roppo',roles,true)
+    }else if(d?.kind==='plugin'&&['gemini-cli','claude-code'].includes(d.plugin))bridgeFor(source,'roppo',roles,true)
   }
   return rows
 }
-interface ExternalCache {controller:AbortController;revision:number;started:number;pending:boolean;profile:ReturnType<typeof profileInventory>;native:Map<string,CodexInventory>}
+interface ExternalCache {ready?:Promise<void>;controller:AbortController;revision:number;started:number;pending:boolean;profile:ReturnType<typeof profileInventory>;native:Map<string,CodexInventory>}
 function canonicalProject(path:string){
   try{return realpathSync(path)}catch{return path}
 }
@@ -150,12 +136,12 @@ export class CapabilityLibrary {
     const profile=profileInventory(host.config,this.home,endpoint,this.env)
     const cache:ExternalCache={controller:new AbortController(),revision:rev,started:now,pending:!!profile.native.length,profile,native:new Map()}
     this.external.set(host,cache)
-    void Promise.all(profile.native.map(async p=>{
+    cache.ready=Promise.all(profile.native.map(async p=>{
       const previous=old?.revision===rev?old.native.get(p.source):undefined
       const update=(v:CodexInventory)=>cache.native.set(p.source,withPreviousCatalog(v,previous))
       if(previous)update({entries:[],warnings:[],complete:[]})
       try{update(await codexInventory({...p,signal:cache.controller.signal},update))}catch{update({entries:[],warnings:[p.source],complete:[]})}
-    })).finally(()=>{cache.pending=false})
+    })).then(()=>{cache.pending=false})
     return cache
   }
   close(host:Runtime){this.external.get(host)?.controller.abort();this.external.delete(host)}
@@ -186,6 +172,15 @@ export class CapabilityLibrary {
     if(!instructions?.trim())return
     return {id:item.id,name:item.name,instructions,...(item.skillFile?{file:item.skillFile}:{})}
   }
+  async roleSkill(host:Runtime,endpoint:string,project:string|undefined,key:string):Promise<SelectedChatSkill|undefined>{
+    const configured=teamSkillEntries(host.config).find(entry=>entry.id===key || entry.name===key)
+    const content=configured?.content?.()
+    if(configured && content?.trim())return {id:configured.id,name:configured.name,instructions:content}
+    const cache=this.catalogs(host,endpoint,false)
+    await cache.ready
+    const matches=this.chatSkills(host,endpoint,project).items.filter(item=>item.id===key || item.name===key)
+    return matches.length===1 ? this.chatSkill(host,endpoint,project,matches[0]!.id) : undefined
+  }
   async read(host:Runtime,owner:string,endpoint:string,opts:{id?:string;inspect?:boolean;refresh?:boolean}={}){
     const external=this.catalogs(host,endpoint,!!opts.refresh)
     const all=hostEntries(host,owner,await (bridge??=bridgeCatalog().catch(e=>{bridge=undefined;throw e})))
@@ -202,7 +197,7 @@ export class CapabilityLibrary {
       const item={...fields,sourceGroup:groupOf(entry)}
       if(opts.inspect&&item.inspectable){
         const key=Object.keys(host.config.toolConnections).find(id=>identifier('Roppo',item.kind,'connection/'+id)===item.id)
-        if(key)try{return {...item,tools:(await host.toolConnections.inspect(key)).map(toolInfo),status:'connected'}}catch{return {...item,status:'unavailable'}}
+        if(key)try{return {...item,tools:(await host.connectorMcp.inspectConfigured(host,key)).map(toolInfo),status:'connected'}}catch{return {...item,status:'unavailable'}}
       }
       const body=content?.()
       return {...item,body,...(content&&body===undefined?{status:'unavailable'}:{})}

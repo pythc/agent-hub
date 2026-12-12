@@ -16,7 +16,7 @@ def verify_shortcuts(browser, platform, modifier, label, reply_count):
     name, value = info['cookie'].split('=', 1)
     context.add_cookies([{'name': name, 'value': value, 'url': base}])
     context.add_init_script(
-        "localStorage.setItem('agenthub.configuration.language', 'zh-CN');"
+        "localStorage.setItem('roppo.configuration.language', 'zh-CN');"
         f"Object.defineProperty(navigator, 'platform', {{value: {json.dumps(platform)}}});"
     )
     chat = context.new_page()

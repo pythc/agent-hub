@@ -1,12 +1,14 @@
-import {it,expect,afterEach} from 'vitest'
-import {generateKeyPairSync,sign,createHash} from 'node:crypto'
-import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs'
+import {it,expect,afterEach,vi} from 'vitest'
+import {generateKeyPairSync,sign,createHash,randomBytes,randomUUID} from 'node:crypto'
+import {mkdirSync,mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {SubscriptionAccounts} from '../src/backends/subscription.ts'
 import {readResponsesStream} from '../src/backends/api.ts'
 import {BackendRegistry} from '../src/backends/registry.ts'
 import {configSchema} from '../src/config.ts'
+import {Runtime} from '../src/runtime.ts'
+import sharp from 'sharp'
 const roots:string[]=[],accounts:SubscriptionAccounts[]=[]
 afterEach(()=>{for(const a of accounts.splice(0))a.close();for(const r of roots.splice(0))rmSync(r,{recursive:true,force:true})})
 function stream(text:string,chunk=3){const b=Buffer.from(text);let i=0;return new ReadableStream<Uint8Array>({pull(c){if(i===b.length){c.close();return}c.enqueue(b.subarray(i,Math.min(b.length,i+chunk)));i=Math.min(b.length,i+chunk)}}).getReader()}
@@ -68,3 +70,243 @@ it('requires a subscription owner and explicit background authorization before i
  const registry=new BackendRegistry(c,{get:()=>undefined,put:()=>{}})
  await expect(registry.run({cwd:'/tmp',input:'test',instructions:'test',schema:{},principal:{source:'local',actor:'bob'}})).rejects.toThrow('owner')
 })
+
+async function ordinarySubscriptionChat(){
+ const f=fixture(),{callback}=await f.login()
+ expect((await fetch(callback)).status).toBe(200)
+ const cwd=join(f.root,'workspace')
+ mkdirSync(cwd)
+ const host=new Runtime(configSchema.parse({
+  stateDir:f.root,
+  backends:{plan:{kind:'openai-responses',baseUrl:'https://api.openai.com/v1',model:'sol',
+   parameters:{temperature:0,reasoning:{effort:'low'}},
+   subscription:{provider:'chatgpt',account:'personal',owner:{source:'local',actor:'operator'},backgroundAuthorized:true}}},
+  execution:{backend:'codex',workers:[]},
+  sources:[{id:'local',kind:'local',cwd,allowedActors:['operator'],workspace:{mode:'source'}}],
+ }))
+ return host
+}
+
+function catalogFixture(){
+ return Response.json({models:[
+  {slug:'other',context_window:250000},
+  {slug:'sol',context_window:500000,max_context_window:872000},
+ ]})
+}
+
+function stubSubscriptionFetch(infer:(url:URL|string,init:RequestInit)=>Promise<Response>,models=catalogFixture){
+ vi.stubGlobal('fetch',async(url:URL|string,init:RequestInit)=>{
+  if(String(url)==='https://api.openai.com/v1/models'){
+   expect(new Headers(init.headers).get('authorization')).toBe('Bearer synthetic-access')
+   return models()
+  }
+  return infer(url,init)
+ })
+}
+
+it.each(['original','preview','text-only'] as const)('reads a ChatGPT subscription attachment with %s image input',async mode=>{
+ const host=await ordinarySubscriptionChat()
+ const original=mode==='preview'
+  ? await sharp(randomBytes(640*480*3),{raw:{width:640,height:480,channels:3}}).png().toBuffer()
+  : await sharp({create:{width:40,height:30,channels:3,background:'#168559'}}).png().toBuffer()
+ const chat=host.chat.chooseDirectModel(undefined,'owner',{backendId:'plan'}),id=randomUUID()
+ const attachment=await host.chat.uploads.upload(chat.id,'owner',id,{name:'sample.png',mimeType:'image/png'},(async function*(){yield original})())
+ const call={type:'function_call',namespace:'roppo',call_id:'read-image',name:'direct_attachment',arguments:JSON.stringify({id})}
+ const wire:any[]=[]
+ const completed=(output:unknown[])=>new Response(
+  'data: '+JSON.stringify({type:'response.completed',response:{status:'completed',output}})+'\n\n',
+  {headers:{'content-type':'text/event-stream'}},
+ )
+ stubSubscriptionFetch(async(_url,init)=>{
+  wire.push(JSON.parse(String(init.body)))
+  if(wire.length===1)return completed([call])
+  return completed([{type:'message',role:'assistant',content:[{type:'output_text',text:'Attachment checked.'}]}])
+ },()=>Response.json({models:[
+  {slug:'other',input_modalities:['text','image']},
+  {slug:'sol',context_window:500000,input_modalities:mode==='text-only'?['text']:['text','image']},
+ ]}))
+ try{
+  expect(host.config.backends.plan).toMatchObject({images:false})
+  const {runId}=host.chat.send(chat.id,'owner',{text:'Open the attached image.',attachments:[id],clientMessageId:'fixture-image'})
+  await expect.poll(async()=>{
+   await host.tick()
+   return host.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+runId)
+  },{timeout:6000}).toMatchObject({state:'done'})
+  expect(wire).toHaveLength(2)
+  expect(wire[0].tools[0].tools).toContainEqual(expect.objectContaining({name:'direct_attachment'}))
+  expect(JSON.stringify(wire[0].input)).not.toContain(original.toString('base64'))
+  const output=wire[1].input.find((item:any)=>item.type==='function_call_output'&&item.call_id===call.call_id).output
+  const image=output.find((item:any)=>item.type==='input_image')
+  if(mode==='original')expect(image?.image_url).toBe('data:image/png;base64,'+original.toString('base64'))
+  else if(mode==='preview'){
+   expect(image?.image_url,JSON.stringify(output).slice(0,400)).toMatch(/^data:image\/webp;base64,/)
+   expect(Buffer.byteLength(image.image_url)).toBeLessThan(512*1024)
+   expect((await sharp(Buffer.from(image.image_url.split(',')[1],'base64')).metadata()).format).toBe('webp')
+  }else{
+   expect(image).toBeUndefined()
+   expect(output[0].text).toContain('without image support')
+  }
+  expect(host.chat.view(chat.id,'owner').messages.at(-1)?.text).toBe('Attachment checked.')
+  expect(host.chat.uploads.downloadVersion(chat.id,'owner',id,attachment.reference!.sha256!).content).toEqual(original)
+ }finally{
+  vi.unstubAllGlobals()
+  await host.close()
+ }
+},15000)
+
+it.each(['none', 'connect', 'stream', 'catalog unavailable'] as const)(
+ 'runs ordinary subscription Chat and preserves completed tool results (%s)',
+ async fault=>{
+ const host=await ordinarySubscriptionChat()
+ const requests:{url:string;authorization:string|null;body:any;wire:string}[]=[]
+ const retry=fault==='connect'||fault==='stream'
+ let catalogRequests=0
+ const call={type:'function_call',namespace:'roppo',call_id:'read-fixture',name:'direct_read',arguments:'{"path":"note.txt"}'}
+ stubSubscriptionFetch(async(url,init)=>{
+  const wire=String(init.body)
+  requests.push({url:String(url),authorization:new Headers(init.headers).get('authorization'),body:JSON.parse(wire),wire})
+  if(requests.length===2 && fault==='connect')throw new TypeError('Simulated connection reset')
+  if(requests.length===2 && fault==='stream')
+   return new Response('data: {"type":"response.created"}\n\n',{headers:{'content-type':'text/event-stream'}})
+  const output=requests.length===1?[call]:[{type:'message',role:'assistant',content:[{type:'output_text',text:'I read the subscription fixture.'}]}]
+  const usage={input_tokens:requests.length*24,output_tokens:5}
+  const frame=new TextEncoder().encode('data: '+JSON.stringify({type:'response.completed',response:{status:'completed',output,usage}})+'\n\n')
+  // Real subscription responses sometimes omit this header. A byte body preserves its absence.
+  return new Response(frame,requests.length===1?undefined:{headers:{'content-type':'text/event-stream'}})
+ },()=>{
+  catalogRequests++
+  return fault==='catalog unavailable'?Response.json({}, {status:503}):catalogFixture()
+ })
+ try {
+  const chat=host.chat.chooseDirectModel(undefined,'owner',{backendId:'plan'})
+  const directory=await host.chat.prepareWorkbench(chat.id,'owner')
+  writeFileSync(join(directory,'note.txt'),'subscription fixture marker')
+  const {runId}=host.chat.send(chat.id,'owner',{text:'Read the fixture note.',clientMessageId:'fixture-read'})
+  await expect.poll(async()=>{
+   await host.tick()
+   return host.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+runId)
+  },{timeout:5000}).toMatchObject({state:'done'})
+  expect(requests).toHaveLength(retry?3:2)
+  if(retry){
+   expect(requests[2]!.wire).toBe(requests[1]!.wire)
+   expect(host.store.db.prepare("SELECT json_extract(body,'$.scope') AS scope FROM audit WHERE json_extract(body,'$.type')='model.retry'").all())
+    .toEqual([{scope:'inference'}])
+  }
+  for(const request of requests){
+   expect(request).toMatchObject({url:'https://api.openai.com/v1/responses',authorization:'Bearer synthetic-access',
+    body:{model:'sol',store:false,stream:true,reasoning:{effort:'low'}}})
+   expect(Array.isArray(request.body.input)).toBe(true)
+   expect(request.body).not.toHaveProperty('max_output_tokens')
+   expect(request.body).not.toHaveProperty('temperature')
+   expect(request.body.tools).toMatchObject([{type:'namespace',name:'roppo',tools:expect.arrayContaining([expect.objectContaining({type:'function',name:'direct_read'})])}])
+  }
+  expect(requests[1]!.body.input).toContainEqual(call)
+  expect(requests[1]!.body.input).toContainEqual({type:'function_call_output',namespace:'roppo',call_id:call.call_id,name:call.name,
+   output:[{type:'input_text',text:expect.stringContaining('subscription fixture marker')}]})
+  expect(host.store.list('backend-binding')).toMatchObject([{id:'plan',harnessMode:'model-api'}])
+  expect(host.store.list<{name:string;runId:string}>('chat-call').filter(item=>item.runId===runId&&item.name==='direct_read'))
+   .toHaveLength(1)
+  expect(host.chat.view(chat.id,'owner').messages.at(-1)?.text).toBe('I read the subscription fixture.')
+  const reading=host.chat.contextUsage(chat.id,'owner')
+  expect(reading).toMatchObject({inputTokens:requests.length*24,capacity:fault==='catalog unavailable'?null:500000})
+  expect(catalogRequests).toBe(1)
+  if(fault==='none'){
+   // Reopen a conversation with a reading saved before subscription capacity was recorded.
+   const receipt=host.store.get<Record<string,unknown>>('agent-configuration',reading.activity!)!
+   host.store.put('agent-configuration',reading.activity!,{...receipt,contextWindows:{}})
+   await expect(host.chat.contextUsageWithCatalog(chat.id,'owner')).resolves.toMatchObject({inputTokens:48,capacity:500000})
+   await expect(host.chat.contextUsageWithCatalog(chat.id,'owner',reading.activity!)).resolves.toMatchObject({inputTokens:48,capacity:null})
+   const account=join(host.config.stateDir,'subscription-accounts/personal.json')
+   const saved=JSON.parse(readFileSync(account,'utf8'))
+   writeFileSync(account,JSON.stringify({...saved,access_token:undefined}))
+   await expect(host.chat.contextUsageWithCatalog(chat.id,'owner')).resolves.toMatchObject({inputTokens:48,capacity:null})
+   expect(catalogRequests).toBe(1)
+  }
+ } finally {
+  vi.unstubAllGlobals()
+  await host.close()
+ }
+},10000)
+
+it.each([
+ { name:'visible output', event:{type:'response.output_text.delta', delta:'partial reply'}, attempts:1 },
+ { name:'reported usage', event:{type:'response.created', response:{usage:{input_tokens:23, output_tokens:0}}}, attempts:1 },
+ { name:'an exhausted connection retry budget', event:undefined, attempts:4 },
+])('does not replay an ordinary subscription chat after $name',async({event,attempts})=>{
+ const host=await ordinarySubscriptionChat()
+ const sent:string[]=[]
+ stubSubscriptionFetch(async(_url,init)=>{
+  sent.push(String(init.body))
+  if(!event)throw new TypeError('Simulated connection reset')
+  return new Response('data: '+JSON.stringify(event)+'\n\n',{headers:{'content-type':'text/event-stream'}})
+ })
+ try {
+  const chat=host.chat.chooseDirectModel(undefined,'owner',{backendId:'plan'})
+  const {runId}=host.chat.send(chat.id,'owner',{text:'Answer once.',clientMessageId:'fixture-no-replay'})
+  await expect.poll(async()=>{
+   await host.tick()
+   return host.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+runId)
+  },{timeout:12000}).toMatchObject({state:'failed',error:'connection_network_failed'})
+  expect(sent).toHaveLength(attempts)
+  expect(new Set(sent).size).toBe(1)
+  const retries=host.store.db.prepare("SELECT json_extract(body,'$.scope') AS scope FROM audit WHERE json_extract(body,'$.type')='model.retry'").all()
+  expect(retries).toEqual(Array.from({length:attempts-1},()=>({scope:'inference'})))
+ } finally {
+  vi.unstubAllGlobals()
+  await host.close()
+ }
+},15000)
+
+it('cancels an ordinary subscription chat during inference backoff',async()=>{
+ const host=await ordinarySubscriptionChat()
+ const fetch=vi.fn(async()=>{throw new TypeError('Simulated connection reset')})
+ stubSubscriptionFetch(fetch)
+ try {
+  const chat=host.chat.chooseDirectModel(undefined,'owner',{backendId:'plan'})
+  const {runId}=host.chat.send(chat.id,'owner',{text:'Stop during retry.',clientMessageId:'fixture-cancel-retry'})
+  await expect.poll(async()=>{
+   await host.tick()
+   return host.store.db.prepare("SELECT 1 AS queued FROM audit WHERE json_extract(body,'$.scope')='inference'").get()
+  },{interval:10,timeout:4500}).toEqual({queued:1})
+  await host.chat.cancel(chat.id,'owner',runId)
+  expect(host.store.db.prepare('SELECT state FROM jobs WHERE id=?').get('direct:'+runId))
+   .toEqual({state:'cancelled'})
+  expect(fetch).toHaveBeenCalledTimes(1)
+ } finally {
+  vi.unstubAllGlobals()
+  await host.close()
+ }
+})
+
+it('retries a parent inference after a completed assistant without creating another assistant',async()=>{
+ const host=await ordinarySubscriptionChat()
+ const sent:string[]=[]
+ const toolCall={type:'function_call',namespace:'roppo',call_id:'delegate-once',name:'direct_delegate',
+  arguments:JSON.stringify({tasks:[{title:'Verify marker',task:'Report the fixture marker.',files:[]}]})}
+ const answer=(text:string)=>{return {type:'message',role:'assistant',content:[{type:'output_text',text}]}}
+ stubSubscriptionFetch(async(_url,init)=>{
+  sent.push(String(init.body))
+  if(sent.length===3)throw new TypeError('Simulated parent connection reset')
+  const output=sent.length===1?[toolCall]:[answer(sent.length===2?'Marker confirmed.':'Assistant confirmed the marker.')]
+  const frame={type:'response.completed',response:{status:'completed',output}}
+  return new Response('data: '+JSON.stringify(frame)+'\n\n',{headers:{'content-type':'text/event-stream'}})
+ })
+ try{
+  const chat=host.chat.chooseDirectModel(undefined,'owner',{backendId:'plan'})
+  const {runId}=host.chat.send(chat.id,'owner',{text:'Ask one assistant to confirm the marker.',
+   clientMessageId:'fixture-assistant-once',allowSubagents:true})
+  await expect.poll(async()=>{
+   await host.tick()
+   return host.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+runId)
+  },{timeout:6000}).toMatchObject({state:'done'})
+  expect(sent).toHaveLength(4)
+  expect(sent[2]).toContain('Marker confirmed.')
+  expect(sent[3]).toBe(sent[2])
+  expect(host.work.list('direct:'+runId).filter(work=>work.kind==='agent'))
+   .toMatchObject([{state:'completed'}])
+  expect(host.chat.view(chat.id,'owner').messages.at(-1)?.text).toBe('Assistant confirmed the marker.')
+ }finally{
+  vi.unstubAllGlobals()
+  await host.close()
+ }
+},10000)

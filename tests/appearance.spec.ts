@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AppearanceMode, AppearanceSettings, AppearanceUpdate } from '../web/chat/appearance-store.ts'
 
 const source = readFileSync(new URL('../src/ui/theme-init.js', import.meta.url), 'utf8')
-const key = 'agenthub.configuration.appearance'
-const legacyKey = 'agenthub.configuration.theme'
+const key = 'roppo.configuration.appearance'
+const legacyKey = 'roppo.configuration.theme'
 
 type Runtime = {
   getSnapshot(): AppearanceSettings
@@ -22,7 +22,7 @@ type Runtime = {
 }
 
 // The bootstrap only needs root attributes and a style node; no layout or DOM renderer is simulated.
-function boot(storage = new Map<string, string>(), dark = false, reducedMotion = false) {
+function boot(storage = new Map<string, string>(), dark = false, reducedMotion = false, appearanceScope?: 'settings') {
   const window = new EventTarget() as EventTarget & { roppoAppearance: Runtime }
   const root = { dataset: {} as Record<string, string>, lang: 'en', toggleAttribute: vi.fn() }
   const style = { id: '', textContent: '' }
@@ -33,7 +33,10 @@ function boot(storage = new Map<string, string>(), dark = false, reducedMotion =
   window.addEventListener('roppo:appearancechange', changes)
   runInNewContext(source, {
     window, Event,
-    document: { documentElement: root, head: { append() {} }, createElement: () => style },
+    document: {
+      documentElement: root, currentScript: { dataset: { appearanceScope } },
+      head: { append() {} }, createElement: () => style,
+    },
     localStorage: { getItem: (name: string) => storage.get(name) ?? null, setItem: writes },
     matchMedia: (query: string) => query.includes('color-scheme') ? scheme : motion,
   })
@@ -46,15 +49,28 @@ function boot(storage = new Map<string, string>(), dark = false, reducedMotion =
 }
 
 describe('appearance persistence and system preferences', () => {
+  it('inherits existing settings without overwriting new preferences or copying unrelated storage', () => {
+    const storage = new Map([
+      ['agenthub.configuration.theme', 'dark'], ['agenthub.configuration.language', 'en'],
+      ['agenthub.configuration.appearance-skins', '[]'], ['agenthub.entry.role', 'operator'],
+      ['roppo.configuration.language', 'zh-CN'], ['agenthub.other', 'private'],
+    ])
+    expect(boot(storage).runtime.getSnapshot().mode).toBe('dark')
+    expect(storage.get('roppo.configuration.language')).toBe('zh-CN')
+    expect(storage.get('roppo.configuration.appearance-skins')).toBe('[]')
+    expect(storage.get('roppo.entry.role')).toBe('operator')
+    expect(storage.has('roppo.other')).toBe(false)
+    expect(boot(storage).writes).not.toHaveBeenCalled()
+  })
   it('migrates the legacy dark choice once while preserving unrelated preferences', () => {
-    const storage = new Map([[legacyKey, 'dark'], ['agenthub.configuration.language', 'zh-CN']])
+    const storage = new Map([[legacyKey, 'dark'], ['roppo.configuration.language', 'zh-CN']])
     const first = boot(storage)
     expect(first.runtime.getSnapshot().mode).toBe('dark')
     expect(first.root.dataset.theme).toBe('dark')
     expect(JSON.parse(storage.get(key)!)).toMatchObject({ version: 1, mode: 'dark' })
     expect(first.writes).toHaveBeenCalledExactlyOnceWith(key, expect.any(String))
     expect(storage.get(legacyKey)).toBe('dark')
-    expect(storage.get('agenthub.configuration.language')).toBe('zh-CN')
+    expect(storage.get('roppo.configuration.language')).toBe('zh-CN')
     expect(boot(storage).writes).not.toHaveBeenCalled()
   })
 
@@ -80,6 +96,18 @@ describe('appearance persistence and system preferences', () => {
     expect(second.writes).not.toHaveBeenCalled()
     expect(second.changes).toHaveBeenCalledOnce()
     expect(boot(storage).runtime.getSnapshot()).toEqual(first.runtime.getSnapshot())
+  })
+
+  it('changes the settings panel theme without recoloring the existing workspace', () => {
+    const storage = new Map<string, string>()
+    const panel = boot(storage, false, false, 'settings')
+    panel.runtime.setAppearance(previous => ({ ...previous, mode: 'dark', motion: 'on', uiSize: 16,
+      profiles: { ...previous.profiles, dark: { ...previous.profiles.dark, foreground: '#efe6fc' } },
+    }))
+    expect(panel.root.dataset).toEqual({ settingsTheme: 'dark', settingsDensity: 'comfortable' })
+    expect(panel.root.toggleAttribute).toHaveBeenLastCalledWith('data-settings-reduced-motion', true)
+    expect(panel.style.textContent).toBe('')
+    expect(boot(storage).root.dataset.theme).toBe('dark')
   })
 
   it('adapts user message bubbles to a custom palette and restores the original default colors', () => {

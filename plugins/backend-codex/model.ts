@@ -49,7 +49,7 @@ export const nativeContextProfile=1
 export async function probeCodexAccount(binary:string,args:string[]=[]){
  const client=new AppServer(binary,args,process.cwd())
  const timer=setTimeout(()=>client.fail(new BackendAdapterError('transient',{operation:'probe',reason:'timeout'})),60000)
- try{await client.call('initialize',{clientInfo:{name:'agent-hub',version:'0.10.0'}});client.notify('initialized');return await client.call('account/read',{refreshToken:false})}
+ try{await client.call('initialize',{clientInfo:{name:'roppo',version:'0.10.0'}});client.notify('initialized');return await client.call('account/read',{refreshToken:false})}
  finally{clearTimeout(timer);await client.close()}
 }
 
@@ -69,7 +69,7 @@ export class CodexModel implements Model {
     const client=new AppServer(this.config.codex,this.extraArgs,cwd,undefined,undefined,undefined,this.environment)
     const timer=setTimeout(()=>client.fail(Error('Expose deadline exceeded')),20000)
     try{
-      await client.call('initialize',{clientInfo:{name:'agent-hub',version:'0.10.0'}})
+      await client.call('initialize',{clientInfo:{name:'roppo',version:'0.10.0'}})
       client.notify('initialized')
       await client.call('thread/unarchive',{threadId})
     }finally{clearTimeout(timer);await client.close()}
@@ -77,14 +77,14 @@ export class CodexModel implements Model {
   async history(threadId:string,cwd:string):Promise<any>{
     const client=new AppServer(this.config.codex,this.extraArgs,cwd,undefined,undefined,undefined,this.environment)
     const timer=setTimeout(()=>client.fail(Error('History deadline exceeded')),20000)
-    try{await client.call('initialize',{clientInfo:{name:'agent-hub',version:'0.10.0'}});client.notify('initialized');return (await client.call('thread/read',{threadId,includeTurns:true})).thread}
+    try{await client.call('initialize',{clientInfo:{name:'roppo',version:'0.10.0'}});client.notify('initialized');return (await client.call('thread/read',{threadId,includeTurns:true})).thread}
     finally{clearTimeout(timer);await client.close()}
   }
   async purge(threadId:string,cwd:string){
     const client=new AppServer(this.config.codex,this.extraArgs,cwd,undefined,undefined,undefined,this.environment)
     const timer=setTimeout(()=>client.fail(Error('History deletion deadline exceeded')),20000)
     try{
-      await client.call('initialize',{clientInfo:{name:'agent-hub',version:'0.10.0'},capabilities:{experimentalApi:true}});client.notify('initialized')
+      await client.call('initialize',{clientInfo:{name:'roppo',version:'0.10.0'},capabilities:{experimentalApi:true}});client.notify('initialized')
       let path:string|undefined
       try{path=(await client.call('thread/read',{threadId,includeTurns:false})).thread.path}catch(error){if(!/not found|no rollout|does not exist|thread not loaded/i.test(String(error)))throw error}
       try{await client.call('thread/delete',{threadId})}catch(error){if(path||!/no rollout found for thread id|thread not found/i.test(String(error)))throw error}
@@ -99,7 +99,7 @@ export class CodexModel implements Model {
     const client=new AppServer(this.config.codex,this.extraArgs,process.cwd(),undefined,undefined,undefined,this.environment)
     const timer=setTimeout(()=>client.fail(Error('Model catalog deadline exceeded')),20000)
     try{
-      await client.call('initialize',{clientInfo:{name:'agent-hub',version:'0.10.0'}});client.notify('initialized')
+      await client.call('initialize',{clientInfo:{name:'roppo',version:'0.10.0'}});client.notify('initialized')
       const current=(await client.call('config/read',{includeLayers:false})).config.model_provider??'openai'
       if(provider&&!['codex',current].includes(provider))throw Error('Only the configured Codex provider catalog is available: '+current)
       return {...await client.call('model/list',{}),provider:current}
@@ -130,7 +130,7 @@ export class CodexModel implements Model {
         try{result=await invoke!(name,args,callId)}catch(error){result={success:false,contentItems:[{type:'inputText',text:String(error).slice(0,1000)}]}}
         if(request.contextBudget&&protocolBytes(result)>request.contextBudget.toolReserveBytes){
           if(!request.retainToolResult)throw Error('A durable receipt store is required for an oversized native tool result')
-          result=receiptReference(result,await request.retainToolResult(callId,result),request.tools?.some(t=>t.name==='router_read')?'router_read':'superagent_read')
+          result=receiptReference(result,await request.retainToolResult(callId,result),request.tools?.some(t=>t.name==='router_read')?'router_read':'resource_read')
         }
         if(pending)context.toolResult(pending,result)
         try{check('tool_receipt')}catch(error){exceeded(error)}
@@ -140,7 +140,7 @@ export class CodexModel implements Model {
     const search=request.nativeTool==='cached-web-search'?'cached':'disabled'
     let workerPatch:string|undefined
     let possibleNativeEffect=false
-    const client = new AppServer(this.config.codex, [...this.extraArgs,...(request.managed?[...managedStartup,'-c','web_search='+JSON.stringify(search)]:[])], request.cwd,request.onHumanRequest,request.onProgress,guardedTool,this.environment,request.onOutput,(method,params)=>{
+    const client = new AppServer(this.config.codex, [...this.extraArgs,...(request.managed?[...managedStartup,'-c','web_search='+JSON.stringify(search)]:[])], request.cwd,request.onHumanRequest,request.onProgress,guardedTool,this.environment,event=>{if(event.type!=='commit'||request.directTurn)request.onOutput?.(event)},(method,params)=>{
       if(params?.threadId===client.threadId&&params?.turnId===client.turnId){
         if(method==='turn/diff/updated'&&request.onWorkerPatch&&typeof params.diff==='string')workerPatch=params.diff
         if(method==='item/started'&&!['userMessage','agentMessage','reasoning','plan'].includes(params.item?.type))possibleNativeEffect=true
@@ -162,12 +162,13 @@ export class CodexModel implements Model {
     })
     const abort = () => client.interrupt()
     request.signal?.addEventListener('abort', abort, { once: true })
-    const timer = setTimeout(() => client.fail(new Error('Turn deadline exceeded; inspect workspace before retrying')), this.config.turnTimeoutMs)
+    const timeoutMs = this.config.turnTimeoutMs
+    const timer = timeoutMs ? setTimeout(() => client.fail(new Error('Turn deadline exceeded; inspect workspace before retrying')), timeoutMs) : undefined
     try {
       if (request.signal?.aborted) throw new Error('Cancelled')
       if(request.contextBudget&&request.workerMcp)throw Error('Legacy MCP history cannot enforce the complete context budget; explicitly rebuild the Worker with host tools')
       check('initial')
-      await client.call('initialize', { clientInfo: { name: 'agent-hub', version: '0.10.0' },capabilities:{experimentalApi:true} })
+      await client.call('initialize', { clientInfo: { name: 'roppo', version: '0.10.0' },capabilities:{experimentalApi:true} })
       client.notify('initialized')
       const options=request.options??{},custom=options.parameters??{}
       for(const key of Object.keys(custom))if(!['thread','turn','config'].includes(key))throw Error('Codex parameters require thread, turn or config namespaces: '+key)
@@ -190,8 +191,8 @@ export class CodexModel implements Model {
       if(request.managed){
         const effective=(await client.call('config/read',{includeLayers:false,cwd:request.cwd})).config
         const mcp=Object.fromEntries(Object.keys(effective.mcp_servers??{}).map(name=>[name,{enabled:false}]))
-        if(request.workerMcp)mcp['superagent-worker']={...request.workerMcp,enabled:true,default_tools_approval_mode:'approve'} as any
-        if(request.threadId&&request.tools?.length&&guardedTool){
+        if(request.workerMcp)mcp['workspace-worker']={...request.workerMcp,enabled:true,default_tools_approval_mode:'approve'} as any
+        if((request.forkFromThreadId || request.threadId && !request.reuseDynamicTools) && request.tools?.length && guardedTool){
           bridge=await codexToolBridge(request.tools,guardedTool,request.signal,request.role==='router'?'roppo-router':'roppo-worker')
           mcp[bridge.name]=bridge.config as any
         }
@@ -199,7 +200,7 @@ export class CodexModel implements Model {
         if(request.privateState)filesystem[request.privateState]='deny'
         for(const path of request.attachments??[])filesystem[path]='read'
         for(const path of hostPrivateFiles())filesystem[path]='deny'
-        isolated={...managedContext,web_search:search,mcp_servers:mcp,plugins:Object.fromEntries(Object.keys(effective.plugins??{}).map(name=>[name,{enabled:false}])),features:managedFeatures,default_permissions:'superagent-managed',permissions:{'superagent-managed':{extends:request.sandbox==='workspace-write'?':workspace':':read-only',filesystem,network:{enabled:false}}}}
+        isolated={...managedContext,...(request.directTurn&&request.role==='subagent'?{project_doc_max_bytes:0}:{}),web_search:search,mcp_servers:mcp,plugins:Object.fromEntries(Object.keys(effective.plugins??{}).map(name=>[name,{enabled:false}])),features:managedFeatures,default_permissions:'roppo-managed',permissions:{'roppo-managed':{extends:request.sandbox==='workspace-write'?':workspace':':read-only',filesystem,network:{enabled:false}}}}
       }
       // Codex can expose either an orchestration cell or flat tools for the same CLI.
       // Keep the choice conditional on the surface the model actually received.
@@ -213,13 +214,14 @@ export class CodexModel implements Model {
         ...threadOptions,
         ...(request.contextBudget&&!request.threadId?{experimentalRawEvents:true,historyMode:'legacy'}:{}),
         ...(request.managed?{baseInstructions:request.directTurn?managedDirectBase:managedBase}:{}),
-        cwd: request.cwd, approvalPolicy: request.onHumanRequest||request.operator?'on-request':'never', ...(request.managed?{permissions:'superagent-managed'}:{sandbox:request.sandbox??'read-only'}),
+        cwd: request.cwd, approvalPolicy: request.onHumanRequest||request.operator?'on-request':'never', ...(request.managed?{permissions:'roppo-managed'}:{sandbox:request.sandbox??'read-only'}),
         ...((request.model||(!request.threadId?this.config.model:undefined))?{model:request.model||this.config.model}:{}),
         developerInstructions,
         ...((isolated||Object.keys(configOptions).length)?{config:{...configOptions,...isolated}}:{}),
       }
       const result = request.threadId
         ? await resumeThread(client,{ ...params, threadId: request.threadId, excludeTurns: true },request)
+        : request.forkFromThreadId ? await client.call('thread/fork', { ...params, threadId:request.forkFromThreadId, excludeTurns:true, ephemeral:false })
         : await client.call('thread/start', { ...params, ephemeral: request.ephemeral ?? false,...(request.tools?{dynamicTools:request.tools}:{}) })
       const threadId = result.thread.id as string
       protocolPath=result.thread.path
@@ -231,7 +233,7 @@ export class CodexModel implements Model {
       if(request.managed){
         const status=await client.call('mcpServerStatus/list',{threadId,limit:100})
         const active=(status.data??[]).filter((server:any)=>Object.keys(server.tools??{}).length).map((s:any)=>s.name)
-        if(active.some((name:string)=>name!=='superagent-worker'&&name!==bridge?.name))throw Error('Unexpected MCP capability in managed worker: '+active.join(', '))
+        if(active.some((name:string)=>name!=='workspace-worker'&&name!==bridge?.name))throw Error('Unexpected MCP capability in managed worker: '+active.join(', '))
         if(bridge&&!active.includes(bridge.name))throw Error('Current Agent tools are unavailable in the resumed Codex thread')
         request.onCapabilities?.({mcpServers:active,disabledPlugins:Object.keys((isolated as any).plugins??{}),managed:true})
       }
@@ -240,7 +242,8 @@ export class CodexModel implements Model {
       request.signal?.throwIfAborted()
       if(request.managed&&request.directTurn&&request.threadId){
         const names=request.tools?.map(tool=>tool.name)??[]
-        const text='Current direct turn tools: '+names.join(', ')+'. '+(names.includes('direct_delegate')?'The user authorized temporary assistants this turn. Use the current MCP bridge when a temporary assistant is requested.':'Complete this turn without temporary assistants.')
+        const currentPolicy=request.refreshDirectInstructions?'Current workspace assistant instructions for this and subsequent turns supersede earlier host role and status guidance.\n'+developerInstructions+'\n':''
+        const text=request.reuseDynamicTools ? 'Continue your own conversation with the original Roppo tools.' : currentPolicy+'Current direct turn tools: '+names.join(', ')+'. '+(names.includes('direct_delegate')?'Use the current MCP bridge for explicitly requested delegation.':'Complete this turn without temporary assistants.')
         if(request.contextBudget)context.message('developer',text)
         check('refresh')
         await client.call('thread/inject_items',{threadId,items:[{type:'message',role:'developer',content:[{type:'input_text',text}]}]})
@@ -254,7 +257,7 @@ export class CodexModel implements Model {
       inferenceStarted=true
       const started = await client.call('turn/start', {
         ...turnOptions,threadId, input: [{ type: 'text', text: request.input }],
-        ...(!request.operator?{disabledPluginIds:['agent-hub@agent-hub-local','codex-superagent@codex-superagent-local']}:{}),
+        ...(!request.operator?{disabledPluginIds:['roppo@roppo-local','agent-hub@agent-hub-local','codex-superagent@codex-superagent-local']}:{}),
         effort,...(Object.keys(request.schema).length?{outputSchema:request.schema}:{}),
       })
       client.turnId = started.turn.id
@@ -300,7 +303,7 @@ async function resumeThread(client:AppServer,params:unknown,request:ModelRequest
     if(request.signal?.aborted)throw Error('Cancelled while waiting for native writer')
     try{return await client.call('thread/resume',params)}
     catch(error){
-      if(request.archiveOnComplete&&String(error).includes('is archived')){await client.call('thread/unarchive',{threadId:request.threadId});continue}
+      if((request.archiveOnComplete||request.resumeArchived)&&String(error).includes('is archived')){await client.call('thread/unarchive',{threadId:request.threadId});continue}
       if(!String(error).includes('active writer')||Date.now()>=until)throw error
       request.onProgress?.('thread/waitingForWriter')
       await new Promise<void>(resolve=>setTimeout(resolve,500))
@@ -323,7 +326,14 @@ export class AppServer {
   private failure?: Error
   private terminal?: any
   private compaction?:{resolve:()=>void;reject:(error:Error)=>void;itemCompleted:boolean;signal?:AbortSignal}
-  private outputPhases=new Map<string,'answer'|'commentary'>()
+  private outputPhases=new Map<string,'answer'|'commentary'|'final_answer'>()
+  private previousFinal?:{id:string;text:string}
+  private retainPriorFinal(nextId:string){
+    if(this.previousFinal && this.previousFinal.id!==nextId){
+      this.onOutput?.({...this.previousFinal,type:'commit',phase:'answer'})
+      this.previousFinal=undefined
+    }
+  }
   constructor(binary: string, args: string[], cwd: string,private readonly onRequest?:ModelRequest['onHumanRequest'],private readonly onProgress?:ModelRequest['onProgress'],private readonly onTool?:ModelRequest['onTool'],environment?:Record<string,string>,private readonly onOutput?:ModelRequest['onOutput'],private readonly onNotification?:(method:string,params:any)=>void) {
     const env=cliEnvironment(environment)
     this.process = spawn(binary, [...args, 'app-server', '--stdio'], { cwd, stdio: 'pipe', shell: false,env })
@@ -440,13 +450,17 @@ export class AppServer {
     if (message.method === 'turn/started' && params.turn?.id !== this.turnId) return
     if (this.turnId && params?.turnId && params.turnId !== this.turnId) return
     if(message.method==='item/started'&&params?.item?.type==='agentMessage'){
-      const id=params.item.id,phase=params.item.phase==='commentary'?'commentary':'answer'
-      if(typeof id==='string'){this.outputPhases.set(id,phase);this.onOutput?.({id,type:'start',phase})}
+      const {id,phase}=params.item
+      if(typeof id==='string'){
+        if(phase!=='commentary')this.retainPriorFinal(id)
+        this.outputPhases.set(id,phase==='commentary'||phase==='final_answer'?phase:'answer')
+        this.onOutput?.({id,type:'start',phase:phase==='commentary'?'commentary':'answer'})
+      }
     }
     if(message.method==='item/agentMessage/delta'&&typeof params?.delta==='string'&&typeof params.itemId==='string'){
       const phase=this.outputPhases.get(params.itemId)
       // An item start establishes its phase; unknown or reasoning items are never guessed to be answers.
-      if(phase)this.onOutput?.({id:params.itemId,type:'delta',phase,text:params.delta})
+      if(phase)this.onOutput?.({id:params.itemId,type:'delta',phase:phase==='final_answer'?'answer':phase,text:params.delta})
     }
     if ((message.method === 'item/started' || message.method === 'item/completed') && params?.item?.type === 'userMessage') {
       for(const part of params.item.content??[]){
@@ -456,9 +470,14 @@ export class AppServer {
     }
     if (message.method === 'item/completed' && params?.item?.type === 'agentMessage') {
       const item = params.item
-      const phase=item.phase==null?this.outputPhases.get(item.id)??'answer':item.phase==='commentary'?'commentary':'answer'
-      if (phase !== 'commentary') this.answer = item.text ?? ''
-      if(typeof item.id==='string')this.onOutput?.({id:item.id,type:'end',phase,text:item.text??''})
+      const phase=item.phase??this.outputPhases.get(item.id)
+      if(phase!=='commentary'){
+        if(typeof item.id==='string')this.retainPriorFinal(item.id)
+        this.answer=item.text??''
+        if(phase==='final_answer' && typeof item.id==='string' && this.answer.trim())
+          this.previousFinal={id:item.id,text:this.answer}
+      }
+      if(typeof item.id==='string')this.onOutput?.({id:item.id,type:'end',phase:phase==='commentary'?'commentary':'answer',text:item.text??''})
     }
     if (message.method === 'turn/completed') {
       if (this.turnId && params.turn.id !== this.turnId) return

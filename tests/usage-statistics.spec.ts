@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aggregateUsage, isUsageTimeZone, usageCalendar } from '../src/usage-statistics.ts'
+import { aggregateUsage, isUsageTimeZone, usageCalendar, usageOverview } from '../src/usage-statistics.ts'
 import type { UsageRecord } from '../src/usage-ledger.ts'
 
 function call(id: string, at: string, steps: UsageRecord['steps'], model?: string): UsageRecord {
@@ -48,4 +48,21 @@ describe('usage statistics', () => {
       {model: null, calls: 1, incompleteCalls: 0, tokens: {total: 0, input: 0, output: 0, unsplit: 0}},
     ])
   })
+})
+
+it('keeps yearly activity out of the trend window and splits cache hits without inflating totals', () => {
+  const calendar = usageCalendar(365, 'Asia/Shanghai', Date.parse('2026-12-12T02:00:00Z'))
+  const recent: UsageRecord = {
+    ...call('today', '2026-12-11T16:30:00Z', { a: { id: 'a', inputTokens: 90, cachedInputTokens: 40, outputTokens: 8 } }, 'a'),
+    purpose: 'direct', endedAt: Date.parse('2026-12-11T16:30:04Z'),
+  }
+  const result = usageOverview([recent, call('earlier', '2026-06-04T04:00:00Z', {}), call('unknown', '2026-12-11T14:00:00Z', {})], calendar, 7)
+  expect(result.days).toHaveLength(7)
+  expect(result.total).toMatchObject({ calls: 2, incompleteCalls: 1, tokens: {total: 98, input: 90} })
+  expect(result.overview?.activity).toHaveLength(365)
+  expect(result.overview?.activity.filter(day => day.calls)).toHaveLength(3)
+  expect(result.overview?.breakdown['2026-12-12']).toMatchObject([{model:'a', purpose:'direct', input:50, cached:40, output:8, total:98}])
+  expect(result.overview?.breakdown['2026-12-11']?.[0]?.total).toBeNull()
+  expect(result.overview?.longestTurnMs).toBe(4000)
+  expect(JSON.stringify(result.overview)).not.toContain('today')
 })

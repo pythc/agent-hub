@@ -1,3 +1,4 @@
+import {managedBranch} from '../src/delivery-branch.ts'
 import {mkdtempSync,writeFileSync,mkdirSync,readFileSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
@@ -20,14 +21,18 @@ it('rejects a hidden alternate push URL before staging, committing or pushing an
  }finally{process.env.PATH=path;store.close();rmSync(root,{recursive:true,force:true})}
 })
 
-it('freezes a dirty draft locally, rejects later edits and pushes only the reviewed commit',async()=>{
+it.each([
+ {delivery:{},identity:'Test <fixture@example.test>'},
+ {delivery:{commitName:'Editor'},identity:'Editor <fixture@example.test>'},
+ {delivery:{commitName:'Editor',commitEmail:'editor@example.test'},identity:'Editor <editor@example.test>'}
+])('pushes only the reviewed draft as $identity without changing Git config',async({delivery,identity})=>{
  const root=mkdtempSync(join(tmpdir(),'reviewed-draft-')),cwd=join(root,'work'),remote=join(root,'remote.git')
  mkdirSync(cwd)
  const git=(...args:string[])=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
- git('init','--bare',remote);git('init','-b','superagent/reviewed')
+ git('init','--bare',remote);git('init','-b',managedBranch('task'))
  git('config','user.email','fixture@example.test');git('config','user.name','Test')
  git('remote','add','origin',remote);git('commit','--allow-empty','-m','Initial')
- const config=configSchema.parse({stateDir:join(root,'state'),sources:[{id:'repo',kind:'github',repository:'owner/repo',cwd}]})
+ const config=configSchema.parse({stateDir:join(root,'state'),delivery,sources:[{id:'repo',kind:'github',repository:'owner/repo',cwd}]})
  const store=new Store(join(root,'state.sqlite')),base=new GithubSource(config.sources[0]!)
  const source=Object.create(base)
  Object.defineProperty(source,'code',{value:{id:'local-repo',remotes:[remote],threadPrefix:'pull/',pushCredential:{kind:'helper',command:'true',args:[]}}})
@@ -40,6 +45,9 @@ it('freezes a dirty draft locally, rejects later edits and pushes only the revie
  try{
    writeFileSync(join(cwd,'notes.md'),'Ready\n')
    const reviewed=await prepareDraft(host,'task','repo','Update release notes','a')
+   expect(git('show','-s','--format=%an <%ae>|%cn <%ce>',reviewed.sha)).toBe(identity+'|'+identity)
+   expect(git('config','--local','user.name')).toBe('Test')
+   expect(git('config','--local','user.email')).toBe('fixture@example.test')
    expect(git('show',reviewed.sha+':notes.md')).toBe('Ready')
    expect(git('ls-remote','origin')).toBe('')
    expect([fenced,opened]).toEqual([0,0])
@@ -49,7 +57,7 @@ it('freezes a dirty draft locally, rejects later edits and pushes only the revie
    git('restore','notes.md')
    const receipt=await deliverDraft(host,'task','repo','Update release notes','Notes','a',reviewed)
    expect(receipt.sha).toBe(reviewed.sha)
-   expect(git('ls-remote','origin','refs/heads/superagent/reviewed').split(/\s+/)[0]).toBe(reviewed.sha)
+   expect(git('ls-remote','origin','refs/heads/'+managedBranch('task')).split(/\s+/)[0]).toBe(reviewed.sha)
    await deliverDraft(host,'task','repo','Update release notes','Notes','a',reviewed)
    expect([fenced,opened]).toEqual([1,1])
  }finally{store.close();rmSync(root,{recursive:true,force:true})}

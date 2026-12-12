@@ -13,7 +13,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-181818" alt="Apache 2.0"></a>
 </p>
 
-**Tell Roppo what you want done, then review the result.** Roppo is an open-source, local-first workspace for coding, research, documents and recurring work. Choose a direct session for one agent to work in your project, or a team session for your Router to coordinate Workers. A direct session can call temporary assistants when you enable them for a message. [Direct sessions](docs/DIRECT_HARNESS.md)
+**Tell Roppo what you want done, then review the result.** Roppo is an open-source, local-first workspace for coding, research, documents and recurring work. Start a **New thread** for one agent to work in your project. To let it call a temporary assistant, turn on the option in the composer’s **+** menu for that message. Open **Personal assistant** in the sidebar to return to your ongoing team conversation. [Direct sessions](docs/DIRECT_HARNESS.md)
 
 ## Product tour
 
@@ -103,7 +103,7 @@ npm ci
 ./start.sh
 ```
 
-Create your account to open **Conversations**. A new personal workspace uses your signed-in local Codex CLI with `gpt-6.2-sol` and medium reasoning. Task networking and Worker assignments are enabled. For private repositories, connect your GitHub CLI account once under **Settings → Connectors → GitHub**. Approve file writes, pushes and pull requests in the chat. The launcher keeps your installation in `~/.agent-hub`.
+Create your account to open **Conversations**. A new personal workspace uses your signed-in local Codex CLI with `gpt-6.2-sol` and medium reasoning. Task networking and Worker assignments are enabled. Under **Settings → Connectors → GitHub**, authorize Roppo on GitHub. Normal chats can then use repositories available to the authorized account. Approve file writes, pushes and pull requests in the chat. The launcher keeps your installation in `~/.roppo`.
 
 Prefer Docker? With Docker and Compose running:
 
@@ -112,6 +112,8 @@ Prefer Docker? With Docker and Compose running:
 ```
 
 This builds the Linux runtime with Chromium and Bubblewrap, creates a persistent data volume, and prints a local setup link. [Docker setup and upgrades](docs/DOCKER.md) · [Reopen an existing installation](docs/OPERATIONS.md#start-the-right-instance)
+
+Normal conversations can compile a multi-chapter LaTeX paper and deliver the PDF. Installation downloads and verifies Tectonic and prepares a reusable baseline for Chinese typesetting with Fandol, math and BibTeX. Assistants can write separate chapters, then the main agent assembles them and compiles the entry file.
 
 From this checkout, run `npm link` to install the terminal command. Use `roppo login`, then run `roppo` to continue your personal Chat or `roppo --cwd .` to work in a project. Use `roppo --mode direct --cwd .` to open a direct project session. [Roppo CLI guide](docs/TERMINAL.md)
 
@@ -137,6 +139,8 @@ Roppo is **personal-first and under active development**, with one local persona
 | [Browser](docs/BROWSER.en.md) · [Plugins](docs/PLUGINS.md) | [Plugin development](docs/EXECUTION_PLUGINS.md) · [Webhooks](docs/WEBHOOKS.md) |
 | [Docker](docs/DOCKER.md) · [Operations](docs/OPERATIONS.md) | [Architecture and core provenance](docs/PARITY.md) · [Roadmap](docs/ROADMAP.md) |
 
+The standalone TypeScript runtime can run single-agent and delegated tasks from the CLI. [Harness SDK and CLI](packages/harness/README.md)
+
 ## Build with us
 
 Bring a workflow, report a bug or contribute an improvement. English and Chinese are both welcome.
@@ -149,4 +153,4 @@ Roppo builds on the domain core of [DeepSeek Super Agent](https://github.com/dee
 
 Licensed under [Apache-2.0](LICENSE). Third-party components retain their licenses, including the DeepSeek core under MIT. Thanks to [assistant-ui](https://github.com/assistant-ui/assistant-ui), [agent-browser](https://github.com/vercel-labs/agent-browser), React, Vite and the MCP SDK. [NOTICE](NOTICE) · [Third-party licenses](THIRD_PARTY.md)
 
-The repository and CLI retain the name `agent-hub`.
+The CLI is `roppo`. Existing installations with a configuration in `~/.agent-hub` keep their data there. The GitHub repository remains `pythc/agent-hub`.

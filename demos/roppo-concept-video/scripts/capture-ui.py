@@ -12,7 +12,7 @@ with sync_playwright() as p:
  cookie_name,cookie_value=info['cookie'].split('=',1)
  context.add_cookies([{'name':cookie_name,'value':cookie_value,'url':info['base']}])
  page.goto(info['base']+'/chat');page.wait_for_load_state('networkidle')
- page.evaluate("localStorage.setItem('agenthub.configuration.language','zh-CN')")
+ page.evaluate("localStorage.setItem('roppo.configuration.language','zh-CN')")
  page.reload();page.wait_for_load_state('networkidle')
  page.screenshot(path=str(root/'public/captures/chat-empty.png'))
  (root/'.evidence/chat-dom.txt').write_text(page.locator('body').inner_text()+'\n'+str(page.get_by_role('button').evaluate_all('(els)=>els.map(e=>({text:e.textContent,label:e.getAttribute("aria-label"),title:e.title}))')))

@@ -14,7 +14,7 @@ const launch={url:'http://127.0.0.1:4319',tokenFile:'/private/token',prompt:'Del
 function settings(args:string[]){return Object.fromEntries(args.flatMap((v,i)=>v==='-c'?[args[i+1]!.split(/=(.*)/s).slice(0,2)]:[]).map(([k,v])=>[k,JSON.parse(v!)]))}
 it('routes MCP calls through native approval review with only the Router tool exposed',()=>{
  const {config}=fixture(),c=codexRouterCommand(config,launch),s=settings(c.args)
- expect(s).toMatchObject({approval_policy:'on-request',approvals_reviewer:'auto_review',model_reasoning_effort:'medium','mcp_servers.agenthub-router.tools.worker_manage.approval_mode':'prompt','mcp_servers.agenthub-router.enabled_tools':['worker_manage']})
+ expect(s).toMatchObject({approval_policy:'on-request',approvals_reviewer:'auto_review',model_reasoning_effort:'medium','mcp_servers.roppo-router.tools.worker_manage.approval_mode':'prompt','mcp_servers.roppo-router.enabled_tools':['worker_manage']})
  expect(c.args).toContain('--approve-for-me');expect(c.args).not.toContain('--dangerously-bypass-approvals-and-sandbox');expect(c.args).not.toContain('approval_policy="never"')
  expect(c.model).toBe('gpt-6.1-terra');expect(s.developer_instructions).toContain('sole user-facing Router');expect(c.args).not.toContain('gpt-6.1-sol')
  config.execution.router!.effort=null

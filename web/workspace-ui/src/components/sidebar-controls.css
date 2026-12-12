@@ -1,0 +1,107 @@
+.sidebar-edge-toggle {
+  position: absolute;
+  z-index: 35;
+  inset-block-start: 12px;
+  inline-size: 28px;
+  block-size: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--workspace-control, #efeff1);
+  color: var(--workspace-control-ink, #48484d);
+}
+
+.sidebar-edge-toggle[data-side='left'] {
+  inset-inline-start: 12px;
+}
+
+.sidebar-edge-toggle[data-side='right'] {
+  inset-inline-end: 12px;
+}
+
+.sidebar-edge-toggle:hover,
+.sidebar-search__toggle:hover {
+  background: var(--workspace-control-hover, #e8e8ec);
+}
+
+.sidebar-edge-toggle:focus-visible,
+.sidebar-search__toggle:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+
+.sidebar-search {
+  position: relative;
+  flex: 0 0 44px;
+}
+
+.sidebar-search__field,
+.sidebar-search__toggle {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+  block-size: 28px;
+  border-radius: 999px;
+}
+
+.sidebar-search__field {
+  inset-inline-start: 46px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 28px 0 8px;
+  border: 1px solid #e3e3e6;
+  background: var(--workspace-control, #fff);
+  color: #71717a;
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transform: scaleX(0.88);
+  transform-origin: right center;
+  transition: transform 170ms cubic-bezier(.22,.75,.25,1), opacity 150ms ease, visibility 0s linear 170ms;
+}
+
+.sidebar-search[data-open='true'] .sidebar-search__field {
+  opacity: 1;
+  visibility: visible;
+  transform: scaleX(1);
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+
+.sidebar-search__field > svg {
+  flex: none;
+}
+
+.sidebar-search__field > input {
+  min-inline-size: 0;
+  inline-size: 100%;
+  font-size: 12.5px;
+  color: var(--workspace-control-ink, #18181b);
+}
+
+.sidebar-search__field input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+.sidebar-search__toggle {
+  inline-size: 28px;
+  display: grid;
+  place-items: center;
+  background: var(--workspace-control, #efeff1);
+  color: var(--workspace-control-ink, #48484d);
+}
+
+.sidebar-search__toggle[aria-expanded='true'] {
+  background: transparent;
+}
+
+.sidebar-search__toggle[aria-expanded='true']:hover {
+  color: var(--workspace-control-ink, #18181b);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-search__field {
+    transition: none;
+  }
+}

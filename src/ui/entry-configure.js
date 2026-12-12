@@ -3,14 +3,14 @@ const entryCheckCopy = {
     'Live checks are unavailable in this preview.',
     '此预览无法执行实际连接检查。'
   ],
-  client_configured: ['AgentHub is configured in this client.', '此客户端已配置 AgentHub。'],
+  client_configured: ['Roppo is configured in this client.', '此客户端已配置 Roppo。'],
   client_conflict: [
-    'This client has a different AgentHub connection. Review it before proceeding.',
-    '此客户端存在不同的 AgentHub 连接，请先核对现有设置。'
+    'This client has a different Roppo connection. Review it before proceeding.',
+    '此客户端存在不同的 Roppo 连接，请先核对现有设置。'
   ],
   client_install_required: [
-    'Add the AgentHub connection to this client.',
-    '为此客户端添加 AgentHub 连接。'
+    'Add the Roppo connection to this client.',
+    '为此客户端添加 Roppo 连接。'
   ],
   client_not_detected: [
     'No client settings were found on the host. Confirm the client is installed here.',
@@ -56,10 +56,10 @@ const entryCheckCopy = {
     'Provide the Bot ID and Secret from your WeCom administrator.',
     '请填写企业微信管理员提供的 Bot ID 与 Secret。'
   ],
-  github_signed_in: ['GitHub is signed in on the host.', '宿主已登录 GitHub。'],
+  github_signed_in: ['GitHub OAuth is connected.', 'GitHub 官方授权已连接。'],
   github_sign_in_required: [
-    'Sign in to GitHub on the host, then check again.',
-    '请在宿主登录 GitHub 后重新检查。'
+    'Open Connectors and authorize your GitHub account, then check again.',
+    '请前往「连接器」点击 GitHub 官方授权，再重新检查。'
   ],
   allow_observed_sender: [
     'Send a message from the target software, then allow the observed sender.',
@@ -195,8 +195,8 @@ function entryOfficeForm(entry) {
         'secret',
         'Secret',
         L(
-          'Provided by the bot administrator; sent only to this AgentHub host.',
-          '由机器人管理员提供，仅提交给当前 AgentHub 宿主。'
+          'Provided by the bot administrator; sent only to this Roppo host.',
+          '由机器人管理员提供，仅提交给当前 Roppo 宿主。'
         ),
         'password',
         true
@@ -208,8 +208,8 @@ function entryOfficeForm(entry) {
         'repository',
         L('Repository', '仓库'),
         L(
-          'Repository owner/name, for example your-team/project. The host uses its existing GitHub sign-in.',
-          '填写“所有者/仓库名”，例如 your-team/project。宿主复用已有 GitHub 登录。'
+          'Repository owner/name, for example your-team/project. Event delivery uses the GitHub account you authorized in Connectors.',
+          '填写“所有者/仓库名”，例如 your-team/project。事件订阅使用你在「连接器」中授权的 GitHub 账号。'
         ),
         'text',
         true
@@ -232,8 +232,8 @@ function entryOfficeForm(entry) {
           'workspace',
           L('Custom host folder (optional)', '自定义宿主文件夹（可选）'),
           L(
-            'An absolute path on the computer running AgentHub.',
-            '运行 AgentHub 的电脑上的绝对路径。'
+            'An absolute path on the computer running Roppo.',
+            '运行 Roppo 的电脑上的绝对路径。'
           )
         )
       )
@@ -282,8 +282,8 @@ function entryPlanReview() {
   const block = entrySection(
     L('Review before applying', '应用前核对'),
     L(
-      'AgentHub will save this connection and reload the host. Verify its use in the selected software afterward.',
-      'AgentHub 将保存入口并重新加载宿主，随后在所选软件中验证使用。'
+      'Roppo will save this connection and reload the host. Verify its use in the selected software afterward.',
+      'Roppo 将保存入口并重新加载宿主，随后在所选软件中验证使用。'
     ),
     list
   )
@@ -356,8 +356,8 @@ function entryClientSetup(entry) {
         'p',
         '',
         L(
-          'This adds AgentHub to the client settings on the computer running this service. Existing settings are backed up.',
-          '此操作会将 AgentHub 添加到运行此服务的电脑上的客户端设置，并备份现有配置。'
+          'This adds Roppo to the client settings on the computer running this service. Existing settings are backed up.',
+          '此操作会将 Roppo 添加到运行此服务的电脑上的客户端设置，并备份现有配置。'
         )
       ),
       install

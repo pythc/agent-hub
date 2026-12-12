@@ -14,7 +14,7 @@ import {Setup} from '../src/setup.ts'
 const cleanup:(()=>Promise<void>)[]=[],roots:string[]=[],envKeys:string[]=[]
 afterEach(async()=>{for(const close of cleanup.splice(0).reverse())await close();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true});for(const key of envKeys.splice(0))delete process.env[key]})
 async function fixture(options:{preview?:boolean;failRestart?:boolean}={}){
- const root=mkdtempSync(join(tmpdir(),'agenthub-first-run-'));roots.push(root)
+ const root=mkdtempSync(join(tmpdir(),'roppo-first-run-'));roots.push(root)
  const config=configSchema.parse({stateDir:join(root,'state'),port:0,codex:'/missing/codex',work:{sandboxDriver:'disabled',network:false},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]})
  let failures=options.failRestart?1:0
  const createRuntime=(cfg:Config)=>{if(failures-->0)throw Error('Injected restart failure');return new Runtime(cfg)}
@@ -141,7 +141,7 @@ it('reads API model catalogs with the chosen credentials and keeps errors safe',
  expect((await f.post('/model-connections/models',{...connection,baseUrl:'https://user:password@example.org'})).status).toBe(400)
 })
 it('checks the actual CLI profile and environment for independently configured Workers',async()=>{
- const f=await fixture(),binary=join(f.root,'profile-cli'),log=join(f.root,'profile-checks.jsonl'),key='AGENTHUB_TEST_CLI_PROFILE'
+ const f=await fixture(),binary=join(f.root,'profile-cli'),log=join(f.root,'profile-checks.jsonl'),key='ROPPO_TEST_CLI_PROFILE'
  envKeys.push(key);process.env[key]='fixture-profile'
  writeFileSync(binary,'#!'+process.execPath+'\n'+`require('node:fs').appendFileSync(${JSON.stringify(log)},JSON.stringify({args:process.argv.slice(2),profile:process.env.CLI_PROFILE})+'\\n');console.log('CLI ready')`,{mode:0o700})
  f.runtime.updateSettings(0,{backends:{profile:{kind:'codex',command:binary,args:['--profile','work'],env:{CLI_PROFILE:key}}},execution:{...f.runtime.config.execution,workers:[{id:'independent',backend:'profile'}]}})
@@ -186,7 +186,7 @@ it.each(['openai-responses','openai-chat','anthropic'] as const)('takes a beginn
 it('creates a private connection file while exposing only its location before authentication',async()=>{
  const f=await fixture(),hint=await f.get('/connect-info',false),file=JSON.parse(readFileSync(f.host.connectionFile,'utf8'))
  expect(hint.status).toBe(200);expect(hint.body.connectionFile).toBe(f.host.connectionFile);expect(JSON.stringify(hint.body)).not.toContain(f.token)
- expect(file).toMatchObject({application:'agent-hub',version:1,url:f.host.url,accessToken:f.token});expect(statSync(f.host.connectionFile).mode&0o777).toBe(0o600)
+ expect(file).toMatchObject({application:'roppo',version:1,url:f.host.url,accessToken:f.token});expect(statSync(f.host.connectionFile).mode&0o777).toBe(0o600)
  expect((await f.get('/onboarding',false)).status).toBe(401)
 })
 it('rejects private folders, escaping folder aliases, stale revisions and unsafe service URLs before writing deployment files',async()=>{
@@ -218,7 +218,7 @@ it('restores the original pause state when unfinished background work prevents a
 })
 it('recovers an uncommitted file journal only after acquiring the host lock',async()=>{
  const root=mkdtempSync(join(tmpdir(),'managed-recovery-'));roots.push(root);const raw={stateDir:join(root,'state'),sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]},host=new Runtime(configSchema.parse(raw))
- prepareManagedConfig(host.config.stateDir,'uncommitted',{format:1,backends:{fixture:{kind:'codex'}},sources:[]},{AGENTHUB_SETUP_RECOVERY:'synthetic-only'})
+ prepareManagedConfig(host.config.stateDir,'uncommitted',{format:1,backends:{fixture:{kind:'codex'}},sources:[]},{ROPPO_SETUP_RECOVERY:'synthetic-only'})
  expect(()=>new Runtime(configSchema.parse(raw))).toThrow('live host');expect(existsSync(managedFiles(host.config.stateDir).journal)).toBe(true)
  await host.close();const recovered=new Runtime(configSchema.parse(raw));try{expect(managedConnections(recovered.config.stateDir).backends).toEqual({});expect(existsSync(managedFiles(recovered.config.stateDir).secrets)).toBe(false)}finally{await recovered.close()}
 })
@@ -231,9 +231,9 @@ it('loads committed connections and credentials after a completely new host star
 })
 it('retains files for a journal with an atomic deployment commit marker',async()=>{
  const root=mkdtempSync(join(tmpdir(),'managed-committed-'));roots.push(root);const raw={stateDir:join(root,'state'),sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]},host=new Runtime(configSchema.parse(raw))
- prepareManagedConfig(host.config.stateDir,'committed',{format:1,backends:{retained:{kind:'codex'}},sources:[]},{AGENTHUB_SETUP_COMMITTED:'synthetic-committed-key'});envKeys.push('AGENTHUB_SETUP_COMMITTED')
+ prepareManagedConfig(host.config.stateDir,'committed',{format:1,backends:{retained:{kind:'codex'}},sources:[]},{ROPPO_SETUP_COMMITTED:'synthetic-committed-key'});envKeys.push('ROPPO_SETUP_COMMITTED')
  host.store.atomic(()=>host.store.put('onboarding-deployment','committed',{revision:1}));await host.close()
- const restarted=new Runtime(configSchema.parse(raw));try{expect(restarted.config.backends.retained).toMatchObject({kind:'codex'});expect(process.env.AGENTHUB_SETUP_COMMITTED).toBe('synthetic-committed-key');expect(existsSync(managedFiles(restarted.config.stateDir).journal)).toBe(false)}finally{await restarted.close()}
+ const restarted=new Runtime(configSchema.parse(raw));try{expect(restarted.config.backends.retained).toMatchObject({kind:'codex'});expect(process.env.ROPPO_SETUP_COMMITTED).toBe('synthetic-committed-key');expect(existsSync(managedFiles(restarted.config.stateDir).journal)).toBe(false)}finally{await restarted.close()}
 })
 it('reports rejected credentials without echoing or persisting their value',async()=>{
  const f=await fixture(),api=await provider(),plan=await f.post('/onboarding/plan',{revision:0,connection:{kind:'api',protocol:'openai-chat',baseUrl:api.url,model:'fixture',apiKey:'synthetic-wrong-key'}})
@@ -256,7 +256,7 @@ it('backs up managed credentials with integrity checks and restores both pre-set
 })
 it.each([false,true])('recovers interrupted offline restore files from the database commit marker (committed=%s)',async committed=>{
  const root=mkdtempSync(join(tmpdir(),'restore-journal-'));roots.push(root);const raw={stateDir:join(root,'state'),sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]},host=new Runtime(configSchema.parse(raw));await host.close()
- prepareManagedFiles(raw.stateDir,'restore-fixture',{connections:JSON.stringify({format:1,backends:{restored:{kind:'codex'}},sources:[]}),secrets:JSON.stringify({AGENTHUB_SETUP_RESTORE:'synthetic-restored'}),restore:true});envKeys.push('AGENTHUB_SETUP_RESTORE')
+ prepareManagedFiles(raw.stateDir,'restore-fixture',{connections:JSON.stringify({format:1,backends:{restored:{kind:'codex'}},sources:[]}),secrets:JSON.stringify({ROPPO_SETUP_RESTORE:'synthetic-restored'}),restore:true});envKeys.push('ROPPO_SETUP_RESTORE')
  const store=new Store(join(raw.stateDir,'state.sqlite'));store.put('sample','retained',{value:2});if(committed)store.put('restore-commit','restore-fixture',{});store.close()
  const recovered=new Runtime(configSchema.parse(raw));try{expect(!!recovered.config.backends.restored).toBe(committed);expect(recovered.store.get('sample','retained')).toEqual({value:2});expect(existsSync(managedFiles(raw.stateDir).journal)).toBe(false)}finally{await recovered.close()}
 })

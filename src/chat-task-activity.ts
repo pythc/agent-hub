@@ -70,7 +70,7 @@ export function taskActivities({ plans, publicPlans, sessionRouterPlans, tasks }
   const standalonePlans = new Set(tasks.filter(task => !goalTickets.has(task.id)).map(task => task.parentPlanId))
   for (const plan of sessionRouterPlans ?? publicPlans) {
     // Worker plans describe their ticket. A Router checklist can also describe a durable goal.
-    if (plan.ticketId || plan.workerId) continue
+    if (plan.todo || plan.ticketId || plan.workerId) continue
     if (!standalonePlans.has(plan.id) && (goalRuns.has(plan.runId) || goalPlanIds.has(plan.id))) continue
     const state = plan.steps.every(s => s.state === 'completed') ? 'completed'
       : plan.steps.some(s => s.state === 'blocked') ? 'blocked'

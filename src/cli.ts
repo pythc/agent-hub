@@ -25,7 +25,8 @@ const command = args[0]==='--help'||args[0]==='-h'
   ? 'help'
   : !args.length || args[0]?.startsWith('--') ? 'setup' : args.shift()!
 async function main() {
-  if(process.env.AGENTHUB_ENV_FILE)try{process.loadEnvFile(process.env.AGENTHUB_ENV_FILE)}catch{throw Error('Cannot load AGENTHUB_ENV_FILE; check its path and access permissions')}
+  const envFile=process.env.ROPPO_ENV_FILE || process.env.AGENTHUB_ENV_FILE
+  if(envFile)try{process.loadEnvFile(envFile)}catch{throw Error('Cannot load ROPPO_ENV_FILE; check its path and access permissions')}
   if(command==='webhooks'){if(args[0]!=='upgrade'||!args[1]||!args[2])throw Error('Use webhooks upgrade <config.json> <new backup directory>; stop the host first');console.log(JSON.stringify(await upgradeWebhooks(loadConfig(args[1]),args[2]),null,2));return}
   if(command==='cli-mcp'){
     const [action,kind,profile,server,worker,...tools]=args
@@ -44,7 +45,7 @@ async function main() {
   }
   else if(command==='backends'){
     if(args[0]!=='list')throw Error('Use backends list [config.json]')
-    if(!args[1]){console.log(JSON.stringify({supported:['codex','plugin','openai-responses','openai-chat','anthropic']}));return}
+    if(!args[1]){console.log(JSON.stringify({supported:['codex','plugin','openai-responses','openai-chat','anthropic','gemini']}));return}
     const config=loadConfig(args[1]),registry=new BackendRegistry(config,{get:()=>undefined,put:()=>{}})
     console.log(JSON.stringify({roles:config.execution,backends:registry.configured(),sandboxDriver:config.work.sandboxDriver},null,2));return
   }

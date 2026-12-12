@@ -1,4 +1,4 @@
-/* Adapted from the frontend expert's AgentHub design revision, 2026-11-05. Scoped to preserve existing setup and advanced forms. */
+/* Adapted from the frontend expert's Roppo design revision, 2026-11-05. Scoped to preserve existing setup and advanced forms. */
 .operator-workspace{
   --ink: var(--text-primary);
   --body: var(--text-secondary);

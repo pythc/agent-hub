@@ -1,6 +1,8 @@
 import {z} from 'zod'
 import {chatUploadLimits} from './execution-limits.ts'
 import type {ToolSpec} from './model.ts'
+import type {ToolResult} from './chat-permissions.ts'
+import {protocolBytes} from './context-budget.ts'
 
 export function imagePreviewMime(bytes:Uint8Array){
   const header=Buffer.from(bytes.subarray(0,12))
@@ -8,6 +10,35 @@ export function imagePreviewMime(bytes:Uint8Array){
   if(header[0]===255&&header[1]===216)return 'image/jpeg'
   if(['GIF87a','GIF89a'].includes(header.subarray(0,6).toString()))return 'image/gif'
   if(header.subarray(0,4).toString()==='RIFF'&&header.subarray(8,12).toString()==='WEBP')return 'image/webp'
+}
+
+export function chatScreenshotId(reference:string) {
+  return /^asset\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i.exec(reference)?.[1]
+}
+
+/** Fit an image requested by the model without turning its bytes into paged text. */
+export async function fitChatAttachmentImage(result:ToolResult,budget:number,signal?:AbortSignal):Promise<ToolResult>{
+  const url=result.contentItems.find(item=>item.type==='inputImage')?.imageUrl
+  if(!url)return result
+  const limit=Math.min(budget,512*1024)
+  if(!url.startsWith('data:image/gif;')&&protocolBytes(result)<=limit)return result
+  try{
+    if(limit>=4096){
+      const {default:sharp}=await import('sharp')
+      const original=sharp(Buffer.from(url.slice(url.indexOf(',')+1),'base64'),{limitInputPixels:48_000_000})
+      for(const edge of [1600,1000,600,384]){
+        signal?.throwIfAborted()
+        const data=await original.clone().autoOrient().resize(edge,edge,{fit:'inside',withoutEnlargement:true}).webp({quality:80}).toBuffer()
+        signal?.throwIfAborted()
+        const preview:ToolResult={success:true,contentItems:[
+          {type:'inputText',text:'Image preview fitted to the current tool budget.'},
+          {type:'inputImage',imageUrl:'data:image/webp;base64,'+data.toString('base64')},
+        ]}
+        if(protocolBytes(preview)<=limit)return preview
+      }
+    }
+  }catch{signal?.throwIfAborted()}
+  return {success:false,contentItems:[{type:'inputText',text:'Could not fit this image into the current tool budget. A smaller image or crop may be readable.'}]}
 }
 
 export const chatSendImagesInput=z.object({

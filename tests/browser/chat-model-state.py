@@ -24,7 +24,7 @@ with sync_playwright() as playwright:
     context = browser.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce')
     key, value = info['cookie'].split('=', 1)
     context.add_cookies([{'name': key, 'value': value, 'url': base}])
-    context.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN')")
+    context.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN')")
     def post(path, data=None):
         response = context.request.post(base + path, headers={'Origin': base}, data=data)
         assert response.ok, (response.status, response.json().get('code'))

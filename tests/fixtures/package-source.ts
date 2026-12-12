@@ -24,7 +24,7 @@ class Example extends MessageSource {
     if(resource==='crash')process.exit(5)
     if(resource==='hang')await new Promise(()=>{})
     if(resource==='private'){try{return readFileSync(String(this.config.options.privatePath),'utf8')}catch{return 'denied'}}
-    if(resource==='env')return {present:!!process.env.AGENTHUB_TEST_AMBIENT_SECRET,home:process.env.HOME}
+    if(resource==='env')return {present:!!process.env.ROPPO_TEST_AMBIENT_SECRET,home:process.env.HOME}
     return {version:this.config.options.version??1,count:this.context?.store.get('plugin-state','count')??0,resource}
   }
   async deliver(){if(this.config.options.deliveryCrash)process.exit(9)}

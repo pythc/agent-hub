@@ -37,7 +37,7 @@ it('uses registered plugin metadata and keeps definitions, instances and diagnos
 it('builds a disabled source recipe for existing onboarding without saving, granting tools or invoking adapters',()=>{
  const f=fixture(),plan=f.manager.plan(f.draft)
  expect(plan.source).toMatchObject({kind:'fixture-im',enabled:false,allowedActors:['USER'],options:{team:'T1',channels:['C1','C2']},sandbox:'read-only'})
- expect(Object.values(plan.credentials)).toEqual(['never-echo-this-credential']);expect(plan.source.options.tokenEnv).toMatch(/^AGENTHUB_SETUP_CONNECTOR_/)
+ expect(Object.values(plan.credentials)).toEqual(['never-echo-this-credential']);expect(plan.source.options.tokenEnv).toMatch(/^ROPPO_SETUP_CONNECTOR_/)
  expect(f.manager.validate(f.draft)).toEqual({valid:true,revision:0,code:'configuration_valid',networkTested:false,realCall:false,startsDisabled:true,credentialAvailability:[{field:'token',available:true}]})
  expect(f.host.config.sources).toHaveLength(2);expect(f.host.config.toolConnections).toEqual({});expect(f.source.identity).not.toHaveBeenCalled()
  expect(JSON.stringify(f.manager.snapshot())).not.toContain('never-echo-this-credential')

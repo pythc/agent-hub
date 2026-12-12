@@ -11,15 +11,15 @@ const out=resolve(process.argv[2]??'.local/plugin-feishu-live'),root=fileURLToPa
 mkdirSync(out,{recursive:true,mode:0o700})
 const pkgDir=join(out,'package')
 const pkg=existsSync(pkgDir)?(await import('../src/plugin-package.ts')).readPluginPackage(pkgDir):await buildPluginPackage(join(root,'plugins/feishu/package.ts'),JSON.parse(readFileSync(join(root,'plugins/feishu/manifest.json'),'utf8')),pkgDir)
-const config=configSchema.parse({stateDir:join(out,'state'),work:{sandboxDriver:'seatbelt'},sources:[{id:'feishu-test',kind:'feishu',cwd:out,allowedActors:[],feishu:{chats:(process.env.AGENTHUB_TEST_FEISHU_CHATS??'').split(',').filter(Boolean),appIdEnv:'AGENTHUB_TEST_FEISHU_APP_ID',appSecretEnv:'AGENTHUB_TEST_FEISHU_APP_SECRET',mentionId:process.env.AGENTHUB_TEST_FEISHU_BOT_ID??''}}],sourcePlugins:[{directory:pkg.directory,digest:pkg.digest,replaceBuiltin:true}]})
+const config=configSchema.parse({stateDir:join(out,'state'),work:{sandboxDriver:'seatbelt'},sources:[{id:'feishu-test',kind:'feishu',cwd:out,allowedActors:[],feishu:{chats:(process.env.ROPPO_TEST_FEISHU_CHATS??'').split(',').filter(Boolean),appIdEnv:'ROPPO_TEST_FEISHU_APP_ID',appSecretEnv:'ROPPO_TEST_FEISHU_APP_SECRET',mentionId:process.env.ROPPO_TEST_FEISHU_BOT_ID??''}}],sourcePlugins:[{directory:pkg.directory,digest:pkg.digest,replaceBuiltin:true}]})
 if(!config.sources[0]!.feishu!.chats.length||!config.sources[0]!.feishu!.mentionId)throw Error('Set authorized chat IDs and bot ID before live acceptance')
 const registry=await SourceRegistry.load(config),source=registry.create(config.sources[0]!) as ProcessSource,store=new Store(join(config.stateDir,'live.sqlite'))
 source.attach(store)
 try{
  const probe=await source.probe();writeFileSync(join(out,'probe.json'),JSON.stringify({at:new Date().toISOString(),digest:pkg.digest,probe},null,2)+'\n',{mode:0o600});console.log(JSON.stringify({phase:'probe',result:probe}))
- if(process.env.AGENTHUB_LIVE_SEND!=='1')process.exitCode=0
+ if(process.env.ROPPO_LIVE_SEND!=='1')process.exitCode=0
  else {
-  const tokenResponse=await fetch('https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({app_id:process.env.AGENTHUB_TEST_FEISHU_APP_ID,app_secret:process.env.AGENTHUB_TEST_FEISHU_APP_SECRET})}).then(r=>r.json()) as any
+  const tokenResponse=await fetch('https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({app_id:process.env.ROPPO_TEST_FEISHU_APP_ID,app_secret:process.env.ROPPO_TEST_FEISHU_APP_SECRET})}).then(r=>r.json()) as any
   if(tokenResponse.code!==0)throw Error('Bot token unavailable')
   const api=async(method:string,path:string,body?:unknown)=>{
    const response=await fetch('https://open.feishu.cn/open-apis/'+path,{method,headers:{authorization:'Bearer '+tokenResponse.tenant_access_token,'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000),redirect:'error'}),data=await response.json() as any
@@ -28,7 +28,7 @@ try{
   }
   const results:any[]=[]
   for(const chat of config.sources[0]!.feishu!.chats){
-   const receiptPath=join(out,'seed-'+chat+'.json'),text='[AgentHub 插件验收] '+out.split('/').at(-1)+'：验证机器人插件的消息回读、进程重启与回执保持。仅为技术验收，无需群成员操作。'
+   const receiptPath=join(out,'seed-'+chat+'.json'),text='[Roppo 插件验收] '+out.split('/').at(-1)+'：验证机器人插件的消息回读、进程重启与回执保持。仅为技术验收，无需群成员操作。'
    let receipt:any
    if(existsSync(receiptPath)){receipt=JSON.parse(readFileSync(receiptPath,'utf8'));if(!receipt.messageId)throw Error('Uncertain seed send; reconcile before continuing')}
    else {
@@ -40,7 +40,7 @@ try{
    trigger.meta={scope:chat,chat,root:receipt.messageId,messageId:receipt.messageId};trigger.channel!.address={chat,root:receipt.messageId,messageId:receipt.messageId}
    store.triggers.save(trigger)
    const before=await source.read({resource:'message',trigger,pageSize:50})
-   const reply={id:'acceptance:'+out+':'+chat,kind:'reply' as const,channel:trigger.channel!,text:'[AgentHub 插件验收回执 '+pkg.digest.slice(0,8)+'] 独立进程插件已读取原消息，正在核对重启后的同一消息与线程。'}
+   const reply={id:'acceptance:'+out+':'+chat,kind:'reply' as const,channel:trigger.channel!,text:'[Roppo 插件验收回执 '+pkg.digest.slice(0,8)+'] 独立进程插件已读取原消息，正在核对重启后的同一消息与线程。'}
    const delivered=store.get<any>('acceptance-delivery',reply.id)
    if(!delivered){store.put('acceptance-delivery',reply.id,{state:'sending'});await source.deliver(reply);store.put('acceptance-delivery',reply.id,{state:'sent'})}
    else if(delivered.state!=='sent')throw Error('Uncertain reply; reconcile before continuing')

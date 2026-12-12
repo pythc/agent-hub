@@ -8,7 +8,7 @@ import {Runtime} from '../src/runtime.ts'
 import {configSchema} from '../src/config.ts'
 import type {MemoryFact} from '../src/router-memory.ts'
 
-const root=process.env.MEMORY_CONSOLIDATION_DIR??'/tmp/agenthub-memory-consolidation-'+Date.now(),phase=process.env.MEMORY_CONSOLIDATION_PHASE
+const root=process.env.MEMORY_CONSOLIDATION_DIR??'/tmp/roppo-memory-consolidation-'+Date.now(),phase=process.env.MEMORY_CONSOLIDATION_PHASE
 const report=(name:string,value:unknown)=>writeFileSync(join(root,name+'.json'),JSON.stringify(value,null,2))
 const read=(name:string)=>JSON.parse(readFileSync(join(root,name+'.json'),'utf8'))
 if(!phase){
@@ -22,7 +22,7 @@ if(!phase){
  })
  report('evidence',{ok:true,phases:['seed','crash','recover','confirm','forget','verify'],checks:['real consolidation in-flight SIGKILL','automatic rescheduling after restart','candidate-only merge','preserved old active facts','qualifications retained','confirmation after restart','no duplicate proposal','forget and restart'],at:new Date().toISOString()});console.log('MEMORY_CONSOLIDATION_PASS '+root)
 }else{
- const h=new Runtime(configSchema.parse({stateDir:join(root,'state'),port:0,codex:process.env.AGENTHUB_CODEX??'codex',acceptMode:'auto',work:{sandboxDriver:'disabled'},execution:{router:{mode:'host',model:'gpt-6.1-terra',effort:'medium'},management:{enabled:true},workers:[{id:'one',backend:'codex'}]},sources:[{id:'local',kind:'local',cwd:root,workspace:{mode:'source'},allowedActors:['operator']}]}))
+ const h=new Runtime(configSchema.parse({stateDir:join(root,'state'),port:0,codex:process.env.ROPPO_CODEX??'codex',acceptMode:'auto',work:{sandboxDriver:'disabled'},execution:{router:{mode:'host',model:'gpt-6.1-terra',effort:'medium'},management:{enabled:true},workers:[{id:'one',backend:'codex'}]},sources:[{id:'local',kind:'local',cwd:root,workspace:{mode:'source'},allowedActors:['operator']}]}))
  const context=(id:string)=>{const t=h.store.triggers.get(id)!;return h.scopes.context(t,'local:'+t.threads[0]!.id)!}
  const send=(id:string,text:string)=>context((h.receive('local','operator',{id,scope:'test',thread:id,addressed:true,text}) as any).triggerId)
  try{

@@ -1,5 +1,5 @@
 import {afterEach, expect, it, vi} from 'vitest'
-import {apiModelCatalog,catalogModelWindow, selectableModelIds} from '../src/backends/model-catalog.ts'
+import {apiModelCatalog,catalogModelWindow, selectableModelIds, subscriptionModelMetadata} from '../src/backends/model-catalog.ts'
 import {catalogReasoning} from '../src/model-capabilities.ts'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -10,6 +10,18 @@ it('enables compaction only for the selected model with valid token limits',()=>
  expect(catalogModelWindow(rows,'router')).toEqual({context:8192,output:1024})
  expect(catalogModelWindow(rows,'worker')).toEqual({context:32768,output:4096})
  for(const id of ['unknown','invalid','other'])expect(catalogModelWindow(rows,id)).toBeUndefined()
+})
+
+it('reads default windows and image input for each subscription model independently',()=>{
+ const rows=[{slug:'sol',context_window:500000,max_context_window:872000,input_modalities:['text','image']},
+  {id:'other',context_window:32000,input_modalities:['text']},
+  {slug:'no-default',max_context_window:1000000,input_modalities:['image']},
+  {slug:'invalid',context_window:-1,input_modalities:['image',null]}]
+ expect(subscriptionModelMetadata(rows,'sol')).toEqual({context:500000,images:true})
+ expect(subscriptionModelMetadata(rows,'other')).toEqual({context:32000,images:false})
+ expect(subscriptionModelMetadata(rows,'no-default')).toEqual({context:undefined,images:true})
+ expect(catalogModelWindow(rows,'sol')).toBeUndefined()
+ for(const id of ['invalid','unknown'])expect(subscriptionModelMetadata(rows,id)).toEqual({context:undefined,images:undefined})
 })
 
 it.each([
@@ -30,6 +42,22 @@ it.each([
     headers:expect.objectContaining({[header]:value,...(url.includes('api.anthropic.com')?{'anthropic-version':'2023-06-01'}:{})}),
     redirect:'error',
   }))
+})
+
+it('pages the native Gemini catalog and selects text generation models with their advertised limits',async()=>{
+ const endpoint={kind:'gemini',baseUrl:'https://generativelanguage.googleapis.com/v1beta'} as const
+ const reader=vi.fn(async(input:string)=>{
+  const url=new URL(input)
+  expect(url.searchParams.get('pageSize')).toBe('1000')
+  return Response.json(url.searchParams.get('pageToken')==='second'
+   ?{models:[{name:'models/text',inputTokenLimit:8192,outputTokenLimit:1024,supportedGenerationMethods:['generateContent']}]}
+   :{models:[{name:'models/vectors',supportedGenerationMethods:['embedContent']}],nextPageToken:'second'})
+ })
+ vi.stubGlobal('fetch',reader)
+ const rows=await apiModelCatalog(endpoint,'fixture')
+ expect(reader).toHaveBeenCalledTimes(2)
+ expect(selectableModelIds(rows,endpoint)).toEqual(['text'])
+ expect(catalogModelWindow(rows,'text')).toEqual({context:8192,output:1024})
 })
 
 it('reads text-generation pages from the Bailian workspace for the same credential', async () => {

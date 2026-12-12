@@ -1,7 +1,7 @@
 > Historical entry-layout baseline. Current theme tokens and appearance are defined in [the design reference](../DESIGN.md) and `src/ui/theme.css`; the green palette below is superseded.
 
 ---
-name: AgentHub Configuration
+name: Roppo Configuration
 description: Bilingual operator interface for inspecting a host and editing revisioned runtime settings.
 colors:
   ink: "#182822"
@@ -81,7 +81,7 @@ components:
 
 ## Overview
 
-AgentHub opens with a choice between using an existing assistant and deploying or managing one. A usage invitation presents the enabled software and instructions. Management pairs with the host through a one-time link or a private connection file, then opens Tasks. Separate pages handle software instances, model services, Router/Worker execution and role prompts.
+Roppo opens with a choice between using an existing assistant and deploying or managing one. A usage invitation presents the enabled software and instructions. Management pairs with the host through a one-time link or a private connection file, then opens Tasks. Separate pages handle software instances, model services, Router/Worker execution and role prompts.
 
 Setup starts with an actual work entry. Team conversations, coding clients and repository integrations share the host's existing AI connection. Preflight, applying settings and verifying a reply in the original software are separate stages. Browser chat remains an optional diagnostic. Existing full settings remain accessible.
 

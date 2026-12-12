@@ -1,12 +1,12 @@
 # 飞书、企业微信办公接入方案
 
-推荐把通讯软件作为请求和回执入口，让同一个 AgentHub 后台处理任务。员工在私聊或群里用自然语言交代工作，继续补充、询问进展或要求停止；不要求填工单，也不绑定某个模型客户端。
+推荐把通讯软件作为请求和回执入口，让同一个 Roppo 后台处理任务。员工在私聊或群里用自然语言交代工作，继续补充、询问进展或要求停止；不要求填工单，也不绑定某个模型客户端。
 
 ```mermaid
 flowchart LR
   F[飞书应用机器人] --> S[来源适配：身份、会话、附件]
   W[企业微信智能机器人] --> S
-  S --> H[AgentHub：授权、持久会话、后台作业]
+  S --> H[Roppo：授权、持久会话、后台作业]
   C[Codex / Cursor 等 MCP 客户端] --> H
   H --> M[Codex / Responses / Chat / Anthropic]
   H --> R[原会话中的结果、问题与进展]
@@ -104,17 +104,17 @@ flowchart LR
 把两个值填进生成的本地文件，不要发到聊天：
 
 ```dotenv
-AGENTHUB_WECOM_BOT_ID=
-AGENTHUB_WECOM_BOT_SECRET=
+ROPPO_WECOM_BOT_ID=
+ROPPO_WECOM_BOT_SECRET=
 ```
 
 按生成器返回的命令启动，形式为：
 
 ```sh
-AGENTHUB_ENV_FILE=.local/office/wecom/credentials.env ./start.sh serve .local/office/wecom/config.json
+ROPPO_ENV_FILE=.local/office/wecom/credentials.env ./start.sh serve .local/office/wecom/config.json
 ```
 
-`AGENTHUB_ENV_FILE` 指向的文件会从任务文件资源中排除，并在受管命令沙箱中单独屏蔽；符号链接使用真实目标。仍应把凭据放在工作区外，避免产生未登记的复制品或硬链接。
+`ROPPO_ENV_FILE` 指向的文件会从任务文件资源中排除，并在受管命令沙箱中单独屏蔽；符号链接使用真实目标。仍应把凭据放在工作区外，避免产生未登记的复制品或硬链接。
 
 后台先建立出站 WSS、认证成功后才接收业务消息。首次只启用私聊，发送者默认仍无任务权限；在控制台逐人确认。群接入需配置 `wecom.chats`；只有明确选择 `otherChats=mentions` 才发现其他 @ 机器人的群，仍不改变人员允许列表。
 

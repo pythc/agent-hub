@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react'
 import { Maximize2, Workflow } from 'lucide-react'
 import type { TaskExecutionDetail, TaskExecutionHandoff } from '../../src/chat-task-detail.ts'
 import { Dialog } from '../ui/overlays.tsx'
-import { taskStatus } from '../ui/task-activity.tsx'
 import { AgentSequence, type SequenceMessage, type SequenceParticipant } from '../ui/run-visualizations.tsx'
 import type { Localize } from './composer-commands.tsx'
 import { toolLabel, toolStatus } from './tool-trace.tsx'
@@ -60,7 +59,7 @@ export function taskSequence(record:TaskExecutionDetail,L:Localize,agentName:(id
   const calls = new Map(record.calls.map(call => [call.id,call]))
   for (const call of record.calls) {
     // Reported summaries and recovery timestamps are not recorded call/return pairs.
-    if (call.kind !== 'tool' || call.reported || ['chat_opening','superagent_status','superagent_plan'].includes(call.name)) continue
+    if (call.kind !== 'tool' || call.reported || ['chat_opening','chat_status_update','chat_plan_update'].includes(call.name)) continue
     if (call.name==='worker_manage' && call.action==='assign' && handoffs.some(handoff =>
       handoff.kind==='assignment' && handoff.to.id===call.target && handoff.at>=call.startedAt &&
       handoff.at<=(call.endedAt??call.startedAt))) continue
@@ -95,7 +94,6 @@ export function TaskHandoffSequence({record,L,agentName}: {
   const title=record.activity.title||L('Task','任务')
   const heading=L('Handoff sequence','接力时序')
   const running=record.activity.state==='running'
-  const statusLabel=taskStatus(record.activity.state,L)
   return <div className="task-run-sequence">
     <button className="task-run-record task-run-sequence-toggle" type="button"
       aria-haspopup="dialog"
@@ -109,7 +107,7 @@ export function TaskHandoffSequence({record,L,agentName}: {
     {data&&<Dialog className="task-sequence-dialog" open={open} title={heading}
       closeLabel={L('Close handoff sequence','关闭接力时序')} onClose={()=>setOpen(false)}>
       {data.messages.length ?
-        <AgentSequence key={round} {...data} title={title} running={running} statusLabel={statusLabel}
+        <AgentSequence key={round} {...data} title={title} running={running} statusLabel={null}
           playOnMount active={open} L={L}/>
         : <p className="task-run-note">{L('No exchanges were recorded for this task.','这个任务暂无接力记录。')}</p>}
     </Dialog>}

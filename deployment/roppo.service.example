@@ -1,0 +1,19 @@
+[Unit]
+Description=Roppo background host
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=roppo
+WorkingDirectory=/opt/roppo
+Environment=ROPPO_ENV_FILE=/etc/roppo/credentials.env
+ExecStart=/opt/roppo/start.sh supervise /etc/roppo/config.json
+Restart=on-failure
+RestartSec=3
+KillMode=mixed
+TimeoutStopSec=30
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

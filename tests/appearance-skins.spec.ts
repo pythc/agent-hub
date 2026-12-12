@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppearanceSettings, AppearanceUpdate } from '../web/chat/appearance-store.ts'
 
 const source = readFileSync(new URL('../src/ui/theme-init.js', import.meta.url), 'utf8')
-const appearanceKey = 'agenthub.configuration.appearance'
-const skinsKey = 'agenthub.configuration.appearance-skins'
+const appearanceKey = 'roppo.configuration.appearance'
+const skinsKey = 'roppo.configuration.appearance-skins'
 
 type Runtime = {
   getSnapshot(): AppearanceSettings

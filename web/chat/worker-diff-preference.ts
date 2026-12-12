@@ -1,7 +1,6 @@
 import {useSyncExternalStore} from 'react'
-import {read,write} from './message-send.ts'
+import {read,write,workerDiffStorageKey as key} from './chat-preference-storage.ts'
 
-const key='roppo.chat.worker-file-diffs'
 const change='roppo:worker-file-diffs'
 const current=()=>read(key,'on')!=='off'
 

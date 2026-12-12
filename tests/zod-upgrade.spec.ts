@@ -18,15 +18,17 @@ import { Approvals } from '../src/approvals.ts'
 const baseline: { zod: string; cases: { name: string; input: any; expected: Config }[] } =
   JSON.parse(readFileSync(new URL('./fixtures/zod3-config.json', import.meta.url), 'utf8'))
 // Preserve the historical fixture byte-for-byte; account explicitly for the new feature defaults.
-const featureDefaults = (config: Config): Config => ({...config,backendPlugins:config.backendPlugins??[],viewPlugins:[],decision:decisionConfigSchema.parse({}),watchdog:Object.assign({enabled:true,reviewIntervalMs:600000,modelTimeoutMs:60000,maxReviewsPerHour:12,maxRecoveries:3},config.watchdog)})
-const workDefaults={backgroundTimeoutMs:7_200_000,maxAgents:16,maxDepth:5,maxOutputBytes:8*1024*1024}
+const featureDefaults = (config: Config): Config => ({...config,work:{...config.work,maxAgents:Math.min(config.work.maxAgents,8)},backendPlugins:config.backendPlugins??[],viewPlugins:[],decision:decisionConfigSchema.parse({}),watchdog:Object.assign({enabled:true,reviewIntervalMs:600000,modelTimeoutMs:60000,maxReviewsPerHour:12,maxRecoveries:3},config.watchdog)})
+const workDefaults={backgroundTimeoutMs:7_200_000,maxAgents:8,maxDepth:5,maxOutputBytes:8*1024*1024}
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
 it.each(baseline.cases)('preserves the $name Zod 3 configuration and serialized round trip', ({ input, expected }) => {
   const fresh=structuredClone(featureDefaults(expected))
+  if (!input.delivery?.commitName) delete fresh.delivery.commitName
+  if (!input.delivery?.commitEmail) delete fresh.delivery.commitEmail
   fresh.turnTimeoutMs=input.turnTimeoutMs??1_800_000
-  fresh.work={...fresh.work,...workDefaults,...input.work}
+  fresh.work={...fresh.work,...workDefaults,...input.work,maxAgents:Math.min(input.work?.maxAgents??8,8)}
   fresh.browser={...fresh.browser,maxSessions:16,timeoutMs:45_000,...input.browser}
   for(const [id,backend] of Object.entries(fresh.backends)){
     if(backend.kind==='openai-chat'||backend.kind==='openai-responses'||backend.kind==='anthropic'){
@@ -35,7 +37,12 @@ it.each(baseline.cases)('preserves the $name Zod 3 configuration and serialized 
   }
   for(const [id,connection] of Object.entries(fresh.toolConnections))connection.timeoutMs=input.toolConnections[id].timeoutMs??120_000
   expect(configSchema.parse(input)).toEqual(fresh)
-  expect(configSchema.parse(JSON.parse(JSON.stringify(expected)))).toEqual(featureDefaults(expected))
+  const persisted=structuredClone(featureDefaults(expected))
+  if (!input.delivery?.commitName && !input.delivery?.commitEmail) {
+    delete persisted.delivery.commitName
+    delete persisted.delivery.commitEmail
+  }
+  expect(configSchema.parse(JSON.parse(JSON.stringify(expected)))).toEqual(persisted)
 })
 
 it('continues accepting fractional milliseconds in pre-existing watchdog fields', () => {

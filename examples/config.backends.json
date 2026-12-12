@@ -1,5 +1,5 @@
 {
-  "stateDir": "../.agenthub-api",
+  "stateDir": "../.roppo-api",
   "port": 4330,
   "execution": {
     "backend": "responses",
@@ -19,6 +19,12 @@
       "model": "YOUR_CHAT_MODEL",
       "apiKeyEnv": "OPENAI_API_KEY",
       "outputFormat": "json-schema"
+    },
+    "gemini": {
+      "kind": "gemini",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+      "model": "YOUR_GEMINI_MODEL",
+      "apiKeyEnv": "GEMINI_API_KEY"
     },
     "anthropic": {
       "kind": "anthropic",

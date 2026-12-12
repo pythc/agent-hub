@@ -8,7 +8,7 @@
 ./start.sh serve /path/to/config.json
 ```
 
-The first command starts or reopens a personal installation in `~/.agent-hub`. The second selects a private installation directory. `serve` uses an existing configuration and does not open a browser. Keep the original configuration and state directory when returning to an existing deployment.
+The first command starts or reopens a personal installation in `~/.roppo`. The second selects a private installation directory. `serve` uses an existing configuration and does not open a browser. Keep the original configuration and state directory when returning to an existing deployment.
 
 Older checkouts used a sample configuration for a bare `./start.sh`. That is no longer the default. To keep that deployment, explicitly run `./start.sh serve examples/config.json`; no automatic migration of its tasks is performed.
 

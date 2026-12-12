@@ -89,7 +89,7 @@ function connectionApiForm() {
   name.querySelector('input').placeholder = providerDefaults[entryModel.provider]?.label || L('Custom API', '自定义 API')
   const advanced = [name]
   if (entryModel.provider !== 'custom') advanced.push(entryModelField('endpoint', L('Custom API address (optional)', '自定义 API 地址（选填）'), null, 'url'))
-  if (entryModel.provider !== 'anthropic') advanced.push(entryModelField('protocol', L('API format', 'API 协议'), Object.entries(guideApiFormats).filter(([id]) => entryModel.provider === 'custom' || id !== 'anthropic')))
+  if (entryModel.provider !== 'anthropic') advanced.push(entryModelField('protocol', L('API format', 'API 协议'), Object.entries(guideApiFormats).filter(([id]) => entryModel.provider === 'custom' || (entryModel.provider === 'gemini' ? id === 'gemini' : id.startsWith('openai-')))))
   if (modelMode !== 'manual') {
     const manual = opButton(L('Enter a model manually', '手动填写模型'), () => {
       connectionStudio.apiModelMode = 'manual'; connectionStudio.modelError = ''
@@ -228,9 +228,14 @@ function connectionNativeSubscription() {
 }
 async function connectionLoadAccountModels() {
   connectionStudio.modelError = ''
-  const result = await api('/subscription/models', { account: connectionStudio.account }), models = Array.isArray(result) ? result : result.data || result.models
+  const result = await api('/subscription/models', { account: connectionStudio.account })
+  const models = Array.isArray(result) ? result : result?.models ?? result?.data
   if (!Array.isArray(models)) throw Error('Invalid account model catalog')
-  connectionStudio.models = models.map(m => typeof m === 'string' ? m : m.id).filter(id => typeof id === 'string')
+  connectionStudio.models = [...new Set(models.flatMap(model => {
+    if (model?.visibility !== undefined && model.visibility !== 'list') return []
+    const id = typeof model === 'string' ? model : model?.slug ?? model?.id
+    return typeof id === 'string' && id.trim() ? [id.trim()] : []
+  }))]
   if (!connectionStudio.models.length) connectionStudio.modelError = L('No models returned. Enter an available model ID.', '未返回模型列表，请填写账号可用的模型 ID。')
   if (!connectionStudio.model && connectionStudio.models.length) connectionStudio.model = connectionStudio.models[0]
 }

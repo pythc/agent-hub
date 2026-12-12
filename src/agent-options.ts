@@ -12,6 +12,12 @@ export function mergeParameters(base:Record<string,unknown>={},override:Record<s
 }
 function isRecord(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='object'&&!Array.isArray(v)}
 export function mergeOptions(base:AgentOptions={},override:AgentOptions={}):AgentOptions{return {...structuredClone(base),...structuredClone(override),parameters:mergeParameters(base.parameters,override.parameters),...((base.browser||override.browser)?{browser:{...base.browser,...override.browser}}:{})}}
+/** The connection can set execution defaults. Only the direct profile supplies a direct turn's voice and instructions. */
+export function connectionDefaults(defaults:AgentOptions|undefined,directTurn?:boolean):AgentOptions|undefined{
+ if(!defaults||!directTurn)return defaults
+ const {prompt,persona,...execution}=defaults
+ return execution
+}
 function effortGroup(kind:ApiDefinition['kind']){
  return kind==='openai-responses'?'reasoning':kind==='anthropic'?'output_config':undefined
 }
@@ -50,7 +56,8 @@ export function reasoningOverride(kind:string,parameters:Record<string,unknown>|
 }
 export function apiOptions(d:ApiDefinition,o:AgentOptions):ApiDefinition{
  const parameters=mergeParameters(d.parameters,o.parameters)
- if(o.effort!==undefined){
+ if(d.kind==='gemini'&&o.effort!=null)throw Error('Set Gemini thinkingConfig in provider parameters to configure model-specific reasoning')
+ if(o.effort!==undefined&&d.kind!=='gemini'){
   const raw=providerEffort(d.kind,parameters)
   if(o.effort!==null&&raw!==undefined&&raw!==o.effort)throw Error('Conflicting reasoning effort in form and provider parameters')
   writeProviderEffort(d.kind,parameters,o.effort)

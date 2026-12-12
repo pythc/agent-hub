@@ -11,7 +11,7 @@ with sync_playwright() as p:
     context = browser.new_context(viewport={'width':1440,'height':960}, extra_http_headers={'Origin':base})
     name, value = info['cookie'].split('=', 1)
     context.add_cookies([{'name':name,'value':value,'url':base}])
-    context.add_init_script("localStorage.setItem('agenthub.configuration.language','en');")
+    context.add_init_script("localStorage.setItem('roppo.configuration.language','en');")
     api = context.request
     conversation = api.post(base+'/api/chat/space', data={}).json()['conversation']['id']
     api.patch(base+'/api/chat/space', data={'display':'agents'})
@@ -72,7 +72,7 @@ with sync_playwright() as p:
     page.goto(base+'/chat'); expect(page.locator('.member, .chat-destination')).to_have_count(1)
     for theme, width in [('light',1440),('dark',1440),('dark',390)]:
         page.set_viewport_size({'width':width,'height':960})
-        page.evaluate("theme=>{localStorage.setItem('agenthub.configuration.theme',theme);document.documentElement.dataset.theme=theme}", theme)
+        page.evaluate("theme=>{localStorage.setItem('roppo.configuration.theme',theme);document.documentElement.dataset.theme=theme}", theme)
         page.wait_for_timeout(350)
         assert not page.evaluate('document.documentElement.scrollWidth > innerWidth')
         page.screenshot(path=str(output/f'contacts-{theme}-{width}.png'))

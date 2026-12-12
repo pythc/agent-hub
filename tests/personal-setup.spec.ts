@@ -7,7 +7,7 @@ import {afterEach,it,expect} from 'vitest'
 import {preparePersonalSetup,rememberPersonalPort} from '../src/personal-setup.ts'
 const roots:string[]=[],close:(()=>Promise<void>)[]=[]
 afterEach(async()=>{for(const stop of close.splice(0))await stop();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true})})
-function directory(){const root=mkdtempSync(join(tmpdir(),'agenthub-personal-'));roots.push(root);return root}
+function directory(){const root=mkdtempSync(join(tmpdir(),'roppo-personal-'));roots.push(root);return root}
 it('creates a private, approval-gated working setup without hand-written config and preserves subsequent user edits',()=>{
  const root=directory(),first=preparePersonalSetup(root)
  expect(first.created).toBe(true);expect(first.config.port).toBe(0);expect(first.config.sources[0]).toMatchObject({kind:'local',sandbox:'workspace-write',cwd:join(root,'workspace'),workspace:{mode:'source'},allowedActors:['operator']});expect(statSync(first.file).mode&0o777).toBe(0o600)

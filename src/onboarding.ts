@@ -94,7 +94,7 @@ export class Onboarding {
   const workspace=setupWorkspace(next,input.workspace)
   let backendId:string,backend:BackendDefinition|undefined,keyName:string|undefined,key:string|undefined
   if(input.connection.kind==='api'){
-   backendId='assistant-'+id.slice(0,12);key=input.connection.apiKey;keyName=key?'AGENTHUB_SETUP_'+id.replaceAll('-','').toUpperCase():undefined
+   backendId='assistant-'+id.slice(0,12);key=input.connection.apiKey;keyName=key?'ROPPO_SETUP_'+id.replaceAll('-','').toUpperCase():undefined
    backend=backendDefinition.parse({kind:input.connection.protocol,...(input.name?{label:input.name}:{}),baseUrl:input.connection.baseUrl,model:input.connection.model,...(keyName?{apiKeyEnv:keyName}:{})});next.backends[backendId]=backend
   }else if(input.connection.kind==='subscription'){
    const choices=subscriptionOwners(host),owner=input.connection.owner??choices.defaultOwner
@@ -111,7 +111,7 @@ export class Onboarding {
    if(input.connection.kind==='existing'&&input.connection.apiKey){
     const previous=next.backends[backendId]
     if(!previous||previous.kind==='codex'||previous.kind==='plugin'||previous.subscription)throw new OnboardingError('credential_not_supported','This connection manages its own sign-in.')
-    key=input.connection.apiKey;keyName='AGENTHUB_SETUP_'+id.replaceAll('-','').toUpperCase()
+    key=input.connection.apiKey;keyName='ROPPO_SETUP_'+id.replaceAll('-','').toUpperCase()
     backend={...previous,apiKeyEnv:keyName};next.backends[backendId]=backend
    }
   }

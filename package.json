@@ -1,5 +1,5 @@
 {
-  "name": "agent-hub",
+  "name": "roppo",
   "version": "0.10.0",
   "private": true,
   "type": "module",
@@ -8,36 +8,53 @@
     "node": ">=22.19"
   },
   "scripts": {
+    "postinstall": "node bin/prepare-pty.mjs && node bin/latex/install.mjs",
     "start": "tsx src/cli.ts",
     "verify-recovery-package": "node --import tsx/esm src/recovery-package-cli.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && npm run typecheck:chat && npm run typecheck:ui",
-    "check": "npm run typecheck && npm test",
+    "test:harness": "npm --prefix packages/harness test",
+    "check": "npm run typecheck && npm run test:harness && npm test",
     "demo": "tsx examples/native-smoke.ts",
+    "build:workspace": "npm --prefix web/workspace-ui ci --prefer-offline --no-audit --no-fund && npm --prefix web/workspace-ui run build -- --base /workspace-ui/ --outDir ../../dist/workspace-ui --emptyOutDir",
     "build:chat": "vite build --config web/chat/vite.config.ts",
     "dev:ui": "vite --config web/component-preview/vite.config.ts",
     "build:ui": "vite build --config web/component-preview/vite.config.ts",
     "typecheck:ui": "tsc -p web/component-preview/tsconfig.json",
     "typecheck:chat": "tsc -p web/chat/tsconfig.json",
-    "prestart": "npm run build:chat",
-    "pretest": "npm run build:chat"
+    "prestart": "npm run build:chat && npm run build:workspace",
+    "pretest": "npm run build:chat",
+    "build:harness": "tsc -p packages/harness/tsconfig.json",
+    "build:ssh-workspace": "node bin/build-ssh-workspace.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.83",
     "@assistant-ui/react": "0.15.32",
     "@assistant-ui/react-markdown": "0.14.24",
     "@ffmpeg-installer/ffmpeg": "1.1.0",
     "@larksuiteoapi/node-sdk": "1.76.0",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@vscode/ripgrep": "1.18.0",
     "@wecom/aibot-node-sdk": "1.0.7",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-search": "0.16.0",
+    "@xterm/addon-serialize": "0.14.0",
+    "@xterm/headless": "6.0.0",
+    "@xterm/xterm": "6.0.0",
     "adm-zip": "0.6.1",
     "agent-browser": "0.27.0",
     "ajv": "8.20.0",
+    "diff": "9.0.0",
     "esbuild": "0.28.2",
+    "eventsource-parser": "3.1.1",
     "jsonc-parser": "3.3.1",
     "katex": "0.19.1",
     "lucide-react": "1.70.0",
+    "node-pty": "1.1.0",
+    "parse5": "8.1.1",
     "playwright-core": "1.65.1",
     "quickjs-emscripten": "0.32.0",
+    "re2js": "2.10.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
@@ -45,14 +62,17 @@
     "remark-gfm": "4.0.1",
     "remark-math": "6.0.0",
     "remark-parse": "11.0.0",
+    "sharp": "0.35.6",
     "smol-toml": "1.9.1",
     "string-width": "7.2.0",
     "tsx": "4.23.15",
+    "undici": "7.30.3",
     "unified": "11.0.5",
     "uqr": "0.1.2",
     "wrap-ansi": "9.0.2",
     "ws": "8.22.1",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -69,10 +89,28 @@
   "overrides": {
     "katex": "$katex"
   },
-  "optionalDependencies": {
-    "opencode-ai": "1.19.5"
-  },
   "bin": {
     "roppo": "bin/roppo.mjs"
+  },
+  "imports": {
+    "#roppo-harness": {
+      "roppo-production": "./packages/harness/dist/index.js",
+      "default": "./packages/harness/src/index.ts"
+    },
+    "#roppo-harness/cli": {
+      "roppo-production": "./packages/harness/dist/cli/main.js",
+      "default": "./packages/harness/src/cli/main.ts"
+    },
+    "#roppo-harness/terminal": {
+      "roppo-production": "./packages/harness/dist/executors/terminal.js",
+      "default": "./packages/harness/src/executors/terminal.ts"
+    },
+    "#roppo-harness/dispatch": {
+      "roppo-production": "./packages/harness/dist/tools/dispatch.js",
+      "default": "./packages/harness/src/tools/dispatch.ts"
+    }
+  },
+  "optionalDependencies": {
+    "@lydell/node-pty": "1.2.0-beta.18"
   }
 }

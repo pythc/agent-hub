@@ -2,14 +2,12 @@ import {useCallback,useEffect,useRef,useState} from 'react'
 import type {CompleteAttachment} from '@assistant-ui/react'
 import type {ChatQuote} from '../../src/chat-interactions.ts'
 import type {ChatSkillRef} from '../../src/chat-skills.ts'
+import {savedDraftTeam,teamDraftKey,type TeamDraft} from './team-template-draft.ts'
 import type {DraftQuote} from './message-interactions.tsx'
+import {read,write} from './chat-preference-storage.ts'
 
-export function read(key:string,fallback=''){
-  try{return localStorage.getItem(key)??fallback}catch{return fallback}
-}
-export function write(key:string,value:string){
-  try{localStorage.setItem(key,value)}catch{}
-}
+export {savedDraftTeam,teamDraftKey} from './team-template-draft.ts'
+export {read,write} from './chat-preference-storage.ts'
 export const draftKey=(id:string|null)=>'roppo.chat.draft.'+(id??'new')
 export const skillDraftKey=(id:string|null)=>'roppo.chat.draft.skill.'+(id??'new')
 export const planDraftKey=(id:string|null)=>'roppo.chat.draft.plan.'+(id??'new')
@@ -21,17 +19,19 @@ export function savedDraftSkill(id:string|null):ChatSkillRef|null {
   }catch{return null}
 }
 export function carryInitialDraft(id:string){
-  const text=read(draftKey(null)),skill=savedDraftSkill(null),plan=read(planDraftKey(null))
-  if((!text&&!skill&&!plan)||read(draftKey(id))||savedDraftSkill(id)||read(planDraftKey(id)))return
+  const text=read(draftKey(null)),skill=savedDraftSkill(null),team=savedDraftTeam(null),plan=read(planDraftKey(null))
+  if((!text&&!skill&&!team&&!plan)||read(draftKey(id))||savedDraftSkill(id)||savedDraftTeam(id)||read(planDraftKey(id)))return
   write(draftKey(id),text)
   write(draftKey(null),'')
   write(skillDraftKey(id),JSON.stringify(skill))
   write(skillDraftKey(null),'null')
+  write(teamDraftKey(id),JSON.stringify(team))
+  write(teamDraftKey(null),'null')
   write(planDraftKey(id),plan)
   write(planDraftKey(null),'')
 }
 const pendingKey=(id:string|null)=>'roppo.chat.pending.'+(id??'new')
-type Pending={allowSubagents?:true;id:string;conversationId:string|null;text:string;attachments?:string[];quote?:ChatQuote;draftQuote?:DraftQuote;skill?:ChatSkillRef;startPlan?:true;planningId?:string}
+type Pending={id:string;conversationId:string|null;text:string;attachments?:string[];quote?:ChatQuote;draftQuote?:DraftQuote;skill?:ChatSkillRef;team?:TeamDraft;startPlan?:true;planningId?:string}
 
 export function savedPending(id:string|null):Pending|null {
   try{
@@ -43,12 +43,13 @@ export function forgetPending(id:string|null,messageId:string){
   if(savedPending(id)?.id===messageId)write(pendingKey(id),'null')
 }
 
-type MessageInput={allowSubagents?:true;text:string;attachments:string[];quote?:ChatQuote;skillId?:string;startPlan?:true;planningId?:string;locale:string;timeZone:string;openingLocale:'en'|'zh-CN'}
-type Draft={input:MessageInput;files:readonly CompleteAttachment[];quote:DraftQuote|null;skill?:ChatSkillRef;conversationId:string|null}
+type MessageInput={text:string;attachments:string[];quote?:ChatQuote;skillId?:string;teamTemplate?:string;startPlan?:true;planningId?:string;locale:string;timeZone:string;openingLocale:'en'|'zh-CN'}
+type Draft={input:MessageInput;files:readonly CompleteAttachment[];quote:DraftQuote|null;skill?:ChatSkillRef;teamName?:string;conversationId:string|null}
 export type OutgoingMessage=Draft&{id:string;createdAt:number;stage:'initial'|'sending'|'slow'|'unconfirmed'|'rejected'|'accepted';error?:string}
 type Transport={
   open:(signal:AbortSignal)=>Promise<string>
   post:(id:string,input:MessageInput&{clientMessageId:string},signal:AbortSignal)=>Promise<unknown>
+  stop:(conversation:string,clientMessageId:string)=>Promise<unknown>
   rejection:(error:unknown)=>string|undefined
 }
 
@@ -95,7 +96,8 @@ export function useMessageSend(transport:Transport,adopt:(id:string)=>void){
     }
     const remember=()=>write(pendingKey(message.conversationId),JSON.stringify({id,conversationId:message.conversationId,
       text:input.text,attachments:input.attachments,quote:input.quote,draftQuote:message.quote??undefined,skill:message.skill,
-      allowSubagents:input.allowSubagents,startPlan:input.startPlan,planningId:input.planningId} satisfies Pending))
+      team:input.teamTemplate&&message.teamName?{name:message.teamName,source:input.teamTemplate}:undefined,
+      startPlan:input.startPlan,planningId:input.planningId} satisfies Pending))
     update({stage:'initial',error:undefined})
     remember()
     const sending=setTimeout(()=>{if(!signal.aborted)update({stage:'sending'})},2000)
@@ -127,7 +129,7 @@ export function useMessageSend(transport:Transport,adopt:(id:string)=>void){
   function begin(draft:Draft){
     if([...entries.current.values()].some(m=>m.conversationId===draft.conversationId&&m.stage!=='accepted'))return false
     const saved=savedPending(draft.conversationId),{input}=draft
-    const same=saved?.text===input.text&&saved.allowSubagents===input.allowSubagents&&saved.skill?.id===input.skillId&&saved.startPlan===input.startPlan&&saved.planningId===input.planningId&&
+    const same=saved?.text===input.text&&saved.skill?.id===input.skillId&&saved.team?.source===input.teamTemplate&&saved.startPlan===input.startPlan&&saved.planningId===input.planningId&&
       JSON.stringify(saved.attachments??[])===JSON.stringify(input.attachments)&&
       JSON.stringify(saved.quote??null)===JSON.stringify(input.quote??null)
     void transmit({...draft,id:same?saved.id:crypto.randomUUID(),createdAt:Date.now(),stage:'initial'})
@@ -136,6 +138,18 @@ export function useMessageSend(transport:Transport,adopt:(id:string)=>void){
   function retry(id:string){
     const message=entries.current.get(id)
     if(message&&(message.stage==='slow'||message.stage==='unconfirmed'))void transmit(message)
+  }
+  async function stopMessage(id:string,conversationId:string|null){
+    const message=entries.current.get(id)
+    const target=message?.conversationId ?? conversationId
+    if(target)await transport.stop(target,id)
+    // With no target the conversation is still opening and the message POST hasn't started.
+    if(!message)return
+    attempts.current.get(id)?.abort()
+    attempts.current.delete(id)
+    forgetPending(message.conversationId,id)
+    entries.current.delete(id)
+    publish()
   }
   function edit(id:string){
     const message=entries.current.get(id)
@@ -151,5 +165,5 @@ export function useMessageSend(transport:Transport,adopt:(id:string)=>void){
     forgetPending(null,saved.id)
   },[has])
 
-  return {messages,begin,retry,edit,confirm,has,hasAttachment,reset,recoverInitial}
+  return {messages,begin,retry,edit,confirm,has,hasAttachment,reset,recoverInitial,stopMessage}
 }

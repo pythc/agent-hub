@@ -1,4 +1,4 @@
-/** AgentHub plugin SDK v2. Bundle this module with the plugin; no host module is loaded at runtime. */
+/** Roppo plugin SDK v2. Bundle this module with the plugin; no host module is loaded at runtime. */
 export {MessageSource,UncertainDelivery,bodyDigest,stableDigest} from '../src/sources.ts'
 export type {SourceConfig} from '../src/config.ts'
 export type {SourceChange,DeliveryReceipt} from '../src/sources.ts'

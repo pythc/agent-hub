@@ -42,7 +42,7 @@ export class ApiUsage {
     const grouped=new Map<string,any>()
     for(const row of daily){const key=JSON.stringify([row.source,row.method,row.path,row.measurement]),old=grouped.get(key)??{source:row.source,provider:row.provider,method:row.method,path:row.path,measurement:row.measurement,count:0,failures:0,totalMs:0,maxMs:0};old.count+=row.count;old.failures+=row.failures;old.totalMs+=row.totalMs;old.maxMs=Math.max(old.maxMs,row.maxMs);grouped.set(key,old)}
     const interfaces=[...grouped.values()].map(({totalMs,...row})=>({...row,successes:row.count-row.failures,averageMs:Math.round(totalMs/row.count)})).sort((a,b)=>b.count-a.count)
-    return {scope:'AgentHub Feishu connector operations only; excludes other applications and CLI internal HTTP calls. Not the provider quota ledger.',retention:{months:2,timezone:'Asia/Shanghai',granularity:'day',from:retentionDay(this.clock()),through:dayAt(this.clock())},interfaces,daily}
+    return {scope:'Roppo Feishu connector operations only; excludes other applications and CLI internal HTTP calls. Not the provider quota ledger.',retention:{months:2,timezone:'Asia/Shanghai',granularity:'day',from:retentionDay(this.clock()),through:dayAt(this.clock())},interfaces,daily}
   }
 }
 

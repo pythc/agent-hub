@@ -17,7 +17,7 @@ export async function inspectClient(options:ClientOptions,binary='codex',runner:
  const c=clientConfig(options),path=clientPath(options)
  if(options.client==='generic')return {installed:false,available:true,canInstall:false,reason:'manual_client',configPath:path}
  if(options.client==='codex'){
-  try{const list=JSON.parse(await runner(binary,['mcp','list','--json'])),existing=list.find((item:any)=>item.name===c.name)
+  try{const list=JSON.parse(await runner(binary,['mcp','list','--json'])),existing=list.find((item:any)=>item.name===c.name)??(c.name==='roppo'?list.find((item:any)=>item.name==='agent-hub'):undefined)
    const matches=!!existing&&isDeepStrictEqual(bridge(existing.transport?.command,existing.transport?.args),bridge(c.server.command,c.server.args))
    return {installed:matches&&existing.enabled!==false,available:true,canInstall:true,conflict:!!existing&&(!matches||existing.enabled===false),configPath:path}
   }catch{return {installed:false,available:false,canInstall:false,reason:'codex_unavailable',configPath:path}}
@@ -28,7 +28,8 @@ export async function inspectClient(options:ClientOptions,binary='codex',runner:
    if(!lstatSync(path).isFile()||lstatSync(path).isSymbolicLink())throw Error('unsafe')
    const errors:ParseError[]=[],config=parse(readFileSync(path,'utf8'),errors,{allowTrailingComma:true})
    if(errors.length||!config||typeof config!=='object'||Array.isArray(config))throw Error('invalid')
-   const existing=config[c.info.root]?.[c.name]
+   const group=config[c.info.root]
+   const existing=group?.[c.name]??(c.name==='roppo'?group?.['agent-hub']:undefined)
    const definition=c.definition as any,matches=existing&&(options.client==='opencode'?isDeepStrictEqual(bridge(existing.command?.[0],existing.command?.slice(1)),bridge(definition.command[0],definition.command.slice(1))):isDeepStrictEqual(bridge(existing.command,existing.args),bridge(c.server.command,c.server.args)))
    const enabled=existing?.disabled!==true&&existing?.enabled!==false
    return {installed:!!matches&&enabled,available:true,canInstall:true,conflict:existing!==undefined&&(!matches||!enabled),configPath:path}

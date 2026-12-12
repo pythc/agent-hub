@@ -12,7 +12,7 @@ with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
     ctx = browser.new_context(viewport={'width': 1360, 'height': 900}, timezone_id='America/Los_Angeles', locale='en-US')
     ctx.add_cookies([{'name': cookie_name, 'value': cookie_value, 'url': info['base']}])
-    ctx.add_init_script("localStorage.setItem('agenthub.configuration.language','en')")
+    ctx.add_init_script("localStorage.setItem('roppo.configuration.language','en')")
     page = ctx.new_page()
     failures = []
     page.on('pageerror', lambda error: failures.append(str(error)))

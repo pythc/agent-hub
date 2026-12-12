@@ -1,0 +1,471 @@
+/* ============================================================================
+ * LIVING ROPPO MASCOT ENGINE STYLES
+ * Combines authentic Roppo 3D clay "R" skins & props (laptop, review doc + magnifier,
+ * thought signal dots, happy/spiral eyes, waving hand) with 120Hz spring 3D gaze.
+ * ========================================================================== */
+
+.roppo-stage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  user-select: none;
+  isolation: isolate;
+  /* Hard guarantee: nothing the mascot draws (props, bounce, gaze, wave) can
+     ever leave the box it was given */
+  overflow: hidden;
+}
+
+/* Static mascots (group avatars, galleries): no physics loop, no CSS motion */
+.roppo-stage[data-static='true'],
+.roppo-stage[data-static='true'] *,
+.roppo-stage[data-static='true'] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+.roppo-actor {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  /* Flat, not preserve-3d: in a 3D rendering context z-index is ignored and the
+     tilted body plane gets depth-sorted against the props, so the mascot could
+     punch through the laptop. Flat keeps props painted above the body. */
+  transform-style: flat;
+  /* Reserve bleed inside the stage box so props, bounce and gaze never spill
+     over neighbouring text or rows */
+  transform: scale(0.86);
+}
+
+/* Skin filters matching authentic Roppo Worker identities */
+:is(.roppo-stage, .roppo-morph)[data-skin='classic'] {
+  --roppo-filter: drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.12));
+  --roppo-arm-bg: radial-gradient(ellipse at 35% 22%, #525357, #27282b 76%);
+  --roppo-orbit-ink: #18181b;
+}
+
+:is(.roppo-stage, .roppo-morph)[data-skin='sage'] {
+  --roppo-filter: grayscale(1) brightness(2.55) sepia(0.63) saturate(1.28)
+    hue-rotate(68deg) contrast(0.76) drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.1));
+  --roppo-arm-bg: radial-gradient(ellipse at 35% 22%, #8ca191, #617566 76%);
+  --roppo-orbit-ink: #5d7362;
+}
+
+:is(.roppo-stage, .roppo-morph)[data-skin='blue'] {
+  --roppo-filter: grayscale(1) brightness(2.35) sepia(0.58) saturate(2.4)
+    hue-rotate(153deg) contrast(0.8) drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.1));
+  --roppo-arm-bg: radial-gradient(ellipse at 35% 22%, #7d96a6, #556b79 76%);
+  --roppo-orbit-ink: #526c7d;
+}
+
+:is(.roppo-stage, .roppo-morph)[data-skin='clay'] {
+  --roppo-filter: grayscale(1) brightness(2.55) sepia(0.75) saturate(1.75)
+    hue-rotate(335deg) contrast(0.8) drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.1));
+  --roppo-arm-bg: radial-gradient(ellipse at 35% 22%, #b38e7b, #856352 76%);
+  --roppo-orbit-ink: #8e6754;
+}
+
+:is(.roppo-stage, .roppo-morph)[data-skin='stone'] {
+  --roppo-filter: grayscale(1) brightness(2.35) contrast(0.76)
+    drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.09));
+  --roppo-arm-bg: radial-gradient(ellipse at 35% 22%, #8e8f91, #68696b 76%);
+  --roppo-orbit-ink: #6e6f72;
+}
+
+.roppo-body-piv {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 88%;
+  will-change: transform;
+  /* Body and its arms stay on the bottom layer; every prop paints above them */
+  z-index: 1;
+}
+
+.roppo-body-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: var(--roppo-filter);
+  pointer-events: none;
+}
+
+/* Eyes layer anchored on the upper plump loop of the "R" */
+.roppo-eyes-box {
+  position: absolute;
+  left: 46.5%;
+  top: 31%;
+  width: 21.5%;
+  height: 12.8%;
+  color: #f6f2e1;
+  transform-origin: 50% 50%;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.roppo-eyes-pair {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  transition: opacity 160ms ease-out;
+}
+
+.roppo-eye-pill {
+  display: block;
+  width: 33%;
+  height: 100%;
+  background: currentColor;
+  border-radius: 999px;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55);
+  transform-origin: 50% 52%;
+  will-change: transform;
+}
+
+.roppo-eyes-happy-layer,
+.roppo-eyes-spiral-layer {
+  position: absolute;
+  inset: 0 -16%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  opacity: 0;
+  transform: scale(0.84);
+  transition: opacity 180ms ease-out, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.roppo-eyes-spiral-layer {
+  inset: 0 -32%;
+}
+
+.roppo-stage[data-eye-mode='happy'] .roppo-eyes-pair,
+.roppo-stage[data-eye-mode='spiral'] .roppo-eyes-pair {
+  opacity: 0;
+}
+
+.roppo-stage[data-eye-mode='happy'] .roppo-eyes-happy-layer {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.roppo-stage[data-eye-mode='spiral'] .roppo-eyes-spiral-layer {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.roppo-eyes-happy-layer svg,
+.roppo-eyes-spiral-layer svg {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  overflow: visible;
+}
+
+.roppo-eyes-happy-layer svg {
+  width: 45%;
+  height: auto;
+  stroke-width: 3.1;
+}
+
+.roppo-eyes-spiral-layer svg {
+  width: 47%;
+  height: auto;
+  stroke-width: 2.2;
+  animation: roppo-spin-360 2.2s linear infinite;
+}
+
+.roppo-eyes-spiral-layer svg:nth-child(2) {
+  animation-direction: reverse;
+}
+
+/* Chubby little arms & greeting wave hand */
+.roppo-limb {
+  position: absolute;
+  top: 60%;
+  width: 19%;
+  height: 17%;
+  border-radius: 50%;
+  background: var(--roppo-arm-bg);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.16),
+    0 1px 2px rgba(0, 0, 0, 0.16);
+  opacity: 0;
+  transform-origin: 50% 28%;
+  transition: opacity 160ms ease;
+  pointer-events: none;
+}
+
+.roppo-limb-left {
+  left: 20%;
+}
+
+.roppo-limb-right {
+  left: 68%;
+}
+
+.roppo-wave-hand {
+  position: absolute;
+  left: 80%;
+  top: 50%;
+  width: 15.5%;
+  height: 15.5%;
+  border-radius: 50%;
+  background: var(--roppo-arm-bg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  transform-origin: -60% 60%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+/* Prop 1: Mini Silver Skewed Laptop (working / coding / writing) */
+.roppo-prop-laptop {
+  position: absolute;
+  right: 1%;
+  bottom: 1%;
+  width: 58%;
+  height: 37%;
+  opacity: 0;
+  transform: translateY(14%) scale(0.92);
+  transition:
+    opacity 190ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.roppo-stage[data-prop='laptop'] .roppo-prop-laptop {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.roppo-stage[data-prop='laptop'] .roppo-limb {
+  opacity: 1;
+}
+
+.roppo-laptop-lid {
+  position: absolute;
+  inset: 0 0 12% 18%;
+  border-radius: 11%;
+  background: linear-gradient(135deg, #f2f2f4 0%, #c1c3c9 68%, #9fa2aa 100%);
+  border: 1px solid rgba(130, 133, 142, 0.85);
+  transform: skewX(-9deg);
+  box-shadow: inset 1px 1px 1px rgba(255, 255, 255, 0.75);
+}
+
+.roppo-laptop-logo {
+  position: absolute;
+  left: 46%;
+  top: 39%;
+  width: 12%;
+  height: 15%;
+  border-radius: 999px;
+  background: #fafafa;
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.8);
+}
+
+.roppo-laptop-deck {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 15%;
+  border-radius: 2px 2px 5px 5px;
+  background: linear-gradient(180deg, #e7e8ec, #8a8e98);
+  transform: skewX(-9deg);
+}
+
+/* Prop 2: Document + Scanning Magnifying Glass (reviewing / searching / radar) */
+.roppo-prop-review {
+  position: absolute;
+  right: 3%;
+  bottom: 7%;
+  width: 38%;
+  height: 49%;
+  padding: 12% 7%;
+  background: linear-gradient(125deg, #fffef9, #e5e5df);
+  border: 1px solid #a8a8a0;
+  border-radius: 10%;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.12);
+  opacity: 0;
+  transform: translateY(14%) rotate(-9deg) scale(0.9);
+  transition:
+    opacity 190ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.roppo-stage[data-prop='review'] .roppo-prop-review {
+  opacity: 1;
+  transform: translateY(0) rotate(-9deg) scale(1);
+}
+
+.roppo-stage[data-prop='review'] .roppo-limb-right {
+  opacity: 1;
+}
+
+.roppo-doc-line {
+  display: block;
+  height: 9%;
+  border-radius: 99px;
+  background: #929692;
+  margin-bottom: 16%;
+}
+
+.roppo-doc-line:nth-child(2) {
+  width: 82%;
+}
+
+.roppo-doc-line:nth-child(3) {
+  width: 64%;
+}
+
+.roppo-magnifier {
+  position: absolute;
+  width: 44%;
+  height: 34%;
+  border: 2px solid #5c5f5c;
+  border-radius: 50%;
+  right: -6%;
+  top: 26%;
+  background: rgba(255, 255, 255, 0.58);
+  box-shadow: inset 0 0 3px #ffffff;
+  animation: roppo-magnifier-scan 2.3s ease-in-out infinite;
+}
+
+.roppo-magnifier::after {
+  content: '';
+  position: absolute;
+  width: 2px;
+  height: 60%;
+  top: 85%;
+  left: 85%;
+  background: #5c5f5c;
+  border-radius: 99px;
+  transform: rotate(-38deg);
+}
+
+/* Prop 3: Floating Thinking Signal Dots */
+.roppo-prop-signal {
+  position: absolute;
+  right: 2%;
+  top: 6%;
+  display: flex;
+  gap: 6%;
+  width: 28%;
+  opacity: 0;
+  transition: opacity 180ms ease;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.roppo-stage[data-prop='signal'] .roppo-prop-signal {
+  opacity: 1;
+}
+
+.roppo-prop-signal i {
+  display: block;
+  width: 24%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background: var(--roppo-orbit-ink, #48484f);
+  animation: roppo-signal-bounce 1.35s ease-in-out infinite;
+}
+
+.roppo-prop-signal i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.roppo-prop-signal i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+/* Prop 4: Roppo-Style Orbital Ring (orbit / waiting) */
+.roppo-prop-orbit {
+  position: absolute;
+  /* -8.1% lands exactly on the stage box once the actor is scaled to 0.86 */
+  inset: -8.1%;
+  opacity: 0;
+  transform: scale(0.84);
+  transition:
+    opacity 200ms ease,
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.roppo-stage[data-prop='orbit'] .roppo-prop-orbit {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.roppo-orbit-spinner {
+  width: 100%;
+  height: 100%;
+  animation: roppo-spin-360 3.2s linear infinite;
+}
+
+/* Prop 5: Sleepy zZ Bubbles */
+.roppo-prop-zzz {
+  position: absolute;
+  right: 2%;
+  top: 2%;
+  font-family: 'SF Mono', ui-monospace, monospace;
+  font-weight: 700;
+  color: #8e8e98;
+  opacity: 0;
+  transition: opacity 200ms ease;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.roppo-stage[data-prop='zzz'] .roppo-prop-zzz {
+  opacity: 1;
+  animation: roppo-zzz-float 2.6s ease-in-out infinite;
+}
+
+@keyframes roppo-spin-360 {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes roppo-signal-bounce {
+  0%,
+  75%,
+  100% {
+    opacity: 0.28;
+    transform: translateY(0) scale(0.88);
+  }
+  36% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.1);
+  }
+}
+
+@keyframes roppo-magnifier-scan {
+  0%,
+  100% {
+    transform: translate(-1px, -3px);
+  }
+  50% {
+    transform: translate(1px, 5px);
+  }
+}
+
+@keyframes roppo-zzz-float {
+  0%,
+  100% {
+    transform: translateY(1px) scale(0.94);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateY(-3px) scale(1.05);
+    opacity: 0.95;
+  }
+}
