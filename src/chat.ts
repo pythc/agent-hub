@@ -231,7 +231,13 @@ export class ChatSessions {
     // Upgrade recovery: older hosts delivered batch questions without a chat row.
     for(const message of host.store.deliveries())if(message.status==='sent'&&message.id.startsWith('router-clarify:'))this.deliveredNotice(message)
   }
-  subscribe(id:string,owner:string,listener:()=>void){this.get(id,owner);const set=this.listeners.get(id)??new Set();set.add(listener);this.listeners.set(id,set);return()=>{set.delete(listener);if(!set.size)this.listeners.delete(id)}}
+  subscribe(id:string,owner:string,listener:()=>void){
+    this.roppos.memory.warm(this.get(id,owner))
+    const set=this.listeners.get(id)??new Set()
+    set.add(listener)
+    this.listeners.set(id,set)
+    return()=>{set.delete(listener);if(!set.size)this.listeners.delete(id)}
+  }
   private changed(id:string){if(this.notifications.has(id))return;this.notifications.add(id);queueMicrotask(()=>{this.notifications.delete(id);this.revisions.delete(id);for(const listener of this.listeners.get(id)??[])listener()})}
   hasContext(context:ExecutionContext){
     const assignment=context.ticketId?this.host.store.get<Delegation>('worker-assignment',context.ticketId):undefined

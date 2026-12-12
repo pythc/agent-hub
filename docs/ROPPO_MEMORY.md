@@ -42,7 +42,7 @@ Optional top-level `roppoMemory` settings use the following shape.
 }
 ```
 
-Omit `localModelDirectory` for lexical retrieval without Python. The optional local encoder uses `python3`, PyTorch and Transformers with an existing local CLS embedding model. It downloads nothing and listens on no port. Its cache is process-local. Alternatively supply an explicit `embedding` object with `url`, `model` and optional `apiKeyEnv` for an OpenAI-style batch embedding endpoint. This sends eligible queries and public facts to that endpoint. Only configure a trusted destination. Never configure both providers. An error or timeout falls back to authorized lexical results. Disable cross-session retrieval with `enabled: false`. A previously used provider conversation can still have ordinary chat history.
+Omit `localModelDirectory` for lexical retrieval without Python. The optional local encoder uses `python3`, PyTorch and Transformers with an existing local CLS embedding model. It downloads nothing and listens on no port. The host preloads local weights on startup and when users subscribe to chats. The worker exits after three idle minutes. A query during loading can fall back to lexical retrieval after 1.8 seconds. Its cache is process-local. Alternatively supply an explicit `embedding` object with `url`, `model` and optional `apiKeyEnv` for an OpenAI-style batch embedding endpoint. This sends eligible queries and public facts to that endpoint. Only configure a trusted destination. Never configure both providers. An error or timeout falls back to authorized lexical results. Disable cross-session retrieval with `enabled: false`. A previously used provider conversation can still have ordinary chat history.
 
 ## Upgrades and verification
 

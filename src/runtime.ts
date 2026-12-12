@@ -1245,6 +1245,7 @@ export class Runtime {
     }
   }
   start(): void {
+    this.chat.roppos.memory.warm()
     this.timer = setInterval(() => { void this.tick().catch(error => this.store.audit({ type: 'host.error', message: String(error) })) }, 150)
   }
   private goalWorkspaceBusy(ticketId:string){

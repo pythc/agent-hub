@@ -151,6 +151,7 @@ export class ChatRoppos {
   }
 
   subscribe(owner:string,listener:(notice:Notice)=>void) {
+    this.memory.warm()
     const listeners=this.listeners.get(owner)??new Set()
     listeners.add(listener)
     this.listeners.set(owner,listeners)

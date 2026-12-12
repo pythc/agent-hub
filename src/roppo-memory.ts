@@ -45,6 +45,13 @@ export class RoppoMemory {
     return this.settings?.writeMode==='explicit_only'?'explicit_only':
       readBook(this.store,bot.id)?.mode??this.settings?.writeMode??'adaptive'
   }
+  // Load local weights ahead of a first question without reading any notes
+  // or sending a request. The encoder still expires after three idle minutes.
+  warm(bot?:ChatConversation){
+    const config=this.settings
+    if(!config?.localModelDirectory||!config.enabled||this.host.scopes.enabled())return
+    if(!bot||this.accessible(bot))this.encoder.warm(config)
+  }
   close(){this.encoder.clear()}
   private get store(){return this.host.store}
   private get settings(){return this.host.config.roppoMemory}
