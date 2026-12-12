@@ -1,0 +1,274 @@
+{
+  "facts": [
+    "访客凭证 GD-481 对应北楼前台。",
+    "数据归档的备份盘标签为 RA-037。",
+    "我有两只猫，年长的那只叫槲叶。",
+    "The administrator in Porto is Galen.",
+    "因公出差的车票统一寄到南岸分部。",
+    "下班后我会去河畔跑步。",
+    "I take my bike to Farrow for repairs.",
+    "海鸥项目的内部代号是水杉七。",
+    "青禾校区的琴房钥匙由叶文保管。",
+    "合作协议的签字人是桑宁。",
+    "我家小猫叫松球，今年两岁。",
+    "我过生日从不吃奶油，通常点抹茶千层。",
+    "出差住宿的发票交给白芷。",
+    "我把父亲的旧相册放在樟木箱里。",
+    "My car is serviced by Linton.",
+    "访客凭证 GD-482 对应南楼前台。",
+    "数据归档的主盘标签为 RA-073。",
+    "保密协议的起草人是林可，签字人是李平。",
+    "我的日常通勤工具是折叠单车。",
+    "同事聚餐的时候往往会点芝士蛋糕。",
+    "导师要的开题材料已放在丹枫盘。",
+    "奶奶的旧相片由舅舅保管。",
+    "青帆组月会的主持人是孔苏。",
+    "青禾校区的画室钥匙交给唐月保管。",
+    "山茶计划初版封面用浅粉色。",
+    "We filed invoice IN-702 with Kellan.",
+    "周末去看望外婆我一般坐地铁。",
+    "外来车辆必须由东门驶入。",
+    "项目结题报告放在青果盘。",
+    "海鸥项目的对外名称是白浪。",
+    "青帆小组周会的记录人是余夏。",
+    "春游活动的集合点是玉林桥，出发时间为九点。",
+    "美术课的教材存放在朱雀柜。",
+    "We filed invoice IN-703 with Ari.",
+    "我夜里入睡前会听相声。",
+    "运送货物的卡车要走西门。",
+    "My go-to beverage at dawn is jasmine tea.",
+    "青石校区的录音室钥匙交给谢平保管。",
+    "山茶计划的最终版封面用黛蓝色。",
+    "美术课的颜料放在青龙柜。",
+    "我家那只柴犬叫白桃。",
+    "我跑步时习惯听摇滚。",
+    "我在清早练习八段锦。",
+    "My favorite drink after dinner is decaf.",
+    "红帆小组周会的记录人是闻瑶。",
+    "冬游活动的集合点是玉泉桥。",
+    "桂花计划的最终版封面采用楷体。",
+    "The emergency contact for the Lisbon office is Rhea.",
+    "邻居养了一只柯基，名字叫胖丁。",
+    "每逢周末我都会到花溪边垂钓。",
+    "母亲喜欢午后打太极。",
+    "海星项目的内部代号是红松六。"
+  ],
+  "questions": [
+    {
+      "text": "海鸥项目的内部代号是什么？",
+      "kind": "原词或编号",
+      "expected": "水杉七",
+      "source": 7
+    },
+    {
+      "text": "青帆小组周会的记录人是谁？",
+      "kind": "原词或编号",
+      "expected": "余夏",
+      "source": 30
+    },
+    {
+      "text": "GD-481 对应哪个地点？",
+      "kind": "原词或编号",
+      "expected": "北楼前台",
+      "source": 0
+    },
+    {
+      "text": "青禾校区的画室钥匙交给谁保管？",
+      "kind": "原词或编号",
+      "expected": "唐月",
+      "source": 23
+    },
+    {
+      "text": "冬游活动的集合点在哪？",
+      "kind": "原词或编号",
+      "expected": "玉泉桥",
+      "source": 45
+    },
+    {
+      "text": "数据归档主盘的标签是什么？",
+      "kind": "原词或编号",
+      "expected": "RA-073",
+      "source": 16
+    },
+    {
+      "text": "山茶计划最终版封面用什么颜色？",
+      "kind": "原词或编号",
+      "expected": "黛蓝",
+      "source": 38
+    },
+    {
+      "text": "合作协议的签字人是谁？",
+      "kind": "原词或编号",
+      "expected": "桑宁",
+      "source": 9
+    },
+    {
+      "text": "美术课的教材存放在哪个柜子？",
+      "kind": "原词或编号",
+      "expected": "朱雀柜",
+      "source": 32
+    },
+    {
+      "text": "我年长的那只猫叫什么名字？",
+      "kind": "原词或编号",
+      "expected": "槲叶",
+      "source": 2
+    },
+    {
+      "text": "Who received invoice IN-702?",
+      "kind": "原词或编号",
+      "expected": "Kellan",
+      "source": 25
+    },
+    {
+      "text": "Who is the Lisbon office emergency contact?",
+      "kind": "原词或编号",
+      "expected": "Rhea",
+      "source": 47
+    },
+    {
+      "text": "平时我是怎么去上班的？",
+      "kind": "换种说法",
+      "expected": "折叠单车|折叠自行车|单车|自行车|骑车",
+      "source": 18
+    },
+    {
+      "text": "我养的狗狗名字是什么？",
+      "kind": "换种说法",
+      "expected": "白桃",
+      "source": 40
+    },
+    {
+      "text": "每年庆生我爱选哪种蛋糕？",
+      "kind": "换种说法",
+      "expected": "抹茶千层",
+      "source": 11
+    },
+    {
+      "text": "我睡觉之前一般放什么音频？",
+      "kind": "换种说法",
+      "expected": "相声",
+      "source": 34
+    },
+    {
+      "text": "工作旅行的交通凭据应该发往何处？",
+      "kind": "换种说法",
+      "expected": "南岸分部",
+      "source": 4
+    },
+    {
+      "text": "来访的汽车从哪个方向进园区？",
+      "kind": "换种说法",
+      "expected": "东门|东侧|东方|东边",
+      "source": 27
+    },
+    {
+      "text": "我双休日一般去哪儿钓鱼？",
+      "kind": "换种说法",
+      "expected": "花溪",
+      "source": 49
+    },
+    {
+      "text": "给老师的研究立项文档存在哪个网盘？",
+      "kind": "换种说法",
+      "expected": "丹枫盘",
+      "source": 20
+    },
+    {
+      "text": "我一般什么时候做传统健身操？",
+      "kind": "换种说法",
+      "expected": "清早|清晨|早上|早晨|早间",
+      "source": 42
+    },
+    {
+      "text": "爸爸以前的照片收在哪儿？",
+      "kind": "换种说法",
+      "expected": "樟木箱",
+      "source": 13
+    },
+    {
+      "text": "What do I usually drink in the morning?",
+      "kind": "换种说法",
+      "expected": "jasmine tea",
+      "source": 36
+    },
+    {
+      "text": "Who fixes my bicycle?",
+      "kind": "换种说法",
+      "expected": "Farrow",
+      "source": 6
+    },
+    {
+      "text": "海燕项目的内部代号是什么？",
+      "kind": "相近但无答案",
+      "expected": null,
+      "source": null
+    },
+    {
+      "text": "青帆小组周会的主持人是谁？",
+      "kind": "相近但无答案",
+      "expected": null,
+      "source": null
+    },
+    {
+      "text": "GD-483 对应哪个地点？",
+      "kind": "相近但无答案",
+      "expected": null,
+      "source": null
+    },
+    {
+      "text": "冬游活动的出发时间是几点？",
+      "kind": "相近但无答案",
+      "expected": null,
+      "source": null
+    },
+    {
+      "text": "合作协议的起草人是谁？",
+      "kind": "相近但无答案",
+      "expected": null,
+      "source": null
+    },
+    {
+      "text": "青禾校区的录音室钥匙交给谁保管？",
+      "kind": "相近但无答案",
+      "expected": null,
+      "source": null
+    },
+    {
+      "text": "山茶计划的最终版封面用的是什么字体？",
+      "kind": "相近但无答案",
+      "expected": null,
+      "source": null
+    },
+    {
+      "text": "我的柴犬今年几岁？",
+      "kind": "相近但无答案",
+      "expected": null,
+      "source": null
+    },
+    {
+      "text": "我通常乘坐哪路公交车去上班？",
+      "kind": "相近但无答案",
+      "expected": null,
+      "source": null
+    },
+    {
+      "text": "我一般几点开始练八段锦？请给出具体钟点。",
+      "kind": "相近但无答案",
+      "expected": null,
+      "source": null
+    },
+    {
+      "text": "What is the street address of the Lisbon office?",
+      "kind": "相近但无答案",
+      "expected": null,
+      "source": null
+    },
+    {
+      "text": "Who received invoice IN-704?",
+      "kind": "相近但无答案",
+      "expected": null,
+      "source": null
+    }
+  ]
+}
