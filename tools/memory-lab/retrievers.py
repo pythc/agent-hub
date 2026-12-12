@@ -178,7 +178,8 @@ class VectorIndex:
 
 
 # Causal turn representation experiments. A turn has only one indexed vector.
-TURN = ('turn', 'pair', 'fixed', 'placebo', 'carry')
+SNAPSHOT = ('scrambled', 'smooth', 'bridge')
+TURN = ('turn', 'pair', 'fixed', 'placebo', 'carry') + SNAPSHOT
 
 
 def unit(x):
@@ -186,7 +187,7 @@ def unit(x):
 
 
 def turn_vectors(chunks, lengths, starts, method):
-    """One pass in temporal order, explicitly reset on raw session boundaries."""
+    """Reset on raw session boundaries. Snapshot methods need all visible turns."""
     if method not in TURN:
         raise ValueError(method)
     if (not starts or starts[0] != 0 or list(starts) != sorted(set(starts))
@@ -198,6 +199,10 @@ def turn_vectors(chunks, lengths, starts, method):
         return raw
     output = np.empty_like(raw)
     rng = np.random.default_rng(7191)
+    if method in SNAPSHOT:
+        for a, b in zip(starts, (*starts[1:], len(raw))):
+            output[a:b] = path_smooth(raw[a:b], method, rng)
+        return output
     boundaries = set(starts)
     for i, x in enumerate(raw):
         if i in boundaries:
@@ -218,6 +223,37 @@ def turn_vectors(chunks, lengths, starts, method):
             state = x + a * state
         output[i] = unit(state)
     return output
+
+
+def path_smooth(x, method, rng):
+    """Solve once per visible session. No query, gold, text features or second index."""
+    from scipy.linalg import solveh_banded
+
+    n = len(x)
+    if n < 2:
+        return x.copy()
+    if method == 'scrambled':
+        order = rng.permutation(n)
+        x = x[order]
+    fidelity = np.ones(n)
+    if method == 'bridge' and n > 3:
+        # The center is excluded from its own local agreement. Compare with the
+        # other flanking similarities, treating equality as half a win.
+        agreement = np.einsum('ij,ij->i', x[:-2], x[2:])
+        values = np.sort(agreement)
+        left = np.searchsorted(values, agreement, side='left')
+        right = np.searchsorted(values, agreement, side='right')
+        percentile = (left + right - 1) / (2 * (n - 3))
+        fidelity[1:-1] = np.exp(1. - 2 * percentile)
+    # Symmetric positive definite tridiagonal system, O(n * dimension).
+    diagonal = fidelity + 2.
+    diagonal[[0, -1]] -= 1.
+    band = np.stack((diagonal, -np.ones(n)))
+    out = solveh_banded(band, fidelity[:, None] * x, lower=True)
+    out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+    if method == 'scrambled':
+        out = out[np.argsort(order)]
+    return out.astype(x.dtype)
 
 
 class TurnIndex:

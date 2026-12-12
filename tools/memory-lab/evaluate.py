@@ -11,7 +11,7 @@ from retrievers import ALL, VECTOR, TURN, TextIndex, TurnIndex, VectorIndex
 
 
 ENCODED = VECTOR + TURN
-DIALOGUES = ('locomo', 'timl-zh', 'timl-en', 'qmsum')
+DIALOGUES = ('locomo', 'timl-zh', 'timl-en', 'qmsum', 'qmsum-val', 'qmsum-train')
 
 
 def metrics(ranking, gold):

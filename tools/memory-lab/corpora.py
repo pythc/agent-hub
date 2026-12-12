@@ -28,7 +28,7 @@ class Block:
     starts: tuple = (0,)
 
 
-MEMORY = ['lme', 'locomo', 'timl-zh', 'timl-en', 'perlt-dialogue', 'qmsum']
+MEMORY = ['lme', 'locomo', 'timl-zh', 'timl-en', 'perlt-dialogue', 'qmsum', 'qmsum-val', 'qmsum-train']
 DOCUMENT = ['scifact', 'nfcorpus', 'arguana', 'scidocs', 'fiqa']
 
 
@@ -154,10 +154,10 @@ def perlt(path, counts):
                 yield assemble(f'{i}.{j}', docs, rows, counts, 'zh')
 
 
-def qmsum(path, counts):
+def qmsum(path, counts, split='test'):
     with zipfile.ZipFile(path / 'QMSum.zip') as archive:
         files = sorted(k for k in archive.namelist()
-                       if '/data/ALL/test/' in k and k.endswith('.json'))
+                       if f'/data/ALL/{split}/' in k and k.endswith('.json'))
         for i, key in enumerate(files):
             data = json.loads(archive.read(key))
             docs = [(j, str(t['speaker']) + ': ' + t['content'])
@@ -197,6 +197,8 @@ def load(path, name):
     path = Path(path)
     if name in DOCUMENT:
         source = beir(path, counts, name)
+    elif name in ('qmsum-val', 'qmsum-train'):
+        source = qmsum(path, counts, name.split('-')[1])
     elif name in ('timl-zh', 'timl-en'):
         source = timl(path, counts, name[-2:])
     else:
