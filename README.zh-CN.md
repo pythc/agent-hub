@@ -44,6 +44,8 @@
 
 ### 一个对话，两种视图
 
+新版 Chat 还可以[把多位已有的 Roppo 拉进群聊](docs/roppo-groups.zh-CN.md)，通过 @、引用、私信和表单协作，并沿用各自的记忆。
+
 **群聊模式**把 Router 和 Worker 的发言放在一起。切换到 **Agents 列表**，可以查看每个 Agent 的最近消息与上下文。Worker 的对话只读，派活和追问继续交给 Router。
 
 ![切换 Agents 列表、查看 Worker 上下文和深色主题](docs/images/product/agents-view.gif)

@@ -11,6 +11,7 @@ import {
   Settings,
   Sparkles,
   SquarePen,
+  UsersRound,
   Trash2,
   X,
 } from 'lucide-react';
@@ -37,6 +38,7 @@ interface LeftSidebarProps {
   requestingConversations: ReadonlySet<string>;
   onSelectBot: (id: string) => void;
   onNewAssistant: () => void;
+  onNewGroup?: () => void;
   onRequestRenameConversation: (target: ConversationModalTarget) => void;
   onRequestDeleteConversation: (target: ConversationModalTarget) => void;
   onOpenModal: (modal: SidebarModalKind) => void;
@@ -63,6 +65,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   requestingConversations,
   onSelectBot,
   onNewAssistant,
+  onNewGroup,
   onRequestRenameConversation,
   onRequestDeleteConversation,
   onOpenModal,
@@ -358,7 +361,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </AnimatePresence>
               </div>
 
-              {/* 新建助理 (creates a new blank assistant thread) */}
+              <div className="room-new-actions">
               <motion.button
                 type="button"
                 whileHover={{
@@ -386,6 +389,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 <SquarePen size={13.5} strokeWidth={1.9} />
                 <span>新建助理</span>
               </motion.button>
+              {onNewGroup && <button type="button" onClick={onNewGroup} title="新建群聊 · Ctrl / ⌘ Shift N">
+                <UsersRound size={14} /><span>新建群聊</span>
+              </button>}
+              </div>
             </div>
 
             <nav className="conversation-list clean-scroll" aria-label="会话">

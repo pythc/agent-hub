@@ -91,7 +91,7 @@ export function withDirectToolSurface(
     tools: definitions,
     inline: [...inline, reader],
     discoveryOnly: ['latex_build'],
-    inlineSchemaBytes: {direct_delegate: 3200},
+    inlineSchemaBytes: {direct_delegate: 3200, roppo_manage: 4096},
     modelSchemas,
     lazySchemas: request.role === 'subagent' ? ['todo_read'] : undefined,
     // Preserve the existing workspace catalog when these controls are added.

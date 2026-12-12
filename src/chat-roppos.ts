@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { ChatAttachments,chatUploadLimits,type ChatAttachment } from './chat-attachments.ts'
+import { RoppoMemory } from './roppo-memory.ts'
 import { ChatError } from './chat-errors.ts'
 import { sidebarPreviewText } from './chat-sidebar.ts'
 import type { ChatConversation, ChatRun, ChatSessions } from './chat.ts'
@@ -17,12 +19,18 @@ const members = z.array(id).max(maxMembers)
 const systemPrompt = z.string().trim().min(1).max(8000)
 const offset = z.number().int().nonnegative().safe().optional()
 const before = z.number().int().positive().safe().optional()
-const actions = ['list', 'create', 'create_group', 'invite', 'send_group', 'send_private', 'history'] as const
+const options=z.array(z.string().trim().min(1).max(120)).min(2).max(12)
+const fields=z.array(z.object({label:z.string().trim().min(1).max(160),options:options.optional(),required:z.boolean().optional()}).strict()).min(1).max(10)
+const filename=z.string().trim().max(140).regex(/^[^/\\\x00-\x1f\x7f]+\.(?:txt|md|csv|json|tsv|log|ics)$/iu)
+const content=z.string().min(1).max(64000)
+const coreActions = ['list', 'create', 'create_group', 'invite', 'send_group', 'send_private', 'history', 'remember'] as const
+const actions = [...coreActions,'send_user','ask_user','ask_form','send_file'] as const
 
 // Keep the wire schema a plain object across providers. Validate each action after decoding.
 const parameters = z.object({
   action:z.enum(actions), name:name.optional(), systemPrompt:systemPrompt.optional(), members:members.optional(),
   roomId:id.optional(), recipientId:id.optional(), mentions:members.optional(), text:text.optional(), offset, before,
+  fields:fields.optional(),options:options.optional(),filename:filename.optional(),content:content.optional(),
 }).strict()
 const actionInput = z.discriminatedUnion('action', [
   z.object({action:z.literal('list'),offset}).strict(),
@@ -31,12 +39,29 @@ const actionInput = z.discriminatedUnion('action', [
   z.object({action:z.literal('invite'),roomId:id,members:members.min(1)}).strict(),
   z.object({action:z.literal('send_group'),roomId:id,text,mentions:members.optional()}).strict(),
   z.object({action:z.literal('send_private'),recipientId:id,text}).strict(),
+  z.object({action:z.literal('remember'),text:text.max(400)}).strict(),
+  z.object({action:z.literal('send_user'),text}).strict(),
+  z.object({action:z.literal('ask_user'),text,options:options.optional()}).strict(),
+  z.object({action:z.literal('ask_form'),text,fields}).strict(),
+  z.object({action:z.literal('send_file'),text:text.optional(),filename,content}).strict(),
   z.object({action:z.literal('history'),roomId:id,before}).strict(),
 ])
 export const roppoTool = spec('roppo_manage',
-  'Manage persistent main Roppos. list returns IDs. create takes name and systemPrompt. create_group takes name and member IDs and includes you. invite adds members. send_group wakes only IDs in mentions. send_private takes recipientId. history reads a room you belong to.',
+  'Manage persistent main Roppos. list returns IDs. create takes name and systemPrompt. create_group takes name and member IDs and includes you. invite adds members. send_group wakes only IDs in mentions. send_private takes recipientId. history reads a room you belong to. remember saves a non-sensitive lasting preference or fact for your other chats. Use text verbatim from the current user message only.',
+  parameters.omit({fields:true,options:true,filename:true,content:true}).extend({action:z.enum(coreActions)}))
+export const roppoGroupTool = spec('roppo_manage',
+  'Manage persistent main Roppos. list returns IDs. create takes name and systemPrompt. create_group takes name and member IDs and includes you. invite adds members. send_group wakes only IDs in mentions. send_private takes recipientId. history reads your room. In an owner-initiated group turn use ask_user (text and optional options), ask_form (text and fields with label, optional options and required), send_file (filename ending in .txt/.md/.csv/.tsv/.json/.ics/.log and UTF-8 content), or send_user (text privately to owner). These use the current room automatically. remember saves a lasting non-private fact verbatim from this user message (text).',
   parameters)
-export const roppoUserPost = z.object({clientMessageId:id,text}).strict()
+export const roppoUserPost = z.object({
+  clientMessageId:id,text:z.string().trim().max(messageCharacters),mentions:members.optional(),everyone:z.boolean().optional(),
+  replyTo:z.string().min(1).max(640).optional(),attachments:z.array(id).max(chatUploadLimits.maxFiles).optional(),
+  answers:z.array(z.string().trim().max(2000)).min(1).max(10).optional(),
+}).strict()
+export const roppoCreate=z.object({clientMessageId:id,name,members:members.min(1)}).strict()
+export const roppoMembers=z.object({members:members.min(1),previous:members}).strict()
+export function roppoName(bot?:ChatConversation){
+  return bot?.roppoProfile?.name||(bot?.titleEdited&&bot.title)||'roppo'
+}
 export const roppoRoomRename = z.object({name}).strict()
 
 export function roppoReadOnly(args:unknown) {
@@ -50,6 +75,8 @@ export type RoppoDelivery = RoppoChannel & {
   kind:'group'|'private'
   messageId:string
   origin:string
+  mode?:'auto'|'direct'|'everyone'|'reply'|'handoff'
+  files?:string[]
   sender?:{id:string;name:string}
 }
 type Room = {
@@ -72,14 +99,26 @@ type RoomMessage = {
   receivedBy:string[]
   runs:{recipientId:string;runId:string}[]
   replyTo?:string
+  card?:{kind:'question'|'form';fields:z.infer<typeof fields>;answeredBy?:string}
+  attachments?:ChatAttachment[]
+  generated?:string
+  audience?:string[]
   createdAt:number
 }
 type Notice = {type:'directory'} | {type:'room';roomId:string;previewChanged?:true} | {type:'deleted';roomId:string}
 
 export class ChatRoppos {
+  readonly memory:RoppoMemory
+  readonly uploads:ChatAttachments
   private listeners=new Map<string,Set<(notice:Notice)=>void>>()
 
   constructor(private host:Runtime, private chat:ChatSessions) {
+    this.memory=new RoppoMemory(host)
+    this.uploads=new ChatAttachments(host,(id,owner)=>{
+      const room=this.get(owner,id)
+      if(room.kind!=='group')throw new ChatError('roppo_group_required','Choose a group.',400)
+      return {id,owner,discussion:'room:'+id,archived:false}
+    },'roppos')
     host.store.db.exec("CREATE INDEX IF NOT EXISTS chat_roppo_room_owner ON records(json_extract(body,'$.owner'),json_extract(body,'$.updatedAt')) WHERE kind='chat-roppo-room'")
     host.store.db.exec("CREATE INDEX IF NOT EXISTS chat_roppo_message_page ON records(json_extract(body,'$.roomId'),json_extract(body,'$.sequence')) WHERE kind='chat-roppo-message'")
   }
@@ -113,7 +152,7 @@ export class ChatRoppos {
   private roomInfo(room:Room,includeConversationTitles=false) {
     const members=room.members.map(id=>{
       const agent=this.host.store.get<ChatConversation>('chat-conversation',id)
-      return {id,name:agent?.roppoProfile?.name??'roppo',...(includeConversationTitles&&agent?.title&&{title:agent.title}),
+      return {id,name:roppoName(agent),...(includeConversationTitles&&agent?.titleEdited&&agent.title&&{title:agent.title}),
         unavailable:!agent||agent.archived||agent.deletedAt!==undefined||this.host.memory.cleanup.blocked('chat-conversation',id,agent)}
     })
     return {id:room.id,kind:room.kind,title:room.title??members.map(member=>member.name).join(' · '),members,updatedAt:room.updatedAt}
@@ -150,13 +189,14 @@ export class ChatRoppos {
     return room
   }
 
-  private messages(room:Room,before:number,limit:number,member?:string) {
+  private messages(room:Room,before:number,limit:number,member?:string,shared=false) {
     const rows=this.host.store.db.prepare(
       "SELECT body FROM records WHERE kind='chat-roppo-message' AND json_extract(body,'$.roomId')=? "+
       "AND json_extract(body,'$.sequence')<? AND (? IS NULL OR json_extract(body,'$.sender.id')=? "+
-      "OR EXISTS (SELECT 1 FROM json_each(body,'$.receivedBy') WHERE value=?)) "+
+      "OR EXISTS (SELECT 1 FROM json_each(body,'$.receivedBy') WHERE value=?) "+
+      "OR (? AND EXISTS (SELECT 1 FROM json_each(body,'$.audience') WHERE value=?))) "+
       "ORDER BY json_extract(body,'$.sequence') DESC LIMIT ?"
-    ).all(room.id,before,member??null,member??null,member??null,limit+1)
+    ).all(room.id,before,member??null,member??null,member??null,Number(shared),member??null,limit+1)
     const items=rows.slice(0,limit).map(row=>JSON.parse(String(row.body)) as RoomMessage)
     return {
       messages:items.filter(message=>!this.host.memory.cleanup.blocked('chat-roppo-message',message.id,message)).reverse(),
@@ -168,10 +208,49 @@ export class ChatRoppos {
     const room=this.get(owner,roomId)
     const page=this.messages(room,before,50)
     const job=this.host.store.db.prepare("SELECT state FROM jobs WHERE id=? AND kind='direct'")
-    return {...page,room:this.roomInfo(room,true),messages:page.messages.map(({runs,receivedBy,...message})=>({
+    return {...page,room:this.roomInfo(room,true),messages:page.messages.map(({runs,receivedBy,generated,audience,...message})=>({
       ...message,
       deliveries:runs.map(({recipientId,runId})=>({recipientId,state:String(job.get('direct:'+runId)?.state??'unavailable')})),
     }))}
+  }
+
+  contacts(owner:string){
+    return this.chat.list(owner).filter(c=>c.executionMode==='direct').map(c=>({
+      id:c.id,name:c.agentName||c.title||'roppo',model:c.model,
+    }))
+  }
+  create(owner:string,input:z.infer<typeof roppoCreate>){
+    return this.host.store.atomic(()=>this.effect(stableDigest([owner,'create',input.clientMessageId]),input,()=>{
+      const room=this.newRoom(owner,'group',[...new Set(input.members)],input.name)
+      this.save(room)
+      this.notify(owner,{type:'directory'})
+      return this.roomInfo(room,true)
+    }))
+  }
+  updateMembers(owner:string,roomId:string,input:z.infer<typeof roppoMembers>){
+    return this.host.store.atomic(()=>{
+      const room=this.get(owner,roomId)
+      if(room.kind!=='group')throw new ChatError('roppo_group_required','Choose a group.',400)
+      const next=[...new Set(input.members)]
+      if(JSON.stringify(room.members)===JSON.stringify(next))return this.roomInfo(room,true)
+      if(JSON.stringify(room.members)!==JSON.stringify(input.previous))
+        throw new ChatError('roppo_members_changed','群成员已变化，请重新打开成员列表。')
+      this.validateMembers(owner,next)
+      for(const member of room.members){
+        const threadId=room.threads[member]
+        if(next.includes(member)||!threadId)continue
+        if(this.host.store.db.prepare("SELECT 1 FROM jobs WHERE kind='direct' AND state IN ('pending','running','background','paused') AND json_extract(payload,'$.conversationId')=? LIMIT 1").get(threadId))
+          throw new ChatError('roppo_room_busy','成员仍在处理消息，请稍后再移除。')
+        const thread=this.host.store.get<ChatConversation>('chat-conversation',threadId)
+        if(thread?.owner===owner&&thread.roppoDelivery?.roomId===room.id&&thread.roppoDelivery.recipientId===member)
+          this.host.store.put('chat-conversation',threadId,{...thread,archived:true})
+        delete room.threads[member]
+      }
+      room.members=next
+      this.save(room)
+      this.notify(owner,{type:'directory'})
+      return this.roomInfo(room,true)
+    })
   }
 
   rename(owner:string,roomId:string,input:z.infer<typeof roppoRoomRename>) {
@@ -214,12 +293,100 @@ export class ChatRoppos {
     })
   }
 
+  private source(room:Room,id:string){
+    const msg=this.host.store.get<RoomMessage>('chat-roppo-message',id)
+    if(!msg||msg.roomId!==room.id||this.host.memory.cleanup.blocked('chat-roppo-message',id,msg))
+      throw new ChatError('roppo_message_missing','Message not found.',404)
+    return msg
+  }
+
+  file(owner:string,roomId:string,id:string){
+    const message=this.source(this.get(owner,roomId),id)
+    const file=message.attachments?.[0]
+    if(!file||!message.generated)throw new ChatError('roppo_file_missing','File not found.',404)
+    return {name:file.name,data:Buffer.from(message.generated)}
+  }
+
+  readAttachment(owner:string,delivery:RoppoDelivery,id:string,offset:number){
+    const room=this.get(owner,delivery.roomId,delivery.recipientId)
+    const parent=this.source(room,delivery.messageId)
+    if(delivery.sender||!delivery.files?.includes(id)||!parent.attachments?.some(file=>file.id===id)||
+       !parent.receivedBy.includes(delivery.recipientId))throw new ChatError('attachment_scope','File is outside this message.',403)
+    return this.uploads.roomRead(room.id,owner,parent.id,id,offset)
+  }
+
+  context(owner:string,delivery:RoppoDelivery){
+    const room=this.get(owner,delivery.roomId,delivery.recipientId)
+    const bot=this.chat.roppo(owner,delivery.recipientId)
+    const parent=this.source(room,delivery.messageId)
+    if(!parent.receivedBy.includes(bot.id))throw new ChatError('roppo_room_missing','Delivery is unavailable.',404)
+    const preview=(msg:RoomMessage)=>({id:msg.id,from:msg.sender??{name:'User'},text:msg.text.slice(0,850)})
+    const quote=parent.replyTo?this.source(room,parent.replyTo):undefined
+    const history=this.messages(room,parent.sequence,10,bot.id,true).messages
+    return {
+      kind:room.kind,roomId:room.id,messageId:parent.id,from:parent.sender??{name:'User'},recipientId:bot.id,
+      mode:delivery.mode??'direct',name:roppoName(bot),members:this.roomInfo(room).members.map(({id,name})=>({id,name})),
+      history:history.filter(msg=>msg.id!==quote?.id).map(preview),
+      ...(quote&&{replyTo:{...preview(quote),fields:quote.card?.fields}}),
+      ...(!parent.sender&&{memory:this.memory.context(bot,true,parent.id)}),
+      attachments:parent.attachments?.map(({id,name,mimeType,bytes})=>({id,name,mimeType,bytes})),
+    }
+  }
+
+  private targets(room:Room,input:z.infer<typeof roppoUserPost>,quote?:RoomMessage){
+    const chosen=new Set(input.mentions)
+    let all=input.everyone
+    const roster=this.roomInfo(room,true).members
+    const tags=input.text.matchAll(/(?:^|[\s,，、])[@＠]([^\s,，、:：!！?？。]+)/gu)
+    for(const [,tag] of tags){
+      if(/^(?:everyone|全体成员|所有人)$/iu.test(tag!)){all=true;continue}
+      const found=roster.filter(m=>[m.name,m.title].some(n=>n?.toLowerCase()===tag!.toLowerCase()))
+      if(found.length!==1)throw new ChatError('roppo_mention_invalid','未找到唯一的 @ 成员，请用成员按钮选择。',400)
+      chosen.add(found[0]!.id)
+    }
+    if(quote){
+      if(!quote.sender||all||[...chosen].some(member=>member!==quote.sender!.id))
+        throw new ChatError('roppo_reply_target','引用回复只发给原助理，请先取消其他收件人。',400)
+      chosen.add(quote.sender.id)
+    }
+    if([...chosen].some(id=>!room.members.includes(id)))throw new ChatError('roppo_mention_invalid','收件人已不在群内。',400)
+    const mentions=all?room.members:[...chosen]
+    const mode:RoppoDelivery['mode']=quote?'reply':all?'everyone':chosen.size?'direct':'auto'
+    return {mode,mentions,recipients:mentions.length?mentions:room.members}
+  }
+
   post(owner:string,roomId:string,input:z.infer<typeof roppoUserPost>) {
     return this.host.store.atomic(()=>{
       const room=this.get(owner,roomId)
       if(room.kind!=='group')throw new ChatError('roppo_group_required','Only group rooms accept user broadcasts.',400)
       const key=stableDigest([owner,room.id,input.clientMessageId])
-      return this.effect(key,input,()=>this.publish(room,input.text,[],room.members,'room:'+key))
+      return this.effect(key,input,()=>{
+        const quote=input.replyTo?this.source(room,input.replyTo):undefined
+        const {mode,mentions,recipients}=this.targets(room,input,quote)
+        const files=this.uploads.resolve(room.id,owner,input.attachments??[])
+        let text=input.text
+        if(input.answers){
+          const card=quote?.card
+          if(!card||text||files.length||input.answers.length!==card.fields.length)
+            throw new ChatError('roppo_answer_invalid','请检查问题和回答。',400)
+          if(card.answeredBy)throw new ChatError('roppo_already_answered','该问题已回答。')
+          text=card.fields.map(({label,options,required},i)=>{
+            const value=input.answers![i]!
+            if((required!==false&&!value)||(value&&options&&!options.includes(value)))
+              throw new ChatError('roppo_answer_invalid','请检查必填项和选项。',400)
+            return label+'：'+value
+          }).join('\n')
+          if(text.length>messageCharacters)throw new ChatError('roppo_answer_invalid','回答过长。',400)
+        }
+        if(!text&&!files.length)throw new ChatError('message_empty','请添加消息或文件。',400)
+        const result=this.publish(room,text||files.map(f=>f.name).join('\n'),mentions,recipients,'room:'+key,undefined,mode,
+          {...(quote&&{replyTo:quote.id}),...(files.length&&{attachments:files})},!!input.answers)
+        if(quote?.card&&input.answers){
+          quote.card.answeredBy=result.messageId
+          this.host.store.put('chat-roppo-message',quote.id,quote)
+        }
+        return result
+      })
     })
   }
 
@@ -231,8 +398,9 @@ export class ChatRoppos {
     if(active?.sender&&(input.action==='create'||input.action==='create_group'||input.action==='invite'))
       throw new ChatError('roppo_user_turn_required','Manage Roppo membership or profiles from a direct user request.',403)
     if(input.action==='history'){
+      if(active&&active.roomId!==input.roomId)throw new ChatError('roppo_room_missing','Read the current room only.',403)
       const room=this.get(owner,input.roomId,agent.id)
-      const page=this.messages(room,input.before??Number.MAX_SAFE_INTEGER,12,agent.id)
+      const page=this.messages(room,input.before??Number.MAX_SAFE_INTEGER,12,agent.id,!!active)
       return {...page,room:this.roomInfo(room),messages:page.messages.map(({id,sender,text,mentions,replyTo})=>
         ({id,from:sender??{name:'User'},text:text.length>2000?text.slice(0,1999)+'…':text,mentions,replyTo}))}
     }
@@ -245,8 +413,35 @@ export class ChatRoppos {
     }
     const key=stableDigest([run.id,callId??stableDigest(input)])
     return this.host.store.atomic(()=>this.effect(key,input,()=>{
-      const sender={id:agent.id,name:agent.roppoProfile?.name??'roppo'}
+      const sender={id:agent.id,name:roppoName(agent)}
       const origin=active?.origin??run.id
+      if(input.action==='remember'){
+        if(active?.sender||run.feedback||run.planApproval||run.resumeAssistantId)
+          throw new ChatError('roppo_user_turn_required','Only user-authored turns can add memories.',403)
+        return this.memory.select(agent,active?{id:active.messageId,roomId:active.roomId}:{id:'user:'+run.id},input.text)
+      }
+      if(input.action==='send_user'||input.action==='ask_user'||input.action==='ask_form'||input.action==='send_file'){
+        if(active?.kind!=='group'||active.sender)throw new ChatError('roppo_user_turn_required','Requires a user message in a group.',403)
+        const room=this.get(owner,active.roomId,agent.id)
+        if(input.action==='send_user'){
+          this.chat.deliverRoppoNote(agent,'roppo-note:'+key,input.text)
+          return {delivered:true,private:true}
+        }
+        if(input.action==='send_file'){
+          const result=this.publish(room,input.text||input.filename,[],[],origin,sender,'handoff',{replyTo:active.messageId})
+          const msg=this.source(room,result.messageId)
+          msg.generated=input.content
+          msg.attachments=[{id:msg.id,name:input.filename,bytes:Buffer.byteLength(input.content),mimeType:'text/plain',
+            url:'/api/chat/roppos/'+room.id+'/files/'+msg.id}]
+          this.host.store.put('chat-roppo-message',msg.id,msg)
+          return result
+        }
+        const card:NonNullable<RoomMessage['card']>=input.action==='ask_form'?{kind:'form',fields:input.fields}:
+          {kind:'question',fields:[{label:input.text,...(input.options&&{options:input.options})}]}
+        if(/密码|令牌|验证码|密钥|授权登录|批准操作|password|access.token|api.key|one.time.code/iu.test([input.text,...card.fields.map(f=>f.label)].join(' ')))
+          throw new ChatError('roppo_private_request','Do not request credentials or approvals in groups.',400)
+        return this.publish(room,input.text,[],[],origin,sender,'handoff',{card,replyTo:active.messageId})
+      }
       if(input.action==='create'){
         const created=this.chat.createNamedRoppo(owner,{name:input.name,systemPrompt:input.systemPrompt})
         this.notify(owner,{type:'directory'})
@@ -317,7 +512,8 @@ export class ChatRoppos {
 
   private save(room:Room) { this.host.store.put('chat-roppo-room',room.id,{...room,updatedAt:Date.now()}) }
 
-  private publish(room:Room,text:string,mentions:string[],recipients:string[],origin:string,sender?:RoomMessage['sender']) {
+  private publish(room:Room,text:string,mentions:string[],recipients:string[],origin:string,sender?:RoomMessage['sender'],
+      mode:RoppoDelivery['mode']='handoff',extra:Pick<RoomMessage,'replyTo'|'attachments'|'card'>={},answer=false) {
     const targets=this.validateMembers(room.owner,recipients)
     const store=this.host.store
     if(sender&&recipients.length){
@@ -329,13 +525,17 @@ export class ChatRoppos {
     const messageId=randomUUID()
     const runs=targets.map(target=>{
       const delivery=this.chat.enqueueRoppoDelivery(target,room.threads[target.id],{
-        roomId:room.id,kind:room.kind,messageId,recipientId:target.id,origin,sender,
+        roomId:room.id,kind:room.kind,messageId,recipientId:target.id,origin,sender,mode,files:extra.attachments?.map(f=>f.id),
       },text)
       room.threads[target.id]=delivery.conversationId
       return {recipientId:target.id,runId:delivery.runId}
     })
-    const message:RoomMessage={id:messageId,roomId:room.id,sequence:++room.sequence,sender,text,mentions,receivedBy:recipients,runs,createdAt:Date.now()}
+    const message:RoomMessage={id:messageId,roomId:room.id,sequence:++room.sequence,sender,text,mentions,receivedBy:recipients,runs,createdAt:Date.now(),
+      ...extra,...(room.kind==='group'&&!answer&&{audience:room.members})}
     store.put('chat-roppo-message',message.id,message)
+    if(extra.attachments)this.uploads.bind(extra.attachments.map(f=>f.id),'room:'+message.id)
+    if(!sender&&!answer&&!extra.replyTo&&room.kind==='group')
+      for(const target of targets)this.memory.observe(target,{roomId:room.id,id:message.id},text)
     this.save(room)
     this.notify(room.owner,{type:'room',roomId:room.id,previewChanged:true})
     return {roomId:room.id,messageId,recipients}
@@ -345,7 +545,7 @@ export class ChatRoppos {
   // An explicit send is required to start another activation.
   complete(run:ChatRun,answer:string) {
     const delivery=run.roppoDelivery
-    if(!delivery)return
+    if(!delivery||/^\[\[SILENT\]\]$/iu.test(answer.trim()))return
     const store=this.host.store,room=store.get<Room>('chat-roppo-room',delivery.roomId)
     const parent=store.get<RoomMessage>('chat-roppo-message',delivery.messageId)
     if(!room||!parent||!answer.trim()||this.host.memory.cleanup.blocked('chat-roppo-room',room.id,room)||
@@ -353,10 +553,10 @@ export class ChatRoppos {
        !parent.runs.some(item=>item.runId===run.id&&item.recipientId===delivery.recipientId))return
     const agent=store.get<ChatConversation>('chat-conversation',delivery.recipientId)
     const id='reply:'+run.id
-    if(!agent||store.get('chat-roppo-message',id))return
+    if(!agent||!room.members.includes(agent.id)||store.get('chat-roppo-message',id))return
     const item:RoomMessage={id,roomId:room.id,sequence:++room.sequence,createdAt:Date.now(),
-      sender:{id:agent.id,name:agent.roppoProfile?.name??'roppo'},text:answer,mentions:[],
-      receivedBy:room.kind==='private'&&parent.sender?[parent.sender.id]:[],runs:[],replyTo:parent.id}
+      sender:{id:agent.id,name:roppoName(agent)},text:answer,mentions:[],
+      receivedBy:room.kind==='private'&&parent.sender?[parent.sender.id]:[],runs:[],replyTo:parent.id,...(room.kind==='group'&&{audience:room.members})}
     store.put('chat-roppo-message',item.id,item)
     this.save(room)
     this.notify(room.owner,{type:'room',roomId:room.id,previewChanged:true})

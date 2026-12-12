@@ -59,6 +59,19 @@ export interface RoppoRoom {
   privateNotice?: { senderId: string; createdAt: number };
 }
 
+export interface RoomPost {
+  text: string;
+  mentions?: string[];
+  everyone?: boolean;
+  replyTo?: string;
+  attachments?: string[];
+  answers?: string[];
+}
+export interface RoomCard {
+  kind: 'question' | 'form';
+  fields: { label: string; options?: string[]; required?: boolean }[];
+  answeredBy?: string;
+}
 export interface RoppoRoomView {
   room: RoppoRoom;
   before?: number;
@@ -70,6 +83,8 @@ export interface RoppoRoomView {
     sender?: { id: string; name: string };
     mentions: string[];
     replyTo?: string;
+    attachments?: Attachment[];
+    card?: RoomCard;
     deliveries: Array<{ recipientId: string; state: string }>;
   }>;
 }

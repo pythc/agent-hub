@@ -1,8 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { SendShortcut } from '../../../chat/send-shortcut';
 import type { BotProfile, ChatMessageItem } from '../data/bots';
-import type { RoppoRoom, RoppoRoomView } from '../live/contracts';
-import { ChatComposerInput, ChatComposerSend, isComposerSend } from './ChatComposer';
+import type { RoomPost, RoppoRoom, RoppoRoomView } from '../live/contracts';
+import { Reply, UsersRound } from 'lucide-react';
+import { RoomComposer, type RoomQuote } from './RoomComposer';
+import { RoomQuestion } from './RoomQuestion';
 import { ConversationStage } from './ConversationStage';
 import { RoppoRoomTitle } from './RoppoRoomTitle';
 import { ClosePrivateChat, PrivateChatTime, PrivateChatTitle } from './RoppoPrivateChat';
@@ -16,7 +18,8 @@ interface Props {
   privateChat?: { conversationId: string; onClose: () => void };
   sendShortcut: SendShortcut;
   onEarlier: () => Promise<void>;
-  onSend: (text: string) => Promise<void>;
+  onMembers: () => void;
+  onSend: (input: RoomPost) => Promise<void>;
   onRename: (name: string) => Promise<void>;
   onError: (error: unknown) => void;
 }
@@ -24,16 +27,14 @@ interface Props {
 const activeDeliveries = new Set(['pending', 'running', 'background']);
 
 export function RoppoRoomStage({
-  summary, view, bots, error, loadingEarlier, sendShortcut, privateChat, onEarlier, onSend, onRename, onError,
+  summary, view, bots, error, loadingEarlier, sendShortcut, privateChat, onEarlier, onMembers, onSend, onRename, onError,
 }: Props) {
   const room = view?.room ?? summary;
   const title = room?.title ?? 'Roppo 会话';
   const isGroup = room?.kind === 'group';
   const firstMessageAt = view?.messages[0]?.createdAt;
-  const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
-  const sendingNow = useRef(false);
-  const canSend = !!view && !sending && !!draft.trim();
+  const [quote, setQuote] = useState<RoomQuote>();
+  const byId = useMemo(() => new Map(view?.messages.map(m => [m.id, m])), [view?.messages]);
   const messages = useMemo<ChatMessageItem[]>(() => {
     if (!view) return [];
     const variants = new Map(bots.map(bot => [bot.id, bot.variant]));
@@ -42,8 +43,11 @@ export function RoppoRoomStage({
       const pending = message.deliveries.filter(delivery => activeDeliveries.has(delivery.state)).length;
       const incomplete = message.deliveries.filter(delivery => delivery.state !== 'done' && !activeDeliveries.has(delivery.state))
         .map(delivery => names.get(delivery.recipientId) ?? 'roppo');
+      const original = message.replyTo && !message.sender ? byId.get(message.replyTo) : undefined;
       return {
         id: message.id,
+        quote: original ? { speaker: original.sender?.name ?? '助理', text: original.text.slice(0, 220) } : undefined,
+        attachments: message.attachments?.map(file => ({ ...file, sizeLabel: file.bytes < 1024 ? file.bytes + ' B' : Math.ceil(file.bytes / 1024) + ' KB', isImage: !!file.previewUrl })),
         role: message.sender ? 'bot' : 'user',
         text: message.text,
         senderName: message.sender?.name,
@@ -52,40 +56,10 @@ export function RoppoRoomStage({
         ...(pending > 0 || incomplete.length > 0 ? { deliveryStatus: { pending, incomplete } } : {}),
       };
     });
-  }, [view?.messages, view?.room.members, bots]);
+  }, [view?.messages, view?.room.members, bots, byId]);
 
-  const submit = async () => {
-    if (!canSend || sendingNow.current) return;
-    const text = draft.trim();
-    sendingNow.current = true;
-    setSending(true);
-    try {
-      await onSend(text);
-      setDraft(value => value.trim() === text ? '' : value);
-    } catch (error) {
-      onError(error);
-    } finally {
-      sendingNow.current = false;
-      setSending(false);
-    }
-  };
-
-  const composer = isGroup && (
-    <div className="chat-composer">
-      <div className="chat-composer-frame">
-        <ChatComposerInput aria-label="群聊消息" placeholder={`给 ${title} 发消息`} value={draft}
-          onChange={event => setDraft(event.target.value)}
-          onKeyDown={event => {
-            if (!isComposerSend(event, sendShortcut)) return;
-            event.preventDefault();
-            void submit();
-          }} />
-        <div className="chat-composer-toolbar">
-          <ChatComposerSend disabled={!canSend} shortcut={sendShortcut} onSend={() => void submit()} />
-        </div>
-      </div>
-    </div>
-  );
+  const composer = isGroup && view && <RoomComposer view={view} sendShortcut={sendShortcut} quote={quote}
+    clearQuote={() => setQuote(undefined)} onSend={onSend} onError={onError} />;
 
   return (
     <ConversationStage
@@ -93,7 +67,22 @@ export function RoppoRoomStage({
       title={title}
       compactHeader
       header={privateChat ? <PrivateChatTitle room={room} conversationId={privateChat.conversationId} bots={bots} />
-        : <RoppoRoomTitle title={title} onRename={isGroup ? onRename : undefined} />}
+        : <div className="room-heading">
+          <RoppoRoomTitle title={title} onRename={isGroup ? onRename : undefined} />
+          {isGroup && <button type="button" onClick={onMembers} aria-label="管理群成员" title="管理群成员">
+            <UsersRound size={15} />{room.members.length}
+          </button>}
+        </div>}
+      afterMessage={isGroup ? id => {
+        const message = byId.get(id);
+        if (!message?.sender) return null;
+        const member = room.members.find(m => m.id === message.sender?.id);
+        if (!member || member.unavailable) return <small>该助理当前不在群内</small>;
+        return message.card
+          ? <RoomQuestion key={id} id={id} name={message.sender.name} card={message.card} onSend={onSend} onError={onError} />
+          : <button type="button" className="room-reply" aria-label={'回复 ' + message.sender.name}
+            onClick={() => setQuote(message)}><Reply size={13} />回复</button>;
+      } : undefined}
       messages={messages}
       leading={privateChat && firstMessageAt !== undefined ? <PrivateChatTime at={firstMessageAt} /> : undefined}
       empty={<div className="conversation-stage__empty">

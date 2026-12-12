@@ -73,7 +73,7 @@ export type {WorkerFilePatch} from './worker-patch.ts'
 import {commitRepository,localCommitHistory,type ChatCommitHistory} from './chat-commit-trail.ts'
 import type {ChatSkillRef,SelectedChatSkill} from './chat-skills.ts'
 import {chatPersonalization} from './chat-personalization.ts'
-import {ChatRoppos,type RoppoChannel,type RoppoDelivery,type RoppoProfile} from './chat-roppos.ts'
+import {ChatRoppos,roppoName,type RoppoChannel,type RoppoDelivery,type RoppoProfile} from './chat-roppos.ts'
 import {choosePickup,existingFileRequest} from './chat-file-pickup.ts'
 import {ChatRetainedArtifacts,chatArtifactFind,deliverChatArtifactInput} from './chat-retained-artifacts.ts'
 import type {ToolResult} from './chat-permissions.ts'
@@ -736,7 +736,7 @@ export class ChatSessions {
       AND json_extract(body,'$.roppoDelivery') IS NULL AND json_extract(body,'$.archived')=0
       AND json_extract(body,'$.deletedAt') IS NULL ORDER BY rowid DESC LIMIT ? OFFSET ?`).all(owner,limit,offset)
     return rows.map(row=>JSON.parse(String(row.body)) as Conversation).filter(c=>!this.host.memory.cleanup.blocked('chat-conversation',c.id,c))
-      .map(c=>({id:c.id,name:c.roppoProfile?.name??'roppo'}))
+      .map(c=>({id:c.id,name:roppoName(c)}))
   }
   namedRoppos(owner:string){
     return this.listedConversations(owner).filter(c=>c.roppoProfile).map(c=>this.publicConversation(c))
@@ -892,6 +892,10 @@ export class ChatSessions {
   }
   createNamedRoppo(owner:string,profile:RoppoProfile){
     return this.createConversation(randomUUID(),owner,undefined,'direct',this.newAssistantModel(owner),undefined,{roppoProfile:profile})
+  }
+  deliverRoppoNote(bot:Conversation,id:string,text:string){
+    this.message(bot,{id,runId:id,role:'assistant',speaker:{id:'direct',label:roppoName(bot),kind:'router'},text,status:'complete'})
+    this.changed(bot.id)
   }
   enqueueRoppoDelivery(recipient:Conversation,existing:string|undefined,delivery:RoppoDelivery,text:string){
     const {owner,sourceId,actor,directModel,roppoProfile}=recipient
@@ -2378,6 +2382,7 @@ export class ChatSessions {
         quote:approval?{messageId:approval.messageId}:input.quote,
         ...(attachments.length?{attachments}:{}),...(skill?{skill:{id:skill.id,name:skill.name}}:{})})
       if(c.executionMode==='direct'){
+        if(!roppoDelivery&&!input.quote&&!approval&&!skill)this.roppos.memory.observe(c,{id:'user:'+run.id},text)
         if(!c.sequence&&!c.fork&&!c.roppoDelivery)this.host.store.put('settings','chat-first-direct-model:'+owner,
           {backendId:ready.backend,model:ready.model,...(c.directModel?.options?.effort!==undefined && {options:{effort:c.directModel.options.effort}})})
         this.host.store.enqueue('direct:'+run.id,'direct',{conversationId:id,triggerId:run.id})

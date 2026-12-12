@@ -27,6 +27,7 @@ interface ConversationStageProps {
   overlay?: React.ReactNode;
   messages: ChatMessageItem[];
   leading?: React.ReactNode;
+  afterMessage?: (id: string) => React.ReactNode;
   empty: React.ReactNode;
   composer?: React.ReactNode;
   error?: string;
@@ -108,7 +109,7 @@ export function messageReference(message: ChatMessageItem, title: string): Quote
 }
 
 export function ConversationStage({
-  id, title, header, compactHeader, overlay, messages, leading, empty, composer, error, isTyping = false, privateNotices, history, actions,
+  id, title, header, compactHeader, overlay, messages, leading, afterMessage, empty, composer, error, isTyping = false, privateNotices, history, actions,
 }: ConversationStageProps) {
   const reducedMotion = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -412,6 +413,7 @@ export function ConversationStage({
                       </div>
                     )}
 
+                    {afterMessage?.(msg.id)}
                     {msg.deliveryStatus && (
                       <div className="conversation-stage__delivery">
                         {msg.deliveryStatus.pending > 0 && <span>{msg.deliveryStatus.pending} 位成员待回复</span>}

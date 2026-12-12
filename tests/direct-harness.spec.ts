@@ -5976,3 +5976,149 @@ it.each(['group','private'])('paginates %s history without overlaps across filte
     expect(all).toEqual(messages.filter(id=>id!=='51'&&id!=='89'))
   }
 })
+
+it('keeps Roppo memory on the recipient across rooms, including upgrades, forgetting, restricted facts and opt-in group memory', async()=>{
+  const f=fixture(async req=>{
+    const {message,roppoDelivery:delivery}=JSON.parse(req.input)
+    if(delivery&&message==='不必回复')return '[[SILENT]]'
+    return 'ok'
+  })
+  const {chat,store}=f.h,rooms=chat.roppos
+  const bot=chat.roppo('owner',f.c.id)
+  const peer=chat.createNamedRoppo('owner',{name:'Lin',systemPrompt:'edit text'})
+  const stranger=chat.create('another',undefined,'direct')
+  await f.settle(f.send('请记住：我的项目代号是青柚。'))
+  await f.settle(f.send('请记住：我的昵称是小星。只在私聊使用。'))
+  await f.settle(f.send('请记住：我的密码是不可共享的。'))
+  store.db.prepare("DELETE FROM records WHERE kind='chat-roppo-memory' AND id=?").run(bot.id)
+  const create={clientMessageId:randomUUID(),name:'知识小组',members:[bot.id,peer.id]}
+  const room=rooms.create('owner',create)
+  expect(rooms.create('owner',create).id).toBe(room.id)
+  expect(()=>rooms.create('owner',{...create,members:[stranger.id]})).toThrow('different content')
+  expect(()=>rooms.create('owner',{...create,clientMessageId:randomUUID(),members:[stranger.id]})).toThrow('not found')
+  expect(()=>rooms.post('owner',room.id,{clientMessageId:randomUUID(),text:'@不存在 你好'})).toThrow()
+  const post=async(text:string,options:Partial<Parameters<typeof rooms.post>[2]>={})=>{
+    const result=rooms.post('owner',room.id,{text,clientMessageId:randomUUID(),...options})
+    const msg=store.get<any>('chat-roppo-message',result.messageId)
+    for(const run of msg.runs)await f.settle(run.runId)
+    return f.calls.map(r=>JSON.parse(r.input).roppoDelivery).filter(d=>d?.messageId===result.messageId)
+  }
+  const all=await post('@everyone 说说我的项目')
+  expect(all).toHaveLength(2)
+  expect(all.find(d=>d.recipientId===bot.id)).toMatchObject({mode:'everyone',memory:[{text:'我的项目代号是青柚'}]})
+  expect(all.find(d=>d.recipientId===peer.id).memory).toEqual([])
+  expect(JSON.stringify(rooms.view('owner',room.id))).not.toContain('青柚')
+  expect(JSON.stringify(all)).not.toContain('小星')
+  expect(JSON.stringify(all)).not.toContain('不可共享')
+  const one=await post('@Lin 你好')
+  expect(one).toHaveLength(1)
+  expect(one[0].recipientId).toBe(peer.id)
+  const quote=rooms.view('owner',room.id).messages.at(-1)!
+  expect((await post('请继续',{replyTo:quote.id}))[0]).toMatchObject({mode:'reply',recipientId:peer.id,replyTo:{id:quote.id,text:'ok'}})
+  expect(()=>rooms.post('owner',room.id,{clientMessageId:randomUUID(),text:'other',mentions:[bot.id],replyTo:quote.id})).toThrow()
+  expect(await post('不必回复')).toHaveLength(2)
+  expect(rooms.view('owner',room.id).messages.at(-1)?.text).toBe('不必回复')
+  await f.settle(f.send('请记住：我的项目代号改为白桦。'))
+  expect((await post('项目',{mentions:[bot.id]}))[0].memory.map((m:any)=>m.text)).toEqual(['我的项目代号改为白桦'])
+  await f.settle(f.send('忘记项目代号'))
+  expect((await post('项目',{mentions:[bot.id]}))[0].memory).toEqual([])
+  await post('记住：我的工作日是周三',{mentions:[bot.id]})
+  await f.settle(f.send('工作日'))
+  expect(JSON.parse(f.calls.at(-1)!.input).groupMemory).toMatchObject([{text:'我的工作日是周三'}])
+  const otherRoom=rooms.create('owner',{...create,name:'新群',clientMessageId:randomUUID()})
+  expect(()=>rooms.post('owner',otherRoom.id,{clientMessageId:randomUUID(),text:'wrong room',replyTo:quote.id})).toThrow('not found')
+  const {members}=rooms.updateMembers('owner',room.id,{previous:create.members,members:[peer.id]})
+  expect(members.map(m=>m.id)).toEqual([peer.id])
+  expect(rooms.memory.context(bot,true)).toEqual([])
+  expect(()=>rooms.updateMembers('owner',room.id,{previous:create.members,members:[bot.id]})).toThrow()
+  expect(()=>rooms.post('owner',room.id,{clientMessageId:randomUUID(),text:'removed',mentions:[bot.id]})).toThrow()
+})
+
+it('routes Roppo group attachments, question and form answers to the correct bot, with one delivery per request',async()=>{
+  const f=fixture(async req=>{
+    const {message,roppoDelivery:d}=JSON.parse(req.input)
+    if(!d)return 'ok'
+    const call=async (input:unknown,key=randomUUID())=>{
+      const result=await req.onTool!('roppo_manage',input,key)
+      expect(result.success,JSON.stringify(result.contentItems)).toBe(true)
+    }
+    if(message==='read'){
+      const file=d.attachments[0]
+      const content=await req.onTool!('direct_attachment',{id:file.id,offset:0},randomUUID())
+      expect(content.success).toBe(true)
+      expect(JSON.stringify(content)).toContain('orange 91')
+      const key=randomUUID(),question={action:'ask_user',text:'Choose',options:['A','B']}
+      await call(question,key)
+      await call(question,key)
+      await call({action:'ask_form',text:'Details',fields:[{label:'City'},{label:'Color',options:['red','blue']}]})
+      await call({action:'send_file',filename:'result.csv',content:'name,value\norange,91'})
+      await call({action:'send_user',text:'private follow-up'})
+      return '[[SILENT]]'
+    }
+    return 'received '+message
+  })
+  const {chat,store}=f.h,rooms=chat.roppos
+  const peer=chat.create('owner',undefined,'direct')
+  const group=()=>rooms.create('owner',{name:'group',clientMessageId:randomUUID(),members:[f.c.id,peer.id]})
+  const a=group(),b=group()
+  const upload=await rooms.uploads.upload(a.id,'owner',randomUUID(),{name:'notes.txt',mimeType:'text/plain'},(async function*(){yield Buffer.from('orange 91')})())
+  const input={text:'read',clientMessageId:randomUUID(),attachments:[upload.id],mentions:[f.c.id]}
+  expect(()=>rooms.post('owner',b.id,input)).toThrow('File not found')
+  expect(()=>rooms.uploads.download(a.id,'other',upload.id)).toThrow('not found')
+  const post=rooms.post('owner',a.id,input)
+  expect(rooms.post('owner',a.id,input)).toEqual(post)
+  expect(()=>rooms.post('owner',a.id,{...input,clientMessageId:randomUUID()})).toThrow('already sent')
+  const firstRun=store.get<any>('chat-roppo-message',post.messageId).runs[0].runId
+  await f.settle(firstRun)
+  const view=()=>rooms.view('owner',a.id).messages
+  const messages=view()
+  expect(messages).toHaveLength(4)
+  const question=messages.find(m=>m.card?.kind==='question')!,form=messages.find(m=>m.card?.kind==='form')!
+  const file=messages.find(m=>m.sender&&m.attachments)!
+  expect(rooms.file('owner',a.id,file.id).data.toString()).toBe('name,value\norange,91')
+  expect(()=>rooms.file('owner',b.id,file.id)).toThrow('not found')
+  expect(JSON.stringify(messages)).not.toContain('private follow-up')
+  expect(JSON.stringify(chat.view(f.c.id,'owner').messages)).toContain('private follow-up')
+  for(const [id,answers] of [[question.id,['A']],[form.id,['南京','red']]] as const){
+    const request={clientMessageId:randomUUID(),text:'',replyTo:id,answers:[...answers]}
+    expect(()=>rooms.post('owner',a.id,{...request,answers:['bad']})).toThrow()
+    const result=rooms.post('owner',a.id,request)
+    expect(result.recipients).toEqual([f.c.id])
+    expect(rooms.post('owner',a.id,request)).toEqual(result)
+    expect(()=>rooms.post('owner',a.id,{...request,clientMessageId:randomUUID()})).toThrow('已回答')
+    await f.settle(store.get<any>('chat-roppo-message',result.messageId).runs[0].runId)
+    expect(view().find(m=>m.id===id)?.card?.answeredBy).toBe(result.messageId)
+  }
+  const other=rooms.post('owner',a.id,{clientMessageId:randomUUID(),text:'next',mentions:[peer.id]})
+  await f.settle(store.get<any>('chat-roppo-message',other.messageId).runs[0].runId)
+  const payload=JSON.parse(f.calls.at(-1)!.input)
+  expect(payload.roppoDelivery.history.some((m:any)=>m.from.name==='User'&&m.text.includes('南京'))).toBe(false)
+})
+
+it('accepts only a Roppo owner’s fact from its current message, and never restores hidden sources or peer selections',async()=>{
+  const f=fixture(async req=>{
+    const {message,roppoDelivery}=JSON.parse(req.input)
+    const remember=async(text:string)=>(await req.onTool!('roppo_manage',{action:'remember',text},randomUUID())).success
+    if(roppoDelivery?.from.id){
+      expect(roppoDelivery.memory).toBeUndefined()
+      expect(await remember(message)).toBe(false)
+    }else if(message.includes('翻译')){
+      expect(await remember('invented')).toBe(false)
+      expect(await remember('译名用山茶')).toBe(true)
+    }else if(message.includes('保密'))expect(await remember('月光')).toBe(false)
+    return 'ok'
+  })
+  const bot=f.h.chat.roppo('owner',f.c.id),rooms=f.h.chat.roppos
+  const saved=f.send('下次翻译，译名用山茶，发给我核对。')
+  await f.settle(saved)
+  await f.settle(f.send('月光要保密。'))
+  expect(rooms.memory.context(bot,true)).toMatchObject([{text:'译名用山茶'}])
+  const other=f.h.chat.createNamedRoppo('owner',{name:'Other',systemPrompt:'review'})
+  const peer=f.h.chat.roppo('owner',other.id)
+  const request={action:'send_private',recipientId:bot.id,text:'记录转发内容'}
+  const sent=rooms.call(peer,{id:randomUUID()} as import('../src/chat.ts').ChatRun,request) as {messageId:string}
+  await f.settle(f.h.store.get<any>('chat-roppo-message',sent.messageId).runs[0].runId)
+  expect(rooms.memory.context(bot,true)).toHaveLength(1)
+  vi.spyOn(f.h.memory.cleanup,'blocked').mockImplementation((kind,id)=>kind==='chat-message'&&id==='user:'+saved)
+  expect(rooms.memory.context(bot,true)).toEqual([])
+})

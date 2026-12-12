@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { chat, command, request, WorkspaceRequestError } from './api';
-import type { Conversation, RoppoRoom, RoppoRoomView } from './contracts';
+import type { Conversation, RoomPost, RoppoRoom, RoppoRoomView } from './contracts';
 
 const route = chat + '/roppos';
 const roomFromHash = () => location.hash.match(/^#roppo-room\/([0-9a-f-]{36})$/i)?.[1] ?? '';
@@ -23,7 +23,7 @@ export function useRoppoRooms(enabled: boolean, upsert: (row: Conversation) => v
   const selected = useRef(roomId);
   const mutationVersion = useRef(0);
   const expanded = useRef(false);
-  const pendingMessage = useRef<{ roomId: string; text: string; clientMessageId: string }>();
+  const pendingMessage = useRef<{ roomId: string; fingerprint: string; clientMessageId: string }>();
 
   const activate = useCallback((id: string) => {
     if (selected.current === id) return;
@@ -144,11 +144,12 @@ export function useRoppoRooms(enabled: boolean, upsert: (row: Conversation) => v
     }
   };
 
-  const send = async (text: string) => {
-    if (pendingMessage.current?.roomId !== roomId || pendingMessage.current.text !== text)
-      pendingMessage.current = { roomId, text, clientMessageId: crypto.randomUUID() };
+  const send = async (input: RoomPost) => {
+    const fingerprint = JSON.stringify(input);
+    if (pendingMessage.current?.roomId !== roomId || pendingMessage.current.fingerprint !== fingerprint)
+      pendingMessage.current = { roomId, fingerprint, clientMessageId: crypto.randomUUID() };
     const sent = pendingMessage.current;
-    await command(route + '/' + roomId, { text, clientMessageId: sent.clientMessageId });
+    await command(route + '/' + roomId, { ...input, clientMessageId: sent.clientMessageId });
     if (pendingMessage.current === sent) pendingMessage.current = undefined;
     refresh(v => v + 1);
   };

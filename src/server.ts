@@ -84,7 +84,7 @@ import {accountPage} from './ui/account.ts'
 import {chatPage,chatAsset} from './ui/chat-page.ts'
 import {workspaceAssetsPath,workspaceUiAsset,workspaceUiPage} from './ui/workspace-ui-page.ts'
 import {ChatError} from './chat.ts'
-import {roppoRoomRename,roppoUserPost} from './chat-roppos.ts'
+import {roppoRoomRename,roppoUserPost,roppoCreate,roppoMembers} from './chat-roppos.ts'
 import {listWorkbenchFiles,readWorkbenchFile} from './chat-workbench-files.ts'
 import {chatTerminalRequest,terminalPath} from './chat-terminal-http.ts'
 import {openWorkerPatch,sendWorkerPatch,revealLocalFile,revealRetainedDelivery,sendRetainedDelivery} from './chat-file-http.ts'
@@ -852,6 +852,23 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         res.setHeader('cache-control','private, no-store')
         send(res,200,runtime.chat.roppos.directory(owner));return
       }
+      if(path==='/api/chat/roppos'&&req.method==='POST'){
+        send(res,201,runtime.chat.roppos.create(owner,roppoCreate.parse(await operatorBody(req))));return
+      }
+      if(path==='/api/chat/roppos/contacts'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        send(res,200,runtime.chat.roppos.contacts(owner));return
+      }
+      const memberRoom=/^\/api\/chat\/roppos\/([a-f0-9-]{36})\/members$/.exec(path)?.[1]
+      if(memberRoom&&req.method==='PATCH'){
+        send(res,200,runtime.chat.roppos.updateMembers(owner,memberRoom,roppoMembers.parse(await operatorBody(req))));return
+      }
+      const roomFile=/^\/api\/chat\/roppos\/([a-f0-9-]{36})\/files\/([a-f0-9-]{36})$/.exec(path)
+      if(roomFile&&(req.method==='GET'||req.method==='HEAD')){
+        const file=runtime.chat.roppos.file(owner,roomFile[1]!,roomFile[2]!)
+        res.writeHead(200,{'content-type':'application/octet-stream','content-length':file.data.length,'content-disposition':'attachment; filename="attachment"; filename*=UTF-8\'\''+encodeURIComponent(file.name),'cache-control':'private, no-store','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox"})
+        res.end(req.method==='HEAD'?undefined:file.data);return
+      }
       if(path==='/api/chat/roppos/events'&&req.method==='GET'){
         if(!httpDrain.trackStream(res))return
         res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','connection':'keep-alive','x-accel-buffering':'no'})
@@ -1078,19 +1095,20 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         res.writeHead(200,{'content-type':'application/octet-stream','content-length':content.length,'content-disposition':'attachment; filename="attachment"; filename*=UTF-8\'\''+encodeURIComponent(file.name),'cache-control':'no-store','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox"})
         res.end(req.method==='HEAD'?undefined:content);return
       }
-      const attachment=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/attachments(?:\/([a-f0-9-]{36}))?$/)
+      const attachment=path.match(/^\/api\/chat\/(?:conversations|roppos)\/([a-f0-9-]{36})\/attachments(?:\/([a-f0-9-]{36}))?$/)
       if(attachment){
+        const uploads=path.startsWith('/api/chat/roppos/')?runtime.chat.roppos.uploads:runtime.chat.uploads
         const conversationId=z.string().uuid().parse(attachment[1]),id=attachment[2]?z.string().uuid().parse(attachment[2]):undefined
-        if(!id&&req.method==='GET'){send(res,200,{attachments:runtime.chat.uploads.drafts(conversationId,owner)});return}
+        if(!id&&req.method==='GET'){send(res,200,{attachments:uploads.drafts(conversationId,owner)});return}
         if(id&&req.method==='POST'){
           if(Number(req.headers['content-length'])>chatUploadLimits.maxBytes){req.resume();send(res,413,{code:'attachment_too_large'});return}
           const name=z.string().trim().min(1).max(255).refine(s=>!/[\x00-\x1f\x7f/\\]/.test(s),'Invalid filename').parse(query.get('name'))
           const mimeType=z.string().max(150).regex(/^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/).parse((req.headers['content-type']??'application/octet-stream').split(';')[0])
-          send(res,201,await runtime.chat.uploads.upload(conversationId,owner,id,{name,mimeType},req,()=>requireCurrentOperator(req)));return
+          send(res,201,await uploads.upload(conversationId,owner,id,{name,mimeType},req,()=>requireCurrentOperator(req)));return
         }
-        if(id&&req.method==='DELETE'){send(res,200,runtime.chat.uploads.remove(conversationId,owner,id));return}
+        if(id&&req.method==='DELETE'){send(res,200,uploads.remove(conversationId,owner,id));return}
         if(id&&(req.method==='GET'||req.method==='HEAD')){
-          const file=runtime.chat.uploads.download(conversationId,owner,id),preview=query.get('preview')==='1'&&!!file.previewType
+          const file=uploads.download(conversationId,owner,id),preview=query.get('preview')==='1'&&!!file.previewType
           res.writeHead(200,{'content-type':preview?file.previewType!:'application/octet-stream','content-length':file.bytes,'content-disposition':(preview?'inline':'attachment')+'; filename="attachment"; filename*=UTF-8\'\''+encodeURIComponent(file.name),'content-security-policy':"default-src 'none'; sandbox"})
           res.end(req.method==='HEAD'?undefined:readFileSync(file.path));return
         }
