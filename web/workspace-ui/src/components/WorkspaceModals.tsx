@@ -696,7 +696,7 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
               >
                 {deleteTarget.kind === 'group'
                   ? `「${deleteTarget.title}」将从会话列表移除，群聊消息将无法再打开。`
-                  : `「${deleteTarget.title}」将从助理列表移除，相关检查点记录也会一并清除。`}
+                  : `「${deleteTarget.title}」将从助理列表移除。已有分叉仍可读取所需的来源记录。`}
               </p>
               <div
                 style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}

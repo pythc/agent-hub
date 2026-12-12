@@ -35,12 +35,14 @@ export const GrokApprovalCard: React.FC<{
   scope?: string;
   onDecision?: (decision: 'allow' | 'always' | 'deny') => void | Promise<boolean>;
   onceOnly?: boolean;
+  blocked?: boolean;
 }> = ({
   title = '请求挂载 Slack 频道监听钩子',
   command = 'slack-cli hooks register --channel "#ai开发小分队" --filter "@manager"',
   scope = '仅读取被 @ 点名消息并在原线程回复，不写入其他频道',
   onDecision,
   onceOnly = false,
+  blocked = false,
 }) => {
   const [decision, setDecision] = useState<'pending' | 'allow' | 'always' | 'deny'>(
     'pending'
@@ -49,7 +51,7 @@ export const GrokApprovalCard: React.FC<{
 
   const [saving, setSaving] = useState(false);
   const choose = async (value: 'allow' | 'always' | 'deny') => {
-    if (saving || (onceOnly && value === 'always')) return;
+    if (saving || (blocked && value !== 'deny') || (onceOnly && value === 'always')) return;
     setSaving(true);
     try {
       if (await onDecision?.(value) !== false) setDecision(value);
@@ -124,11 +126,15 @@ export const GrokApprovalCard: React.FC<{
                 fontSize: 11.5,
                 color: '#27272C',
                 lineHeight: 1.5,
-                wordBreak: 'break-all',
+                overflowWrap: 'anywhere',
+                whiteSpace: 'pre-wrap',
+                maxHeight: 280,
+                overflowY: 'auto',
               }}
             >
-              $ {command}
+              {onceOnly ? command : '$ ' + command}
             </div>
+            {blocked && <span role="alert">操作详情不完整，暂时无法允许。</span>}
 
             <button
               type="button"
@@ -173,7 +179,7 @@ export const GrokApprovalCard: React.FC<{
               <GrokButton
                 size="sm"
                 variant="primary"
-                disabled={saving}
+                disabled={saving || blocked}
                 onClick={() => void choose('allow')}
               >
                 允许一次
@@ -181,7 +187,7 @@ export const GrokApprovalCard: React.FC<{
               <GrokButton
                 size="sm"
                 variant="secondary"
-                disabled={saving || onceOnly}
+                disabled={saving || blocked || onceOnly}
                 onClick={() => void choose('always')}
               >
                 本会话始终允许

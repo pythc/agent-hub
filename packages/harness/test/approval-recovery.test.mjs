@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createWorkspace, runHarness, SqliteRunStore, subscribeRun } from '../dist/index.js'
+import { createMemoryWorkspace, createWorkspace, runHarness, SqliteRunStore, subscribeRun } from '../dist/index.js'
 
 const ask = (name, args) => ({ text: '', calls: [{ id: name, name, arguments: JSON.stringify(args) }] })
 const say = (text) => ({ text, calls: [] })
@@ -375,3 +375,57 @@ test('a resumed synchronous delegate can read a full page after its compact rece
   assert.equal(run.output, 'recovered')
   assert.equal(store.events('p', run.runId).filter(e => e.taskId !== run.runId && e.type === 'model.completed').length, 1)
 })
+
+for (const legacy of [false, true]) {
+  test('private program edits survive a crash after the outer receipt' + (legacy ? ' (legacy journal)' : ''), async t => {
+    const { dir, store, opts } = await setup(t, ({ messages }) => {
+      const last = messages.at(-1)
+      if (last.callId === 'code_mode') {
+        assert.equal(JSON.parse(last.content).proposal, 'staged')
+        return say('draft ready')
+      }
+      const [report] = JSON.parse(last.content)
+      assert.equal(report.status, 'completed')
+      assert.deepEqual(report.artifacts.map(item => item.path), ['a.txt', 'b.txt'])
+      return say('received')
+    }, { allowDelegation: true, codeMode: true })
+    const url = new URL('../dist/index.js', import.meta.url).href
+    const script = `import { SqliteRunStore, runHarness, createMemoryWorkspace } from ${JSON.stringify(url)}
+      const store = new SqliteRunStore(process.argv[1])
+      const open = store.journal.bind(store)
+      store.journal = (...args) => {
+        const j = open(...args)
+        return { ...j, put(key, value, event) {
+          const complete = event?.type === 'tool.completed' && value.name === 'code_mode'
+          if (${legacy}) {
+            delete value.programParent
+          }
+          j.put(key, value, event)
+          if (complete) process.exit(73)
+        }}
+      }
+      const ask = ${ask.toString()}
+      const step = ({ messages }) => messages[0].role === 'system'
+        ? ask('code_mode', { source: 'await tools.file_edit({path:"a.txt",revision:"new",text:"A"}); return await tools.file_edit({path:"b.txt",revision:"new",text:"B"})' })
+        : ask('delegate', { tasks: [{ prompt: 'child', files: ['a.txt', 'b.txt'], writeFiles: ['a.txt', 'b.txt'] }] })
+      await runHarness({ ...createMemoryWorkspace({}, {writable: true}), provider:{id:'fixture',step},store,
+        principal:'p',scopeKey:'scope',requestId:'original',prompt:'root',allowDelegation:true,codeMode:true })`
+    const crash = spawnSync(process.execPath, ['--input-type=module', '-e', script, join(dir, 'state.sqlite')], { encoding: 'utf8' })
+    assert.equal(crash.status, 73, crash.stderr)
+    const run = await runHarness({ ...createMemoryWorkspace({}, { writable: true }), ...opts, resume: true })
+    assert.equal(run.output, 'received')
+    const events = store.events('p', run.runId)
+    const edits = events.filter(e => e.type === 'tool.completed' && e.data.name === 'file_edit')
+    const artifacts = events.filter(e => e.type === 'artifact.proposed')
+    assert.equal(edits.length, 2)
+    assert.equal(artifacts.length, 2)
+    const journal = store.journal('p', run.runId)
+    assert.equal(journal.read('tool/' + edits[1].data.operationId).changes.length, 2)
+    for (const [i, artifact] of artifacts.entries()) {
+      const saved = journal.read('artifact/' + artifact.data.id)
+      assert.equal(saved.text, ['A', 'B'][i])
+      assert.equal(saved.revision, JSON.parse(edits[i].data.output).revision)
+      assert.equal(saved.baseRevision, 'new')
+    }
+  })
+}

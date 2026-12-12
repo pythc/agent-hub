@@ -83,3 +83,31 @@
   gap: 4px 8px;
   margin: -8px 0 12px;
 }
+
+.conversation-question {
+  display: grid;
+  gap: 12px;
+  width: min(100%, 520px);
+  margin-bottom: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-card);
+  border-radius: 16px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.conversation-question fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
+.conversation-question legend { font-weight: 600; }
+.conversation-question label { display: flex; align-items: baseline; gap: 8px; margin-top: 8px; }
+.conversation-question small { display: block; margin-top: 2px; color: var(--text-secondary); }
+.conversation-question__answer {
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-card);
+  border-radius: 9px;
+}
+.conversation-question input:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+.conversation-question [role="alert"] { color: #b42318; }
+.conversation-question button { justify-self: end; }

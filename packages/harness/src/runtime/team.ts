@@ -75,15 +75,16 @@ export class TaskTeam {
     }
     return ids.map(taskId => ({ taskId }))
   }
+  owns(owner: string, id: string) { return this.owners.get(id) === owner }
   result(owner: string, id: string): JsonObject {
-    if (this.owners.get(id) !== owner) throw new Error('Task is not a direct child of this parent')
+    if (!this.owns(owner, id)) throw new Error('Task is not a direct child of this parent')
     return this.store.report(id)
   }
   wasObserved(owner: string, id: string) { return this.store.wasObserved(owner, id) }
   observed(owner: string, reports: readonly JsonObject[]) {
     for (const report of reports) {
       const id = String(report.taskId)
-      if (this.owners.get(id) !== owner) throw new Error('Task is not a direct child of this parent')
+      if (!this.owns(owner, id)) throw new Error('Task is not a direct child of this parent')
       if (!this.wasObserved(owner, id)) this.store.observe(owner, id)
     }
   }

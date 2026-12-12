@@ -24,7 +24,7 @@ import type {SourceConfig} from './config.ts'
 import type {Runtime} from './runtime.ts'
 import {agentOptionsSchema, type AgentOptions} from './backend-config.ts'
 import {BackendRegistry} from './backends/registry.ts'
-import {liveHarnessTurnStore} from './backends/harness-turn-store.ts'
+import {liveHarnessTurnStores} from './backends/harness-turn-store.ts'
 import {configuredReasoningEffort, mergeOptions, reasoningOverride} from './agent-options.ts'
 import {canBootstrapPersonalChat} from './personal-chat-scope.ts'
 import {workerProfiles} from './worker-pool.ts'
@@ -2523,21 +2523,23 @@ export class ChatSessions {
       return {decision:businessDecision(h,input.id)!,duplicate:false}
     })
   }
+  // Questions are journaled outside the chat tables. Invalidate the SSE snapshot
+  // immediately so a waiting model need not wait for the periodic cache expiry.
+  harnessCardsChanged(id:string){this.changed(id)}
   /** Pending harness cards (ask_user questions and tool approvals) for this conversation. */
   harnessCards(id:string,owner:string){
     this.get(id,owner)
     const runs=this.rows<ChatRun>('chat-run','conversationId',id)
-    return runs.flatMap(run=>{
-      const store=liveHarnessTurnStore(run.id)
-      if(!store)return []
-      return store.pendingCards().map(card=>({...card,runId:run.id}))
-    })
+    return runs.flatMap(run=>liveHarnessTurnStores(run.id)
+      .filter(store=>store.sessionId===id)
+      .flatMap(store=>store.pendingCards().map(card=>({...card,runId:run.id}))))
   }
   answerHarnessCard(id:string,owner:string,input:{runId:string;id:string;kind:'question'|'approval';answer?:string;decision?:'allow'|'deny'}){
     this.get(id,owner)
-    const store=liveHarnessTurnStore(input.runId)
+    const matches=liveHarnessTurnStores(input.runId).filter(store=>store.sessionId===id&&store.hasCard(input.kind,input.id))
+    const store=matches.length===1?matches[0]:undefined
     const principal=store?.principal
-    if(!store||!principal||store.sessionId!==id)
+    if(!store||!principal)
       throw new ChatError('harness_card_missing','This harness card is no longer available.',404)
     try{
       if(input.kind==='question'){
@@ -3042,6 +3044,10 @@ export class ChatSessions {
       let until=now+15_000
       for(const item of [...state.approvals,...state.decisions,...state.pendingCards.flatMap(card=>card.kind==='question'?[card.question]:[])]){
         if(item.expiresAt!==null&&item.expiresAt>now)until=Math.min(until,item.expiresAt)
+      }
+      for(const card of state.harnessCards){
+        const expiresAt=Number(card.request.expiresAt)
+        if(expiresAt>now)until=Math.min(until,expiresAt)
       }
       if(!cached&&this.revisions.size>=128)this.revisions.delete(this.revisions.keys().next().value!)
       this.revisions.set(id,{owner,stamp,ledger,browser:JSON.stringify(state.browsers),revision,at:now,until})

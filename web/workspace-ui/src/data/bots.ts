@@ -1,3 +1,4 @@
+import type { QuestionCard } from '../live/request-cards';
 import { MascotVariant } from '../components/BlobMascot';
 import { PreservedProcessEntry } from '../components/preserved/ThinkingActivityCard';
 
@@ -50,6 +51,7 @@ export interface ChatMessageItem {
   processActivity?: TurnProcessBlock;
   /** Grok-styled inline interactive choice card */
   choiceCard?: InlineChoiceCardData;
+  questionCard?: QuestionCard;
   /** Grok-styled inline code diff or approval card */
   diffCard?: {
     file: string;
@@ -62,6 +64,7 @@ export interface ChatMessageItem {
     title: string;
     command: string;
     scope: string;
+    blocked?: boolean;
     status?: 'pending' | 'approved' | 'rejected';
   };
   /** Optional quoted message block from /ref */
@@ -77,6 +80,7 @@ export interface ChatMessageItem {
     id: string;
     title: string;
     steps: string[];
+    planId?: string;
     confirmed?: boolean;
   };
   /** Set on bubbles auto-appended by a choice card, so re-picking or resetting replaces them */

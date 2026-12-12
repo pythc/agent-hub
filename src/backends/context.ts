@@ -1,4 +1,4 @@
-import { webHistory, type EvidenceEffect, type WebHistoryMode } from './web-history.ts'
+import { toolMessageId, webHistory, type EvidenceEffect, type WebHistoryMode } from './web-history.ts'
 import { responsesWorkingWindow } from './responses-window.ts'
 import {EvidenceIndex,passages,type EvidencePassage} from '#roppo-harness'
 import {resourcePage} from '../execution-limits.ts'
@@ -7,10 +7,11 @@ import type {ToolSpec,ToolContent} from '../model.ts'
 
 export const recallSpec:ToolSpec={type:'function',name:'backend_recall',description:'Read retained history from this API conversation. Omit IDs to list/search prior turns; turnId pages a complete turn; callId pages an original tool result or returns its original images. Archived/pruned context remains here. This tool cannot execute work.',inputSchema:{type:'object',properties:{turnId:{type:'string'},callId:{type:'string'},query:{type:'string',maxLength:2000},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:resourcePage.maxCharacters}},additionalProperties:false}}
 interface History {messages:any[];turns:any[];effects:Record<string,EvidenceEffect>}
+export const inlineToolBytes=(historyBytes:number)=>Math.max(1024,Math.floor(historyBytes/2))
 /** A wire projection only: canonical messages, original results and tool receipts are never rewritten. */
 export function contextProjection(history:History,budgetBytes:number,query?:string,mode?:WebHistoryMode,boundResponsesTurn=false){
  const indexes = webHistory(history, mode, budgetBytes)
- const inlineBytes=Math.max(1024,Math.floor(budgetBytes/2))
+ const inlineBytes=inlineToolBytes(budgetBytes)
  const clipped=(value:string,callId:string)=>{
   value = indexes.get(callId) ?? value
   if(Buffer.byteLength(value)<=inlineBytes)return value
@@ -21,7 +22,10 @@ export function contextProjection(history:History,budgetBytes:number,query?:stri
   return value.slice(0,preview)+'\n['+notice+']\n'+value.slice(-Math.floor(preview/4))
  }
  const projected=history.messages.map(m=>{
-  if(m.role==='tool'&&typeof m.content==='string')return {...m,content:clipped(m.content,m.tool_call_id)}
+  if(m.role==='tool'&&typeof m.content==='string'){
+   const id=toolMessageId(m)
+   return id?{...m,content:clipped(m.content,id)}:m
+  }
   if(m.type==='function_call_output')return {...m,output:typeof m.output==='string'?clipped(m.output,m.call_id):m.output.map((c:any)=>c.type==='input_text'?{...c,text:clipped(c.text,m.call_id)}:c)}
   if(m.role==='user'&&Array.isArray(m.content))return {...m,content:m.content.map((c:any)=>c.type==='tool_result'?{...c,content:typeof c.content==='string'?clipped(c.content,c.tool_use_id):c.content.map((p:any)=>p.type==='text'?{...p,text:clipped(p.text,c.tool_use_id)}:p)}:c)}
   return m

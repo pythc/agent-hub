@@ -4,7 +4,7 @@ import { peerInstructions } from './peer-team.js'
 import {publishedConnectorEvidence,recheckCachedOutput} from './connector-evidence.js'
 import type { ConnectorScope } from '../connectors/manager.js'
 import { TaskToolSurface } from './tool-surface.js'
-import { runJournaledProgram, checkProgramGrants } from './tool-program.js'
+import { runJournaledProgram, checkProgramGrants, programReplay, replayProgramReads } from './tool-program.js'
 import { codeTool } from '../tools/code-mode.js'
 import { RunOriginals } from './result-store.js'
 import { serializeResult } from '../tools/results.js'
@@ -208,6 +208,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
   )
   const ledgerFailure = new AbortController()
   const log = executionLog(store, principal, runId, (error) => ledgerFailure.abort(error))
+  const replayProgramEdits = programReplay(log, store, principal, runId)
   const originals = new RunOriginals(log, options, runId)
   const publishEvidence = options.connectors && publishedConnectorEvidence(log)
   const format = log.read('format')
@@ -466,9 +467,9 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
 
   class UnknownToolEffect extends Error {}
 
-  async function callTool(task: Task, call: ToolCall, withheld?: string, programOperation?: string, signal=task.signal): Promise<ToolReceipt> {
+  async function callTool(task: Task, call: ToolCall, withheld?: string, programOperation?: { id: string; parent: string }, signal=task.signal): Promise<ToolReceipt> {
     // Provider call IDs may restart in a later activation of the same hosted task.
-    const op = programOperation ?? (claim.run.taskId
+    const op = programOperation?.id ?? (claim.run.taskId
       ? stableId(runId, task.id, requestId, call.id)
       : stableId(runId, task.id, call.id)),
       key = 'tool/' + op
@@ -527,26 +528,36 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
       if (previous.outcome === 'tool.completed') trackEvidence()
       if (program && task.surface) {
         await checkProgramGrants(log, op, task.connectors, context)
+        replayProgramReads(log, op, task.id, (args, content) => task.fileReads.observe(args, content))
         if (previous.hasOriginal === true) task.surface.hasOriginal = true
       }
       observeTest(String(previous.content), true)
-      if (task.workspace && Array.isArray(previous.changes))
-        task.workspace.restore(previous.changes as JsonObject[])
+      if (task.workspace) {
+        const changes = program ? replayProgramEdits(op, task.id) :
+          programOperation && effect === 'write' ? replayProgramEdits(op, task.id, true) :
+          Array.isArray(previous.changes) ? previous.changes as JsonObject[] : undefined
+        if (changes) task.workspace.restore(changes)
+      }
       // Successful spawn receipts contain task IDs. A rejected batch has no work to restore.
       if (coordination?.name === 'spawn_tasks' && Array.isArray(JSON.parse(String(previous.content)))) spawn()
       if (!task.depth && typeof previous.sessionContent === 'string') sessionToolText.set(call.id, previous.sessionContent)
       if (previous.canPageReports === true) task.canPageReports = true
-      if (coordination && Array.isArray(previous.observed))
-        team.observed(
-          task.id,
-          previous.observed.map((taskId) => ({ taskId })),
-        )
+      if (coordination && Array.isArray(previous.observed)) {
+        // Old task_result receipts could also mark a synchronous delegate as observed.
+        const reports = previous.observed.filter(id => {
+          if (call.name !== 'task_result' || team.owns(task.id, String(id))) return true
+          const plan = log.read('task/' + id)?.plan as JsonObject | undefined
+          return plan?.parentId !== task.id || log.read('tool/' + plan.operationId)?.name !== 'delegate'
+        })
+        team.observed(task.id, reports.map(taskId => ({ taskId })))
+      }
       if (tool?.fileOperation === 'page-read') task.fileReads.observe(call.arguments, String(previous.content))
       return { content: String(previous.content), outcome: previous.outcome as string | undefined, checkFailure: previous.checkFailure === true }
     }
     const sessionReport = !!options.sessionId && !task.depth && compactReports
     let sessionContent: string | undefined
-    const intent = { ...details, effect, inputDigest: digest, taskId: task.id }
+    const intent = { ...details, effect, inputDigest: digest, taskId: task.id,
+      ...(programOperation && { programParent: programOperation.parent }) }
     const done = (content: string, type: string, data: JsonObject, observed?: JsonObject[], checkFailure = false) => {
       const changes = task.workspace && effect === 'write' ? task.workspace.changes() : undefined
       log.commit(
@@ -734,7 +745,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
                   value={taskId:child,evidence,nextOffset:end<all.length?end:null}
                 } else value = pageRequested ? reportPage(report, args) : presentReports(task, [report])[0]!
                 if (!pageRequested && sessionReport && value.truncated) sessionContent = boundedResult(report).output
-                if (!pageRequested && options.asyncTeam && (saved?.plan as JsonObject)?.parentId === task.id)
+                if (!pageRequested && team.owns(task.id, child))
                   observed = [report]
               }
             } else {
@@ -843,7 +854,9 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
     while (index < calls.length) {
       task.signal.throwIfAborted()
       const first = index
-      while (index < calls.length && task.tools.get(calls[index]!.name)?.effect === 'read') index++
+      // A program may stage edits. Keep its workspace checkpoint in transcript order.
+      while (index < calls.length && task.tools.get(calls[index]!.name)?.effect === 'read' &&
+        !(task.workspace && options.codeMode && calls[index]!.name === codeTool.name)) index++
       if (index > first) {
         const reads = calls.slice(first, index)
         const results = await Promise.allSettled(reads.map((call) => callTool(task, call, withheld)))
@@ -909,9 +922,10 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
           originals,
           names: [...(task.callable ?? [])],
           isWrite: (name) => task.tools.get(name)?.effect === 'write',
+          isPageRead: (name) => task.tools.get(name)?.fileOperation === 'page-read',
           connected: (name) => !!task.connectors?.has(name),
           charge: (child) => meter.programCall(child),
-          call: (call, child, signal) => callTool(task, call, undefined, child, signal),
+          call: (call, child, signal) => callTool(task, call, undefined, { id: child, parent: ctx.operationId }, signal),
           observe: (name, content) => surface.observe(name, content),
         })
       },

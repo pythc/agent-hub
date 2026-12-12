@@ -190,7 +190,8 @@ export const App: React.FC = () => {
     quote: QuotedMessageRef | null;
     attachments: AttachedFileItem[];
   }) => {
-    void workspace.send(payload).then(() => {
+    void workspace.send(payload).then(current => {
+      if (!current) return;
       setActiveSkill(null);
       setQuotedMessage(null);
       setPlanMode(false);
@@ -312,7 +313,7 @@ export const App: React.FC = () => {
             onOpenComputer={() => setComputerModalBotId(activeBot.id)}
             onOpenPrivateChat={openPrivateChat}
             draft={draft}
-            onDraftChange={setDraft}
+            onDraftChange={value => { workspace.discardRetry(); setDraft(value); }}
             onComposerListeningChange={setComposerListening}
             backendId={backendId}
             modelId={modelId}

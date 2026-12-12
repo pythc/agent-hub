@@ -1,4 +1,5 @@
-import { agentDisplayName, type BotProfile, type ChatMessageAttachment, type ChatMessageItem, type ChoiceOption } from '../data/bots';
+import { approvalMessage, harnessQuestion, planningCard } from './request-cards';
+import { agentDisplayName, type BotProfile, type ChatMessageAttachment, type ChatMessageItem } from '../data/bots';
 import type { MascotVariant } from '../components/BlobMascot';
 import type { LeadCall, TimelineAssistant } from '../components/preserved/timeline-types';
 import type { PreservedProcessEntry } from '../components/preserved/ThinkingActivityCard';
@@ -94,11 +95,7 @@ function cardMessage(card: HarnessCard): ChatMessageItem | undefined {
       approvalCard: { id: card.id, title: card.request.name ?? '审批请求', scope: '当前会话',
         command: typeof args.command === 'string' ? args.command : JSON.stringify(args), status: 'pending' } };
   }
-  const options: ChoiceOption[] = (card.request.options ?? []).slice(0, 26).flatMap((option, index) => option.label
-    ? [{ key: String.fromCharCode(65 + index), label: option.label, description: option.detail ?? option.description, followUpBubbles: [] }]
-    : []);
-  return { id: 'question:' + card.id, role: 'bot', paragraphs: options.length ? [] : [card.request.question ?? '等待答复'],
-    ...(options.length ? { choiceCard: { id: card.id, question: card.request.question ?? '', selectedKey: null, options } } : {}) };
+  return { id: 'question:' + card.id, role: 'bot', questionCard: harnessQuestion(card) };
 }
 
 export function transcript(snapshot: Snapshot) {
@@ -149,6 +146,11 @@ export function transcript(snapshot: Snapshot) {
   for (const { key, message: value, shares } of imageReplyGroups(messages)) {
     if (value.role !== 'user') appendActivity(value.runId);
     const item = message(value, snapshot.conversation.id);
+    const plan = planningCard(snapshot.planning, value);
+    if (plan) {
+      Object.assign(item, plan);
+      if (plan.choiceCard) item.text = '';
+    }
     if (shares) {
       item.renderKey = key;
       item.imageShares = shares.map(share => ({
@@ -167,16 +169,7 @@ export function transcript(snapshot: Snapshot) {
   for (const approval of snapshot.approvals ?? []) {
     const state = approval.state ?? approval.status;
     if (harnessIds.has(approval.id) || state && state !== 'pending') continue;
-    result.push({ id: 'approval:' + approval.id, role: 'bot', approvalCard: { id: approval.id,
-      title: approval.title ?? approval.action ?? '审批请求', scope: '当前会话', status: 'pending',
-      command: String(approval.facts?.command ?? approval.native?.params?.command ?? '') } });
-  }
-  const planning = snapshot.planning;
-  if (planning?.messageId && planning.proposal && ['review','proposed'].includes(planning.state)) {
-    result.push({ id: 'plan:' + planning.messageId, role: 'bot', planCard: {
-      id: planning.messageId, title: planning.proposal.title ?? planning.proposal.objective ?? '执行计划',
-      steps: (planning.proposal.steps ?? []).map(step => typeof step === 'string' ? step : step.title ?? step.text ?? ''),
-    } });
+    result.push(approvalMessage(approval));
   }
   return result;
 }

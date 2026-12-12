@@ -7,8 +7,8 @@ import { handoffs, reportPage } from '../dist/runtime/handoff.js'
 const answer = text => ({ text, calls: [] })
 const invoke = (id, name, args) => ({ text: '', calls: [{ id, name, arguments: JSON.stringify(args) }] })
 function run(t, step, options = {}) {
-  const store = new SqliteRunStore(':memory:')
-  t.after(() => store.close())
+  const store = options.store ?? new SqliteRunStore(':memory:')
+  if (!options.store) t.after(() => store.close())
   return runHarness({ store, principal: 'p', scopeKey: 'test', requestId: 'request', prompt: 'parent',
     allowDelegation: true, provider: { id: 'model', step }, ...options })
 }
@@ -166,4 +166,56 @@ test('a bound follow-up keeps the originally visible report without cross-run re
   assert.equal((await runHarness({ ...opts, requestId: 'b', prompt: 'follow-up' })).output, 'scoped')
   assert.equal((await runHarness({ ...opts, sessionId: 'other', requestId: 'c', prompt: 'different session' })).output, 'scoped')
   assert.match((await runHarness({ ...opts, scopeKey: 'acl-2', requestId: 'd', prompt: 'follow-up' })).output, /another model or grant/)
+})
+
+test('async teams can read a synchronous delegate by ID without marking it as an async join', async t => {
+  let child
+  const result = await run(t, ({ messages }) => {
+    const last = messages.at(-1)
+    if (userPrompt(messages) === 'child') return answer(long)
+    if (last.role === 'user') return invoke('delegate', 'delegate', { tasks: [plan('child')] })
+    if (last.callId === 'delegate') {
+      child = JSON.parse(last.content)[0].taskId
+      return invoke('inspect', 'task_result', { id: child })
+    }
+    if (last.callId === 'inspect') {
+      const report = JSON.parse(last.content)
+      assert.equal(report.taskId, child)
+      assert.equal(report.truncated, true)
+      return invoke('wait', 'wait_tasks', { ids: [child], mode: 'all' })
+    }
+    // Reading a synchronous report must not make it asynchronously controllable.
+    assert.match(last.content, /not a direct child/)
+    return answer('passed')
+  }, { asyncTeam: true })
+  assert.equal(result.output, 'passed')
+})
+
+test('retry replays old synchronous task_result receipts without joining an unregistered task', async t => {
+  const store = new SqliteRunStore(':memory:')
+  t.after(() => store.close())
+  const open = store.journal.bind(store)
+  store.journal = (...args) => {
+    const journal = open(...args)
+    return { ...journal, put(key, value, event) {
+      if (event?.type === 'tool.completed' && value.name === 'task_result')
+        value = { ...value, observed: [JSON.parse(value.content).taskId] }
+      journal.put(key, value, event)
+    } }
+  }
+  let offline = true
+  const step = ({ messages }) => {
+    if (userPrompt(messages) === 'child') return answer(long)
+    const last = messages.at(-1)
+    if (last.role === 'user') return invoke('d', 'delegate', { tasks: [plan('child')] })
+    if (last.callId === 'd') return invoke('r', 'task_result', { id: JSON.parse(last.content)[0].taskId })
+    if (offline) throw Error('offline')
+    return answer(JSON.parse(last.content).status)
+  }
+  const opts = { store, asyncTeam: true }
+  const first = await run(t, step, opts)
+  assert.equal(first.output, 'offline')
+  store.retryTask('p', first.runId, first.runId, 'again')
+  offline = false
+  assert.equal((await run(t, step, { ...opts, resume: true })).output, 'completed')
 })

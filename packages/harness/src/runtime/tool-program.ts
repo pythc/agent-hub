@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto'
 import type { RunOriginals } from './result-store.js'
 import type { ConnectorScope } from '../connectors/manager.js'
-import type { Json, JsonObject, ToolCall, ToolContext } from '../contracts/index.js'
+import type { Json, JsonObject, RunStore, ToolCall, ToolContext } from '../contracts/index.js'
 import { runToolProgram } from '../tools/code-mode.js'
 import { stableId, type ExecutionLog } from './journal.js'
 
@@ -9,10 +10,63 @@ interface ProgramHost {
   originals: RunOriginals
   names: string[]
   isWrite(name: string): boolean
+  isPageRead(name: string): boolean
   connected(name: string): boolean
   charge(child: string): void
   call(call: ToolCall, child: string, signal: AbortSignal): Promise<{ content: string }>
   observe(name: string, content: string): void
+}
+
+/** Only dispatched file reads can establish coverage. The script may synthesize
+ * a page or omit the offset, so never use the outer result as evidence. */
+export function replayProgramReads(log: ExecutionLog, op: string, taskId: string, observe: (args: string, content: string) => void) {
+  for (const entry of (log.read('program-reads/' + op)?.calls ?? []) as JsonObject[]) {
+    const receipt = log.read('tool/' + entry.child)
+    if (receipt?.phase === 'done' && receipt.outcome === 'tool.completed' &&
+        receipt.programParent === op && receipt.taskId === taskId && receipt.operationId === entry.child &&
+        typeof entry.arguments === 'string' && typeof receipt.content === 'string' &&
+        createHash('sha256').update(entry.arguments).digest('hex') === receipt.inputDigest)
+      observe(entry.arguments, receipt.content)
+  }
+}
+
+/** Older programs could overlap within a tool batch. Their private snapshots are
+ * cumulative in commit order, which need not match either model or submission order. */
+export function programReplay(log: ExecutionLog, store: RunStore, principal: string, runId: string) {
+  const committed = new Map<string, number>()
+  const restored = new Map<string, number>()
+  let cursor = 0
+  function sequence(receipt: JsonObject) {
+    const key = JSON.stringify([receipt.taskId, receipt.attemptId, receipt.operationId])
+    while (!committed.has(key)) {
+      const events = store.events(principal, runId, cursor, 100)
+      if (!events.length) throw new Error('Missing program edit completion event')
+      for (const event of events) {
+        if (!Number.isSafeInteger(event.sequence) || event.sequence <= cursor)
+          throw new Error('Cannot establish program edit order')
+        cursor = event.sequence
+        const { name, attemptId, operationId } = event.data
+        if (event.type === 'tool.completed' && (name === 'file_edit' || name === 'file_patch'))
+          committed.set(JSON.stringify([event.taskId, attemptId, operationId]), cursor)
+      }
+    }
+    return committed.get(key)!
+  }
+  return (op: string, taskId: string, nested = false) => {
+    const writes = nested ? [{ child: op }] : (log.read('program-writes/' + op)?.calls ?? []) as JsonObject[]
+    let changes: JsonObject[] | undefined
+    for (const write of writes) {
+      const receipt = log.read('tool/' + write.child)
+      if (receipt?.phase !== 'done' || receipt.outcome !== 'tool.completed') continue
+      if (receipt.taskId !== taskId || receipt.operationId !== write.child || !Array.isArray(receipt.changes))
+        throw new Error('Invalid program edit checkpoint')
+      const at = sequence(receipt)
+      if (at <= (restored.get(taskId) ?? 0)) continue
+      restored.set(taskId, at)
+      changes = receipt.changes as JsonObject[]
+    }
+    return changes
+  }
 }
 
 /** A composed result can contain several connectors' data. Recheck every source before replay or paging. */
@@ -53,6 +107,8 @@ export async function runJournaledProgram(
   }
   const grantKey = 'program-grants/' + ctx.operationId
   const sources = (log.read(grantKey)?.calls ?? []) as JsonObject[]
+  const readKey = 'program-reads/' + ctx.operationId
+  const pages = (log.read(readKey)?.calls ?? []) as JsonObject[]
   let dispatchFailure: unknown
   try {
     return await runToolProgram(source, {
@@ -67,6 +123,12 @@ export async function runJournaledProgram(
         if (host.isWrite(name)) {
           submitted.push({ child, ...call })
           log.commit(writeKey, { calls: submitted })
+        }
+        if (host.isPageRead(name)) {
+          const prior = pages.find(page => page.child === child)
+          if (prior) prior.arguments = call.arguments
+          else pages.push({ child, arguments: call.arguments })
+          log.commit(readKey, { calls: pages })
         }
         if (host.connected(name)) {
           sources.push({ name, args })

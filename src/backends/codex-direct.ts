@@ -4,7 +4,7 @@ import { runHarness, type HarnessTool, type JsonObject, type ModelProvider } fro
 import { maxWireBytes, modelSteps, modelToolCalls, toolParallelism } from '../execution-limits.ts'
 import type { Model, ModelRequest, ModelResult } from '../model.ts'
 import { isParallelRead } from '../tool-dispatch.ts'
-import { HarnessTurnStore, harnessQuestionTimeoutMs, hostArtifactBindings, type HarnessTurnAudit } from './harness-turn-store.ts'
+import { HarnessTurnStore, questionPolicy, withQuestionTool, hostArtifactBindings, type HarnessTurnAudit } from './harness-turn-store.ts'
 
 type ToolResult = Awaited<ReturnType<NonNullable<ModelRequest['onTool']>>>
 type Configuration = Parameters<NonNullable<ModelRequest['onConfiguration']>>[0]
@@ -37,7 +37,7 @@ export async function runCodexDirect(model: Model, request: ModelRequest, backen
   const store = new HarnessTurnStore(value => {
     audit = value
     if (value.status !== 'running' || value.events.at(-1)?.type.startsWith('tool.')) report()
-  }, request.harnessTask, {mode:'native-codex', save:request.onHarnessActivation})
+  }, request.harnessTask, {mode:'native-codex', save:request.onHarnessActivation, cardsChanged:request.onHarnessCardsChanged})
   const aliases = hostArtifactBindings(request.tools)
   const tools: HarnessTool[] = (request.tools ?? []).map(spec => ({
     name: aliases.get(spec.name) ?? spec.name, description: spec.description, inputSchema: spec.inputSchema as JsonObject,
@@ -53,16 +53,16 @@ export async function runCodexDirect(model: Model, request: ModelRequest, backen
   }))
   const provider: ModelProvider = {
     id: backendId,
-    async step({ messages, signal: stepSignal }) {
+    async step({ messages, tools: offered, signal: stepSignal }) {
       for (const call of delivered) {
         const receipt = messages.findLast(item => item.role === 'tool' && item.callId === call.id)
         if (!receipt) throw Error('Missing harness tool receipt for ' + call.id)
-        call.reply(call.result ?? failed(receipt.content))
+        call.reply(call.result ?? store.sdkReceipt(call, receipt.content))
         pending.delete(call.id)
       }
       delivered = []
       transport ??= model.run({
-        ...request, signal,
+        ...withQuestionTool(request, offered), signal,
         onConfiguration(value) { configuration = value; report() },
         async onTool(name, args, id) {
           signal.throwIfAborted()
@@ -95,7 +95,7 @@ export async function runCodexDirect(model: Model, request: ModelRequest, backen
       prompt: request.input, contextBytes: 0,
       // User questions surface as cards in the chat; only turns bound to a chat run can show them.
       // Tool approvals stay with the host permission system, which already gates write tools.
-      questions: request.harnessTask ? { timeoutMs: harnessQuestionTimeoutMs } : undefined,
+      questions: questionPolicy(request),
       limits: { maxSteps: modelSteps.default, maxToolCalls: modelToolCalls.default, concurrency: toolParallelism, maxInputBytes: maxWireBytes },
     })
     if (outcome && 'error' in outcome) throw outcome.error

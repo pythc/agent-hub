@@ -140,6 +140,52 @@ async function use(r: ModelRequest, name: string, args: unknown) {
 }
 
 
+it('distinguishes shared Word copies in otherwise identical delegations and replays retries', async () => {
+  const {createSharedWord}=await import('../src/connected-apps/shared-word.ts')
+  const seen:string[]=[]
+  const f=fixture(async r=>{
+    if(r.role==='subagent'){seen.push(JSON.parse(r.input).sharedWord);return 'ok'}
+    const assign=async(sharedWord:string)=>(await use(r,'direct_delegate',{tasks:[{task:'Proofread this document',sharedWord}]}))[0].id
+    const id=await assign(one)
+    expect(await assign(one)).toBe(id)
+    expect(await assign(two)).not.toBe(id)
+    return 'ok'
+  },{officeCliPath:process.execPath})
+  const one=await createSharedWord(f.h,f.c.id,'one.docx',Buffer.from('one'),()=>{})
+  const two=await createSharedWord(f.h,f.c.id,'two.docx',Buffer.from('two'),()=>{})
+  await f.settle(f.send('proofread both',true))
+  expect(seen.sort()).toEqual([one,two].sort())
+})
+
+it('replays a legacy dependent shared Word batch and invalidates its downstream work on a different copy',async()=>{
+  const {createSharedWord}=await import('../src/connected-apps/shared-word.ts')
+  const f=fixture(async r=>{
+    if(r.role==='subagent')return 'ok'
+    const assign=async(sharedWord?:string)=>use(r,'direct_delegate',{tasks:[
+      {key:'prepare',task:'prepare',files:[]},
+      {key:'read',task:'proofread',after:['prepare'],files:[],sharedWord},
+      {key:'review',task:'review',after:['read'],files:[]},
+    ]})
+    // Old batches keyed the same way as file-only work, with the copy
+    // present in the captured prompt but absent from all three request ids.
+    const original=await assign()
+    const id=original[1].id
+    const work=f.h.store.get<{prompt:string}>('work',id)!
+    const prompt=work.prompt.replace('"materials":','"sharedWord":'+JSON.stringify(one)+',"materials":')
+    f.h.store.put('work',id,{...work,prompt})
+    const replay=await assign(one)
+    expect(replay.map((job:{id:string})=>job.id)).toEqual(original.map((job:{id:string})=>job.id))
+    const changed=await assign(two)
+    expect(changed[0].id).toBe(original[0].id)
+    expect(changed[1].id).not.toBe(original[1].id)
+    expect(changed[2].id).not.toBe(original[2].id)
+    return 'ok'
+  },{officeCliPath:process.execPath})
+  const one=await createSharedWord(f.h,f.c.id,'one.docx',Buffer.from('one'),()=>{})
+  const two=await createSharedWord(f.h,f.c.id,'two.docx',Buffer.from('two'),()=>{})
+  await f.settle(f.send('review the new copy',true))
+})
+
 it('hands an interrupted report and remaining budget to a replacement with matching grants only', async () => {
   let origin='', resource=''
   const f=fixture(async r=>{
@@ -5870,4 +5916,63 @@ it('keeps compact web originals scoped to the same resumed assistant and verifie
   await f.settle(f.send('audit with assistants',true))
   expect(resource).toMatch(/^model-tool-receipt\//)
   expect({denied,restored}).toEqual({denied:true,restored:true})
+})
+
+it('routes simultaneous parent and child cards and retains the parent after the child finishes',async()=>{
+  const {HarnessTurnStore,liveHarnessTurnStores}=await import('../src/backends/harness-turn-store.ts')
+  const {h,c,send}=fixture()
+  const runId=send('pending')
+  const other=h.chat.create('owner',undefined,'direct')
+  const make=(sessionId:string,taskId:string,id:string)=>{
+    const store=new HarnessTurnStore(()=>{}, {sessionId,runId,taskId})
+    store.claim('agent',taskId,'fp')
+    store.journal('agent',runId).put('question/'+id,{id,taskId,expiresAt:Date.now()+60_000})
+    return store
+  }
+  const a='a'.repeat(64),b='b'.repeat(64),hidden='c'.repeat(64)
+  const parent=make(c.id,runId,a),child=make(c.id,'child',b),unrelated=make(other.id,'other',hidden)
+  const answer=(id:string,answer:string)=>h.chat.answerHarnessCard(c.id,'owner',{kind:'question',id,runId,answer})
+  try {
+    expect(h.chat.harnessCards(c.id,'owner').map(card=>card.id)).toEqual([a,b])
+    expect(()=>answer(hidden,'no')).toThrow('no longer available')
+    expect(answer(b,'choice')).toEqual({ok:true})
+    expect(answer(b,'choice')).toEqual({ok:true})
+    expect(()=>answer(b,'different')).toThrow('conflict')
+    expect(child.pendingCards()).toHaveLength(0)
+    child.finish('agent',runId,'completed','')
+    expect(h.chat.harnessCards(c.id,'owner').map(card=>card.id)).toEqual([a])
+    expect(answer(a,'done')).toEqual({ok:true})
+    expect(parent.pendingCards()).toHaveLength(0)
+  } finally {
+    for(const store of liveHarnessTurnStores(runId))store.finish('agent',runId,'completed','')
+  }
+  expect(liveHarnessTurnStores(runId)).toHaveLength(0)
+  expect(unrelated.pendingCards()).toHaveLength(1)
+})
+
+it.each(['group','private'])('paginates %s history without overlaps across filtered rows',kind=>{
+  const {h,c,send}=fixture()
+  const run=h.store.get<import('../src/chat.ts').ChatRun>('chat-run',send('start'))!
+  const roomId=randomUUID()
+  h.store.put('chat-roppo-room',roomId,{id:roomId,owner:'owner',kind,members:[c.id],sequence:100})
+  const messages=Array.from({length:100},(_,i)=>String(i+1))
+  for(const id of messages)h.store.put('chat-roppo-message',id,{
+    id,roomId,sequence:Number(id),text:id,runs:[],receivedBy:[c.id],
+  })
+  vi.spyOn(h.memory.cleanup,'blocked').mockImplementation((kind,id)=>kind==='chat-roppo-message'&&['51','89'].includes(id))
+  type Page={messages:{id:string}[];before?:number}
+  for(const read of [
+    (before?:number)=>h.chat.roppos.view('owner',roomId,before),
+    (before?:number)=>h.chat.roppos.call(h.chat.roppo('owner',c.id),run,{action:'history',roomId,before}) as Page,
+  ]){
+    const all:string[]=[]
+    let before:number|undefined
+    do{
+      const page:Page=read(before)
+      all.unshift(...page.messages.map(message=>message.id))
+      if(page.before)expect(page.before).toBeLessThan(before??Infinity)
+      before=page.before
+    }while(before)
+    expect(all).toEqual(messages.filter(id=>id!=='51'&&id!=='89'))
+  }
 })

@@ -37,6 +37,9 @@ export interface ModelRequest {
   reportOnly?: true
   /** Host identity shared across tool loops, child executions and parent continuations. */
   harnessTask?:import('#roppo-harness').HarnessTaskRef
+  /** Direct checks the conversation and role grants before exposing the SDK question tool. */
+  harnessQuestions?:boolean
+  onHarnessCardsChanged?:()=>void
   onHarnessActivation?:(activation:import('./backends/harness-turn-store.ts').HarnessActivation)=>void
   directCodeMode?:boolean
   readDirectPage?:(args:unknown)=>Promise<{success:boolean;contentItems:ToolContent[]}>

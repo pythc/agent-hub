@@ -307,7 +307,8 @@ export function officeConnection(host: Runtime, owner: WorkOwner, principal: str
     }
   }
   return {
-    id, principal, revision: stableDigest([binary, id + '-document-sources-v3']), isCurrent, shareReads: true,
+    // The same relative filePath can resolve to a different snapshot for every assistant.
+    id, principal, revision: stableDigest([binary, id + '-document-sources-v3']), isCurrent, shareReads: false,
     accessResource(tool, args, result, context) {
       const version = z.object({
         revision: officeRevision.optional(), sourceRevision: officeRevision.optional(), sourceDeliveryId: z.string().uuid().optional(), filePath:z.string().optional(),

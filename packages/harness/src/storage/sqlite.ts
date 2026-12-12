@@ -435,10 +435,10 @@ export class SqliteRunStore implements RunStore {
           .run(runId, principal, String(attached.id), Number(attached.revision))
         if (!reserved.changes) throw new Error('Session already advanced or is in use')
       }
-      const effects = new Map<string, { type: string; executed?: boolean }>()
+      const effects = new Map<string, { type: string; sequence: number; executed?: boolean }>()
       const outcomes = this.db
         .prepare(
-          `SELECT type,json_extract(data,'$.operationId') AS op,
+          `SELECT type,sequence,json_extract(data,'$.operationId') AS op,
         json_extract(data,'$.executed') AS executed FROM events WHERE run_id=? AND
         type IN ('tool.completed','tool.rejected','tool.reconciled','tool.unknown','tool.failed') ORDER BY sequence`,
         )
@@ -446,6 +446,7 @@ export class SqliteRunStore implements RunStore {
       for (const row of outcomes)
         effects.set(String(row.op), {
           type: String(row.type),
+          sequence: Number(row.sequence),
           executed: row.executed == null ? undefined : !!row.executed,
         })
       const stops = new Set(
@@ -456,7 +457,25 @@ export class SqliteRunStore implements RunStore {
       )
       const plan = planRetry(runId, taskId, run.status, records, effects, stops)
       const erase = this.db.prepare('DELETE FROM checkpoints WHERE run_id=? AND key=?')
-      for (const obsolete of plan.remove) erase.run(runId, obsolete)
+      const eraseBody = this.db.prepare('DELETE FROM original_bodies WHERE run_id=? AND ref=?')
+      const budget = records.get('budget')
+      let budgetChanged = false
+      for (const obsolete of plan.remove) {
+        erase.run(runId, obsolete)
+        if (obsolete.startsWith('original/') && records.get(obsolete)?.storeId === this.originalBodies.id)
+          eraseBody.run(runId, obsolete.slice('original/'.length))
+        // Keep the original spend. Only a discarded operation can be charged again
+        // when the new decision reuses the provider call ID and program index.
+        if (budget && obsolete.startsWith('tool/')) {
+          const marker = 'program-call/' + obsolete.slice(5)
+          if (Object.hasOwn(budget, marker)) {
+            delete budget[marker]
+            budgetChanged = true
+          }
+        }
+      }
+      if (budget && budgetChanged)
+        this.db.prepare("UPDATE checkpoints SET value=? WHERE run_id=? AND key='budget'").run(encodeData(budget), runId)
       const storeAttempt = this.db.prepare(
         'INSERT INTO checkpoints(run_id,key,value) VALUES(?,?,?) ON CONFLICT(run_id,key) DO UPDATE SET value=excluded.value',
       )

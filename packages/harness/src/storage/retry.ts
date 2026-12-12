@@ -18,6 +18,21 @@ interface Cut {
 }
 const record = (v: unknown): v is JsonObject => !!v && typeof v === 'object' && !Array.isArray(v)
 
+/** A program's nested calls belong to its model decision. Older journals have only
+ * the derived call ID. Verify the operation digest as model IDs may also contain ":code:". */
+function programOwner(runId: string, op: string, receipt: JsonObject, calls: Map<string, Call>) {
+  if (typeof receipt.callId !== 'string' || typeof receipt.taskId !== 'string') return
+  const suffix = /:code:([1-9][0-9]*)$/u.exec(receipt.callId)
+  if (!suffix) return
+  const parent = typeof receipt.programParent === 'string' ? receipt.programParent :
+    stableId(runId, receipt.taskId, receipt.callId.slice(0, suffix.index))
+  const owner = calls.get(parent)
+  if (owner?.call.name !== 'code_mode' || owner.task !== receipt.taskId ||
+      owner.call.id !== receipt.callId.slice(0, suffix.index) ||
+      stableId('program', parent, Number(suffix[1])) !== op) return
+  return owner
+}
+
 export interface RetryPlan {
   remove: Set<string>
   tasks: string[]
@@ -29,7 +44,7 @@ export function planRetry(
   target: string,
   runStatus: string,
   records: Map<string, JsonObject>,
-  lastToolOutcomes: Map<string, { type: string; executed?: boolean }>,
+  lastToolOutcomes: Map<string, { type: string; sequence: number; executed?: boolean }>,
   stoppedTasks: Set<string>,
 ): RetryPlan {
   if (records.get('format')?.retryVersion !== 1) throw new Error('Run lacks selective retry metadata')
@@ -93,7 +108,36 @@ export function planRetry(
     remove.add('tool/' + item.op)
     const peers = rounds.get(item.task)?.get(item.turn) ?? []
     const index = peers.findIndex((call) => call.id === item.call.id)
-    for (const peer of peers.slice(index + 1)) afterObservation.add(stableId(runId, item.task, peer.id))
+    const ops = peers.map(peer => stableId(runId, item.task, peer.id))
+    for (const op of ops.slice(index + 1)) afterObservation.add(op)
+    if (forks.has(item.task) && item.call.name === 'code_mode') {
+      // Later snapshots would erase any new edits. In older parallel batches an
+      // earlier program could also commit after, and include, a discarded edit.
+      // Retain only a prefix whose edits all predate the discarded suffix.
+      let first = index, earliest = Infinity, suffix = Infinity
+      for (let i = peers.length - 1; i >= 0; i--) {
+        const writes = (records.get('program-writes/' + ops[i])?.calls ?? []) as JsonObject[]
+        let latest = 0
+        for (const { child } of writes) {
+          const receipt = records.get('tool/' + child)
+          if (receipt?.outcome !== 'tool.completed') continue
+          const event = lastToolOutcomes.get(String(child))
+          if (event?.type !== 'tool.completed') throw new Error('Missing program edit completion event')
+          latest = Math.max(latest, event.sequence)
+          suffix = Math.min(suffix, event.sequence)
+        }
+        if (i >= index || latest > earliest) {
+          first = i
+          earliest = suffix
+        }
+      }
+      for (const op of ops.slice(first)) {
+        const name = calls.get(op)!.call.name
+        if (name === 'file_edit' || name === 'file_patch' || name === 'file_read' ||
+            records.has('program-writes/' + op) || records.has('program-reads/' + op))
+          remove.add('tool/' + op)
+      }
+    }
     cut(item.task, item.turn + 1)
   }
   // A failed inference has no completed checkpoint. Preserve the last tool round and any acknowledged write.
@@ -101,12 +145,16 @@ export function planRetry(
   const last = Math.max(-1, ...priorRounds.keys())
   cut(target, last < 0 ? 0 : last + Number(!!priorRounds.get(last)?.length))
 
-  for (const item of calls.values()) {
-    if (
-      item.task === target &&
-      records.get('tool/' + item.op)?.effect === 'read' &&
-      lastToolOutcomes.get(item.op)?.type === 'tool.failed'
-    )
+  // A script can return a nested read's error as ordinary JSON and therefore
+  // have a completed outer receipt. Refresh its decision just like a direct read.
+  const nested = new Map<string, Call>()
+  for (const [key, receipt] of records) {
+    if (!key.startsWith('tool/')) continue
+    const op = key.slice(5)
+    const item = calls.get(op) ?? programOwner(runId, op, receipt, calls)
+    if (!item) throw new Error('Tool has no matching decision checkpoint')
+    if (op !== item.op) nested.set(op, item)
+    if (item.task === target && receipt.effect === 'read' && lastToolOutcomes.get(op)?.type === 'tool.failed')
       refreshCall(item)
   }
 
@@ -154,18 +202,20 @@ export function planRetry(
     }
   }
 
+  const invalidProgramOps = new Set<string>()
   for (const [key, value] of records) {
     const [prefix, id, round] = key.split('/')
     if (prefix === 'tool') {
       const outcome = lastToolOutcomes.get(id!)
       const privateEdit =
-        value.taskId !== runId && value.name === 'file_edit' && !!forks.has(String(value.taskId))
+        value.taskId !== runId && (value.name === 'file_edit' || value.name === 'file_patch') && forks.has(String(value.taskId))
       if (value.effect === 'write' && value.phase !== 'done' && !privateEdit)
         throw new Error('Unresolved external effect must be reconciled first')
-      const call = calls.get(id!)
+      const call = calls.get(id!) ?? nested.get(id!)
       if (!call) throw new Error('Tool has no matching decision checkpoint')
       const boundary = cuts.get(call.task)
-      const discarded = !!boundary && call.turn >= boundary.turn
+      // refreshCall may discard only this program, retaining the rest of its model round.
+      const discarded = (!!boundary && call.turn >= boundary.turn) || remove.has('tool/' + call.op)
       if (!discarded && !afterObservation.has(call.op)) continue
       const rejected =
         outcome?.type === 'tool.rejected' ||
@@ -174,7 +224,17 @@ export function planRetry(
         throw new Error('Downstream external write prevents selective retry')
       if (['message_task', 'message_peer', 'stop_task'].includes(call.call.name) && !rejected)
         throw new Error('Downstream task command prevents selective retry')
-      if (discarded) remove.add(key)
+      if (discarded) {
+        remove.add(key)
+        if (call.call.name === 'code_mode') {
+          invalidProgramOps.add(id!)
+          if (call.op === id) {
+            remove.add('program-writes/' + id)
+            remove.add('program-grants/' + id)
+            remove.add('program-reads/' + id)
+          }
+        }
+      }
     } else if (prefix === 'artifact') {
       if (cuts.has(String(value.taskId))) remove.add(key)
     } else if (prefix === 'observed') {
@@ -192,6 +252,12 @@ export function planRetry(
     } else if (prefix === 'deliveries' && Number(id) >= cuts.get(runId)!.turn) remove.add(key)
   }
   if (!cuts.has(runId)) throw new Error('No route from target to root')
+  // A composed original cannot outlive the grant record checked when paging it.
+  if (invalidProgramOps.size) {
+    for (const [key, value] of records) {
+      if (key.startsWith('original/') && invalidProgramOps.has(String(value.operationId))) remove.add(key)
+    }
+  }
   // Observation flags summarize successful joins. An invalidated wait-any may now return
   // a different child. Let the parent join a former sibling if it no longer has a retained receipt.
   const lost = new Set<string>(),

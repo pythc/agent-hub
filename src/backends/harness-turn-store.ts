@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import type { ApprovalDecision, EventInput, ExecutionJournal, HarnessTaskRef, JsonObject, RunEvent, RunRecord, RunStatus, RunStore, UserQuestionDecision } from '#roppo-harness'
+import type { ModelRequest, ToolContent } from '../model.ts'
+import type { ToolDefinition, ApprovalDecision, EventInput, ExecutionJournal, HarnessTaskRef, JsonObject, RunEvent, RunRecord, RunStatus, RunStore, UserQuestionDecision } from '#roppo-harness'
 
 /** The host and SDK have separate proposal stores. Only translate names inside the SDK. */
 export function hostArtifactBindings(tools: readonly { name: string }[] = []) {
@@ -17,10 +18,28 @@ export function hostArtifactBindings(tools: readonly { name: string }[] = []) {
 /** How long one harness user question waits for an answer before the model continues without it. */
 export const harnessQuestionTimeoutMs = 300_000
 
+export function questionPolicy(request: ModelRequest) {
+  if (!request.harnessTask || request.harnessQuestions === false || request.reportOnly || request.suppliedText ||
+      (request.options?.tools && !request.options.tools.includes('ask_user')) ||
+      request.tools?.some(tool => tool.name === 'ask_user')) return
+  return { timeoutMs: harnessQuestionTimeoutMs }
+}
+
+// Only publish the SDK question definition. Registering it as a host callback would
+// bypass the SDK's validation, durable decision and timeout handling.
+export function withQuestionTool(request: ModelRequest, offered: readonly ToolDefinition[]): ModelRequest {
+  const question = offered.find(tool => tool.name === 'ask_user')
+  if (!question || !questionPolicy(request)) return request
+  return { ...request, tools: [...(request.tools ?? []), { type: 'function', ...question }] }
+}
+
 /** Live turn stores by harness run id, so the chat layer can surface pending cards and answers. */
-const liveStores = new Map<string, HarnessTurnStore>()
+const liveStores = new Map<string, Set<HarnessTurnStore>>()
+export function liveHarnessTurnStores(runId: string): HarnessTurnStore[] {
+  return [...(liveStores.get(runId) ?? [])]
+}
 export function liveHarnessTurnStore(runId: string): HarnessTurnStore | undefined {
-  return liveStores.get(runId)
+  return liveStores.get(runId)?.values().next().value
 }
 
 export interface HarnessTurnAudit {
@@ -81,7 +100,7 @@ export class HarnessTurnStore implements RunStore {
   /** Journal checkpoints for this turn. Restored from a previous audit when a turn resumes. */
   private readonly journalEntries = new Map<string, JsonObject>()
   constructor(private readonly save: (audit: HarnessTurnAudit) => void, private readonly task?: HarnessTaskRef,
-    private readonly lifecycle?: {mode: HarnessActivation['mode']; save?: (activation:HarnessActivation)=>void},
+    private readonly lifecycle?: {mode: HarnessActivation['mode']; save?: (activation:HarnessActivation)=>void; cardsChanged?: ()=>void},
     restoreJournal?: Record<string, JsonObject>) {
     if (restoreJournal) for (const [key, value] of Object.entries(restoreJournal)) this.journalEntries.set(key, value)
   }
@@ -144,6 +163,16 @@ export class HarnessTurnStore implements RunStore {
     this.commit({ taskId: String(request.taskId), type: 'question.answered',
       data: { id: decision.id, answer: decision.answer, operationId: request.operationId ?? null, attemptId: request.attemptId ?? null } })
   }
+  /** SDK-owned calls have no host result. Only a completed question is a successful SDK receipt. */
+  sdkReceipt(call: { name: string; id: string }, text: string): { success: boolean; contentItems: ToolContent[] } {
+    const success = call.name === 'ask_user' && this.audit?.events.findLast(event =>
+      event.data.callId === call.id && event.data.name === call.name && event.type.startsWith('tool.'))?.type === 'tool.completed'
+    return { success, contentItems: [{ type: 'inputText', text }] }
+  }
+  // Include answered and expired requests so a redelivery reaches the original decision checks.
+  hasCard(kind: 'approval' | 'question', id: string): boolean {
+    return this.journalEntries.has(kind + '/' + id)
+  }
   /** Pending harness approval/question requests for this turn, newest first. */
   pendingCards(): { kind: 'approval' | 'question'; id: string; request: JsonObject; answered: boolean }[] {
     const cards: { kind: 'approval' | 'question'; id: string; request: JsonObject; answered: boolean }[] = []
@@ -192,7 +221,9 @@ export class HarnessTurnStore implements RunStore {
     this.commit({ taskId: this.task?.taskId ?? runId, type: this.task ? 'turn.started' : 'run.started',
       data: this.task?.parentTaskId ? {parentId: this.task.parentTaskId} : {} })
     this.recordActivation(requestId, 'running')
-    liveStores.set(runId, this)
+    const active = liveStores.get(runId) ?? new Set<HarnessTurnStore>()
+    active.add(this)
+    liveStores.set(runId, active)
     return { fresh: true, run: { ...this.record } }
   }
   get(principal: string, runId: string) {
@@ -213,6 +244,7 @@ export class HarnessTurnStore implements RunStore {
       data: metadata(event),
     })
     this.save(audit)
+    if (event.type.startsWith('question.') || event.type.startsWith('approval.')) this.lifecycle?.cardsChanged?.()
   }
   append(principal: string, runId: string, event: EventInput) {
     this.requireWriter(principal, runId)
@@ -223,9 +255,11 @@ export class HarnessTurnStore implements RunStore {
     this.requireWriter(principal, runId)
     this.record = { ...this.record!, status, output }
     this.audit!.status = status
+    const active = liveStores.get(runId)
+    active?.delete(this)
+    if (!active?.size) liveStores.delete(runId)
     this.commit({ taskId: this.task?.taskId ?? runId, type: (this.task ? 'turn.' : 'run.') + status, data: {} })
     this.recordActivation(this.record.requestId, status)
-    liveStores.delete(runId)
     return { ...this.record }
   }
   events(principal: string, runId: string, after = 0, limit = 100) {

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import {
   HarnessTurnStore,
   liveHarnessTurnStore,
@@ -11,6 +11,9 @@ function makeStore() {
     (audit) => audits.push(audit),
     { sessionId: 'chat-1', runId: 'run-1', taskId: 'task-1' },
   )
+  onTestFinished(() => {
+    if (store.get('me', 'run-1')?.status === 'running') store.finish('me', 'run-1', 'completed', '')
+  })
   return { store, audits }
 }
 

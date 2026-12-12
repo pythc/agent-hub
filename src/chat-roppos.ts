@@ -160,7 +160,7 @@ export class ChatRoppos {
     const items=rows.slice(0,limit).map(row=>JSON.parse(String(row.body)) as RoomMessage)
     return {
       messages:items.filter(message=>!this.host.memory.cleanup.blocked('chat-roppo-message',message.id,message)).reverse(),
-      ...(rows.length>limit&&{before:items[0]!.sequence}),
+      ...(rows.length>limit&&{before:items.at(-1)!.sequence}),
     }
   }
 

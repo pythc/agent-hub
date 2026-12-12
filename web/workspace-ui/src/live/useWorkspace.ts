@@ -1,3 +1,5 @@
+import { messageAttempt, uncertainDelivery, type MessageAttempt } from './message-attempt';
+import { questionCommand, type QuestionCard } from './request-cards';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TimelineUsage } from '../../../../src/usage-contract';
 import type { MascotVariant } from '../components/BlobMascot';
@@ -69,6 +71,8 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const pendingCreation = useRef<Promise<Conversation> | undefined>();
   const activeSend = useRef<{ id: string; clientMessageId: string } | undefined>();
   const submitting = useRef(false);
+  const retry = useRef<MessageAttempt>();
+  const discardRetry = useCallback(() => { retry.current = undefined; }, []);
   const current = snapshot?.conversation.id === selected ? snapshot : undefined;
   const selectedRow = current?.conversation ?? conversations.find(item => item.id === selected);
   const rootCall = current?.contextActivity ?? current?.calls.filter(call => call.kind === 'direct' || call.kind === 'router').at(-1);
@@ -142,6 +146,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   }, []);
   const select = useCallback((id: string, hash = true) => {
     if (selection.current === id) return;
+    retry.current = undefined;
     selection.current = id;
     setSelected(id);
     setTeamDraft(restoreTeam(id));
@@ -403,34 +408,40 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     if (uploading) throw new Error('附件仍在上传。');
     if (readingTeam) throw new Error('正在读取团队模板。');
     if (teamDraft && draft.planMode) throw new Error(teamError('team_template_requires_direct'));
-    if (teamDraft && !canLoadTeam) throw new Error(teamError('team_template_requires_new_chat'));
     if (submitting.current) throw new Error('消息正在提交。');
     submitting.current = true;
+    const previous = retry.current;
+    retry.current = undefined;
+    let id = selection.current;
     try {
-      const clientMessageId = crypto.randomUUID();
-      const id = await ensureThread();
+      id = await ensureThread();
+      const fields = {
+        text: draft.text,
+        ...(draft.skill ? { skillId: draft.skill.id } : {}),
+        ...(teamDraft ? { teamTemplate: teamDraft.source } : {}),
+        ...(draft.quote ? { quote: { messageId: draft.quote.messageId } } : {}),
+        ...(draft.planMode ? { startPlan: true } : {}),
+        attachments: draft.attachments.filter(file => file.conversationId === id).map(file => file.id),
+      };
+      const attempt = messageAttempt(id, fields, current?.planning?.state === 'question' ? current.planning.id : undefined, previous);
+      if (teamDraft && !canLoadTeam && attempt !== previous) throw new Error(teamError('team_template_requires_new_chat'));
+      const { clientMessageId, planningId } = attempt;
       activeSend.current = { id, clientMessageId };
       setSending(id);
       showRequest(id);
-      const freeQuestion = current?.harnessCards?.find(card => card.kind === 'question' && !card.request.options?.length && card.request.allowCustom !== false);
-      if (freeQuestion && !draft.attachments.length && !draft.skill && !teamDraft) {
-        await command(threadPath(id, '/harness-cards'), { runId: freeQuestion.runId, id: freeQuestion.id, kind: 'question', answer: draft.text });
-      } else {
-        await command(threadPath(id, '/messages'), {
-          text: draft.text, clientMessageId, ...locale(),
-          ...(draft.skill ? { skillId: draft.skill.id } : {}),
-          ...(teamDraft ? { teamTemplate: teamDraft.source } : {}),
-          ...(draft.quote ? { quote: { messageId: draft.quote.messageId } } : {}),
-          ...(draft.planMode ? { startPlan: true } : {}),
-          ...(current?.planning?.id && current.planning.state === 'question' ? { planningId: current.planning.id } : {}),
-          attachments: draft.attachments.filter(file => file.conversationId === id).map(file => file.id),
-        });
-        const savedTeam = restoreTeam(id);
-        if (teamDraft && savedTeam?.source === teamDraft.source && savedTeam.name === teamDraft.name) saveTeam(id, null);
-        if (selection.current === id) setAttachments(list => list.filter(file => !draft.attachments.some(sent => sent.id === file.id)));
+      try {
+        await command(threadPath(id, '/messages'), { ...fields, clientMessageId, planningId, ...locale() });
+      } catch (error) {
+        if (selection.current === id && uncertainDelivery(error)) retry.current = attempt;
+        throw error;
       }
+      const savedTeam = restoreTeam(id);
+      if (teamDraft && savedTeam?.source === teamDraft.source && savedTeam.name === teamDraft.name) saveTeam(id, null);
+      if (selection.current === id) setAttachments(list => list.filter(file => !draft.attachments.some(sent => sent.id === file.id)));
       await refresh(id).catch(error => fail(report, error));
+      return selection.current === id;
     } catch (error) {
+      if (selection.current !== id) { fail(report, error); return false; }
       const reason = error instanceof WorkspaceRequestError ? teamError(error.code) : undefined;
       if (reason) throw new Error(reason);
       throw error;
@@ -460,14 +471,23 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
       : command(threadPath(id, '/approvals'), { id: cardId, value: approve ? 'accept' : 'decline' }));
     await refresh(id);
   }, [current?.harnessCards, refresh]);
+  const answerQuestion = useCallback(async (card: QuestionCard, answers: string[]) => {
+    const id = selection.current;
+    const request = questionCommand(card, answers);
+    if (!request || id !== current?.conversation.id) throw new Error('请检查问题状态和答复内容。');
+    await command(threadPath(id, request.route), request.body);
+    await refresh(id).catch(error => fail(report, error));
+  }, [current?.conversation.id, refresh, report]);
   const answerChoice = useCallback(async (cardId: string, choice: ChoiceOption) => {
     const id = selection.current;
-    const card = current?.harnessCards?.find(item => item.id === cardId);
-    await (card
-      ? command(threadPath(id, '/harness-cards'), { runId: card.runId, id: cardId, kind: 'question', answer: choice.label })
-      : command(threadPath(id, '/decisions'), { messageId: cardId, answer: choice.label, ...locale() }));
+    await command(threadPath(id, '/decisions'), { messageId: cardId, answer: choice.label, ...locale() });
     await refresh(id);
-  }, [current?.harnessCards, refresh]);
+  }, [refresh]);
+  const cancelPlan = useCallback(async (planId: string) => {
+    const id = selection.current;
+    await command(threadPath(id, '/planning'), { planId, action: 'cancel' });
+    await refresh(id);
+  }, [refresh]);
   const confirmPlan = useCallback(async (messageId: string) => {
     const id = selection.current;
     await command(threadPath(id, '/planning'), { messageId, action: 'confirm' });
@@ -528,7 +548,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     isRunning, requestingConversations, canLoadTeam, teamDraft, readingTeam, loadTeamFile,
     removeTeamDraft: () => saveTeam(selection.current, null),
     attachments, upload, removeAttachment, uploading: uploading > 0,
-    create, ensureThread, rename, remove, chooseModel, changeApproval, send, stop, answerApproval, answerChoice, confirmPlan, refresh,
+    create, ensureThread, rename, remove, chooseModel, changeApproval, send, discardRetry, stop, answerApproval, answerQuestion, answerChoice, confirmPlan, cancelPlan, refresh,
     applyVariant, usage: contextUsage(usage, team, current), checkpoints: checkpoints(points, conversations), loadInspector, fork, loadOlder,
     timeline,
     canLoadOlder: hasEarlier && (!!earlier.length || !!current?.hasMore), loadingEarlier,

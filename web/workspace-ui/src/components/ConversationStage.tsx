@@ -6,6 +6,7 @@ import type { QuotedMessageRef } from '../data/harness';
 import { useWorkspaceFile } from '../live/workbench';
 import { GrokApprovalCard } from './agent/GrokAgentExecutionUnits';
 import { BlobMascot, type MascotVariant } from './BlobMascot';
+import { QuestionForm } from './QuestionForm';
 import { InlineChoiceCard } from './InlineChoiceCard';
 import { ChatMarkdown } from './preserved/ChatMarkdown';
 import { CopyButton } from './preserved/CopyButton';
@@ -50,6 +51,7 @@ interface ConversationStageProps {
     onResetChoiceOption: (cardId: string) => void;
     onResolveApproval?: (id: string, decision: 'approved' | 'rejected') => void | Promise<boolean>;
     onConfirmPlan?: (id: string) => void;
+    onCancelPlan?: (planId: string) => void;
   };
 }
 
@@ -418,6 +420,7 @@ export function ConversationStage({
                     )}
 
                     {/* 3. Grok Inline Choice Card */}
+                    {actions?.live && msg.questionCard && <QuestionForm card={msg.questionCard} />}
                     {actions && msg.choiceCard && (
                       <div style={{ width: '100%', maxWidth: 520, marginBottom: 12 }}>
                         <InlineChoiceCard
@@ -436,6 +439,7 @@ export function ConversationStage({
                       <div style={{ width: '100%', maxWidth: 540, marginBottom: 12 }}>
                         <GrokApprovalCard
                           onceOnly={actions?.live}
+                          blocked={msg.approvalCard.blocked}
                           title={msg.approvalCard.title}
                           command={msg.approvalCard.command}
                           scope={msg.approvalCard.scope}
@@ -518,7 +522,18 @@ export function ConversationStage({
                           ))}
                         </ol>
                         {!msg.planCard.confirmed && (
-                          <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
+                          <div style={{ display: 'flex', gap: 12, marginTop: 2, flexWrap: 'wrap', fontSize: 12 }}>
+                            {msg.planCard.planId && (
+                              <>
+                                <button type="button" onClick={() => actions?.onCancelPlan?.(msg.planCard!.planId!)}>
+                                  取消规划
+                                </button>
+                                <button type="button" onClick={event => event.currentTarget.closest('.conversation-stage')
+                                  ?.querySelector<HTMLTextAreaElement>('.chat-composer-input')?.focus()}>
+                                  输入修改意见
+                                </button>
+                              </>
+                            )}
                             <motion.button
                               type="button"
                               whileTap={{ scale: 0.96 }}

@@ -574,6 +574,7 @@ export class DirectHarness {
   private taskBinding(sessionId:string, runId:string, taskId = runId, parentTaskId = runId) {
     return {
       harnessTask: {sessionId, runId, taskId, ...(taskId !== runId && {parentTaskId})},
+      onHarnessCardsChanged: () => this.host.chat.harnessCardsChanged(sessionId),
       onHarnessActivation: (activation: import('./backends/harness-turn-store.ts').HarnessActivation) => {
         const run = this.host.store.get<ChatRun>('chat-run', runId)
         if (!run || run.conversationId !== sessionId || activation.taskId !== taskId) return
@@ -1609,8 +1610,19 @@ export class DirectHarness {
         ]),
       ),
     }))
+    // Old reservations did not distinguish shared copies. Replay an exact match,
+    // but keep separate jobs when the same instructions target another document.
+    const digestBatch = () => stableDigest(requests.map(r => r.requestId).concat(plans.map(p => JSON.stringify([p.key, p.after]))))
+    const legacyBatch = captured.some((child,index) => child.sharedWord && plans[index]!.after.length) ? digestBatch() : undefined
+    for (const [index, request] of requests.entries()) {
+      const copy = captured[index]!.sharedWord
+      if (!copy || standbyId) continue
+      const previousId = plans[index]!.after.length ? stableDigest([request.requestId,legacyBatch]) : request.requestId
+      if (this.host.work.findRequest(owner,previousId)?.prompt !== request.prompt)
+        request.requestId = stableDigest([request.requestId,'shared-word',copy])
+    }
     // A dependent reservation is reproducible only with the same upstream inputs.
-    const batchDigest = stableDigest(requests.map(r => r.requestId).concat(plans.map(p => JSON.stringify([p.key, p.after]))))
+    const batchDigest = digestBatch()
     for (const [index, plan] of plans.entries()) {
       if (plan.after.length) requests[index]!.requestId = stableDigest([requests[index]!.requestId, batchDigest])
     }
@@ -1888,7 +1900,8 @@ export class DirectHarness {
         return JSON.stringify({checkpoints:readReportText(own,0,3200).text,previous,
           children:children.slice(-4).map(row=>({resource:'job/'+row.id+'/report',summary:readReportText(row.report,0,400).text}))})
       }
-      const toolDigest=stableDigest([tools,codeMode])
+      const harnessQuestions=this.toolAllowed(owner,'ask_user')
+      const toolDigest=stableDigest([tools,codeMode,harnessQuestions])
       const nativeToolsMatch=!input.forkThread && (!previous || previous.toolDigest===toolDigest)
       for(const skill of input.template?.loadedSkills??[])
         this.host.chat.preparationActivity(run.id,'chat_skill_load',skill,item.id)
@@ -1899,6 +1912,7 @@ export class DirectHarness {
         role: 'subagent',
         objective,
         ...this.taskBinding(conversation.id, run.id, item.id,item.agentId ?? run.id),
+        harnessQuestions,
         managed: true,
         sandbox: 'read-only',
         privateState: this.host.config.stateDir,
@@ -3006,6 +3020,7 @@ export class DirectHarness {
       const request: ModelRequest = {
         directTurn: true,
         ...this.taskBinding(conversationId, id),
+        harnessQuestions: this.toolAllowed(owner,'ask_user'),
         directCodeMode: !run.startPlan && !roomTurn,
         readDirectPage: args => this.readReceipt(owner, args),
         role: 'worker',

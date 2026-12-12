@@ -405,6 +405,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         onResetChoiceOption,
         onResolveApproval,
         onConfirmPlan,
+        onCancelPlan: live ? planId => void live.cancelPlan(planId).catch(error => live.report(error.message)) : undefined,
         onQuote: onChangeQuotedMessage,
         autoExpandDiff,
       }}

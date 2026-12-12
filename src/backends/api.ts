@@ -1,8 +1,8 @@
 import { responsesInstructions } from './direct-instructions.ts'
 import { webEvidenceKind } from '../direct-web-results.ts'
-import type { EvidenceEffect } from './web-history.ts'
+import { resultIds, type EvidenceEffect } from './web-history.ts'
 import { ObjectiveBudgetExhausted, reportInstruction } from '#roppo-harness'
-import {HarnessTurnStore, harnessQuestionTimeoutMs, hostArtifactBindings} from './harness-turn-store.ts'
+import {HarnessTurnStore, questionPolicy, withQuestionTool, hostArtifactBindings} from './harness-turn-store.ts'
 import {undispatchedToolResult,WorkerToolNotDispatched} from '../worker-tool-dispatch.ts'
 import {createGeminiProvider, runHarness, type ModelProvider, type HarnessTool, type JsonObject, type Message, type ModelUsage as HarnessUsage} from '#roppo-harness'
 import {maxToolArgumentBytes,maxWireBytes,toolParallelism} from '../execution-limits.ts'
@@ -18,7 +18,7 @@ import {TransientModelError} from '../model.ts'
 import {checkBudget,protocolBytes,receiptReference,ContextBudgetExceeded} from '../context-budget.ts'
 import {protocolTombstone} from '../history-cleanup.ts'
 import {readResponsesStream,readChatStream,readAnthropicStream,finishResponsesCommentary} from './stream.ts'
-import {contextProjection,recall,recallSpec} from './context.ts'
+import {contextProjection,inlineToolBytes,recall,recallSpec} from './context.ts'
 import {directResponsesHistoryBytes} from './responses-window.ts'
 import {providerUsage} from '../model-usage.ts'
 import {ApiOutputLimitError,apiResponseError} from './api-errors.ts'
@@ -35,7 +35,7 @@ export interface ThreadStore {
 }
 type Call={id:string;name:string;arguments:string;namespace?:string}
 type ToolResult={contentItems:ToolContent[];success:boolean}
-type Effect=EvidenceEffect & {call:Call;digest:string;state:'started'|'completed'}
+type Effect=EvidenceEffect & ({call:Call;digest:string;state:'started'|'completed'} | {state:'inherited'})
 interface ApiThread {
  format:1;id:string;backendId:string;kind:string;endpoint:string;model:string;cwd:string;messages:any[];turns:any[];effects:Record<string,Effect>;pending?:Call[];geminiHistoryBinding?:string
 }
@@ -147,11 +147,16 @@ export class ApiModel implements Model {
     ? Object.fromEntries(Object.entries(parameters).filter(([key]) => !subscriptionExcludedParameters.has(key)))
     : parameters
  }
- private body(t:ApiThread,instructions:string,r:ModelRequest,historyBytes=Infinity){
-  const d=this.definition,configured=r.tools??[],tools=r.reportOnly ? [] : configured
+ private historyWindow(r:ModelRequest,historyBytes=Infinity){
+  const d=this.definition
   const boundResponsesTurn=r.directTurn && r.role==='subagent' && d.kind==='openai-responses' && r.directHistory!=='full'
   const historyLimit=Math.min(historyBytes,Math.floor(Math.min(d.maxContextBytes,r.contextBudget?.maxBytes??d.maxContextBytes)/2),
     boundResponsesTurn ? directResponsesHistoryBytes : Infinity)
+  return {historyLimit,boundResponsesTurn}
+ }
+ private body(t:ApiThread,instructions:string,r:ModelRequest,historyBytes=Infinity){
+  const d=this.definition,configured=r.tools??[],tools=r.reportOnly ? [] : configured
+  const {historyLimit,boundResponsesTurn}=this.historyWindow(r,historyBytes)
   const context=configured.some(t=>t.name===recallSpec.name)?contextProjection(t,historyLimit,r.input,r.directTurn ? r.directHistory ?? 'auto' : undefined,boundResponsesTurn):{messages:t.messages,notice:''}
   t={...t,messages:context.messages}
   const freeText=(r.suppliedText||r.directTurn)&&r.schema.type!=='object'
@@ -454,8 +459,20 @@ export class ApiModel implements Model {
       t.turns = structuredClone(source.turns)
       t.geminiHistoryBinding = source.geminiHistoryBinding
       if (source.pending?.length) {
-        this.appendResults(t, source.pending, source.pending.map(call =>
-          source.effects[call.id]?.result ?? failure('Pending in the parent conversation at fork time.')))
+        this.appendResults(t, source.pending, source.pending.map(call => {
+          const effect = source.effects[call.id]
+          return effect?.state === 'completed' && effect.result
+            ? effect.result : failure('Pending in the parent conversation at fork time.')
+        }))
+      }
+      // Retain only evidence referenced by the copied transcript, including older forks.
+      // No execution intent, retry state or live link to the parent's receipt crosses the fork.
+      for (const message of t.messages) for (const id of resultIds(message)) {
+        const effect = source.effects[id]
+        if ((effect?.state === 'completed' || effect?.state === 'inherited') && effect.result) {
+          t.effects[id] = { state: 'inherited', result: structuredClone(effect.result),
+            ...(effect.webEvidence && { webEvidence: effect.webEvidence }) }
+        }
       }
     }
     if (this.active.has(t.id)) throw Error('Backend thread already has an active writer')
@@ -539,7 +556,8 @@ export class ApiModel implements Model {
       const ledger = new HarnessTurnStore((audit) => {
         Object.assign(turn, { harnessRunId: audit.runId, harnessAudit: audit })
         persist()
-      }, r.harnessTask, {mode:'model-api', save:r.onHarnessActivation})
+      }, r.harnessTask, {mode:'model-api', save:r.onHarnessActivation, cardsChanged:r.onHarnessCardsChanged})
+      let wireRequest = r
       let providerError: unknown
       let budgetError: ContextBudgetExceeded | undefined
       let presented = new Map<string, ToolResult>()
@@ -565,13 +583,13 @@ export class ApiModel implements Model {
       }
       const settle = (messages: readonly Message[]) => {
         if (!t.pending) return
-        const rejected = new Map(messages.filter((m) => m.role === 'tool').map((m) => [m.callId, m.content]))
+        const receipts = new Map(messages.filter((m) => m.role === 'tool').map((m) => [m.callId, m.content]))
         const results = t.pending.map((call) => {
           const original = presented.get(call.id) ?? t.effects[call.id]?.result
           if (original) return original
-          const refused = rejected.get(call.id)
-          if (!refused) throw Error('Missing tool receipt ' + call.id)
-          const result = failure(refused)
+          const content = receipts.get(call.id)
+          if (content === undefined) throw Error('Missing tool receipt ' + call.id)
+          const result = ledger.sdkReceipt(call, content)
           record(call, result)
           return result
         })
@@ -594,7 +612,7 @@ export class ApiModel implements Model {
           if (!budgetError)
             try {
               checkBudget(
-                { request: this.body(t, instructions, r), completedResults: [...presented.values()] },
+                { request: this.body(t, instructions, wireRequest), completedResults: [...presented.values()] },
                 r.contextBudget,
                 'api-wire',
                 'before_tool',
@@ -617,9 +635,11 @@ export class ApiModel implements Model {
             providerError = new WorkerToolNotDispatched(attempt.attemptId, attempt.dataRevision)
           } else if (budgetError)
             result = failure('Context budget exceeded before execution; tool was not executed')
-          else if (canRecall && call.name === recallSpec.name)
-            result = recall(t, args as Parameters<typeof recall>[1], r.contextBudget?.toolReserveBytes)
-          else if (!r.onTool || call.name !== spec.name) result = failure('Tool is not in this activation capability set')
+          else if (canRecall && call.name === recallSpec.name) {
+            // A default-size page must advance the original cursor instead of producing another retained reference.
+            const budget = Math.min(r.contextBudget?.toolReserveBytes ?? Infinity, inlineToolBytes(this.historyWindow(r).historyLimit))
+            result = recall(t, args as Parameters<typeof recall>[1], budget)
+          } else if (!r.onTool || call.name !== spec.name) result = failure('Tool is not in this activation capability set')
           else {
             r.onProgress?.('backend/tool/' + call.name)
             result = await r.onTool(call.name, args, call.id)
@@ -646,7 +666,7 @@ export class ApiModel implements Model {
       }))
       const provider: ModelProvider = {
         id: this.id + '/' + t.model,
-        step: async ({ messages, signal: activeSignal, reportOnly }) => {
+        step: async ({ messages, tools: offered, signal: activeSignal, reportOnly }) => {
           try {
             settle(messages)
             if (providerError) throw providerError
@@ -667,7 +687,8 @@ export class ApiModel implements Model {
               const evidence=await r.objective?.closingEvidence?.()
               if(evidence)appendUser(evidence)
             }
-            const request = closing ? {...r, reportOnly:true as const} : r
+            const request = closing ? {...r, reportOnly:true as const} : withQuestionTool(r, offered)
+            wireRequest = request
             const guidance = closing ? instructions + '\n' + reportInstruction : instructions
             const body = this.body(t, guidance, request)
             // Native Gemini constructs its final wire envelope in the standalone provider.
@@ -815,7 +836,7 @@ export class ApiModel implements Model {
         modelRetry: { maxAttempts: 1 },
         // User questions surface as cards in the chat; only turns bound to a chat run can show them.
         // Tool approvals stay with the host permission system, which already gates write tools.
-        questions: r.harnessTask ? { timeoutMs: harnessQuestionTimeoutMs } : undefined,
+        questions: questionPolicy(r),
         provider,
         tools,
         store: ledger,

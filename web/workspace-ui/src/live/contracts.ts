@@ -1,3 +1,5 @@
+import type { Approval, Choice, HarnessCard, PlanMessage, Planning } from './request-cards';
+export type { Approval, Choice, HarnessCard, Planning } from './request-cards';
 import type { ApprovalMode, CheckpointRecord, ContextUsageSnapshot, ModelConnection, ReasoningEffort } from '../data/harness';
 import type { LeadCall, TimelineAssistant } from '../components/preserved/timeline-types';
 import type { PreservedToolCall } from '../components/preserved/ThinkingActivityCard';
@@ -82,27 +84,9 @@ export interface Attachment {
   thumbnailUrl?: string;
 }
 export interface Delivery { id: string; name: string; size: number; preview?: string; mime?: string }
-export interface Choice { id?: string; label?: string; detail?: string; description?: string }
-export interface HarnessCard {
-  id: string;
-  runId: string;
-  kind: 'question' | 'approval';
-  request: { question?: string; options?: Choice[]; allowCustom?: boolean; name?: string; args?: Record<string, unknown> };
-}
-export interface Approval {
-  id: string;
-  state?: string;
-  status?: string;
-  title?: string;
-  facts?: Record<string, unknown>;
-  native?: { method?: string; params?: { command?: string } };
-  action?: string;
-  createdAt?: number;
-}
 export type Assistant = Omit<TimelineAssistant, 'variant'>;
 
-export interface Message {
-  id: string;
+export interface Message extends PlanMessage {
   runId: string;
   role: 'user' | 'assistant' | 'bot';
   text: string;
@@ -142,14 +126,6 @@ export interface Call extends Omit<LeadCall, 'kind' | 'trace' | 'action'> {
   shellCommand?: string;
   analysisImages?: Attachment[];
   trace?: PreservedToolCall['trace'];
-}
-export interface Planning {
-  id?: string;
-  messageId?: string;
-  state: string;
-  proposal?: { title?: string; objective?: string; steps?: Array<string | { title?: string; text?: string }> };
-  question?: string | { question: string; options?: string[] };
-  options?: string[];
 }
 export interface Schedule {
   id: string;

@@ -862,3 +862,127 @@ it('requires an isolated activation and keeps a plain evidence reader tool-free'
  expect(endpoint.requests[0]!.body.instructions).toBe(base.instructions)
  expect(endpoint.requests[0]!.body.tools??[]).toEqual([])
 })
+
+async function answerQuestion(runId:string) {
+ const {liveHarnessTurnStore}=await import('../src/backends/harness-turn-store.ts')
+ await expect.poll(()=>liveHarnessTurnStore(runId)?.pendingCards().length,{timeout:2500,interval:10}).toBe(1)
+ const store=liveHarnessTurnStore(runId)!
+ const card=store.pendingCards()[0]!
+ expect(card.request.question).toBe('Color?')
+ store.decideQuestion(store.principal!,runId,{id:card.id,answer:'blue'})
+}
+
+it('offers SDK questions in Direct API calls and distinguishes answers from rejected calls',async()=>{
+ const kind='openai-chat',runId=crypto.randomUUID()
+ const wire=await server(body=>{
+  const n=results(kind,body).length
+  if(n>1)return output(kind,'finished')
+  return output(kind,'',[{id:'q'+n,name:'ask_user',args:n?{}:{question:'Color?'}}])
+ })
+ const model=new ApiModel('test',definition(kind,wire.url),memory(),5000)
+ const hostCalls:string[]=[]
+ let changes=0
+ const run=model.run(request({directTurn:true,schema:{},onHarnessCardsChanged(){changes++},harnessTask:{runId,sessionId:'chat',taskId:'task'},
+  onTool:async name=>{hostCalls.push(name);throw Error('Not a host question')},
+ }))
+ const [result]=await Promise.all([run,answerQuestion(runId)])
+ expect(result.text).toBe('finished')
+ expect(wire.requests[0].body.tools.map((t:any)=>t.function.name)).toEqual(['read_marker','backend_recall','ask_user'])
+ const [answer,rejection]=results(kind,wire.requests.at(-1).body)
+ expect(JSON.parse(answer.content)).toEqual({answered:true,answer:'blue'})
+ expect(rejection.content).toMatch(/^Tool error:/)
+ expect(hostCalls).toEqual([])
+ expect(changes).toBe(2)
+})
+
+it('offers native Codex the same SDK question and forwards its success and rejection receipts',async()=>{
+ const {runCodexDirect}=await import('../src/backends/codex-direct.ts')
+ const runId=crypto.randomUUID()
+ const run=runCodexDirect({async run(r){
+  expect(r.tools?.map(t=>t.name)).toEqual(['read_marker','ask_user'])
+  const answer=await r.onTool!('ask_user',{question:'Color?'},'native-ask')
+  expect(answer.success).toBe(true)
+  expect(JSON.parse(answer.contentItems[0]!.text!)).toEqual({answered:true,answer:'blue'})
+  expect((await r.onTool!('ask_user',{},'bad')).success).toBe(false)
+  return {text:'finished',threadId:'thread',turnId:'turn'}
+ }},request({directTurn:true,schema:{},harnessTask:{runId,sessionId:'chat',taskId:'task'},signal:AbortSignal.timeout(5000)}),'native')
+ await Promise.all([run,answerQuestion(runId)])
+})
+
+it('does not expose SDK questions outside eligible Direct conversations or in report-only steps',async()=>{
+ const kind='openai-chat'
+ const wire=await server(()=>output(kind,'done'))
+ const model=new ApiModel('test',definition(kind,wire.url),memory(),5000)
+ const harnessTask={runId:'run',sessionId:'chat',taskId:'task'}
+ for(const extra of [{},{harnessTask,harnessQuestions:false},{harnessTask,options:{tools:[]}},
+  {harnessTask,objective:{admit:()=> 'report' as const}}]){
+  await model.run(request({directTurn:true,schema:{},...extra}))
+  expect(JSON.stringify(wire.requests.at(-1).body)).not.toContain('ask_user')
+ }
+})
+
+it.each(kinds)('retains completed %s results in a fork without inheriting the in-flight action',async kind=>{
+ let parent='',child='',hostCalls=0
+ const records=memory()
+ const wire=await server(body=>{
+  const n=results(kind,body).length
+  if(!n)return output(kind,'',[{id:'read',name:'read_marker',args:{path:'read'}}])
+  if(n===1)return output(kind,'',[{id:'delegate',name:'read_marker',args:{path:'delegate'}}])
+  if(n===2&&JSON.stringify(body).includes('child query'))
+   return output(kind,'',[{id:'page',name:'backend_recall',args:{callId:'read'}}])
+  return output(kind,'done')
+ })
+ const model=new ApiModel('test',definition(kind,wire.url,{maxContextBytes:12000}),records,5000)
+ const base=request({directTurn:true,schema:{}})
+ await model.run({...base,onThread:id=>{parent=id},onTool:async(_name,_args,id)=>{
+  hostCalls++
+  if(id==='delegate'){
+   const fork=await model.run({...base,forkFromThreadId:parent,input:'child query'})
+   child=fork.threadId
+  }
+  return {success:true,contentItems:[{type:'inputText',text:JSON.stringify({marker:id+'x'.repeat(3400)})}]}
+ }})
+ expect(hostCalls).toBe(2)
+ const effects=records.get<any>('backend-thread',child).effects
+ expect(effects.read.state).toBe('inherited')
+ expect(effects.delegate).toBeUndefined()
+ expect(effects.page.result.success).toBe(true)
+ expect(effects.page.result.contentItems[0].text).toContain('readxxx')
+ expect(JSON.parse(effects.page.result.contentItems[0].text).nextOffset).toBeGreaterThan(0)
+ expect(records.get<any>('backend-thread',parent).effects.read.state).toBe('completed')
+ expect(records.get<any>('backend-thread',parent).effects.page).toBeUndefined()
+ expect(JSON.stringify(results(kind,wire.requests[2].body))).toContain('callId=read.')
+ expect(JSON.stringify(results(kind,wire.requests[3].body))).toContain('readxxx')
+})
+
+it.each(['read1',undefined])('recalls clipped Gemini results with provided or generated id %s',async id=>{
+ const records=memory()
+ let n=0,retained=''
+ const wire=await server(body=>{
+  const reply=(part:unknown)=>({candidates:[{finishReason:'STOP',content:{role:'model',parts:[part]}}]})
+  if(++n===1)return reply({functionCall:{id,name:'read_marker',args:{path:'marker'}}})
+  if(n===2){
+   retained=body.contents.at(-1).parts[0].functionResponse.response.output.callId
+   return reply({functionCall:{id:'page',name:'backend_recall',args:{callId:retained,limit:180}}})
+  }
+  return reply({text:'done'})
+ })
+ const def=backendDefinition.parse({kind:'gemini',baseUrl:wire.url+'/v1',model:'fixture-model',maxContextBytes:12000}) as ApiDefinition
+ const model=new ApiModel('test',def,records,5000)
+ const result=await model.run(request({directTurn:true,schema:{},onTool:async()=>({
+  success:true,contentItems:[{type:'inputText',text:JSON.stringify({marker:'x'.repeat(3400)})}],
+ })}))
+ expect(retained).toBeTruthy()
+ expect(retained).not.toBe('undefined')
+ if(id)expect(retained).toBe(id)
+ expect(records.get<any>('backend-thread',result.threadId).effects[retained].state).toBe('completed')
+ expect(wire.requests[2].body.contents.at(-1).parts[0].functionResponse.response.output.text).toContain('marker')
+})
+
+it('indexes Gemini web history by its original call ID',async()=>{
+ const {webHistory}=await import('../src/backends/web-history.ts')
+ const text=JSON.stringify({candidates:[{url:'https://example.invalid/',snippet:'x'.repeat(3000)}]})
+ const indexes=webHistory({messages:[{role:'tool',callId:'gemini',content:text}],turns:[{wireStart:1}],
+  effects:{gemini:{webEvidence:'search',result:{success:true,contentItems:[{type:'inputText',text}]}}}},'focused')
+ expect(JSON.parse(indexes.get('gemini')!)).toMatchObject({status:'evidence_index',callId:'gemini'})
+})

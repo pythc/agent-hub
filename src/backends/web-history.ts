@@ -5,6 +5,22 @@ import { webIndex } from '../direct-web-results.ts'
 export type WebHistoryMode = 'auto' | 'focused' | 'full'
 export type EvidenceEffect = { webEvidence?: 'search' | 'read'; webPrefixCached?: boolean; result?: ToolResult }
 
+/** OpenAI Chat and the Gemini adapter use different keys for a tool message. */
+export function toolMessageId(message: { tool_call_id?: string; callId?: string }) {
+  return message.tool_call_id ?? message.callId
+}
+
+export function resultIds(message: any): string[] {
+  if (message.type === 'function_call_output') return [message.call_id]
+  if (message.role === 'tool') {
+    const id = toolMessageId(message)
+    return id ? [id] : []
+  }
+  if (message.role === 'user' && Array.isArray(message.content))
+    return message.content.filter((part: any) => part.type === 'tool_result').map((part: any) => part.tool_use_id)
+  return []
+}
+
 /** Only replace completed web observations, in wire order. A parallel tool
  * batch must be shown to the model at least once before any of it is indexed. */
 export function webHistory(
@@ -23,11 +39,8 @@ export function webHistory(
     }
   }
   for (const [i, m] of history.messages.entries()) {
-    if (m.type === 'function_call_output') add(m.call_id, i)
-    else if (m.role === 'tool') add(m.tool_call_id, i)
-    else if (m.role === 'user' && Array.isArray(m.content)) {
-      for (const part of m.content) if (part.type === 'tool_result') add(part.tool_use_id, i)
-    } else if (m.role === 'assistant' || m.type === 'function_call') lastRequest = i
+    for (const id of resultIds(m)) add(id, i)
+    if (m.role === 'assistant' || m.type === 'function_call') lastRequest = i
   }
   const start = mode === 'focused' ? (history.turns.at(-1)?.wireStart ?? 0) : 0
   let cursor = 0
