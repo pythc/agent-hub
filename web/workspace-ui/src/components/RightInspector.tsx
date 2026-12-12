@@ -1,3 +1,4 @@
+import { useUiText } from '../live/interfaceText';
 import { agentDisplayName } from '../data/bots';
 import { timelineAssistants, timelineCalls } from '../live/projection';
 import { useWorkspaceData } from '../live/WorkspaceData';
@@ -124,6 +125,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   diffs: suppliedDiffs,
   onInsertReference,
 }) => {
+  const t = useUiText();
   const [launcherQuery, setLauncherQuery] = useState('');
   const live = useWorkspaceData();
   const liveAssistants = useMemo(() => timelineAssistants(live?.current?.assistants ?? [], live?.timeline?.windows),
@@ -229,7 +231,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             flex: maximized ? 1 : '0 0 auto',
             minWidth: 0,
             height: '100%',
-            background: '#FFFFFF',
+            background: 'var(--bg-canvas)',
             borderLeft: maximized ? 'none' : '1px solid var(--border-hairline)',
             position: 'relative',
             zIndex: 25,
@@ -326,7 +328,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         height: 28,
                         padding: tabs.length > 1 ? '0 7px 0 10px' : '0 11px',
                         borderRadius: 999,
-                        color: active ? '#18181B' : '#7A7A84',
+                        color: active ? 'var(--workspace-control-ink, #18181B)' : 'var(--workspace-subtle, #7A7A84)',
                         fontSize: 12,
                         fontWeight: active ? 600 : 500,
                         flexShrink: 0,
@@ -345,18 +347,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                             position: 'absolute',
                             inset: 0,
                             borderRadius: 999,
-                            background: '#EFEFF1',
+                            background: 'var(--workspace-control-hover, #EFEFF1)',
                             zIndex: 0,
                           }}
                         />
                       )}
                       <Icon
                         size={12.5}
-                        color={active ? '#18181B' : '#8E8E95'}
+                        color={active ? 'var(--workspace-control-ink, #18181B)' : '#8E8E95'}
                         style={{ position: 'relative', zIndex: 1 }}
                       />
                       <span style={{ position: 'relative', zIndex: 1 }}>
-                        {meta.label}
+                        {t(meta.label)}
                       </span>
                       {tabs.length > 1 && (
                         <button
@@ -386,7 +388,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
                 <motion.button
                   type="button"
-                  whileHover={{ backgroundColor: '#EFEFF1', color: '#18181B' }}
+                  whileHover={{ backgroundColor: 'var(--workspace-control-hover, #EFEFF1)', color: 'var(--workspace-control-ink, #18181B)' }}
                   whileTap={{ scale: 0.9 }}
                   onClick={() => onOpenTab('home')}
                   title="打开新标签页"
@@ -397,7 +399,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    color: '#7A7A84',
+                    color: 'var(--workspace-subtle, #7A7A84)',
                     flexShrink: 0,
                   }}
                 >
@@ -408,7 +410,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
                 <motion.button
                   type="button"
-                  whileHover={{ backgroundColor: '#F3F3F5', color: '#18181B' }}
+                  whileHover={{ backgroundColor: '#F3F3F5', color: 'var(--workspace-control-ink, #18181B)' }}
                   whileTap={{ scale: 0.92 }}
                   onClick={onToggleMaximize}
                   title={maximized ? '退出全屏并恢复对话' : '放大占据整个 Chat 页'}
@@ -416,11 +418,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     width: 27,
                     height: 27,
                     borderRadius: 999,
-                    background: maximized ? '#EFEFF2' : 'transparent',
+                    background: maximized ? 'var(--workspace-control-hover, #EFEFF2)' : 'transparent',
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    color: maximized ? '#18181B' : '#6E6E76',
+                    color: maximized ? 'var(--workspace-control-ink, #18181B)' : '#6E6E76',
                   }}
                 >
                   {maximized ? (
@@ -459,16 +461,16 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       gap: 8,
                       padding: '9px 14px',
                       borderRadius: 999,
-                      background: '#F6F6F8',
-                      border: '1px solid #ECECF0',
+                      background: 'var(--workspace-control, #F6F6F8)',
+                      border: '1px solid var(--workspace-border, #ECECF0)',
                     }}
                   >
                     <Search size={14} color="#8E8E95" />
                     <input
                       value={launcherQuery}
                       onChange={(e) => setLauncherQuery(e.target.value)}
-                      placeholder="搜索工作区文件，或点击下方工具卡片打开..."
-                      style={{ flex: 1, fontSize: 12.5, color: '#18181B' }}
+                      placeholder={t('搜索工作区文件，或点击下方工具卡片打开...')}
+                      style={{ flex: 1, fontSize: 12.5, color: 'var(--workspace-control-ink, #18181B)' }}
                     />
                     {launcherQuery && (
                       <button
@@ -492,13 +494,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                             style={{
                               padding: '9px 12px',
                               borderRadius: 13,
-                              background: '#FFFFFF',
-                              border: '1px solid #EFEFF2',
+                              background: 'var(--workspace-control, #FFFFFF)',
+                              border: '1px solid var(--workspace-border, #EFEFF2)',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'space-between',
                               fontSize: 12.2,
-                              color: '#18181B',
+                              color: 'var(--workspace-control-ink, #18181B)',
                             }}
                           >
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
@@ -542,8 +544,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                               style={{
                                 padding: '13px 11px 12px',
                                 borderRadius: 16,
-                                background: '#FFFFFF',
-                                border: '1px solid #EFEFF2',
+                                background: 'var(--workspace-control, #FFFFFF)',
+                                border: '1px solid var(--workspace-border, #EFEFF2)',
                                 display: 'flex',
                                 flexDirection: 'column',
                                 alignItems: 'flex-start',
@@ -556,17 +558,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                                   width: 30,
                                   height: 30,
                                   borderRadius: 999,
-                                  background: '#F4F4F6',
+                                  background: 'var(--workspace-control-hover, #F4F4F6)',
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   justifyContent: 'center',
-                                  color: '#18181B',
+                                  color: 'var(--workspace-control-ink, #18181B)',
                                 }}
                               >
                                 <Icon size={15} strokeWidth={1.85} />
                               </span>
-                              <span style={{ fontSize: 12.2, fontWeight: 550, color: '#1C1C20' }}>
-                                {label}
+                              <span style={{ fontSize: 12.2, fontWeight: 550, color: 'var(--workspace-control-ink, #1C1C20)' }}>
+                                {t(label)}
                               </span>
                             </motion.button>
                           );
@@ -575,7 +577,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
                       <div>
                         <div style={{ fontSize: 11.4, color: '#8E8E95', marginBottom: 8, paddingLeft: 2 }}>
-                          最近改动
+                          {t('最近改动')}
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                           {diffs.map((d) => (
@@ -588,13 +590,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                               style={{
                                 padding: '9px 11px',
                                 borderRadius: 13,
-                                background: '#FFFFFF',
-                                border: '1px solid #EFEFF2',
+                                background: 'var(--workspace-control, #FFFFFF)',
+                                border: '1px solid var(--workspace-border, #EFEFF2)',
                                 display: 'flex',
                                 alignItems: 'center',
                                 gap: 8,
                                 fontSize: 12,
-                                color: '#27272A',
+                                color: 'var(--workspace-control-ink, #27272A)',
                               }}
                             >
                               <FileCode2 size={14} color="#71717A" />

@@ -100,13 +100,28 @@ function makeTransport(config: McpTransport, timeout: number, maxWireBytes: numb
 
 // Transport, catalog generation and complete input/output validation are shared by all hosts.
 export async function openMcpCatalog(options: McpCatalogOptions): Promise<McpCatalog> {
+  return openCatalog(options)
+}
+
+/** Inspect a proposed transport without granting or constructing any callable actions. */
+export async function discoverMcpToolNames(options: Omit<McpCatalogOptions, 'allowTools'>): Promise<string[]> {
+  const names = new Set<string>()
+  const session = await openCatalog({ ...options, allowTools: [] }, names)
+  try {
+    return [...names]
+  } finally {
+    await session.close()
+  }
+}
+
+async function openCatalog(options: McpCatalogOptions, listing?: Set<string>): Promise<McpCatalog> {
   const timeout = options.timeoutMs ?? 30_000
   const wireBytes = options.maxWireBytes ?? defaultWireBytes
   if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647)
     throw new RangeError('Invalid MCP timeout')
   if (!Number.isSafeInteger(wireBytes) || wireBytes < 1) throw new RangeError('Invalid MCP wire limit')
   const grants = new Set(options.allowTools)
-  if (!grants.size) throw new Error('An explicit MCP tool allowlist is required')
+  if (!listing && !grants.size) throw new Error('An explicit MCP tool allowlist is required')
   options.signal?.throwIfAborted()
   const transport =
     typeof options.transport === 'function'
@@ -176,6 +191,11 @@ export async function openMcpCatalog(options: McpCatalogOptions): Promise<McpCat
       })
       for (const tool of page.tools) {
         if (++advertised > 20_000) throw new Error('MCP catalog exceeds the tool limit')
+        if (listing) {
+          if (listing.has(tool.name)) throw new Error('Duplicate MCP tool')
+          if (tool.execution?.taskSupport !== 'required') listing.add(tool.name)
+          continue
+        }
         if (!grants.has(tool.name)) continue
         if (seen.has(tool.name)) throw new Error('Duplicate MCP tool')
         seen.add(tool.name)

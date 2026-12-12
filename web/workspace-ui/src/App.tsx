@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
-import { MascotVariant } from './components/BlobMascot';
+import { roppoVariantFor, type MascotVariant } from './components/BlobMascot';
 import { ChatStage } from './components/ChatStage';
 import { ComputerPreviewModal } from './components/ComputerPreviewModal';
 import { ElementGallery } from './components/ElementGallery';
@@ -14,14 +14,20 @@ import { InspectorTabId, RightInspector } from './components/RightInspector';
 import { WorkspaceModals, type ConversationModalTarget, type SidebarModalKind } from './components/WorkspaceModals';
 import { agentDisplayName, type BotProfile, type ChoiceOption } from './data/bots';
 import type { AttachedFileItem, ChatSkillItem, CheckpointRecord, DirectProject, QuotedMessageRef } from './data/harness';
-import { read, workerDiffStorageKey } from '../../chat/chat-preference-storage';
-import { parseSendShortcut, sendShortcutStorageKey } from '../../chat/send-shortcut';
+import { clearChatDrafts, read, workerDiffStorageKey, write } from '../../chat/chat-preference-storage';
+import { parseSendShortcut, sendModifier, sendShortcutStorageKey, type SendShortcut } from '../../chat/send-shortcut';
 import type { GrokBotState } from './engine/grok-player.js';
 import { preferences } from './live/api';
+import { useAppearance } from '../../chat/appearance-store';
+import { useWorkspaceReminders } from './live/interfacePreferences';
 import { useWorkspace } from './live/useWorkspace';
 import { useRoppoRooms } from './live/useRoppoRooms';
 import { withPrivateChatNotices } from './live/private-chat';
 import { WorkspaceData } from './live/WorkspaceData';
+
+const SettingsDialog = lazy(async () => ({
+  default: (await import('./components/settings/SettingsDialog')).SettingsDialog,
+}));
 
 const CHAT_MIN_WIDTH = 460;
 const LEFT_SIDEBAR_MIN_WIDTH = 196;
@@ -47,6 +53,17 @@ export const App: React.FC = () => {
   const [inspectorTabs, setInspectorTabs] = useState<InspectorTabId[]>(['home']);
   const [inspectorActiveTab, setInspectorActiveTab] = useState<InspectorTabId>('home');
   const [companionOpen, setCompanionOpen] = useState(false);
+  const [settingsState, setSettingsState] = useState<'idle' | 'open' | 'closed'>('idle');
+  const [updatedProfileName, setUpdatedProfileName] = useState<string>();
+  useEffect(() => {
+    const toggleSettings = (event: KeyboardEvent) => {
+      if (event.key !== ',' || !event[sendModifier.eventKey] || event.altKey || event.shiftKey || event.repeat || event.defaultPrevented) return;
+      event.preventDefault();
+      setSettingsState(state => state === 'open' ? 'closed' : 'open');
+    };
+    window.addEventListener('keydown', toggleSettings);
+    return () => window.removeEventListener('keydown', toggleSettings);
+  }, []);
   const [sendShortcut, setSendShortcut] = useState(() =>
     parseSendShortcut(read(sendShortcutStorageKey, preferences.read('send-shortcut', 'enter'))));
   const [autoExpandDiff, setAutoExpandDiff] = useState(() =>
@@ -59,6 +76,14 @@ export const App: React.FC = () => {
     window.addEventListener('storage', update);
     return () => window.removeEventListener('storage', update);
   }, []);
+  const changeSendShortcut = (value: SendShortcut) => {
+    write(sendShortcutStorageKey, value);
+    setSendShortcut(value);
+  };
+  const changeAutoExpandDiff = (enabled: boolean) => {
+    write(workerDiffStorageKey, enabled ? 'on' : 'off');
+    setAutoExpandDiff(enabled);
+  };
   const [draft, setDraft] = useState('');
   const [activeSkill, setActiveSkill] = useState<ChatSkillItem | null>(null);
   const [planMode, setPlanMode] = useState(false);
@@ -84,6 +109,16 @@ export const App: React.FC = () => {
   const teamView = inspectorOpen && (inspectorActiveTab === 'context' || inspectorActiveTab === 'branches')
     ? inspectorActiveTab : undefined;
   const workspace = useWorkspace(showToast, teamView);
+  const [appearance] = useAppearance();
+  useWorkspaceReminders(workspace.current);
+  const clearWorkspaceDraft = () => {
+    clearChatDrafts();
+    setDraft('');
+    setQuotedMessage(null);
+    setActiveSkill(null);
+    setPlanMode(false);
+  };
+  const defaultVariant = roppoVariantFor(workspace.personalization?.preferences?.appearance ?? 'classic');
   const rooms = useRoppoRooms(workspace.roppoRoomsEnabled, workspace.upsert, report);
   const teamInput = useRef<HTMLInputElement>(null);
   const openTeamPicker = () => {
@@ -253,14 +288,14 @@ export const App: React.FC = () => {
 
   return (
     <WorkspaceData.Provider value={workspace}>
-    <MotionConfig reducedMotion="user">
+    <MotionConfig reducedMotion={appearance.motion === 'on' ? 'always' : 'user'}>
       <div
         style={{
           width: '100vw',
           height: '100vh',
           display: 'flex',
           overflow: 'hidden',
-          background: '#FFFFFF',
+          background: 'var(--bg-canvas)',
           position: 'relative',
         }}
       >
@@ -286,7 +321,7 @@ export const App: React.FC = () => {
           onWidthChange={setLeftWidth}
           onToggle={() => setLeftSidebarOpen(value => !value)}
           bots={bots}
-          userName={workspace.user || 'Roppo'}
+          userName={updatedProfileName ?? workspace.user ?? 'Roppo'}
           activeBotId={separateRoom ? '' : activeBot.id}
           rooms={rooms.rooms}
           activeRoomId={privateRoom ? '' : rooms.roomId}
@@ -299,7 +334,7 @@ export const App: React.FC = () => {
           onRequestRenameConversation={setRenameTarget}
           onRequestDeleteConversation={setDeleteTarget}
           onOpenModal={(m) => setOpenModal(m)}
-          onOpenSettings={workspace.refreshModelsAfterSettings}
+          onOpenSettings={() => setSettingsState('open')}
           onOpenGallery={() => setGalleryOpen(true)}
         />
 
@@ -401,6 +436,18 @@ export const App: React.FC = () => {
           }}
         />}
 
+        {settingsState !== 'idle' && (
+          <Suspense fallback={null}>
+            <SettingsDialog onOpenContext={workspace.selected && !separateRoom ? () => {
+              setSettingsState('closed');
+              openInspectorTab('context');
+            } : undefined} open={settingsState === 'open'} onClose={() => setSettingsState('closed')}
+              sendShortcut={sendShortcut} onChangeSendShortcut={changeSendShortcut}
+              autoExpandDiff={autoExpandDiff} onChangeAutoExpandDiff={changeAutoExpandDiff}
+              onProfileChange={setUpdatedProfileName} onClearDrafts={clearWorkspaceDraft} />
+          </Suspense>
+        )}
+
         {/* Workspace Feature Modals */}
         <WorkspaceModals
           openModal={openModal}
@@ -434,6 +481,7 @@ export const App: React.FC = () => {
         <NewAssistantModal
           open={newAssistantDraft !== null}
           project={newAssistantDraft?.project ?? null}
+          defaultVariant={defaultVariant}
           onClose={() => setNewAssistantDraft(null)}
           onCreate={({ name, variant }) =>
             handleNewAssistant({

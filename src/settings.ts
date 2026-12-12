@@ -4,10 +4,11 @@ import { configSchema, type Config } from './config.ts'
 import type { Store } from './store.ts'
 import {validateBackendSelection} from './backend-config.ts'
 import {normalizeWorkerCount} from './worker-pool.ts'
-import {sourceDeployment} from './connector-config.ts'
+import {sourceDeployment,type ToolConnection} from './connector-config.ts'
+import {stableDigest} from './sources.ts'
 import {syncOfficeGroupActivations} from './office-groups.ts'
 
-const editableSchema = configSchema.pick({decision:true,backends:true,execution:true,models:true,model:true,effort:true,concurrency:true,acceptMode:true,rules:true,prompts:true,sources:true,watchdog:true,work:true,delivery:true})
+const editableSchema = configSchema.pick({directTurnTimeoutMs:true,decision:true,backends:true,execution:true,models:true,model:true,effort:true,concurrency:true,acceptMode:true,rules:true,prompts:true,sources:true,watchdog:true,work:true,delivery:true})
 // Zod 4 optional/default fields materialize defaults even when omitted. A patch
 // must only touch supplied keys; test undefined before entering the full schema.
 type EditableShape = typeof editableSchema.shape
@@ -19,12 +20,36 @@ export interface SettingsVersion { revision:number; at:string; config:Config }
 export class SettingsError extends Error {
  constructor(readonly code:'settings_conflict'|'restart_required',message:string,readonly status=400){super(message)}
 }
+export interface McpConnectionEdit {id:string; connection:ToolConnection|null; direct:boolean}
+interface SavedMcpConnection {id:string; baseline:string; connection:ToolConnection|null}
+const mcpOverrideKind='settings-mcp-connection'
+const mcpFingerprint=(connection:ToolConnection|null|undefined)=>stableDigest(connection??null)
+
 export class Settings {
   constructor(private readonly store:Store, readonly config:Config) {
     normalizeWorkerCount(config)
+    const changedMcp=new Set<string>()
+    for(const record of store.list<SavedMcpConnection>(mcpOverrideKind)){
+      const fingerprint=mcpFingerprint(config.toolConnections[record.id])
+      // Retain UI-owned connections and edits to the same deployment. A
+      // changed startup definition keeps the operator's new startup policy.
+      if(fingerprint!==record.baseline&&fingerprint!==mcpFingerprint(record.connection)){
+        changedMcp.add(record.id)
+        continue
+      }
+      if(record.connection)config.toolConnections[record.id]=record.connection
+      else delete config.toolConnections[record.id]
+    }
     const saved=store.get<SettingsVersion>('settings','current')
     if(saved){
       const dynamic=Object.fromEntries(Object.keys(patchSchema.shape).filter(k=>k!=='sources'&&(k!=='backends'||store.get('settings-backends','managed'))&&k in saved.config).map(k=>[k,(saved.config as any)[k]]))
+      const direct=saved.config.execution.direct
+      if(direct?.toolConnections&&changedMcp.size){
+        const initial=config.execution.direct?.toolConnections??[]
+        const grants=direct.toolConnections.filter(id=>!changedMcp.has(id))
+        grants.push(...initial.filter(id=>changedMcp.has(id)))
+        dynamic.execution={...saved.config.execution,direct:{...direct,toolConnections:grants}}
+      }
       if(dynamic.backends){
         const backends={...saved.config.backends}
         for(const [id,previous] of Object.entries(backends))if(previous.kind==='plugin'&&config.backends[id]?.kind!=='plugin')throw Error('Execution plugin backend cannot be silently removed or replaced')
@@ -57,7 +82,7 @@ export class Settings {
     }
   }
   current():SettingsVersion{return this.store.get<SettingsVersion>('settings','current')!}
-  save(expected:number,patch:unknown):SettingsVersion{
+  save(expected:number,patch:unknown,mcp?:McpConnectionEdit):SettingsVersion{
     const update=patchSchema.parse(patch)
     if(update.execution&&this.config.execution.teamTargets!==undefined&&!Object.hasOwn((patch as any).execution,'teamTargets'))update.execution.teamTargets=this.config.execution.teamTargets
     const next=this.store.atomic(()=>{
@@ -69,7 +94,22 @@ export class Settings {
         const previous=this.config.sources.find(s=>s.id===source.id)?.resourceAccess
         return previous?{...source,resourceAccess:{...previous,...source.resourceAccess}}:source
       })
-      const config=configSchema.parse({...this.config,...update})
+      const nextConfig={...this.config,...update}
+      if(mcp){
+        const connections={...this.config.toolConnections}
+        const baseline=this.store.get<SavedMcpConnection>(mcpOverrideKind,mcp.id)
+        const fingerprint=mcpFingerprint(connections[mcp.id])
+        const previousBaseline=baseline&&fingerprint===mcpFingerprint(baseline.connection)?baseline.baseline:fingerprint
+        if(mcp.connection)connections[mcp.id]=mcp.connection
+        else delete connections[mcp.id]
+        const direct=nextConfig.execution.direct
+        const granted=(direct?.toolConnections??[]).filter(id=>id!==mcp.id)
+        if(mcp.direct)granted.push(mcp.id)
+        nextConfig.toolConnections=connections
+        if(direct?.toolConnections||mcp.direct)nextConfig.execution={...nextConfig.execution,direct:{...direct,toolConnections:granted}}
+        this.store.put(mcpOverrideKind,mcp.id,{id:mcp.id,baseline:previousBaseline,connection:mcp.connection} satisfies SavedMcpConnection)
+      }
+      const config=configSchema.parse(nextConfig)
       validateBackendSelection(config)
       normalizeWorkerCount(config)
       const pluginDeployment=(backends:Config['backends'])=>Object.fromEntries(Object.entries(backends).filter(([,b])=>b.kind==='plugin').map(([id,b])=>{const {label,model,defaults,...deployment}=b;return [id,deployment]}))

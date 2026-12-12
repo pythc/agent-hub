@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite'
 import type {ExecutionContext} from './execution-activity.ts'
 import {normalizeUsage,sumUsage,usageFields,type ModelUsage,type TokenCounts} from './model-usage.ts'
 import type {UsagePurpose,UsageSummary,UsageGroup,UsagePeriod,UsageStatistics} from './usage-contract.ts'
-import {aggregateUsage,usageCalendar} from './usage-statistics.ts'
+import {aggregateUsage,usageCalendar,usageOverview} from './usage-statistics.ts'
 export type {UsagePurpose,UsageSummary,UsageGroup} from './usage-contract.ts'
 
 type UsageContext=ExecutionContext & {budgetTriggerId?:string}
@@ -54,9 +54,10 @@ export class UsageLedger {
    try{return {records:usageRows(db,window).map(record=>({...record,purpose:'watchdog'}))}}finally{db.close()}
   }catch(error){return {records:[],unavailable:(error as NodeJS.ErrnoException).code!=='ENOENT'}}
  }
- statistics(period:UsagePeriod,timeZone:string,now=Date.now()):UsageStatistics{
-  const calendar=usageCalendar(period,timeZone,now),watchdog=this.watchdogUsage(calendar)
-  return {...aggregateUsage([...usageRows(this.store.db,calendar),...watchdog.records],calendar),...(watchdog.unavailable?{watchdogUnavailable:true}:{})}
+ statistics(period:UsagePeriod,timeZone:string,now=Date.now(),overview=false):UsageStatistics{
+  const calendar=usageCalendar(overview?365:period,timeZone,now),watchdog=this.watchdogUsage(calendar)
+  const records=[...usageRows(this.store.db,calendar),...watchdog.records]
+  return {...(overview?usageOverview(records,calendar,period):aggregateUsage(records,calendar)),...(watchdog.unavailable?{watchdogUnavailable:true}:{})}
  }
  summary(sourceId?:string):UsageSummary{
   const watchdog=this.watchdogUsage(),watchdogUnavailable=watchdog.unavailable

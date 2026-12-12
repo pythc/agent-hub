@@ -27,7 +27,24 @@ export interface UsageVolume {
 }
 export interface ModelUsageVolume extends UsageVolume {model: string | null}
 export interface UsageDay extends UsageVolume {date: string; models: ModelUsageVolume[]}
+export interface UsageDetail {
+  model: string | null
+  backend: string | null
+  purpose: UsagePurpose
+  calls: number
+  total: number | null
+  cached: number
+  input: number
+  output: number
+  unsplit: number
+}
+export interface UsageOverview {
+  activity: { date: string; calls: number; tokens: number | null }[]
+  longestTurnMs: number | null
+  breakdown: Record<string, UsageDetail[]>
+}
 export interface UsageStatistics {
+  overview?: UsageOverview
   total: UsageVolume
   days: UsageDay[]
   models: ModelUsageVolume[]

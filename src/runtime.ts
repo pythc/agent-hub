@@ -60,7 +60,7 @@ import type { NativeControl } from './model.ts'
 import {TransientModelError} from './model.ts'
 import {ApiNetworkFailure} from './backends/api-failure.ts'
 import {backendFailure,safeWorkerFailure} from './execution-failure.ts'
-import { Settings } from './settings.ts'
+import { Settings, type McpConnectionEdit } from './settings.ts'
 import {compose,promptStatus,digest} from './prompts.ts'
 import {composeExecutionPrompt,previewInstructions} from './execution-prompts.ts'
 import {appendAgentPrompt,managedShellEnvironment} from './managed-instructions.ts'
@@ -81,6 +81,7 @@ import type {Model,ModelRequest,ModelResult} from './model.ts'
 import {BackendRegistry} from './backends/registry.ts'
 import {configuredContextWindow,isApiBackend,validateBackendSelection} from './backend-config.ts'
 import {ProjectCode} from './project-code.ts'
+import {branchKey,managedBranch} from './delivery-branch.ts'
 import { boundRetainedWorkspace, prepareGoalWorkspace, prepareWorkspace, usesSourceWorkspace } from './workspace.ts'
 import { assessment, assessmentSchema,proactiveAssessmentSchema,implementationAllowed, report, reportSchema,chatReport,chatReportSchema,inquiryChatReportSchema,validateRuleAssessment } from './schemas.ts'
 import {WorkManager,isDirectWork,type WorkOwner,type WorkItem} from './work.ts'
@@ -2582,12 +2583,23 @@ export class Runtime {
         if(usesSourceWorkspace(configuredSource))
           throw Error('The source changed its goal workspace policy')
         if(workspace.workspace.source)this.goals.checkWorkspaceSource(workspace.workspace.source,this.goals.context(workspace.goal))
-        if(!saved?.prepared&&!saved?.threadId)
-          run.cwd=await prepareGoalWorkspace(this.config,configuredSource,ticket.id,workspace.workspace,workspace.mode,controller.signal)
+        if(!saved?.prepared&&!saved?.threadId){
+          const config={...this.config}
+          run.cwd=await prepareGoalWorkspace(config,configuredSource,ticket.id,workspace.workspace,workspace.mode,controller.signal)
+          if(workspace.mode==='worktree')this.store.put(branchKey,ticket.id,managedBranch(ticket.id,config.delivery.branchPrefix))
+        }
         boundRetainedWorkspace(this.config.stateDir,workspace.id,run.cwd)
         run.prepared=true;persist()
       }
-      else if(!saved?.prepared&&!saved?.threadId){run.cwd=await prepareWorkspace(this.config,source,ticket.id,controller.signal);run.prepared=true;persist()}
+      else if(!saved?.prepared&&!saved?.threadId){
+        const config={...this.config}
+        const branch=managedBranch(ticket.id,config.delivery.branchPrefix)
+        run.cwd=await prepareWorkspace(config,source,ticket.id,controller.signal)
+        if(!usesSourceWorkspace(source) && source.workspace?.mode!=='directory')
+          this.store.put(branchKey,ticket.id,branch)
+        run.prepared=true
+        persist()
+      }
       controller.signal.throwIfAborted()
       const contextSource=this.sources.get(ticket.mandate.actor.source)!
       const origin=this.store.triggers.get(ticket.origin.triggerId)
@@ -3146,12 +3158,12 @@ export class Runtime {
     const now=this.clock()
     await control.steer(withTurnContext(JSON.stringify({kind:'operator_input',text}),turnContext(now,'worker',{channel:'operator',eventAt:new Date(now).toISOString()})))
   }
-  updateSettings(revision:number,patch:unknown) {
+  updateSettings(revision:number,patch:unknown,mcp?:McpConnectionEdit) {
     this.manager?.validateSettings(patch)
     const previous=makePolicy(this.config,()=>this.paused,this.sourceRegistry).version
     const oldWorkers=workerProfiles(this.config)
     const saved=this.store.atomic(()=>{
-      const saved=this.settings.save(revision,patch)
+      const saved=this.settings.save(revision,patch,mcp)
       const removed=oldWorkers.filter(w=>!workerProfiles(this.config).some(next=>next.id===w.id))
       for(const worker of removed)this.store.put('retired-worker',worker.id,{profile:worker,at:Date.now()})
       for(const scope of this.store.list<import('./router-scope.ts').ManagementScope>('management-scope')){

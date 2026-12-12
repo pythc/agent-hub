@@ -50,7 +50,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 14px;
+  font-size: calc(14px + var(--workspace-font-delta, 0px));
   font-weight: 550;
   line-height: 1.35;
 }
@@ -66,7 +66,7 @@
 
 .conversation-row__preview {
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: calc(13px + var(--workspace-font-delta, 0px));
   line-height: 1.35;
 }
 
@@ -115,7 +115,7 @@
 
 .conversation-list__empty {
   padding: 14px 8px;
-  font-size: 13px;
+  font-size: calc(13px + var(--workspace-font-delta, 0px));
   color: var(--text-secondary);
 }
 

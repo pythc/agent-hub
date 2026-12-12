@@ -1,3 +1,4 @@
+import { useReducedMotionConfig } from 'framer-motion';
 import React, { useEffect, useRef } from 'react';
 import roppoBodyUrl from '../assets/roppo/roppo-body.webp';
 import { GrokBotState } from '../engine/grok-player.js';
@@ -8,7 +9,7 @@ export type { MascotVariant } from '../data/mascot-variant';
 
 export type BotActivityState = GrokBotState;
 
-type RoppoSkin = 'classic' | 'sage' | 'blue' | 'clay' | 'stone';
+export type RoppoSkin = 'classic' | 'sage' | 'blue' | 'clay' | 'stone';
 
 const VARIANT_SKIN_MAP: Record<
   Exclude<MascotVariant, 'grassroots-team'>,
@@ -36,6 +37,10 @@ export const MASCOT_SKIN_OPTIONS: Array<{
   { variant: 'harness-audit', label: '陶土棕' },
   { variant: 'x-ops', label: '岩灰' },
 ];
+
+export function roppoVariantFor(skin: RoppoSkin): MascotVariant {
+  return MASCOT_SKIN_OPTIONS.find(option => roppoSkinFor(option.variant) === skin)?.variant ?? 'alex';
+}
 
 // Precomputed Archimedean spiral for dizzy / failed eyes
 const SPIRAL_PATH = Array.from({ length: 65 }, (_, i) => {
@@ -178,10 +183,11 @@ const SingleRoppoMascot: React.FC<SingleRoppoProps> = ({
   glanceDirection = 'auto',
   slowMotion = false,
   enableClickPoke = false,
-  animated = true,
+  animated: requestedAnimation = true,
   suppressIdleGlance = false,
   className = '',
 }) => {
+  const animated = !useReducedMotionConfig() && requestedAnimation;
   const stageRef = useRef<HTMLDivElement>(null);
   const bodyPivRef = useRef<HTMLDivElement>(null);
   const eyesBoxRef = useRef<HTMLDivElement>(null);

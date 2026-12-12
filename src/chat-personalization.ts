@@ -3,7 +3,7 @@ import {ChatError} from './chat-errors.ts'
 import type {Store} from './store.ts'
 
 export const chatPurposes = ['general','writing','research','coding','planning'] as const
-export const roppoAppearances = ['classic','sage','blue'] as const
+export const roppoAppearances = ['classic','sage','blue','clay','stone'] as const
 export const replyStyles = ['warm','direct','detailed'] as const
 
 const preferencesSchema = z.object({

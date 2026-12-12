@@ -13,6 +13,7 @@ import { GROK_SPRING_SNAPPY } from './ui/GrokPrimitives';
 interface NewAssistantModalProps {
   open: boolean;
   project: DirectProject | null;
+  defaultVariant?: MascotVariant;
   onClose: () => void;
   onCreate: (options: { name: string; variant: MascotVariant }) => void;
 }
@@ -20,17 +21,18 @@ interface NewAssistantModalProps {
 export const NewAssistantModal: React.FC<NewAssistantModalProps> = ({
   open,
   project,
+  defaultVariant = 'slack-manager',
   onClose,
   onCreate,
 }) => {
   const [name, setName] = useState(agentDisplayName);
-  const [variant, setVariant] = useState<MascotVariant>('slack-manager');
+  const [variant, setVariant] = useState<MascotVariant>(defaultVariant);
 
   useEffect(() => {
     if (!open) return;
     setName(agentDisplayName);
-    setVariant('slack-manager');
-  }, [open, project]);
+    setVariant(defaultVariant);
+  }, [open, project, defaultVariant]);
 
   useEffect(() => {
     if (!open) return;

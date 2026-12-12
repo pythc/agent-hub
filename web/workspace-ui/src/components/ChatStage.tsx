@@ -1,3 +1,5 @@
+import { useUiText } from '../live/interfaceText';
+import { useInterfacePreferences } from '../live/interfacePreferences';
 import React, { useMemo } from 'react';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { motion } from 'framer-motion';
@@ -152,6 +154,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
 }) => {
   const live = useWorkspaceData();
 
+  const t = useUiText();
+  const {language} = useInterfacePreferences();
   const isEmpty = messages.length === 0 && !isTyping;
   const isGroupChat = mascotVariant === 'grassroots-team';
   const referenceCandidates = useMemo<QuotedMessageRef[]>(() => {
@@ -164,6 +168,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   const composerElement = (
     <HarnessComposer
       placeholder={
+        language === 'en' ? (isEmpty ? 'Message… (type / for commands and skills)' : 'Message ' + title + '…') :
         isEmpty
           ? '输入消息...（敲 / 呼出命令与技能菜单）'
           : `给 ${title} 发消息（敲 / 唤起命令与技能）`
@@ -207,14 +212,14 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         maxWidth: 260,
         padding: '6px 16px',
         borderRadius: 12,
-        background: 'rgba(245, 245, 247, 0.9)',
+        background: 'var(--workspace-control, rgba(245, 245, 247, 0.9))',
         backdropFilter: 'blur(16px)',
         WebkitBackdropFilter: 'blur(16px)',
         border: '1px solid rgba(0, 0, 0, 0.05)',
         boxShadow: '0 2px 10px rgba(0, 0, 0, 0.03)',
         fontSize: 15,
         fontWeight: 600,
-        color: '#161618',
+        color: 'var(--workspace-control-ink, #161618)',
         whiteSpace: 'nowrap',
         overflow: 'hidden',
         textOverflow: 'ellipsis',
@@ -242,7 +247,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           width: 64,
           height: 64,
           borderRadius: 999,
-          background: companionOpen ? '#ECECEE' : '#F5F5F7',
+          background: companionOpen ? 'var(--workspace-control-hover, #ECECEE)' : 'var(--workspace-control-hover, #F5F5F7)',
           border: '1px solid rgba(0, 0, 0, 0.05)',
           boxShadow: '0 2px 10px rgba(0, 0, 0, 0.03)',
           display: 'inline-flex',
@@ -259,12 +264,12 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           maxWidth: 260,
           padding: '5px 15px',
           borderRadius: 12,
-          background: companionOpen ? '#ECECEE' : '#F5F5F7',
+          background: companionOpen ? 'var(--workspace-control-hover, #ECECEE)' : 'var(--workspace-control-hover, #F5F5F7)',
           border: '1px solid rgba(0, 0, 0, 0.05)',
           boxShadow: '0 4px 14px rgba(0, 0, 0, 0.06)',
           fontSize: 15,
           fontWeight: 600,
-          color: '#161618',
+          color: 'var(--workspace-control-ink, #161618)',
           whiteSpace: 'nowrap',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
@@ -311,11 +316,11 @@ export const ChatStage: React.FC<ChatStageProps> = ({
             fontSize: 28,
             fontWeight: 600,
             letterSpacing: '-0.03em',
-            color: '#18181B',
+            color: 'var(--workspace-control-ink, #18181B)',
             textAlign: 'center',
           }}
         >
-          今天想构建什么？
+          {t('今天想构建什么？')}
         </h1>
 
         <div
@@ -333,7 +338,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
               type="button"
               whileHover={{
                 y: -1,
-                backgroundColor: '#F4F4F6',
+                backgroundColor: 'var(--workspace-control-hover, #F4F4F6)',
               }}
               whileTap={{ scale: 0.97 }}
               onClick={() =>
@@ -349,18 +354,18 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                 height: 33,
                 padding: '0 14px',
                 borderRadius: 999,
-                background: '#FFFFFF',
-                border: '1px solid #EAEAEF',
+                background: 'var(--workspace-control, #FFFFFF)',
+                border: '1px solid var(--workspace-border, #EAEAEF)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
                 fontSize: 12.5,
                 fontWeight: 500,
-                color: '#27272A',
+                color: 'var(--workspace-control-ink, #27272A)',
               }}
             >
               <Icon size={13.5} color="#71717A" />
-              <span>{label}</span>
+              <span>{t(label)}</span>
             </motion.button>
           ))}
         </div>

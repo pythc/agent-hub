@@ -22,7 +22,7 @@ type Runtime = {
 }
 
 // The bootstrap only needs root attributes and a style node; no layout or DOM renderer is simulated.
-function boot(storage = new Map<string, string>(), dark = false, reducedMotion = false) {
+function boot(storage = new Map<string, string>(), dark = false, reducedMotion = false, appearanceScope?: 'settings') {
   const window = new EventTarget() as EventTarget & { roppoAppearance: Runtime }
   const root = { dataset: {} as Record<string, string>, lang: 'en', toggleAttribute: vi.fn() }
   const style = { id: '', textContent: '' }
@@ -33,7 +33,10 @@ function boot(storage = new Map<string, string>(), dark = false, reducedMotion =
   window.addEventListener('roppo:appearancechange', changes)
   runInNewContext(source, {
     window, Event,
-    document: { documentElement: root, head: { append() {} }, createElement: () => style },
+    document: {
+      documentElement: root, currentScript: { dataset: { appearanceScope } },
+      head: { append() {} }, createElement: () => style,
+    },
     localStorage: { getItem: (name: string) => storage.get(name) ?? null, setItem: writes },
     matchMedia: (query: string) => query.includes('color-scheme') ? scheme : motion,
   })
@@ -80,6 +83,18 @@ describe('appearance persistence and system preferences', () => {
     expect(second.writes).not.toHaveBeenCalled()
     expect(second.changes).toHaveBeenCalledOnce()
     expect(boot(storage).runtime.getSnapshot()).toEqual(first.runtime.getSnapshot())
+  })
+
+  it('changes the settings panel theme without recoloring the existing workspace', () => {
+    const storage = new Map<string, string>()
+    const panel = boot(storage, false, false, 'settings')
+    panel.runtime.setAppearance(previous => ({ ...previous, mode: 'dark', motion: 'on', uiSize: 16,
+      profiles: { ...previous.profiles, dark: { ...previous.profiles.dark, foreground: '#efe6fc' } },
+    }))
+    expect(panel.root.dataset).toEqual({ settingsTheme: 'dark', settingsDensity: 'comfortable' })
+    expect(panel.root.toggleAttribute).toHaveBeenLastCalledWith('data-settings-reduced-motion', true)
+    expect(panel.style.textContent).toBe('')
+    expect(boot(storage).root.dataset.theme).toBe('dark')
   })
 
   it('adapts user message bubbles to a custom palette and restores the original default colors', () => {

@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { discoverMcpToolNames } from '../dist/index.js'
 import { connectMcpTools } from '../dist/connectors/mcp.js'
 
 const fixture = `
@@ -35,6 +36,17 @@ const options = {
   },
 }
 const ctx = { principal: 'alice', runId: 'root', taskId: 'root', operationId: 'receipt', signal: new AbortController().signal }
+
+test('discovery reads every page without granting any callable action', async () => {
+  const names = await discoverMcpToolNames({transport:options.transport})
+  assert.deepEqual(names.slice().sort(), ['echo.text','fail','hidden'])
+  const connection = await connectMcpTools(options)
+  try {
+    assert.equal(connection.tools.some(tool => tool.name.includes('hidden')), false)
+  } finally {
+    await connection.close()
+  }
+})
 
 test('stdio pins only explicitly classified tools across catalog pages and restricts their context', async t => {
   const original = process.env.HARNESS_MCP_TEST_SECRET

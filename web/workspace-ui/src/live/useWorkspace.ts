@@ -164,42 +164,47 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     upsert(view.conversation);
   }, [upsert]);
 
+  const reloadWorkspace = useCallback(async (signal?: AbortSignal) => {
+    const data = await request<Bootstrap>(chat + '/workspace-bootstrap', { signal });
+    if (signal?.aborted) return;
+    setStartup(data);
+    setConversations(data.conversations);
+    setApproval(data.approvalMode);
+    capabilityCache.current.clear();
+    setModelCatalog(modelDefaults(data.models));
+    const first = data.conversations.find(item => item.id === data.preferredId && !item.forkedFrom)
+      ?? data.conversations.find(item => !item.forkedFrom) ?? data.conversations[0];
+    setPrimary(first?.id ?? '');
+    if (!data.conversations.some(item => item.id === selection.current))
+      select(first?.id ?? '', !location.hash.startsWith('#roppo-room/'));
+  }, [select]);
   useEffect(() => {
     const controller = new AbortController();
-    request<Bootstrap>(chat + '/workspace-bootstrap', { signal: controller.signal }).then(data => {
-      if (controller.signal.aborted) return;
-      setStartup(data);
-      setConversations(data.conversations);
-      setApproval(data.approvalMode);
-      setModelCatalog(modelDefaults(data.models));
-      const first = data.conversations.find(item => item.id === data.preferredId && !item.forkedFrom)
-        ?? data.conversations.find(item => !item.forkedFrom) ?? data.conversations[0];
-      setPrimary(first?.id ?? '');
-      if (!data.conversations.some(item => item.id === selection.current))
-        select(first?.id ?? '', !location.hash.startsWith('#roppo-room/'));
-    }).catch(error => fail(report, error));
+    void reloadWorkspace(controller.signal).catch(error => fail(report, error));
     const follow = () => { const id = fromLocation(); if (id) select(id, false); };
     window.addEventListener('hashchange', follow);
     return () => { controller.abort(); window.removeEventListener('hashchange', follow); };
-  }, [report, select]);
+  }, [report, reloadWorkspace, select]);
 
   const hasOtherConversations = conversations.length > 1;
+  const reloadModels = useCallback(async (signal?: AbortSignal) => {
+    const models = await request<Bootstrap['models']>(chat + '/direct-models', { signal });
+    if (signal?.aborted) return;
+    capabilityCache.current.clear();
+    setStartup(data => data && { ...data, models });
+    setModelCatalog(modelDefaults(models));
+  }, []);
   const refreshModelsAfterSettings = useCallback(() => { settingsOpened.current = true; }, []);
   useEffect(() => {
     const controller = new AbortController();
     const refreshModels = () => {
       if (!settingsOpened.current) return;
       settingsOpened.current = false;
-      void request<Bootstrap['models']>(chat + '/direct-models', { signal: controller.signal }).then(models => {
-        if (controller.signal.aborted) return;
-        capabilityCache.current.clear();
-        setStartup(data => data && { ...data, models });
-        setModelCatalog(modelDefaults(models));
-      }).catch(error => fail(report, error));
+      void reloadModels(controller.signal).catch(error => fail(report, error));
     };
     window.addEventListener('focus', refreshModels);
     return () => { controller.abort(); window.removeEventListener('focus', refreshModels); };
-  }, [report]);
+  }, [report, reloadModels]);
 
   useEffect(() => {
     if (!hasOtherConversations) return;
@@ -316,6 +321,9 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     }));
   }, [startup, selectedRow?.backend, selectedRow?.model, usage?.capacity]);
 
+  const setPersonalization = useCallback((personalization: NonNullable<Bootstrap['personalization']>) => {
+    setStartup(data => data && { ...data, personalization });
+  }, []);
   const applyVariant = useCallback((id: string, next: MascotVariant) => {
     setVariants(prev => {
       const value = { ...prev, [id]: next };
@@ -539,7 +547,8 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
 
   return {
     roppoRoomsEnabled: startup?.roppoRooms === true, upsert,
-    bots, selected, select, selectedRow, current, skills, modelCatalog, loadCapabilities, refreshModelsAfterSettings, approvalMode,
+    bots, selected, select, selectedRow, current, skills, modelCatalog, loadCapabilities, refreshModelsAfterSettings, reloadModels, reloadWorkspace, approvalMode,
+    personalization: startup?.personalization, setPersonalization,
     projects: (startup?.projects ?? []).map(item => ({ id: item.id, label: item.label ?? item.cwd.split('/').at(-1) ?? item.id,
       cwd: item.cwd, sandbox: item.sandbox ?? 'read-only', branch: '' } satisfies DirectProject)),
     connectors: (startup?.tools ?? []).map(item => ({ id: item.id, name: item.label, category: item.transport,

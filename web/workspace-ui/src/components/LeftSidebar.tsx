@@ -1,3 +1,4 @@
+import { useUiText } from '../live/interfaceText';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -73,6 +74,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onOpenGallery,
   userName = '灿宇 周',
 }) => {
+  const t = useUiText();
   const [alexHovered, setAlexHovered] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -106,7 +108,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     .some(value => value?.toLocaleLowerCase().includes(query)))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
-  const searchLabel = searchOpen ? '收起搜索' : '搜索助理';
+  const searchLabel = t(searchOpen ? '收起搜索' : '搜索助理');
   const closeSearch = () => {
     setSearchQuery('');
     setSearchOpen(false);
@@ -218,7 +220,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     event.preventDefault();
                     closeSearch();
                   }}
-                  placeholder="搜索助理..."
+                  placeholder={t('搜索助理')+'...'}
                 />
               </div>
               <button
@@ -309,7 +311,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         left: width + 10,
                         top: 56,
                         width: 264,
-                        background: '#FFFFFF',
+                        background: 'var(--workspace-control, #FFFFFF)',
                         border: '1px solid rgba(0, 0, 0, 0.085)',
                         borderRadius: 16,
                         padding: '11px 14px 12px',
@@ -337,7 +339,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           style={{
                             fontSize: 13.5,
                             fontWeight: 600,
-                            color: '#141416',
+                            color: 'var(--workspace-control-ink, #141416)',
                           }}
                         >
                           {coordinator.name}
@@ -347,7 +349,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         style={{
                           fontSize: 13,
                           lineHeight: 1.48,
-                          color: '#525257',
+                          color: 'var(--workspace-subtle, #525257)',
                           display: '-webkit-box',
                           WebkitLineClamp: 2,
                           WebkitBoxOrient: 'vertical',
@@ -374,7 +376,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   width: '100%',
                   height: 34,
                   borderRadius: 999,
-                  background: '#FFFFFF',
+                  background: 'var(--workspace-control, #FFFFFF)',
                   border: '1px solid rgba(0, 0, 0, 0.065)',
                   boxShadow: '0 1px 3px rgba(0, 0, 0, 0.025)',
                   display: 'flex',
@@ -383,11 +385,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   gap: 6,
                   fontSize: 12.6,
                   fontWeight: 550,
-                  color: '#18181B',
+                  color: 'var(--workspace-control-ink, #18181B)',
                 }}
               >
                 <SquarePen size={13.5} strokeWidth={1.9} />
-                <span>新建助理</span>
+                <span>{t('新建助理')}</span>
               </motion.button>
               {onNewGroup && <button type="button" onClick={onNewGroup} title="新建群聊 · Ctrl / ⌘ Shift N">
                 <UsersRound size={14} /><span>新建群聊</span>
@@ -446,7 +448,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   </div>
                 );
               })}
-              {conversations.length === 0 && <p className="conversation-list__empty">未找到匹配的会话</p>}
+              {conversations.length === 0 && <p className="conversation-list__empty">{t('未找到匹配的会话')}</p>}
             </nav>
 
             <div className="conversation-sidebar__dock">
@@ -460,10 +462,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   <Icon size={15} aria-hidden="true" />
                 </button>
               ))}
-              <a href="/configure#general" target="_blank" rel="noopener" title="通用设置"
-                aria-label="通用设置" onClick={onOpenSettings}>
+              <button type="button" title={t('通用设置')} aria-label={t('通用设置')} aria-haspopup="dialog" onClick={onOpenSettings}>
                 <Settings size={15} aria-hidden="true" />
-              </a>
+              </button>
               <button type="button" onClick={onOpenGallery} title="元素总览">
                 <LayoutGrid size={15} aria-hidden="true" />
               </button>

@@ -68,6 +68,7 @@ import {promptStatus} from './prompts.ts'
 import {previewModes} from './execution-prompts.ts'
 import {configurationSnapshot} from './configuration.ts'
 import {SettingsError,patchSchema} from './settings.ts'
+import {checkMcpConnection,editMcpConnection,discoverMcpConnection,removeMcpConnection} from './mcp-settings.ts'
 import {routerManagementPage} from './ui/router-management.ts'
 import {routerProactivePage} from './ui/router-proactive.ts'
 import {configurationPage} from './ui/configuration.ts'
@@ -89,7 +90,7 @@ import {listWorkbenchFiles,readWorkbenchFile} from './chat-workbench-files.ts'
 import {chatTerminalRequest,terminalPath} from './chat-terminal-http.ts'
 import {openWorkerPatch,sendWorkerPatch,revealLocalFile,revealRetainedDelivery,sendRetainedDelivery} from './chat-file-http.ts'
 import {heartbeatChange} from './heartbeat.ts'
-import {changeChatPersonalization,chatPersonalizationChange} from './chat-personalization.ts'
+import {chatPersonalization,changeChatPersonalization,chatPersonalizationChange} from './chat-personalization.ts'
 import {chatUploadLimits} from './chat-attachments.ts'
 import {BrowserError} from './browser-contract.ts'
 import {browserRequest} from './browser-http.ts'
@@ -101,6 +102,11 @@ import {viewQuerySchema,workspaceViewData} from './workspace-view-data.ts'
 const directModelChoice=z.object({backendId:z.string().min(1).max(100),model:z.string().trim().min(1).max(300).optional(),effort:effortSchema.nullable().optional()}).strict()
 const chatTimeZone = z.string().max(100).transform(value => validTimeZone(value) ? value : undefined).optional()
 const approvalIdSchema = z.union([z.string().uuid(),z.string().regex(/^permission:[a-f0-9]{64}$/)])
+
+function settingsAuthorizationPage(res:ServerResponse){
+  res.writeHead(200,{'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"})
+  res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>返回 Roppo 设置</title><main><h1>已回到 Roppo</h1><p>请关闭此页签，在设置面板查看授权结果。</p></main></html>')
+}
 
 export async function serve(runtime: Runtime,options:{configurationPreview?:boolean;createRuntime?:(config:Config,activationId?:string,startupSourceIds?:readonly string[])=>Runtime|Promise<Runtime>;pluginGitHub?:PluginGitHub;clientHome?:string;clientName?:string}={}) {
   const tokenPath = join(runtime.config.stateDir, 'access-token')
@@ -213,10 +219,12 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       const cookies=(req.headers.cookie??'').split(';').map(s=>s.trim()).filter(s=>s.startsWith(key+'='))
       const browserNonce=cookies.length===1?cookies[0]!.slice(key.length+1):undefined
       const relay=live && appKind!=='github' && runtime.communicationAccounts.browserRelay(appKind,requestOrigin,params)
+      const inSettings=appKind==='github' && runtime.github.oauth.returnsToSettings(requestOrigin,params)
       const ok=live && !relay && (appKind==='github'
         ? await runtime.github.oauth.callback(requestOrigin,params,browserNonce,(...args)=>runtime.github.completeOAuth(...args))
         : await runtime.communicationAccounts.callback(appKind,requestOrigin,params,browserNonce))
       if(ok)res.setHeader('set-cookie',communicationCookie(appKind,requestOrigin,'',0))
+      if(inSettings){settingsAuthorizationPage(res);return}
       res.writeHead(303,{location:relay||'/configure#connectors/apps'+(ok?'':'/auth-error'),'referrer-policy':'no-referrer'})
       res.end()
       return
@@ -224,8 +232,11 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     const officeConnector=/^\/api\/connectors\/(dingtalk|wecom|linear|notion)\/(setup(?:\/(?:start|apply))?|disconnect|callback)$/.exec(path)
     const callbackApp=officeConnector?.[2]==='callback'&&officeAppKinds.find(kind=>kind===officeConnector[1])
     if(callbackApp&&req.method==='GET'){
+      const params=new URL(req.url!,requestOrigin).searchParams
+      const inSettings=officeAuthorization.returnsToSettings(callbackApp,requestOrigin,params)
       if(!options.configurationPreview&&!stopping&&!unavailable)
-        officeAuthorization.callback(callbackApp,requestOrigin,new URL(req.url!,requestOrigin).searchParams)
+        officeAuthorization.callback(callbackApp,requestOrigin,params)
+      if(inSettings){settingsAuthorizationPage(res);return}
       res.writeHead(303,{location:'/configure#connectors','referrer-policy':'no-referrer',
         'content-security-policy':"default-src 'none'; frame-ancestors 'none'"})
       res.end()
@@ -416,12 +427,13 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(req.method!=='GET'){send(res,405,{code:'method_not_allowed'});return}
       const query=z.object({
         days:z.enum(['7','30']).default('7'),
+        overview:z.literal('year').optional(),
         timeZone:z.string().max(100).refine(isUsageTimeZone).default('UTC'),
       }).strict().safeParse(Object.fromEntries(new URL(req.url!,requestOrigin).searchParams))
       if(!query.success){send(res,400,{code:'usage_statistics_query_invalid'});return}
       res.setHeader('cache-control','no-store')
       try{
-        send(res,200,runtime.usage.statistics(query.data.days==='30'?30:7,query.data.timeZone))
+        send(res,200,runtime.usage.statistics(query.data.days==='30'?30:7,query.data.timeZone,Date.now(),query.data.overview==='year'))
       }catch{send(res,503,{code:'usage_statistics_unavailable'})}
       return
     }
@@ -507,12 +519,12 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         return
       }
       if(appKind==='github' && appRoute?.[2]==='start'){
-        z.object({}).strict().parse(input)
+        const {inSettings}=z.object({inSettings:z.boolean().optional()}).strict().parse(input)
         const initiatingRuntime=runtime
         const started=runtime.github.oauth.start(owner,requestOrigin,()=>{
           requireCurrentOperator(req)
           if(runtime!==initiatingRuntime || (account.status(req).user?.id??'local-operator')!==owner)throw new GithubError('auth_required')
-        })
+        },inSettings)
         res.setHeader('set-cookie',communicationCookie('github',requestOrigin,started.browserNonce,600))
         send(res,200,{url:started.url});return
       }
@@ -563,8 +575,8 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       const input=await operatorBody(req)
       const authorize=()=>requireCurrentOperator(req)
       if(app&&action==='setup/start'){
-        z.object({}).strict().parse(input)
-        send(res,200,officeAuthorization.start(app,requestOrigin,()=>requireApplyOperator(req)));return
+        const {inSettings}=z.object({inSettings:z.boolean().optional()}).strict().parse(input)
+        send(res,200,officeAuthorization.start(app,requestOrigin,()=>requireApplyOperator(req),inSettings));return
       }
       if(app&&action==='disconnect'){
         z.object({}).strict().parse(input)
@@ -841,6 +853,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           approvalMode:space.approvalMode,projects:runtime.chat.directProjects(),
           models:runtime.chat.directModels(undefined,owner),user:account.status(req).user,
           roppoRooms:true,
+          personalization:chatPersonalization(runtime.store,owner),
           tools:configuredConnections(runtime.config.toolConnections),
         });return
       }
@@ -1407,6 +1420,14 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     }
     if(path==='/agent-persona'&&req.method==='GET'){send(res,200,personaFiles(runtime,Object.fromEntries(new URL(req.url!,'http://localhost').searchParams)));return}
     if(path==='/agent-persona'&&req.method==='POST'){send(res,200,importPersonaFile(runtime,await body(req)));return}
+    if(req.method==='POST'&&(path==='/api/settings/mcp'||path==='/api/settings/mcp/check'||path==='/api/settings/mcp/discover'||path==='/api/settings/mcp/remove')){
+      if(!localDesktop||!browserOperator){send(res,403,{code:'local_host_required',error:'在本机已登录的浏览器中管理 MCP 连接。'});return}
+      const input=await operatorBody(req)
+      const result=path.endsWith('/check')?await checkMcpConnection(runtime,input)
+        :path.endsWith('/discover')?await discoverMcpConnection(runtime,input)
+        :path.endsWith('/remove')?removeMcpConnection(runtime,input):editMcpConnection(runtime,input)
+      send(res,200,result);return
+    }
     if(req.method==='GET'&&path==='/settings'){send(res,200,{current:runtime.settings.current(),history:runtime.settings.history()});return}
     if(req.method==='POST'&&path==='/settings'){
       const input=z.object({revision:z.number().int(),patch:z.unknown()}).strict().parse(await body(req))

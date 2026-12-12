@@ -76,7 +76,7 @@ export class ToolConnections {
     return this.sessions.listDeclared(this.host,this.key(id,connection),connection.config,()=>this.allowed(owner,id,connection),signal,connection.app)
   }
   private key(id:string,connection:AuthorizedConnection){return connection.app?'@office:'+connection.app.id:id}
-  inspect(id:string){return this.sessions.inspectConfigured(this.host,id)}
+  inspect(id:string,refresh=false){return this.sessions.inspectConfigured(this.host,id,refresh)}
   async permission(owner:WorkOwner,id:string,name:string){
     const connection=this.allowed(owner,id),{config,app}=connection
     const tool=(await this.tools(owner,id,connection,AbortSignal.any([this.shutdown.signal,AbortSignal.timeout(config.timeoutMs)]))).find(t=>t.name===name)

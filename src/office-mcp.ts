@@ -34,6 +34,7 @@ type Grant = z.infer<typeof grantSchema>
 type SavedGrant = { id: string; toolCount: number; checkedAt: number }
 const savedGrant = z.object({ id: z.string().uuid(), toolCount: z.number().int().positive(), checkedAt: z.number() })
 type Attempt = {
+  inSettings?: boolean
   state: string; redirect: string; deadline: number; controller: AbortController; authorize: () => void
   stage: 'preparing' | 'authorize' | 'checking' | 'failed'
   url?: string; code?: string; verifier?: string; client?: Grant['client']; tokens?: OAuthTokens;
@@ -233,14 +234,14 @@ export class OfficeAuthorization {
     return { status: attempt.stage }
   }
 
-  start(kind: OfficeAppKind, origin: string, authorize: () => void) {
+  start(kind: OfficeAppKind, origin: string, authorize: () => void, inSettings = false) {
     authorize()
     this.shutdown.signal.throwIfAborted()
     const redirect = origin + '/api/connectors/' + kind + '/callback'
     if (!isCallback(kind, redirect)) throw unavailable()
     this.attempts.get(kind)?.controller.abort()
     const attempt: Attempt = {
-      state: randomBytes(32).toString('base64url'), redirect, authorize, stage: 'preparing',
+      state: randomBytes(32).toString('base64url'), redirect, authorize, inSettings, stage: 'preparing',
       deadline: Date.now() + 10 * 60_000, controller: new AbortController(), client: this.host().clientRegistration(kind, redirect),
     }
     this.attempts.set(kind, attempt)
@@ -270,6 +271,11 @@ export class OfficeAuthorization {
     if (this.attempts.get(kind) !== attempt) return
     attempt.controller.abort()
     this.attempts.set(kind, { ...attempt, stage: 'failed', code, url: undefined, client: undefined, tokens: undefined, verifier: undefined, discovery: undefined })
+  }
+
+  returnsToSettings(kind:OfficeAppKind, origin:string, params:URLSearchParams) {
+    const attempt=this.attempts.get(kind)
+    return !!attempt?.inSettings && new URL(attempt.redirect).origin===origin && params.get('state')===attempt.state
   }
 
   callback(kind: OfficeAppKind, origin: string, params: URLSearchParams) {

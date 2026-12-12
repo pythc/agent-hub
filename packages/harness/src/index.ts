@@ -85,7 +85,7 @@ export { findTools, toolSummary, definitionJson } from './tools/catalog.js'
 export { resultMetadata } from './tools/results.js'
 
 export { schemaCompiler as createToolSchemaCompiler, schemaError as toolSchemaError } from './runtime/registry.js'
-export { openMcpCatalog, type McpAction, type McpCatalog, type McpCatalogOptions, type McpTransport } from './connectors/mcp-session.js'
+export { discoverMcpToolNames, openMcpCatalog, type McpAction, type McpCatalog, type McpCatalogOptions, type McpTransport } from './connectors/mcp-session.js'
 export { ConnectorReceipts, type ConnectorReceipt, type ConnectorReceiptStore } from './connectors/receipts.js'
 export { openScopedMcp, discoverConnectorTools, type ScopedMcp, type McpBinding, type CatalogSelection } from './connectors/scoped-mcp.js'
 export { createHostedToolSurface, type HostedSurfaceOptions } from './tools/hosted-surface.js'

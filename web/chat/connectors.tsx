@@ -3,7 +3,7 @@ import { WorkspaceTransportOwner } from './workspace-context.tsx'
 import { ConnectionAccess } from './connection-access.tsx'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, Check, ChevronRight, LoaderCircle, Search } from 'lucide-react'
-import { renderSVG } from 'uqr'
+import { connectorQr } from './connector-qr.ts'
 import { Button, CheckField, ChoiceGroup, Dialog, TextField } from '../ui'
 import type { FeishuPairingView } from '../../src/feishu-pairing.ts'
 import type { OfficePairingView } from '../../src/office-bot-pairing.ts'
@@ -455,7 +455,7 @@ function FeishuDialog({ open, close, finish, L }: { open: boolean; close: () => 
   const groups = view.stage === 'groups' ? view : undefined
   const approvalUrl = view.stage === 'scan' ? view.url : undefined
   const qrImage = useMemo(() => approvalUrl
-    ? 'data:image/svg+xml,' + encodeURIComponent(renderSVG(approvalUrl, { pixelSize: 4, border: 4 }))
+    ? connectorQr(approvalUrl)
     : undefined, [approvalUrl])
   const matching = groups?.groups.filter(group => group.label.toLocaleLowerCase().includes(groupQuery.trim().toLocaleLowerCase()))
   const message = problem || (view.stage === 'failed' ? view.code : '')
@@ -561,7 +561,7 @@ function OfficeBotDialog({ input, L, close, finish }: {
   const restart = (reset = false) => { setCopied(false); setAttempt(value => ({ index: value.index + 1, reset })) }
   const groups = view.stage === 'groups' ? view : undefined
   const qr = view.stage === 'scan' ? view.qrUrl : ''
-  const image = useMemo(() => qr ? 'data:image/svg+xml,' + encodeURIComponent(renderSVG(qr, { pixelSize: 4, border: 4 })) : undefined, [qr])
+  const image = useMemo(() => qr ? connectorQr(qr) : undefined, [qr])
   const error = problem || (view.stage === 'failed' ? view.code : '')
   const save = async () => {
     if (!groups) return

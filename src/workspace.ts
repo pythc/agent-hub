@@ -43,7 +43,7 @@ export async function prepareWorkspace(config: Config, source: SourceConfig, tic
   if (existsSync(directory)) return directory
   const root = (await exec('git', ['rev-parse', '--show-toplevel'], { cwd: source.cwd, encoding: 'utf8',signal,timeout:10000 })).stdout.trim()
   if (realpathSync(root) !== realpathSync(source.cwd)) throw new Error('Writable Git source cwd must be the repository root; use workspace.mode=directory for non-Git tasks')
-  await exec('git', ['worktree', 'add', '-b', 'superagent/' + basename(directory), directory, head], { cwd: root,signal,timeout:60000 })
+  await exec('git', ['worktree', 'add', '-b', (config.delivery?.branchPrefix ?? 'superagent/') + basename(directory), directory, head], { cwd: root,signal,timeout:60000 })
   return directory
 }
 

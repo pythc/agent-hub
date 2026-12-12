@@ -38,6 +38,17 @@ export interface ProjectEntry {
   cwd: string;
   sandbox?: 'read-only' | 'workspace-write';
 }
+export interface ChatPreferences {
+  name: string;
+  purpose: 'general' | 'writing' | 'research' | 'coding' | 'planning';
+  appearance: 'classic' | 'sage' | 'blue' | 'clay' | 'stone';
+  style: 'warm' | 'direct' | 'detailed';
+}
+export interface ChatPersonalization {
+  revision: number;
+  preferences?: ChatPreferences;
+}
+
 export interface Bootstrap {
   conversations: Conversation[];
   roppoRooms?: boolean;
@@ -45,6 +56,7 @@ export interface Bootstrap {
   approvalMode: ApprovalMode;
   projects: ProjectEntry[];
   models: ModelEntry[];
+  personalization?: ChatPersonalization;
   user?: { displayName: string };
   tools: Array<{ id: string; label: string; enabled: boolean; transport: string }>;
 }

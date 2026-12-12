@@ -1,3 +1,4 @@
+import {canPublishBranch,commitSubject} from './delivery-branch.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import {isRepositorySource} from './repository-source.ts'
@@ -25,7 +26,7 @@ async function draft(runtime:Runtime,id:string,sourceId:string,title:string,body
   if(!source.code.remotes.includes(origin))throw Error('Worktree remote does not match the configured source')
   if(!pushUrls.length||pushUrls.some(url=>!source.code.remotes.includes(url)))throw Error('Push destination does not match the configured source')
   const branch=await git('branch','--show-current')
-  if(!/^superagent\/[a-z0-9-]+$/.test(branch))throw Error('Delivery requires an isolated superagent branch')
+  if(!canPublishBranch(runtime.store,id,branch,runtime.config.delivery))throw Error('Delivery requires an isolated superagent branch outside protected branches')
   if(approved&&(branch!==approved.branch||await git('rev-parse','HEAD')!==approved.sha||!!(await git('status','--porcelain'))))throw Error('The approved Git branch or commit changed')
   const key=id+':'+branch
   const saved=runtime.store.get<any>('pr-delivery',key)
@@ -42,7 +43,7 @@ async function draft(runtime:Runtime,id:string,sourceId:string,title:string,body
       const stats=await git('diff','--cached','--numstat')
       const lines=stats.split('\n').reduce((sum,line)=>sum+line.split('\t').slice(0,2).reduce((n,v)=>n+(v==='-'?10000:Number(v)),0),0)
       if(lines>runtime.config.delivery.maxDraftLines)throw Error('Draft delivery exceeds configured changed-line limit')
-      await git('-c','user.name='+runtime.config.delivery.commitName,'-c','user.email='+runtime.config.delivery.commitEmail,'-c','commit.gpgsign=false','commit','-m',title)
+      await git('-c','user.name='+runtime.config.delivery.commitName,'-c','user.email='+runtime.config.delivery.commitEmail,'-c','commit.gpgsign=false','commit','-m',commitSubject(title,runtime.config.delivery.commitStyle))
     }
     assertLive()
     const sha=await git('rev-parse','HEAD')

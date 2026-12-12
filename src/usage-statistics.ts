@@ -1,5 +1,5 @@
 import { normalizeUsage } from './model-usage.ts'
-import type { ModelUsageVolume, UsageDay, UsagePeriod, UsageStatistics, UsageVolume } from './usage-contract.ts'
+import type { ModelUsageVolume, UsageDay, UsagePeriod, UsageStatistics, UsageVolume, UsageOverview, UsageDetail } from './usage-contract.ts'
 import type { UsageRecord } from './usage-ledger.ts'
 
 export function isUsageTimeZone(value: string): boolean {
@@ -13,7 +13,7 @@ export function isUsageTimeZone(value: string): boolean {
 
 const dayMs = 86_400_000
 
-export function usageCalendar(period: UsagePeriod, timeZone: string, now: number) {
+export function usageCalendar(period: UsagePeriod | 365, timeZone: string, now: number) {
   const formatter = new Intl.DateTimeFormat('en', {timeZone, year: 'numeric', month: '2-digit', day: '2-digit'})
   const localDate = (at: number) => {
     const parts = Object.fromEntries(formatter.formatToParts(at).map(part => [part.type, part.value]))
@@ -102,4 +102,55 @@ export function aggregateUsage(records: UsageRecord[], calendar: ReturnType<type
     }),
     models: [...models.values()],
   }
+}
+
+/** A single calendar for the heatmap and both trend windows. Never expose raw call identifiers. */
+export function usageOverview(records: UsageRecord[], calendar: ReturnType<typeof usageCalendar>, period: UsagePeriod = 30): UsageStatistics {
+  const lastMonth = calendar.dates.slice(-period)
+  const activity = new Map(calendar.dates.map(date => [date, {date, ...emptyVolume()}]))
+  const details = new Map(lastMonth.map(date => [date, new Map<string, UsageDetail>()]))
+  let longestTurnMs: number | null = null
+  const recent: UsageRecord[] = []
+  for (const record of records) {
+    if (!Number.isFinite(record.at) || record.at < calendar.since || record.at > calendar.now) continue
+    const date = calendar.localDate(record.at)
+    const day = activity.get(date)
+    if (!day) continue
+    const volume = callVolume(record)
+    addVolume(day, volume)
+    if (record.purpose === 'direct' && record.endedAt != null &&
+        record.endedAt >= record.at && record.endedAt <= calendar.now)
+      longestTurnMs = Math.max(longestTurnMs ?? 0, record.endedAt - record.at)
+    const group = details.get(date)
+    if (!group) continue
+    recent.push(record)
+    const model = record.model?.trim().slice(0, 200) || null
+    const backend = record.backend?.slice(0, 120) || null
+    const purpose = record.purpose ?? 'auxiliary'
+    const key = JSON.stringify([model, backend, purpose])
+    const row = group.get(key) ?? {model, backend, purpose, calls:0, total:null, cached:0, input:0, output:0, unsplit:0}
+    row.calls++
+    if (volume.tokens) {
+      const cached = Object.values(record.steps ?? {}).reduce((sum, step) => {
+        const u = normalizeUsage(step)
+        return sum + Math.min(u?.cachedInputTokens ?? 0, u?.inputTokens ?? 0)
+      }, 0)
+      const hit = Math.min(cached, volume.tokens.input)
+      row.cached += hit
+      row.input += volume.tokens.input - hit
+      row.output += volume.tokens.output
+      row.unsplit += volume.tokens.unsplit
+      row.total = (row.total ?? 0) + volume.tokens.total
+    }
+    group.set(key, row)
+  }
+  const overview: UsageOverview = {
+    activity: [...activity.values()].map(day => {
+      safeVolume(day)
+      return {date: day.date, calls: day.calls, tokens: day.tokens?.total ?? null}
+    }),
+    longestTurnMs,
+    breakdown: Object.fromEntries([...details].map(([date, groups]) => [date, [...groups.values()]])),
+  }
+  return {...aggregateUsage(recent, {...calendar, dates:lastMonth}), overview}
 }

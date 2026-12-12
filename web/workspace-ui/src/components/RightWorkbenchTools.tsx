@@ -119,13 +119,13 @@ export const GrokFileManagerView: React.FC<{
               padding: '6px 8px',
               paddingLeft: 8 + depth * 13,
               borderRadius: 9,
-              background: isCurrent ? '#EFEFF2' : 'transparent',
+              background: isCurrent ? 'var(--workspace-control-hover, #EFEFF2)' : 'transparent',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
               fontSize: 12,
               fontWeight: isCurrent ? 600 : 450,
-              color: isCurrent ? '#18181B' : '#3F3F46',
+              color: isCurrent ? 'var(--workspace-control-ink, #18181B)' : 'var(--workspace-control-ink, #3F3F46)',
               textAlign: 'left',
             }}
           >
@@ -181,9 +181,9 @@ export const GrokFileManagerView: React.FC<{
       {showTree && (
         <div
           style={{
-            border: '1px solid #EFEFF2',
+            border: '1px solid var(--workspace-border, #EFEFF2)',
             borderRadius: 15,
-            background: '#FFFFFF',
+            background: 'var(--workspace-control, #FFFFFF)',
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
@@ -203,13 +203,13 @@ export const GrokFileManagerView: React.FC<{
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="筛选文件"
-              style={{ flex: 1, fontSize: 12, color: '#18181B' }}
+              style={{ flex: 1, fontSize: 12, color: 'var(--workspace-control-ink, #18181B)' }}
             />
             <button
               type="button"
               title="刷新文件"
               onClick={() => setQuery('')}
-              style={{ color: '#71717A', display: 'inline-flex' }}
+              style={{ color: 'var(--workspace-subtle, #71717A)', display: 'inline-flex' }}
             >
               <RefreshCw size={12.5} />
             </button>
@@ -226,9 +226,9 @@ export const GrokFileManagerView: React.FC<{
       {showReader && (
         <div
           style={{
-            border: '1px solid #EFEFF2',
+            border: '1px solid var(--workspace-border, #EFEFF2)',
             borderRadius: 15,
-            background: '#FFFFFF',
+            background: 'var(--workspace-control, #FFFFFF)',
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
@@ -267,8 +267,8 @@ export const GrokFileManagerView: React.FC<{
                         display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        color: '#52525B',
-                        background: '#EFEFF2',
+                        color: 'var(--workspace-subtle, #52525B)',
+                        background: 'var(--workspace-control-hover, #EFEFF2)',
                       }}
                     >
                       <ChevronLeft size={14} />
@@ -279,7 +279,7 @@ export const GrokFileManagerView: React.FC<{
                     style={{
                       fontSize: 12,
                       fontWeight: 600,
-                      color: '#18181B',
+                      color: 'var(--workspace-control-ink, #18181B)',
                       fontFamily: 'SF Mono, ui-monospace, monospace',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
@@ -304,9 +304,9 @@ export const GrokFileManagerView: React.FC<{
                       padding: '0 8px',
                       borderRadius: 999,
                       border: '1px solid #E4E4EA',
-                      background: '#FFFFFF',
+                      background: 'var(--workspace-control, #FFFFFF)',
                       fontSize: 11,
-                      color: '#3F3F46',
+                      color: 'var(--workspace-control-ink, #3F3F46)',
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: 4,
@@ -351,7 +351,7 @@ export const GrokFileManagerView: React.FC<{
                     style={{
                       display: 'flex',
                       padding: '0 12px',
-                      color: '#27272A',
+                      color: 'var(--workspace-control-ink, #27272A)',
                     }}
                   >
                     <span
@@ -613,10 +613,10 @@ export const GrokTerminalView: React.FC<{
                 height: 27,
                 padding: '0 9px',
                 borderRadius: 999,
-                border: '1px solid #E6E6EC',
-                background: '#F7F7F9',
+                border: '1px solid var(--workspace-border, #E6E6EC)',
+                background: 'var(--workspace-control, #F7F7F9)',
                 fontSize: 11.5,
-                color: '#18181B',
+                color: 'var(--workspace-control-ink, #18181B)',
               }}
             >
               {sessions.map((s) => (
@@ -635,9 +635,9 @@ export const GrokTerminalView: React.FC<{
               height: 27,
               padding: '0 9px',
               borderRadius: 999,
-              border: '1px solid #E6E6EC',
-              background: historyMode ? '#18181B' : '#FFFFFF',
-              color: historyMode ? '#FFFFFF' : '#52525B',
+              border: '1px solid var(--workspace-border, #E6E6EC)',
+              background: historyMode ? '#18181B' : 'var(--workspace-control, #FFFFFF)',
+              color: historyMode ? '#FFFFFF' : 'var(--workspace-subtle, #52525B)',
               display: 'inline-flex',
               alignItems: 'center',
               gap: 4,
@@ -662,9 +662,9 @@ export const GrokTerminalView: React.FC<{
                 width: 27,
                 height: 27,
                 borderRadius: 999,
-                border: '1px solid #E6E6EC',
-                background: '#FFFFFF',
-                color: '#52525B',
+                border: '1px solid var(--workspace-border, #E6E6EC)',
+                background: 'var(--workspace-control, #FFFFFF)',
+                color: 'var(--workspace-subtle, #52525B)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -681,10 +681,10 @@ export const GrokTerminalView: React.FC<{
         <div
           style={{
             flex: 1,
-            border: '1px solid #EFEFF2',
+            border: '1px solid var(--workspace-border, #EFEFF2)',
             borderRadius: 15,
             padding: 12,
-            background: '#FFFFFF',
+            background: 'var(--workspace-control, #FFFFFF)',
             display: 'flex',
             flexDirection: 'column',
             gap: 10,
@@ -700,7 +700,7 @@ export const GrokTerminalView: React.FC<{
               border: '1px solid #E4E4EA',
               fontSize: 12,
               fontFamily: 'SF Mono, ui-monospace, monospace',
-              color: '#18181B',
+              color: 'var(--workspace-control-ink, #18181B)',
             }}
           >
             {jobs.map((j) => (
@@ -732,8 +732,8 @@ export const GrokTerminalView: React.FC<{
               padding: '10px 11px',
               borderRadius: 11,
               background: '#FAFAFC',
-              border: '1px solid #EFEFF2',
-              color: '#27272A',
+              border: '1px solid var(--workspace-border, #EFEFF2)',
+              color: 'var(--workspace-control-ink, #27272A)',
               fontSize: 11.5,
               lineHeight: 1.6,
               fontFamily: 'SF Mono, ui-monospace, monospace',
@@ -749,7 +749,7 @@ export const GrokTerminalView: React.FC<{
               alignItems: 'center',
               justifyContent: 'space-between',
               fontSize: 11.2,
-              color: '#71717A',
+              color: 'var(--workspace-subtle, #71717A)',
             }}
           >
             <span>{selectedJob.exitCode !== undefined ? '退出码 ' + selectedJob.exitCode : ''}</span>
@@ -1021,12 +1021,12 @@ export const GrokFileDiffView: React.FC<{
         style={{
           padding: '8px 12px',
           borderRadius: 13,
-          background: '#F6F6F8',
+          background: 'var(--workspace-control, #F6F6F8)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           fontSize: 12,
-          color: '#3F3F46',
+          color: 'var(--workspace-control-ink, #3F3F46)',
         }}
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 550 }}>
@@ -1073,9 +1073,9 @@ export const GrokFileDiffView: React.FC<{
           <div
             key={d.file}
             style={{
-              border: '1px solid #EFEFF2',
+              border: '1px solid var(--workspace-border, #EFEFF2)',
               borderRadius: 15,
-              background: '#FFFFFF',
+              background: 'var(--workspace-control, #FFFFFF)',
               overflow: 'hidden',
             }}
           >
@@ -1083,7 +1083,7 @@ export const GrokFileDiffView: React.FC<{
               style={{
                 padding: '8px 10px',
                 background: '#FAFAFB',
-                borderBottom: isCollapsed ? 'none' : '1px solid #EFEFF2',
+                borderBottom: isCollapsed ? 'none' : '1px solid var(--workspace-border, #EFEFF2)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -1118,7 +1118,7 @@ export const GrokFileDiffView: React.FC<{
                   style={{
                     fontSize: 12,
                     fontWeight: 600,
-                    color: '#18181B',
+                    color: 'var(--workspace-control-ink, #18181B)',
                     fontFamily: 'SF Mono, ui-monospace, monospace',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
@@ -1142,9 +1142,9 @@ export const GrokFileDiffView: React.FC<{
                     width: 25,
                     height: 25,
                     borderRadius: 8,
-                    border: '1px solid #E6E6EC',
-                    background: isSplit ? '#18181B' : '#FFFFFF',
-                    color: isSplit ? '#FFFFFF' : '#52525B',
+                    border: '1px solid var(--workspace-border, #E6E6EC)',
+                    background: isSplit ? '#18181B' : 'var(--workspace-control, #FFFFFF)',
+                    color: isSplit ? '#FFFFFF' : 'var(--workspace-subtle, #52525B)',
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -1183,9 +1183,9 @@ export const GrokFileDiffView: React.FC<{
                     width: 25,
                     height: 25,
                     borderRadius: 8,
-                    border: '1px solid #E6E6EC',
-                    background: '#FFFFFF',
-                    color: '#52525B',
+                    border: '1px solid var(--workspace-border, #E6E6EC)',
+                    background: 'var(--workspace-control, #FFFFFF)',
+                    color: 'var(--workspace-subtle, #52525B)',
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -1248,13 +1248,13 @@ export const GrokFileDiffView: React.FC<{
                         <div
                           style={{
                             padding: '1px 8px',
-                            borderRight: '1px solid #EFEFF2',
+                            borderRight: '1px solid var(--workspace-border, #EFEFF2)',
                             background:
                               pair.left?.kind === 'del'
                                 ? 'rgba(239,68,68,0.08)'
                                 : 'transparent',
                             color:
-                              pair.left?.kind === 'del' ? '#991B1B' : '#3F3F46',
+                              pair.left?.kind === 'del' ? '#991B1B' : 'var(--workspace-control-ink, #3F3F46)',
                             whiteSpace: 'pre-wrap',
                             wordBreak: 'break-word',
                           }}
@@ -1272,7 +1272,7 @@ export const GrokFileDiffView: React.FC<{
                                 ? 'rgba(16,185,129,0.09)'
                                 : 'transparent',
                             color:
-                              pair.right?.kind === 'add' ? '#065F46' : '#3F3F46',
+                              pair.right?.kind === 'add' ? '#065F46' : 'var(--workspace-control-ink, #3F3F46)',
                             whiteSpace: 'pre-wrap',
                             wordBreak: 'break-word',
                           }}
@@ -1304,7 +1304,7 @@ export const GrokFileDiffView: React.FC<{
                               ? '#065F46'
                               : ln.kind === 'del'
                                 ? '#991B1B'
-                                : '#3F3F46',
+                                : 'var(--workspace-control-ink, #3F3F46)',
                           whiteSpace: 'pre',
                         }}
                       >
@@ -1496,10 +1496,10 @@ export const GrokBrowserView: React.FC<{
                 height: 25,
                 padding: '0 8px',
                 borderRadius: 999,
-                background: active ? '#EFEFF2' : '#F8F8FA',
+                background: active ? 'var(--workspace-control-hover, #EFEFF2)' : '#F8F8FA',
                 fontSize: 11.2,
                 fontWeight: active ? 600 : 450,
-                color: active ? '#18181B' : '#71717A',
+                color: active ? 'var(--workspace-control-ink, #18181B)' : 'var(--workspace-subtle, #71717A)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 5,
@@ -1550,8 +1550,8 @@ export const GrokBrowserView: React.FC<{
             width: 24,
             height: 24,
             borderRadius: 999,
-            background: '#F4F4F6',
-            color: '#52525B',
+            background: 'var(--workspace-control-hover, #F4F4F6)',
+            color: 'var(--workspace-subtle, #52525B)',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1577,8 +1577,8 @@ export const GrokBrowserView: React.FC<{
             width: 26,
             height: 26,
             borderRadius: 999,
-            background: '#F4F4F6',
-            color: (live ? !browser.session : cur.idx === 0) ? '#C4C4CC' : '#3F3F46',
+            background: 'var(--workspace-control-hover, #F4F4F6)',
+            color: (live ? !browser.session : cur.idx === 0) ? '#C4C4CC' : 'var(--workspace-control-ink, #3F3F46)',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1594,8 +1594,8 @@ export const GrokBrowserView: React.FC<{
             width: 26,
             height: 26,
             borderRadius: 999,
-            background: '#F4F4F6',
-            color: (live ? !browser.session : cur.idx >= cur.history.length - 1) ? '#C4C4CC' : '#3F3F46',
+            background: 'var(--workspace-control-hover, #F4F4F6)',
+            color: (live ? !browser.session : cur.idx >= cur.history.length - 1) ? '#C4C4CC' : 'var(--workspace-control-ink, #3F3F46)',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1610,8 +1610,8 @@ export const GrokBrowserView: React.FC<{
             width: 26,
             height: 26,
             borderRadius: 999,
-            background: '#F4F4F6',
-            color: '#3F3F46',
+            background: 'var(--workspace-control-hover, #F4F4F6)',
+            color: 'var(--workspace-control-ink, #3F3F46)',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1627,10 +1627,10 @@ export const GrokBrowserView: React.FC<{
             height: 28,
             padding: '0 11px',
             borderRadius: 999,
-            background: '#F6F6F8',
-            border: '1px solid #ECECF0',
+            background: 'var(--workspace-control, #F6F6F8)',
+            border: '1px solid var(--workspace-border, #ECECF0)',
             fontSize: 11.8,
-            color: '#18181B',
+            color: 'var(--workspace-control-ink, #18181B)',
           }}
         />
         <button
@@ -1640,8 +1640,8 @@ export const GrokBrowserView: React.FC<{
             height: 28,
             padding: '0 10px',
             borderRadius: 999,
-            background: userControl ? '#18181B' : '#F4F4F6',
-            color: userControl ? '#FFFFFF' : '#3F3F46',
+            background: userControl ? '#18181B' : 'var(--workspace-control-hover, #F4F4F6)',
+            color: userControl ? '#FFFFFF' : 'var(--workspace-control-ink, #3F3F46)',
             fontSize: 11.2,
             fontWeight: 500,
             display: 'inline-flex',
@@ -1660,8 +1660,8 @@ export const GrokBrowserView: React.FC<{
         style={{
           flex: 1,
           borderRadius: 16,
-          border: '1px solid #EFEFF2',
-          background: '#FFFFFF',
+          border: '1px solid var(--workspace-border, #EFEFF2)',
+          background: 'var(--workspace-control, #FFFFFF)',
           padding: 16,
           display: 'flex',
           flexDirection: 'column',
@@ -1692,7 +1692,7 @@ export const GrokBrowserView: React.FC<{
           </button>
         </div>
 
-        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600, color: '#18181B' }}>
+        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600, color: 'var(--workspace-control-ink, #18181B)' }}>
           {pageData.title}
         </h3>
         {live && browser.session && (
@@ -1733,7 +1733,7 @@ export const GrokBrowserView: React.FC<{
             }}
           />
         )}
-        {pageData.summary && <p style={{ margin: 0, fontSize: 12.6, color: '#52525B', lineHeight: 1.6 }}>
+        {pageData.summary && <p style={{ margin: 0, fontSize: 12.6, color: 'var(--workspace-subtle, #52525B)', lineHeight: 1.6 }}>
           {pageData.summary}
         </p>}
         <ul
@@ -1744,7 +1744,7 @@ export const GrokBrowserView: React.FC<{
             flexDirection: 'column',
             gap: 5,
             fontSize: 12.2,
-            color: '#3F3F46',
+            color: 'var(--workspace-control-ink, #3F3F46)',
             lineHeight: 1.55,
           }}
         >
@@ -1765,7 +1765,7 @@ export const GrokBrowserView: React.FC<{
                 border: '1px solid #E4E4EA',
                 background: '#FAFAFB',
                 fontSize: 11.6,
-                color: '#18181B',
+                color: 'var(--workspace-control-ink, #18181B)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 4,
@@ -1801,7 +1801,7 @@ export const GrokCheckpointsView: React.FC<{
         style={{
           padding: '32px 16px',
           borderRadius: 15,
-          border: '1px solid #EFEFF2',
+          border: '1px solid var(--workspace-border, #EFEFF2)',
           textAlign: 'center',
           fontSize: 12.4,
           color: '#8E8E95',
@@ -1841,9 +1841,9 @@ export const GrokCheckpointsView: React.FC<{
     <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
       <div
         style={{
-          border: '1px solid #EFEFF2',
+          border: '1px solid var(--workspace-border, #EFEFF2)',
           borderRadius: 15,
-          background: '#FFFFFF',
+          background: 'var(--workspace-control, #FFFFFF)',
           padding: '6px 8px',
           display: 'flex',
         }}
@@ -1877,7 +1877,7 @@ export const GrokCheckpointsView: React.FC<{
                   <path
                     d={d}
                     fill="none"
-                    stroke={node.lane === 0 ? '#18181B' : '#A1A1AA'}
+                    stroke={node.lane === 0 ? 'var(--workspace-control-ink, #18181B)' : '#A1A1AA'}
                     strokeWidth={node.lane === 0 ? 1.6 : 1.3}
                     strokeDasharray={node.lane > 0 ? '3 2' : undefined}
                   />
@@ -1889,9 +1889,9 @@ export const GrokCheckpointsView: React.FC<{
                   fill={
                     node.lane === 0
                       ? i === nodes.length - 1
-                        ? '#18181B'
-                        : '#52525B'
-                      : '#FFFFFF'
+                        ? 'var(--workspace-control-ink, #18181B)'
+                        : 'var(--workspace-subtle, #52525B)'
+                      : 'var(--workspace-control, #FFFFFF)'
                   }
                   stroke="#18181B"
                   strokeWidth={node.lane > 0 ? 1.5 : 0}
@@ -1917,7 +1917,7 @@ export const GrokCheckpointsView: React.FC<{
                     display: 'flex',
                     alignItems: 'center',
                     gap: 7,
-                    color: '#52525B',
+                    color: 'var(--workspace-subtle, #52525B)',
                     fontSize: 12,
                   }}
                 >
@@ -1956,7 +1956,7 @@ export const GrokCheckpointsView: React.FC<{
                   textAlign: 'left',
                 }}
               >
-                <span style={{ color: '#71717A', flexShrink: 0 }}>
+                <span style={{ color: 'var(--workspace-subtle, #71717A)', flexShrink: 0 }}>
                   {cp.kind === 'edit' ? (
                     <FileCode2 size={13} />
                   ) : cp.kind === 'tool' ? (
@@ -1971,7 +1971,7 @@ export const GrokCheckpointsView: React.FC<{
                     minWidth: 0,
                     fontSize: 12.2,
                     fontWeight: isSel ? 600 : 450,
-                    color: '#18181B',
+                    color: 'var(--workspace-control-ink, #18181B)',
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
@@ -1994,9 +1994,9 @@ export const GrokCheckpointsView: React.FC<{
       {activeCp && (
         <div
           style={{
-            border: '1px solid #EFEFF2',
+            border: '1px solid var(--workspace-border, #EFEFF2)',
             borderRadius: 15,
-            background: '#FFFFFF',
+            background: 'var(--workspace-control, #FFFFFF)',
             padding: 13,
             display: 'flex',
             flexDirection: 'column',
@@ -2004,7 +2004,7 @@ export const GrokCheckpointsView: React.FC<{
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <strong style={{ fontSize: 12.8, color: '#18181B' }}>
+            <strong style={{ fontSize: 12.8, color: 'var(--workspace-control-ink, #18181B)' }}>
               {activeCp.speaker ||
                 (activeCp.kind === 'edit'
                   ? '文件改动'
@@ -2019,11 +2019,11 @@ export const GrokCheckpointsView: React.FC<{
               })}
             </span>
           </div>
-          <p style={{ margin: 0, fontSize: 12.2, color: '#52525B', lineHeight: 1.55 }}>
+          <p style={{ margin: 0, fontSize: 12.2, color: 'var(--workspace-subtle, #52525B)', lineHeight: 1.55 }}>
             {activeCp.text}
           </p>
           {activeCp.files && activeCp.files.length > 0 && (
-            <div style={{ fontSize: 11.2, color: '#71717A', fontFamily: 'SF Mono, ui-monospace, monospace' }}>
+            <div style={{ fontSize: 11.2, color: 'var(--workspace-subtle, #71717A)', fontFamily: 'SF Mono, ui-monospace, monospace' }}>
               {activeCp.files.join(' · ')}
             </div>
           )}
@@ -2121,15 +2121,15 @@ export const GrokContextUsageView: React.FC<{
     const comp = usage.composition;
     if (!comp || subActor) {
       return [
-        { id: 'input', label: '模型上报输入', value: displayUsed ?? 0, color: '#18181B' },
+        { id: 'input', label: '模型上报输入', value: displayUsed ?? 0, color: 'var(--workspace-control-ink, #18181B)' },
         ...(displayCap > 0 ? [{ id: 'free', label: '剩余窗口', value: remaining, color: '#E6E6EB' }] : []),
       ];
     }
     return [
-      { id: 'system', label: '系统提示词', value: comp.system, color: '#18181B' },
-      { id: 'tools', label: '工具与 MCP', value: comp.tools, color: '#3F3F46' },
-      { id: 'memory', label: '记忆', value: comp.memory, color: '#71717A' },
-      { id: 'conversation', label: '对话历史', value: comp.conversation, color: '#52525B' },
+      { id: 'system', label: '系统提示词', value: comp.system, color: 'var(--workspace-control-ink, #18181B)' },
+      { id: 'tools', label: '工具与 MCP', value: comp.tools, color: 'var(--workspace-control-ink, #3F3F46)' },
+      { id: 'memory', label: '记忆', value: comp.memory, color: 'var(--workspace-subtle, #71717A)' },
+      { id: 'conversation', label: '对话历史', value: comp.conversation, color: 'var(--workspace-subtle, #52525B)' },
       { id: 'attachments', label: '附件引用', value: comp.attachments, color: '#A1A1AA' },
       { id: 'tool-output', label: '工具输出', value: comp.toolOutput, color: '#8E8E98' },
       { id: 'reasoning', label: '推理', value: comp.reasoning, color: '#63636D' },
@@ -2147,10 +2147,10 @@ export const GrokContextUsageView: React.FC<{
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div
         style={{
-          border: '1px solid #EFEFF2',
+          border: '1px solid var(--workspace-border, #EFEFF2)',
           borderRadius: 16,
           padding: 14,
-          background: '#FFFFFF',
+          background: 'var(--workspace-control, #FFFFFF)',
           display: 'flex',
           flexDirection: 'column',
           gap: 11,
@@ -2165,7 +2165,7 @@ export const GrokContextUsageView: React.FC<{
             position: 'relative',
           }}
         >
-          <span style={{ fontSize: 12.2, fontWeight: 600, color: '#18181B', fontFamily: 'SF Mono, ui-monospace, monospace' }}>
+          <span style={{ fontSize: 12.2, fontWeight: 600, color: 'var(--workspace-control-ink, #18181B)', fontFamily: 'SF Mono, ui-monospace, monospace' }}>
             {subActor ? subActor.model : usage.model}
           </span>
           <button
@@ -2173,8 +2173,8 @@ export const GrokContextUsageView: React.FC<{
             onClick={() => setActorMenuOpen((v) => !v)}
             style={{
               fontSize: 11.4,
-              color: '#3F3F46',
-              background: '#F4F4F6',
+              color: 'var(--workspace-control-ink, #3F3F46)',
+              background: 'var(--workspace-control-hover, #F4F4F6)',
               padding: '3px 10px',
               borderRadius: 999,
               display: 'inline-flex',
@@ -2192,8 +2192,8 @@ export const GrokContextUsageView: React.FC<{
                 right: 0,
                 top: 29,
                 width: 175,
-                background: '#FFFFFF',
-                border: '1px solid #E6E6EC',
+                background: 'var(--workspace-control, #FFFFFF)',
+                border: '1px solid var(--workspace-border, #E6E6EC)',
                 borderRadius: 12,
                 padding: 4,
                 boxShadow: 'var(--shadow-popover)',
@@ -2217,7 +2217,7 @@ export const GrokContextUsageView: React.FC<{
                     justifyContent: 'space-between',
                     fontSize: 11.8,
                     background: a.id === activeActor.id ? '#F3F3F6' : 'transparent',
-                    color: '#18181B',
+                    color: 'var(--workspace-control-ink, #18181B)',
                   }}
                 >
                   <span>{a.name}</span>
@@ -2233,14 +2233,14 @@ export const GrokContextUsageView: React.FC<{
         </div>
 
         <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-          <strong style={{ fontSize: 14, color: '#18181B', fontVariantNumeric: 'tabular-nums' }}>
+          <strong style={{ fontSize: 14, color: 'var(--workspace-control-ink, #18181B)', fontVariantNumeric: 'tabular-nums' }}>
             {displayUsed != null ? displayUsed.toLocaleString('zh-CN') : '—'}{' '}
             <span style={{ fontWeight: 400, color: '#8E8E95', fontSize: 12.2 }}>
               {displayCap > 0 ? '/ ' + displayCap.toLocaleString('zh-CN') + ' tokens' : displayUsed != null ? 'tokens' : ''}
             </span>
           </strong>
           {cacheRate && (
-            <span style={{ fontSize: 10.8, padding: '2px 8px', borderRadius: 999, background: '#F3F4F6', color: '#3F3F46', fontWeight: 500 }}>
+            <span style={{ fontSize: 10.8, padding: '2px 8px', borderRadius: 999, background: '#F3F4F6', color: 'var(--workspace-control-ink, #3F3F46)', fontWeight: 500 }}>
               Cache 命中 {cacheRate}%
             </span>
           )}
@@ -2282,18 +2282,18 @@ export const GrokContextUsageView: React.FC<{
                 padding: '7px 9px',
                 borderRadius: 11,
                 border: hoveredPart === p.id ? '1px solid #C8C8D2' : '1px solid #F1F1F5',
-                background: hoveredPart === p.id ? '#F7F7F9' : '#FFFFFF',
+                background: hoveredPart === p.id ? 'var(--workspace-control, #F7F7F9)' : 'var(--workspace-control, #FFFFFF)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: 4,
               }}
             >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.2, color: '#52525B' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.2, color: 'var(--workspace-subtle, #52525B)' }}>
                 <span style={{ width: 6.5, height: 6.5, borderRadius: 999, background: p.color }} />
                 {p.label}
               </span>
-              <span style={{ fontSize: 11.2, fontWeight: 600, color: '#18181B', fontVariantNumeric: 'tabular-nums' }}>
+              <span style={{ fontSize: 11.2, fontWeight: 600, color: 'var(--workspace-control-ink, #18181B)', fontVariantNumeric: 'tabular-nums' }}>
                 {p.value >= 1000 ? `${(p.value / 1000).toFixed(1)}K` : p.value}
               </span>
             </button>
@@ -2311,7 +2311,7 @@ export const GrokContextUsageView: React.FC<{
               </span>
             </div>
             <div style={{ height: 6, borderRadius: 999, background: '#EFEFF3', overflow: 'hidden', display: 'flex' }}>
-              <span style={{ width: `${(budget.bytes / budget.maxBytes) * 100}%`, background: '#27272A' }} />
+              <span style={{ width: `${(budget.bytes / budget.maxBytes) * 100}%`, background: 'var(--workspace-control-ink, #27272A)' }} />
               <span style={{ width: `${(budget.reservedBytes / budget.maxBytes) * 100}%`, background: '#9A9AA4' }} />
             </div>
           </div>
@@ -2380,8 +2380,8 @@ export const GrokCommitTrailView: React.FC = () => {
             borderRadius: 999,
             border: '1px solid #EAEAEF',
             fontSize: 12,
-            color: '#18181B',
-            background: '#F7F7F9',
+            color: 'var(--workspace-control-ink, #18181B)',
+            background: 'var(--workspace-control, #F7F7F9)',
           }}
         >
           {repositories.map((r) => (
@@ -2401,8 +2401,8 @@ export const GrokCommitTrailView: React.FC = () => {
             borderRadius: 999,
             border: '1px solid #EAEAEF',
             fontSize: 12,
-            color: '#18181B',
-            background: '#F7F7F9',
+            color: 'var(--workspace-control-ink, #18181B)',
+            background: 'var(--workspace-control, #F7F7F9)',
           }}
         >
           {repoBranches.map((br) => (
@@ -2427,8 +2427,8 @@ export const GrokCommitTrailView: React.FC = () => {
             height: 30,
             borderRadius: 999,
             border: '1px solid #EAEAEF',
-            background: '#FFFFFF',
-            color: '#52525B',
+            background: 'var(--workspace-control, #FFFFFF)',
+            color: 'var(--workspace-subtle, #52525B)',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -2440,7 +2440,7 @@ export const GrokCommitTrailView: React.FC = () => {
 
       {/* Commit Timeline */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {live && !commits.length && !isRefreshing && <span style={{ fontSize: 11.5, color: '#71717A' }}>
+        {live && !commits.length && !isRefreshing && <span style={{ fontSize: 11.5, color: 'var(--workspace-subtle, #71717A)' }}>
           {history.problem || '暂无提交记录'}
         </span>}
         {commits.map((c, idx) => {
@@ -2480,9 +2480,9 @@ export const GrokCommitTrailView: React.FC = () => {
               <div
                 style={{
                   flex: 1,
-                  border: '1px solid #EFEFF2',
+                  border: '1px solid var(--workspace-border, #EFEFF2)',
                   borderRadius: 14,
-                  background: '#FFFFFF',
+                  background: 'var(--workspace-control, #FFFFFF)',
                   overflow: 'hidden',
                 }}
               >
@@ -2504,7 +2504,7 @@ export const GrokCommitTrailView: React.FC = () => {
                           fontFamily: 'SF Mono, ui-monospace, monospace',
                           fontSize: 11.2,
                           fontWeight: 600,
-                          color: '#18181B',
+                          color: 'var(--workspace-control-ink, #18181B)',
                         }}
                       >
                         {live ? c.hash.slice(0, 7) : c.hash}
@@ -2535,7 +2535,7 @@ export const GrokCommitTrailView: React.FC = () => {
                     style={{
                       fontSize: 12.4,
                       fontWeight: 500,
-                      color: '#18181B',
+                      color: 'var(--workspace-control-ink, #18181B)',
                       marginTop: 4,
                       lineHeight: 1.45,
                     }}
@@ -2562,7 +2562,7 @@ export const GrokCommitTrailView: React.FC = () => {
                         key={f.path}
                         style={{
                           fontSize: 11,
-                          color: '#52525B',
+                          color: 'var(--workspace-subtle, #52525B)',
                           display: 'flex',
                           justifyContent: 'space-between',
                           fontFamily: 'SF Mono, ui-monospace, monospace',

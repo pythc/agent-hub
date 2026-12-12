@@ -1,3 +1,4 @@
+import { useInterfacePreferences } from '../../live/interfacePreferences';
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
@@ -520,7 +521,8 @@ export function ThinkingActivityCard({
   const id = useId();
   const items = useMemo(() => groupProcessEntries(entries), [entries]);
 
-  const expanded = choice?.running === running ? choice.open : running;
+  const { detailed } = useInterfacePreferences();
+  const expanded = choice?.running === running ? choice.open : running || detailed;
 
   useEffect(() => {
     if (expanded) setVisited(true);

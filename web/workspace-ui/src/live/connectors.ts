@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ConnectorItem } from '../data/harness';
 import { command, request } from './api';
 
@@ -21,20 +21,46 @@ interface Probe {
   finishedAt?: number;
 }
 
+const appStatus: Record<string, string> = {
+  connected: '已连接',
+  disconnected: '未连接',
+  auth_required: '需要重新授权',
+  preparing: '正在准备授权',
+  checking: '正在验证',
+  authorize: '等待授权',
+  failed: '连接失败',
+};
+
 const path = '/api/connectors';
 const settings = '/configure#connectors';
 
 export function useConnectors(enabled: boolean, tools: ConnectorItem[], report?: (message: string) => void) {
   const [inventory, setInventory] = useState<Inventory>();
   const [testing, setTesting] = useState('');
+  const [version, setVersion] = useState(0);
+  const [error, setError] = useState<string>();
+  const reload = useCallback(() => {
+    setInventory(undefined);
+    setError(undefined);
+    setVersion(current => current + 1);
+  }, []);
   const [measurements, setMeasurements] = useState<Record<string, Pick<ConnectorItem, 'statusText' | 'latencyMs'>>>({});
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
     request<Inventory>(path, { signal: controller.signal })
-      .then(setInventory).catch(error => { if (!controller.signal.aborted) report?.(error.message); });
+      .then(value => {
+        if (controller.signal.aborted) return;
+        setError(undefined);
+        setInventory(value);
+      })
+      .catch(cause => {
+        if (controller.signal.aborted) return;
+        setError(cause.message);
+        report?.(cause.message);
+      });
     return () => controller.abort();
-  }, [enabled, report]);
+  }, [enabled, report, version]);
 
   const connectors = [
     ...tools,
@@ -46,7 +72,7 @@ export function useConnectors(enabled: boolean, tools: ConnectorItem[], report?:
       ? [{ id: 'app:github', name: 'GitHub', category: 'GitHub', connected: true, statusText: '已连接', latencyMs: 0 }] : []),
     ...(inventory?.officeApps ?? []).map((app): ConnectorItem => ({
       id: 'app:' + app.kind, name: app.label, category: app.kind,
-      connected: app.status === 'connected', statusText: app.status === 'auth_required' ? '需要重新授权' : '已连接', latencyMs: 0,
+      connected: app.status === 'connected', statusText: appStatus[app.status] ?? '状态未知', latencyMs: 0,
     })),
   ].map(item => ({ ...item, ...measurements[item.id] }));
 
@@ -80,5 +106,5 @@ export function useConnectors(enabled: boolean, tools: ConnectorItem[], report?:
       setTesting('');
     }
   };
-  return { connectors, testing, toggle, test };
+  return { connectors, testing, toggle, test, ready: !!inventory, error, reload };
 }

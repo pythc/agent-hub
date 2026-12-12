@@ -1,4 +1,5 @@
 import { McpSessionPool, openMcpCatalog, type McpCatalog, type JsonObject } from '#roppo-harness'
+import { randomUUID } from 'node:crypto'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
 import type { ToolConnection } from './connector-config.ts'
 import type { Runtime } from './runtime.ts'
@@ -94,7 +95,7 @@ export class HostMcpSessions {
     return [...session.actions.values()].map((action) => action.definition)
   }
 
-  async inspectConfigured(host: Runtime, id: string) {
+  async inspectConfigured(host: Runtime, id: string, refresh = false) {
     const config = host.config.toolConnections[id]
     if (!config?.enabled) throw Error('Connection unavailable')
     const revision = stableDigest([config, environmentRevision(config)])
@@ -108,7 +109,12 @@ export class HostMcpSessions {
         throw Error('Connection unavailable')
       if (config.transport.kind === 'cli-mcp') verifyCliMcpGrant(config.transport, config.allowedTools)
     }
-    return this.listDeclared(host, id, config, authorize)
+    const key = refresh ? '@operator:' + id + ':' + randomUUID() : id
+    try {
+      return await this.listDeclared(host, key, config, authorize)
+    } finally {
+      if (refresh) await this.pool.remove(key)
+    }
   }
 
   async inspectManaged(

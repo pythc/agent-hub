@@ -5,6 +5,7 @@
   const storageKey = 'agenthub.configuration.appearance'
   const eventName = 'roppo:appearancechange'
   const root = document.documentElement
+  const settingsOnly = document.currentScript?.dataset.appearanceScope === 'settings'
   const systemMode = matchMedia('(prefers-color-scheme: dark)')
   const systemMotion = matchMedia('(prefers-reduced-motion: reduce)')
   const presets = [
@@ -94,6 +95,12 @@
 
   function apply() {
     const mode = resolvedMode()
+    if (settingsOnly) {
+      root.dataset.settingsTheme = mode
+      root.dataset.settingsDensity = settings.uiSize < 14 ? 'compact' : settings.uiSize > 14 ? 'comfortable' : 'standard'
+      root.toggleAttribute('data-settings-reduced-motion', motionPreference.matches)
+      return
+    }
     const profile = settings.profiles[mode]
     const defaults = presets[0][mode]
     const backgroundChanged = profile.background.toLowerCase() !== defaults.background

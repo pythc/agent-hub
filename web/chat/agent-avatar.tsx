@@ -10,9 +10,9 @@ import './agent-avatar.css';
 export const teamName = (label: string) => (label.replace(/(?:^Router$| · Router$)/, '').trim() || 'Roppo')
 
 const workers = [sage, blue, clay, stone];
-const appearances = {classic:router, sage, blue};
+const appearances = {classic:router, sage, blue, clay, stone};
 export const RoppoAppearanceContext = createContext<RoppoAppearance>('classic');
-export const roppoSkin = {classic:undefined,sage:0,blue:1} as const;
+export const roppoSkin = {classic:undefined,sage:0,blue:1,clay:2,stone:3} as const;
 
 // Identity, not display order or current task, determines a Worker's appearance.
 export function workerColorIndex(id: string) {

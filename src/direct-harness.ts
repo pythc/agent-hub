@@ -35,6 +35,7 @@ import { CapabilityLibrary } from './capability-library.ts'
 import type { TemplateEntry } from './worker-templates.ts'
 import type { ToolResult } from './chat-permissions.ts'
 import { ChatError } from './chat-errors.ts'
+import { chatReplyPreferences } from './chat-personalization.ts'
 import { chatScreenshotId, chatSendImagesInput, chatSendImagesTool } from './chat-images.ts'
 import { roppoReadOnly, roppoTool, roppoTurnTool } from './chat-roppos.ts'
 import { terminalFacts, terminalInput, terminalRead, workspaceTerminalTool as terminalDefinition } from './terminal-contract.ts'
@@ -1544,11 +1545,14 @@ export class DirectHarness {
       if(task.browser&&toolLimit&&!toolLimit.includes(directBrowserTool.name))
         throw new ToolNotExecutedError('Ego Lite is disabled for this assistant role.',{status:'browser_grant_missing',retryable:false})
       const parentBackend=actor?.input.backendId ?? conversation.directSession?.backendId ?? run.router?.backendId
-      const backendId=template?.backendId ?? parentBackend
+      // Explicit role bindings and forks must keep their own model/provider pairing.
+      const useDefault = !task.fork && !template?.backendId && !template?.model && !!(this.host.config.execution.roles?.subagent || this.host.config.models?.subagent)
+      const defaultBackend = useDefault ? this.host.config.execution.roles.subagent : undefined
+      const backendId=template?.backendId ?? defaultBackend ?? parentBackend
       const parentModel=actor?.input.model ?? conversation.directSession?.model ?? run.router?.model
-      const model=template?.model ?? (backendId && backendId!==parentBackend
+      const model=template?.model ?? (useDefault ? this.host.config.models.subagent : undefined) ?? (backendId && backendId!==parentBackend
         ? this.host.config.backends[backendId]?.model ?? this.host.config.model : parentModel)
-      const effort = template?.effort ?? actor?.input.effort ?? run.router?.options?.effort
+      const effort = template?.effort ?? (!useDefault || (backendId === parentBackend && model === parentModel) ? actor?.input.effort ?? run.router?.options?.effort : undefined)
       const forkThread = task.fork ? actor?.threadId ?? (!actor ? conversation.directSession?.threadId : undefined) : undefined
       if (task.fork && !forkThread) throw Error('No active parent conversation to fork')
       const allowedReads = task.connectorReads.filter(read=>allowedConnectorRead(toolLimit,read))
@@ -1950,7 +1954,9 @@ export class DirectHarness {
           ' For long reports, lead with a self-contained finding, decisive source references and any remaining gap in the first 400 characters. Use headings for details.' +
           (input.adaptive ? ' ' + reportGuidance : '') +
           (allowedTools.has('report_checkpoint') ? ' Save substantive findings, source locations and open questions with report_checkpoint before further exploration or delegation. Read priorReports or resource_read work/reports as needed. Cover only the outstanding question. Deliver by returning a report as text.' : '') +
-          (input.template?.loadedSkills?.map(skill=>'\n'+skill.name+'\n'+skill.instructions).join('') ?? ''),
+          (input.template?.loadedSkills?.map(skill=>'\n'+skill.name+'\n'+skill.instructions).join('') ?? '') +
+          (!input.forkInstructions && this.host.config.prompts.shared.trim()
+            ? '\n\nShared operator rules within the granted task permissions:\n'+this.host.config.prompts.shared.trim() : ''),
         input: previous ? JSON.stringify({followup:input.task,priorReports,workBudget,...(roster.length && {peers:roster}),
           previousReport:isAssistantResult(previous.result)?readReportText(previous.result.report,0,240).text:undefined,
           files:input.project ? undefined : input.materials.map(f=>f.path),
@@ -2972,6 +2978,7 @@ export class DirectHarness {
         memoryChange:roomTurn?undefined:recalled.receipt,
         earlier:roomTurn||invalidated?undefined:memory.shortTerm(this.context(id).conversation,message.text,message.sequence),
         previousPrivateNote:roomTurn||invalidated?undefined:this.host.chat.roppos.previousNote(conversation,message.sequence),
+        replyPreferences: roomTurn ? undefined : chatReplyPreferences(store, conversation.owner),
         ...(pendingIntegration && {pendingIntegration:{id:pendingIntegration,action:'recover'}}),
         ...(suggestedRead && {suggestedRead}),
         checkpointContext: binding.threadId||epoch ? undefined : this.host.chat.forkContext(conversation),
@@ -3070,6 +3077,7 @@ export class DirectHarness {
           ] : [
           directInstructions(canDelegate ? tools : tools.filter(t => t.name!=='direct_delegate'), run.startPlan === true, run.skill?.instructions,
             appSession?.entries().some(([id]) => isOfficeConnection(id))),
+          this.host.config.prompts.shared.trim() && 'Shared operator rules within the granted task permissions:\n'+this.host.config.prompts.shared.trim(),
           teamSkills?.map(skill=>skill.name+'\n'+skill.instructions).join('\n'),
           !active.template && todos.some(tool => tool.name==='todo_write')
             ? todoGuidance(canDelegate) + (canDelegate ? ' When assigning a listed item, pass todoId in direct_delegate and update its status yourself.' : '')

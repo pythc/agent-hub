@@ -1,0 +1,23 @@
+import type { UsageStatistics } from '../../../../../src/usage-contract';
+import { useWorkspaceData } from '../../live/WorkspaceData';
+import { SettingsNotice } from './SettingsControls';
+import { useSettingsResource, useConfiguration } from './settings-data';
+import { UsageSettingsTab } from './UsageSettingsTab';
+
+export function UsageSettings({onOpenContext}: {onOpenContext?: () => void}) {
+  const workspace = useWorkspaceData();
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const config = useConfiguration();
+  const usage = useSettingsResource<UsageStatistics>('/api/usage-statistics?' + new URLSearchParams({
+    days:'30', overview:'year', timeZone,
+  }));
+  const data = usage.value;
+  if (!data?.overview || !workspace) return <SettingsNotice error={usage.error} reload={usage.reload} loading />;
+  return <>
+    <UsageSettingsTab overview={data.overview} backends={config.value?.current.config.backends ?? {}}
+      activeBotName={workspace.bots.find(bot => bot.id === workspace.selected)?.name ?? '尚未选择会话'}
+      currentUsage={workspace.usage} onOpenContextInspector={onOpenContext} />
+    {data.total.incompleteCalls > 0 && <p className="settings-loading">近 30 天有 {data.total.incompleteCalls} 次调用的用量不完整。仅统计已上报的 Token。</p>}
+    {data.watchdogUnavailable && <p className="settings-loading">后台监测用量暂不可用。</p>}
+  </>;
+}

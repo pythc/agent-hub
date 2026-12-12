@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, MotionStyle, motion } from 'framer-motion';
 import {
   Check,
@@ -40,6 +41,7 @@ export type GrokButtonVariant =
 export type GrokButtonSize = 'sm' | 'md' | 'lg' | 'icon';
 
 interface GrokButtonProps {
+  'aria-expanded'?: boolean;
   variant?: GrokButtonVariant;
   size?: GrokButtonSize;
   disabled?: boolean;
@@ -52,6 +54,7 @@ interface GrokButtonProps {
 }
 
 export const GrokButton: React.FC<GrokButtonProps> = ({
+  'aria-expanded': expanded,
   variant = 'primary',
   size = 'md',
   disabled = false,
@@ -115,6 +118,7 @@ export const GrokButton: React.FC<GrokButtonProps> = ({
     <motion.button
       type={type}
       disabled={disabled}
+      aria-expanded={expanded}
       title={title}
       onClick={onClick}
       whileHover={
@@ -350,10 +354,12 @@ export const CopyPillButton: React.FC<{ textToCopy?: string; label?: string }> =
 export const HoldConfirmButton: React.FC<{
   label?: string;
   doneLabel?: string;
+  disabled?: boolean;
   onConfirm?: () => void;
 }> = ({
   label = '长按重置沙盒',
   doneLabel = '沙盒已重置',
+  disabled = false,
   onConfirm,
 }) => {
   const [holding, setHolding] = useState(false);
@@ -361,9 +367,10 @@ export const HoldConfirmButton: React.FC<{
   const timerRef = useRef<number | null>(null);
 
   const startHold = () => {
-    if (confirmed) return;
+    if (confirmed || disabled || timerRef.current !== null) return;
     setHolding(true);
     timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
       setHolding(false);
       setConfirmed(true);
       onConfirm?.();
@@ -379,8 +386,17 @@ export const HoldConfirmButton: React.FC<{
     }
   };
 
+  useEffect(() => () => { if (timerRef.current !== null) window.clearTimeout(timerRef.current); }, []);
+
   return (
     <motion.button
+      type="button" disabled={disabled}
+      onKeyDown={event => {
+        if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) { event.preventDefault(); startHold(); }
+      }}
+      onKeyUp={cancelHold}
+      onBlur={cancelHold}
+      onPointerCancel={cancelHold}
       onPointerDown={startHold}
       onPointerUp={cancelHold}
       onPointerLeave={cancelHold}
@@ -449,6 +465,7 @@ interface GrokInputProps {
   type?: 'text' | 'password';
   pill?: boolean;
   clearable?: boolean;
+  inputProps?: Pick<React.InputHTMLAttributes<HTMLInputElement>, 'aria-label' | 'autoComplete' | 'disabled' | 'maxLength' | 'required' | 'id' | 'inputMode'>;
 }
 
 export const GrokInput: React.FC<GrokInputProps> = ({
@@ -460,6 +477,7 @@ export const GrokInput: React.FC<GrokInputProps> = ({
   type = 'text',
   pill = false,
   clearable = true,
+  inputProps,
 }) => {
   const [focused, setFocused] = useState(false);
   const [revealed, setRevealed] = useState(false);
@@ -469,7 +487,7 @@ export const GrokInput: React.FC<GrokInputProps> = ({
   return (
     <motion.div
       animate={{
-        borderColor: focused ? '#18181B' : '#E5E5EA',
+        borderColor: focused ? 'var(--grok-ink, #18181B)' : 'var(--grok-line, #E5E5EA)',
         boxShadow: focused
           ? '0 0 0 3.5px rgba(24, 24, 27, 0.065)'
           : '0 1px 2px rgba(0, 0, 0, 0.015)',
@@ -478,8 +496,8 @@ export const GrokInput: React.FC<GrokInputProps> = ({
       style={{
         height: 38,
         borderRadius: pill ? 999 : 13,
-        background: '#FFFFFF',
-        border: '1px solid #E5E5EA',
+        background: 'var(--grok-surface, #FFFFFF)',
+        border: '1px solid var(--grok-line, #E5E5EA)',
         padding: '0 11px',
         display: 'flex',
         alignItems: 'center',
@@ -501,6 +519,7 @@ export const GrokInput: React.FC<GrokInputProps> = ({
       )}
 
       <input
+        {...inputProps}
         type={actualType}
         value={value}
         onFocus={() => setFocused(true)}
@@ -511,13 +530,15 @@ export const GrokInput: React.FC<GrokInputProps> = ({
           flex: 1,
           minWidth: 0,
           fontSize: 13,
-          color: '#18181B',
+          color: 'var(--grok-ink, #18181B)',
         }}
       />
 
       {type === 'password' && (
         <motion.button
           type="button"
+          disabled={inputProps?.disabled}
+          aria-label={revealed ? '隐藏密码' : '显示密码'}
           whileTap={{ scale: 0.88 }}
           onClick={() => setRevealed((r) => !r)}
           style={{
@@ -532,7 +553,7 @@ export const GrokInput: React.FC<GrokInputProps> = ({
       )}
 
       <AnimatePresence>
-        {clearable && value.length > 0 && type !== 'password' && (
+        {clearable && !inputProps?.disabled && value.length > 0 && type !== 'password' && (
           <motion.button
             type="button"
             initial={{ opacity: 0, scale: 0.6 }}
@@ -541,6 +562,7 @@ export const GrokInput: React.FC<GrokInputProps> = ({
             whileHover={{ backgroundColor: '#E5E5EA' }}
             whileTap={{ scale: 0.86 }}
             transition={GROK_SPRING_SNAPPY}
+            aria-label="清空输入"
             onClick={() => onChange('')}
             style={{
               width: 18,
@@ -605,7 +627,7 @@ export const TagTokenInput: React.FC<{
   return (
     <motion.div
       animate={{
-        borderColor: focused ? '#18181B' : '#E5E5EA',
+        borderColor: focused ? 'var(--grok-ink, #18181B)' : 'var(--grok-line, #E5E5EA)',
         boxShadow: focused
           ? '0 0 0 3.5px rgba(24, 24, 27, 0.065)'
           : 'none',
@@ -613,7 +635,7 @@ export const TagTokenInput: React.FC<{
       style={{
         minHeight: 40,
         borderRadius: 14,
-        background: '#FFFFFF',
+        background: 'var(--grok-surface, #FFFFFF)',
         border: '1px solid #E5E5EA',
         padding: '5px 9px',
         display: 'flex',
@@ -637,8 +659,8 @@ export const TagTokenInput: React.FC<{
               gap: 4,
               padding: '3px 8px',
               borderRadius: 8,
-              background: '#F3F3F5',
-              color: '#1E1E22',
+              background: 'var(--grok-track, #F3F3F5)',
+              color: 'var(--grok-ink, #1E1E22)',
               fontSize: 12.2,
               fontFamily: 'SF Mono, ui-monospace, monospace',
               fontWeight: 500,
@@ -682,7 +704,7 @@ export const TagTokenInput: React.FC<{
           flex: 1,
           minWidth: 110,
           fontSize: 12.8,
-          color: '#18181B',
+          color: 'var(--grok-ink, #18181B)',
           padding: '3px 2px',
         }}
       />
@@ -729,14 +751,14 @@ export const RollingStepper: React.FC<{
         height: 34,
         padding: 3,
         borderRadius: 999,
-        background: '#F3F3F5',
+        background: 'var(--grok-track, #F3F3F5)',
         gap: 4,
       }}
     >
       <motion.button
         type="button"
-        disabled={value <= min}
-        whileHover={value > min ? { backgroundColor: '#FFFFFF' } : undefined}
+        aria-label="减少" disabled={value <= min}
+        whileHover={value > min ? { backgroundColor: 'var(--grok-surface, #FFFFFF)' } : undefined}
         whileTap={value > min ? { scale: 0.88 } : undefined}
         transition={GROK_SPRING_SNAPPY}
         onClick={() => adjust(-step)}
@@ -747,7 +769,7 @@ export const RollingStepper: React.FC<{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: value <= min ? '#C0C0C8' : '#18181B',
+          color: value <= min ? '#C0C0C8' : 'var(--grok-ink, #18181B)',
         }}
       >
         <Minus size={13.5} strokeWidth={2.2} />
@@ -765,7 +787,7 @@ export const RollingStepper: React.FC<{
           fontVariantNumeric: 'tabular-nums',
           fontSize: 13,
           fontWeight: 600,
-          color: '#18181B',
+          color: 'var(--grok-ink, #18181B)',
         }}
       >
         <AnimatePresence mode="popLayout" initial={false} custom={dir}>
@@ -784,8 +806,8 @@ export const RollingStepper: React.FC<{
 
       <motion.button
         type="button"
-        disabled={value >= max}
-        whileHover={value < max ? { backgroundColor: '#FFFFFF' } : undefined}
+        aria-label="增加" disabled={value >= max}
+        whileHover={value < max ? { backgroundColor: 'var(--grok-surface, #FFFFFF)' } : undefined}
         whileTap={value < max ? { scale: 0.88 } : undefined}
         transition={GROK_SPRING_SNAPPY}
         onClick={() => adjust(step)}
@@ -796,7 +818,7 @@ export const RollingStepper: React.FC<{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: value >= max ? '#C0C0C8' : '#18181B',
+          color: value >= max ? '#C0C0C8' : 'var(--grok-ink, #18181B)',
         }}
       >
         <Plus size={13.5} strokeWidth={2.2} />
@@ -813,26 +835,30 @@ export const GrokSwitch: React.FC<{
   onChange: (checked: boolean) => void;
   label?: string;
   description?: string;
+  ariaLabel?: string;
+  disabled?: boolean;
   accent?: 'ink' | 'green';
-}> = ({ checked, onChange, label, description, accent = 'ink' }) => {
+}> = ({ checked, onChange, label, description, ariaLabel, disabled, accent = 'ink' }) => {
   const [pressed, setPressed] = useState(false);
-  const activeBg = accent === 'green' ? '#22C55E' : '#18181B';
+  const activeBg = accent === 'green' ? '#22C55E' : 'var(--grok-active, #18181B)';
 
   const switchEl = (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={ariaLabel ?? label}
+      disabled={disabled}
       onPointerDown={() => setPressed(true)}
       onPointerUp={() => setPressed(false)}
       onPointerLeave={() => setPressed(false)}
-      onClick={() => onChange(!checked)}
+      onClick={() => { if (!disabled) onChange(!checked); }}
       style={{
         width: 38,
         height: 22,
         borderRadius: 999,
         padding: 2,
-        backgroundColor: checked ? activeBg : '#E5E5EA',
+        backgroundColor: checked ? activeBg : 'var(--grok-switch-track, #E5E5EA)',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: checked ? 'flex-end' : 'flex-start',
@@ -850,7 +876,7 @@ export const GrokSwitch: React.FC<{
         style={{
           height: 18,
           borderRadius: 999,
-          background: '#FFFFFF',
+          background: checked && accent !== 'green' ? 'var(--grok-on-active, #FFFFFF)' : '#FFFFFF',
           boxShadow: '0 1px 3px rgba(0, 0, 0, 0.18)',
           display: 'block',
         }}
@@ -862,7 +888,7 @@ export const GrokSwitch: React.FC<{
 
   return (
     <div
-      onClick={() => onChange(!checked)}
+      onClick={() => { if (!disabled) onChange(!checked); }}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -895,7 +921,8 @@ export const GrokCheckbox: React.FC<{
   indeterminate?: boolean;
   onChange: (checked: boolean) => void;
   label?: string;
-}> = ({ checked, indeterminate = false, onChange, label }) => {
+  disabled?: boolean;
+}> = ({ checked, indeterminate = false, onChange, label, disabled }) => {
   const active = checked || indeterminate;
 
   return (
@@ -912,6 +939,8 @@ export const GrokCheckbox: React.FC<{
         type="button"
         role="checkbox"
         aria-checked={indeterminate ? 'mixed' : checked}
+        aria-label={label}
+        disabled={disabled}
         onClick={() => onChange(!checked)}
         whileHover={{ scale: 1.06 }}
         whileTap={{ scale: 0.88 }}
@@ -967,7 +996,7 @@ export const GrokCheckbox: React.FC<{
         <span
           style={{
             fontSize: 13,
-            color: checked ? '#18181B' : '#3A3A42',
+            color: checked ? 'var(--grok-ink, #18181B)' : 'var(--grok-muted, #3A3A42)',
             fontWeight: checked ? 500 : 400,
           }}
         >
@@ -1221,16 +1250,20 @@ export const GrokSegmented: React.FC<{
   value: string;
   onChange: (val: string) => void;
   variant?: 'track' | 'floating' | 'underline';
-}> = ({ id, items, value, onChange, variant = 'track' }) => {
+  ariaLabel?: string;
+  disabled?: boolean;
+}> = ({ id, items, value, onChange, variant = 'track', ariaLabel, disabled }) => {
   return (
     <div
+      role={ariaLabel ? 'group' : undefined}
+      aria-label={ariaLabel}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
         padding: variant === 'track' ? 3 : 0,
         gap: variant === 'underline' ? 16 : 3,
         borderRadius: variant === 'track' ? 999 : 0,
-        background: variant === 'track' ? '#F2F2F5' : 'transparent',
+        background: variant === 'track' ? 'var(--grok-track, #F2F2F5)' : 'transparent',
         borderBottom:
           variant === 'underline' ? '1px solid #ECECEF' : undefined,
       }}
@@ -1241,8 +1274,10 @@ export const GrokSegmented: React.FC<{
           <motion.button
             type="button"
             key={item.value}
-            onClick={() => onChange(item.value)}
-            whileTap={{ scale: 0.96 }}
+            aria-pressed={active}
+            disabled={disabled}
+            onClick={() => { if (!active) onChange(item.value); }}
+            whileTap={disabled ? undefined : { scale: 0.96 }}
             style={{
               position: 'relative',
               padding:
@@ -1250,7 +1285,7 @@ export const GrokSegmented: React.FC<{
               borderRadius: variant === 'underline' ? 0 : 999,
               fontSize: 12.5,
               fontWeight: active ? 600 : 500,
-              color: active ? '#161618' : '#7C7C85',
+              color: active ? 'var(--grok-ink, #161618)' : 'var(--grok-muted, #7C7C85)',
               display: 'inline-flex',
               alignItems: 'center',
               gap: 5,
@@ -1265,7 +1300,7 @@ export const GrokSegmented: React.FC<{
                   position: 'absolute',
                   inset: 0,
                   borderRadius: 999,
-                  background: variant === 'track' ? '#FFFFFF' : '#EFEFF2',
+                  background: variant === 'track' ? 'var(--grok-hover, #FFFFFF)' : 'var(--grok-hover, #EFEFF2)',
                   boxShadow:
                     variant === 'track'
                       ? '0 1px 4px rgba(0, 0, 0, 0.07)'
@@ -1331,16 +1366,73 @@ export const GrokSelect: React.FC<{
   onChange: (val: string) => void;
   prefixLabel?: string;
   ariaLabel?: string;
-}> = ({ options, value, onChange, prefixLabel, ariaLabel }) => {
+  disabled?: boolean;
+  fitDialog?: boolean;
+}> = ({ options, value, onChange, prefixLabel, ariaLabel, disabled, fitDialog }) => {
   const [open, setOpen] = useState(false);
   const [hoveredVal, setHoveredVal] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const keyboardOpen = useRef(false);
+  const [placement, setPlacement] = useState<MotionStyle>();
+  const dialog = fitDialog ? trigger.current?.closest('dialog') : null;
+  useLayoutEffect(() => {
+    const anchor = trigger.current;
+    const viewport = anchor?.closest('.settings-scroll');
+    if (!open || !dialog || !anchor || !viewport) return;
+    const placeMenu = () => {
+      const bounds = anchor.getBoundingClientRect();
+      const visible = viewport.getBoundingClientRect();
+      if (bounds.bottom <= visible.top || bounds.top >= visible.bottom) {
+        setOpen(false);
+        return;
+      }
+      const gap = 6;
+      const maxHeight = Math.min(window.innerHeight * 0.36, 240);
+      const below = visible.bottom - bounds.bottom - gap;
+      const above = bounds.top - visible.top - gap;
+      const opensUp = below < Math.min(maxHeight, options.length * 36 + 12) && above > below;
+      setPlacement({
+        position: 'fixed',
+        left: bounds.left,
+        width: bounds.width,
+        maxHeight: Math.min(maxHeight, Math.max(30, opensUp ? above : below)),
+        ...(opensUp
+          ? { bottom: window.innerHeight - bounds.top + gap, transformOrigin: 'bottom center' }
+          : { top: bounds.bottom + gap, transformOrigin: 'top center' }),
+      });
+    };
+    placeMenu();
+    viewport.addEventListener('scroll', placeMenu, { passive: true });
+    window.addEventListener('resize', placeMenu);
+    return () => {
+      viewport.removeEventListener('scroll', placeMenu);
+      window.removeEventListener('resize', placeMenu);
+    };
+  }, [open, dialog, options.length]);
+  const focusOption = (direction: number) => {
+    const items = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []);
+    if (!items.length) return;
+    const active = items.indexOf(document.activeElement as HTMLButtonElement);
+    const selected = items.findIndex(item => item.getAttribute('aria-selected') === 'true');
+    const next = active < 0 ? Math.max(0, selected) : (active + direction + items.length) % items.length;
+    items[next]?.focus();
+  };
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() => {
+      if (keyboardOpen.current) focusOption(0);
+      keyboardOpen.current = false;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const onDocClick = (e: MouseEvent) => {
-      if (!containerRef.current?.contains(e.target as Node)) {
+      if (!containerRef.current?.contains(e.target as Node) && !menu.current?.contains(e.target as Node)) {
         setOpen(false);
       }
     };
@@ -1349,64 +1441,26 @@ export const GrokSelect: React.FC<{
   }, [open]);
 
   const current = options.find((o) => o.value === value) ?? options[0];
-
-  return (
-    <div ref={containerRef} style={{ position: 'relative', width: '100%' }}>
-      <motion.button
-        type="button"
-        aria-label={ariaLabel}
-        aria-expanded={open}
-        aria-controls={menuId}
-        onClick={() => setOpen((o) => !o)}
-        whileHover={{ borderColor: '#D6D6DF' }}
-        whileTap={{ scale: 0.985 }}
-        transition={GROK_SPRING_SNAPPY}
-        style={{
-          width: '100%',
-          height: 38,
-          padding: '0 12px',
-          borderRadius: 13,
-          background: '#FFFFFF',
-          border: open ? '1px solid #18181B' : '1px solid #E5E5EA',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          fontSize: 13,
-        }}
-      >
-        <span style={{ color: '#18181B', fontWeight: 500 }}>
-          {prefixLabel ? `${prefixLabel}：` : ''}
-          {current?.label}
-        </span>
-        <motion.span
-          animate={{ rotate: open ? 180 : 0 }}
-          transition={GROK_SPRING_SNAPPY}
-          style={{ display: 'inline-flex', color: '#787880' }}
-        >
-          <ChevronDown size={14} />
-        </motion.span>
-      </motion.button>
-
-      <div id={menuId} aria-hidden={!open} ref={element => { if (element) element.inert = !open; }}>
-        <AnimatePresence>
+  const dropdown = (
+    <div aria-hidden={!open} ref={element => { if (element) element.inert = !open; }}>
+      <AnimatePresence>
         {open && (
           <motion.div
+            id={menuId}
+            role="listbox"
+            aria-label={ariaLabel}
+            ref={menu}
             initial={{ opacity: 0, y: -6, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.97 }}
             transition={GROK_SPRING_SNAPPY}
             onMouseLeave={() => setHoveredVal(null)}
             style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              top: 'calc(100% + 6px)',
-              background: '#FFFFFF',
-              border: '1px solid rgba(0, 0, 0, 0.085)',
+              ...(dialog && placement ? placement : { position: 'absolute', left: 0, right: 0, top: 'calc(100% + 6px)', maxHeight: 'min(36vh, 240px)' }),
+              background: 'var(--grok-surface, #FFFFFF)',
+              border: '1px solid var(--grok-line, rgba(0, 0, 0, 0.085))',
               borderRadius: 15,
               padding: 5,
-              maxHeight: 'min(36vh, 240px)',
               overflowY: 'auto',
               boxShadow: 'var(--shadow-popover)',
               zIndex: 55,
@@ -1419,12 +1473,16 @@ export const GrokSelect: React.FC<{
               return (
                 <button
                   type="button"
+                  role="option"
+                  aria-selected={selected}
                   key={opt.value}
                   onMouseEnter={() => setHoveredVal(opt.value)}
+                  onFocus={() => setHoveredVal(opt.value)}
                   onClick={() => {
                     onChange(opt.value);
                     setHoveredVal(null);
                     setOpen(false);
+                    trigger.current?.focus();
                   }}
                   style={{
                     position: 'relative',
@@ -1435,7 +1493,7 @@ export const GrokSelect: React.FC<{
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     fontSize: 12.8,
-                    color: '#18181B',
+                    color: 'var(--grok-ink, #18181B)',
                     textAlign: 'left',
                   }}
                 >
@@ -1451,7 +1509,7 @@ export const GrokSelect: React.FC<{
                         position: 'absolute',
                         inset: 0,
                         borderRadius: 10,
-                        background: '#F3F3F6',
+                        background: 'var(--grok-hover, #F3F3F6)',
                         zIndex: 0,
                       }}
                     />
@@ -1469,7 +1527,7 @@ export const GrokSelect: React.FC<{
                         style={{
                           marginLeft: 6,
                           fontSize: 11.5,
-                          color: '#8E8E96',
+                          color: 'var(--grok-muted, #8E8E96)',
                           fontWeight: 400,
                         }}
                       >
@@ -1487,8 +1545,67 @@ export const GrokSelect: React.FC<{
             })}
           </motion.div>
         )}
-        </AnimatePresence>
-      </div>
+      </AnimatePresence>
+    </div>
+  );
+
+  return (
+    <div ref={containerRef} className="grok-select" data-expanded={open || undefined}
+      style={{ position: 'relative', width: '100%' }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && open) {
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(false);
+          trigger.current?.focus();
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          if (disabled) return;
+          if (open) focusOption(event.key === 'ArrowDown' ? 1 : -1);
+          else { keyboardOpen.current = true; setOpen(true); }
+        }
+      }}>
+      <motion.button
+        type="button"
+        ref={trigger}
+        role="combobox"
+        aria-haspopup="listbox"
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen((o) => !o)}
+        whileHover={disabled ? undefined : { borderColor: 'var(--grok-line, #D6D6DF)' }}
+        whileTap={{ scale: 0.985 }}
+        transition={GROK_SPRING_SNAPPY}
+        style={{
+          width: '100%',
+          minHeight: 38,
+          padding: '0 12px',
+          borderRadius: 13,
+          background: 'var(--grok-surface, #FFFFFF)',
+          border: open ? '1px solid var(--grok-ink, #18181B)' : '1px solid var(--grok-line, #E5E5EA)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          fontSize: 13,
+        }}
+      >
+        <span style={{ color: 'var(--grok-ink, #18181B)', fontWeight: 500 }}>
+          {prefixLabel ? `${prefixLabel}：` : ''}
+          {current?.label}
+        </span>
+        <motion.span
+          animate={{ rotate: open ? 180 : 0 }}
+          transition={GROK_SPRING_SNAPPY}
+          style={{ display: 'inline-flex', color: '#787880' }}
+        >
+          <ChevronDown size={14} />
+        </motion.span>
+      </motion.button>
+
+      {dialog && placement ? createPortal(dropdown, dialog) : dropdown}
     </div>
   );
 };
@@ -1500,21 +1617,26 @@ export interface AccordionEntry {
   id: string;
   title: string;
   meta?: string;
-  content: string;
+  content: React.ReactNode;
+  description?: string;
+  icon?: React.ReactNode;
+  actionLabel?: string;
+  additionalAction?: React.ReactNode;
 }
 
-export const GrokAccordion: React.FC<{ items: AccordionEntry[] }> = ({
-  items,
+export const GrokAccordion: React.FC<{ items: AccordionEntry[]; initialOpen?: boolean; inset?: boolean }> = ({
+  items, initialOpen = true, inset = false,
 }) => {
-  const [openId, setOpenId] = useState<string | null>(items[0]?.id ?? null);
+  const [openId, setOpenId] = useState<string | null>(initialOpen ? items[0]?.id ?? null : null);
+  const id = useId();
 
   return (
     <div
       style={{
-        border: '1px solid #ECECEF',
+        border: inset ? undefined : '1px solid var(--grok-line, #ECECEF)',
         borderRadius: 16,
-        background: '#FFFFFF',
-        overflow: 'hidden',
+        background: 'var(--grok-surface, #FFFFFF)',
+        overflow: inset ? 'visible' : 'hidden',
       }}
     >
       {items.map((item, idx) => {
@@ -1523,75 +1645,87 @@ export const GrokAccordion: React.FC<{ items: AccordionEntry[] }> = ({
           <div
             key={item.id}
             style={{
-              borderTop: idx > 0 ? '1px solid #F1F1F4' : undefined,
+              borderTop: idx > 0 ? '1px solid var(--grok-line, #F1F1F4)' : undefined,
             }}
           >
-            <motion.button
-              type="button"
-              onClick={() => setOpenId(isOpen ? null : item.id)}
-              whileTap={{ backgroundColor: '#F7F7FA' }}
-              style={{
-                width: '100%',
-                padding: '12px 15px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-                textAlign: 'left',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 550,
-                    color: '#18181B',
-                  }}
-                >
-                  {item.title}
-                </span>
-                {item.meta && (
+            <div className={inset ? 'grok-accordion-row' : undefined}>
+              <motion.button
+                type="button"
+                aria-label={item.actionLabel ? item.actionLabel + ' ' + item.title : undefined}
+                aria-expanded={isOpen}
+                aria-controls={id + item.id}
+                onClick={() => setOpenId(isOpen ? null : item.id)}
+                whileTap={{ backgroundColor: '#F7F7FA' }}
+                style={{
+                  width: '100%',
+                  minWidth: 0,
+                  padding: '12px 15px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  textAlign: 'left',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  {item.icon && <span className="grok-accordion-icon" aria-hidden="true">{item.icon}</span>}
                   <span
                     style={{
-                      fontSize: 11,
-                      padding: '1px 6.5px',
-                      borderRadius: 999,
-                      background: '#F3F3F5',
-                      color: '#787880',
+                      fontSize: 13,
+                      fontWeight: 550,
+                      color: 'var(--grok-ink, #18181B)',
                     }}
                   >
-                    {item.meta}
+                    {item.title}
+                    {item.description && <span className="grok-accordion-description">{item.description}</span>}
                   </span>
-                )}
-              </div>
+                  {item.meta && (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        padding: '1px 6.5px',
+                        borderRadius: 999,
+                        background: 'var(--grok-track, #F3F3F5)',
+                        color: 'var(--grok-muted, #787880)',
+                      }}
+                    >
+                      {item.meta}
+                    </span>
+                  )}
+                </div>
 
-              <motion.span
-                animate={{ rotate: isOpen ? 180 : 0 }}
-                transition={GROK_SPRING_SNAPPY}
-                style={{ color: '#8E8E96', display: 'inline-flex' }}
-              >
-                <ChevronDown size={15} />
-              </motion.span>
-            </motion.button>
+                <span className="grok-accordion-action">
+                {item.actionLabel && <span>{item.actionLabel}</span>}
+                <motion.span
+                  animate={{ rotate: isOpen ? 180 : 0 }}
+                  transition={GROK_SPRING_SNAPPY}
+                  style={{ color: '#8E8E96', display: 'inline-flex' }}
+                >
+                  <ChevronDown size={15} />
+                </motion.span>
+                </span>
+              </motion.button>
+              {item.additionalAction && <div className="grok-accordion-extra">{item.additionalAction}</div>}
+            </div>
 
             <AnimatePresence initial={false}>
               {isOpen && (
                 <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
+                  id={id + item.id}
+                  initial={{ height: 0, opacity: 0, overflow: 'hidden' }}
+                  animate={{ height: 'auto', opacity: 1, transitionEnd: { overflow: inset ? 'visible' : 'hidden' } }}
+                  exit={{ height: 0, opacity: 0, overflow: 'hidden' }}
                   transition={{
                     height: { type: 'spring', stiffness: 440, damping: 35 },
                     opacity: { duration: 0.16 },
                   }}
-                  style={{ overflow: 'hidden' }}
                 >
                   <div
                     style={{
-                      padding: '0 15px 13px',
+                      padding: inset ? 0 : '0 15px 13px',
                       fontSize: 12.8,
                       lineHeight: 1.58,
-                      color: '#5E5E68',
+                      color: 'var(--grok-muted, #5E5E68)',
                     }}
                   >
                     {item.content}

@@ -35,6 +35,7 @@ import { readWorkbenchFile } from '../src/chat-workbench-files.ts'
 import { parseArgs } from '../src/terminal/main.ts'
 import { AssistantPatches } from '../src/direct-proposals.ts'
 import { assistantReport, needsParent } from '../src/direct-coordination.ts'
+import { changeChatPersonalization } from '../src/chat-personalization.ts'
 
 const cleanup: (() => void | Promise<void>)[] = []
 afterEach(async () => {
@@ -107,6 +108,22 @@ function fixture(
 function projectFixture(perform?: Parameters<typeof fixture>[0], extra?: Parameters<typeof fixture>[1]) {
   return fixture(perform,extra,true)
 }
+it('uses the current operator rules and owner reply preferences in ordinary chat', async () => {
+  const f = fixture(async () => 'ready')
+  changeChatPersonalization(f.h.store, 'owner', {action:'save',revision:0,preferences:{
+    name:'小林',purpose:'general',appearance:'clay',style:'detailed',
+  }})
+  f.h.updateSettings(0,{prompts:{...f.h.config.prompts,shared:'Prefer examples that can be tested.'}})
+  await f.settle(f.send('Hello'))
+  expect(JSON.parse(f.calls.at(-1)!.input).replyPreferences).toMatchObject({
+    preferredName:'小林',replyStyle:expect.stringContaining('reasoning clearly'),
+  })
+  expect(f.calls.at(-1)!.instructions).toContain('Prefer examples that can be tested.')
+  const other=f.h.chat.create('other',undefined,'direct')
+  const run=f.h.chat.send(other.id,'other',{text:'Hello',clientMessageId:randomUUID()}).runId
+  await f.settle(run)
+  expect(JSON.parse(f.calls.at(-1)!.input)).not.toHaveProperty('replyPreferences')
+})
 it('opens current workspace file references and resolves the selected project path against its chat copy',async()=>{
   const f=projectFixture(async()=> 'ready')
   writeFileSync(join(f.source,'review.ts'),'original\n')
@@ -659,6 +676,23 @@ it('lets a team fork an ad hoc assistant without inheriting the parent checklist
   expect(f.h.chat.view(f.c.id,'owner').publicPlans).toEqual([])
 })
 
+it('uses the configured quick model only for independent, unbound assistants', async () => {
+  const f=fixture(async req=>{
+    if(req.role==='subagent')return 'Checked'
+    const [standalone]=await use(req,'direct_delegate',{tasks:[{task:'Check',files:[]}]})
+    expect(standalone.state).toBe('completed')
+    const [fork]=await use(req,'direct_delegate',{tasks:[{task:'Continue',fork:true,files:[]}]})
+    expect(fork.state).toBe('completed')
+    return 'Finished'
+  },{model:'main-model',models:{subagent:'quick-model'}})
+  await f.settle(f.send('Delegate',true))
+  const children=f.calls.filter(call=>call.role==='subagent')
+  expect(children).toHaveLength(2)
+  expect(children[0]?.model).toBe('quick-model')
+  expect(children[1]?.forkFromThreadId).toBeTruthy()
+  expect(children[1]?.model).toBe(f.calls[0]?.model)
+})
+
 it('uses each activated team role’s model, effort and skills while keeping suggested tools optional', async () => {
   const template=JSON.parse(researchTeam)
   Object.assign(template.root,{model:'lead-model',effort:'low',skills:['lead'],tools:['direct_read']})
@@ -675,7 +709,7 @@ it('uses each activated team role’s model, effort and skills while keeping sug
       expect(result,result.error).toMatchObject({state:'completed'})
     }
     return 'OK'
-  },{prompts:{skills:{lead:'Summarize your work.',research:'Check sources carefully.'}}})
+  },{models:{subagent:'quick-model'},prompts:{skills:{lead:'Summarize your work.',research:'Check sources carefully.'}}})
   await f.settle(f.h.chat.send(f.c.id,'owner',{teamTemplate:JSON.stringify(template),text:'Research',clientMessageId:randomUUID()}).runId)
   expect(f.calls).toHaveLength(2)
 })

@@ -526,7 +526,7 @@
   max-inline-size: 100%;
   min-inline-size: 0;
   line-height: 1.8;
-  font-size: 15px;
+  font-size: calc(15px + var(--workspace-font-delta, 0px));
 }
 
 .assistant-message {
