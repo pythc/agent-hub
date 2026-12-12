@@ -383,7 +383,10 @@ export class RoppoMemory {
     if(allow&&(initial.length||receipt))this.store.put('roppo-recall',run.id,{
       conversationId:bot.id,method:scores.size?'hybrid':'lexical',evidence,bytes:Buffer.byteLength(JSON.stringify(facts)),
       at:Date.now(),elapsedMs:Math.round(performance.now()-started),epoch})
-    return {facts,receipt,validate,epoch}
+    // An empty search (including a cold fallback) is not evidence about the
+    // owner. Keep unrelated, ordinary direct turns on their existing prompt.
+    const emptyRecall=allow&&!receipt&&!facts.length&&!!(room||bot.roppoProfile||initial.length)
+    return {facts,receipt,validate,epoch,emptyRecall}
   }
 
   private outcome(bot:ChatConversation,runId:string,id:string){
