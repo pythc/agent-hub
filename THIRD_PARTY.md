@@ -6,16 +6,11 @@ the following components. Package versions and integrity hashes are pinned in
 
 ## DeepSeek domain core
 
-The files in src/vendor/dsh-core are copied without changes from
-deepseek-ai/dsh-superagent-prototype, public main archive retrieved 2026-11-04.
-The original MIT notice is in src/vendor/LICENSE.
-tests/upstream/core-engine.spec.ts is copied from the same repository with only
-its import path adjusted. It is a regression contract, not evidence that DSH
-integration tests have been run on this host.
-Upstream https://github.com/deepseek-ai/dsh-superagent-prototype
-
-The upstream domain baseline was rechecked against commit
-8c32a9dc5d72c033816c6a8110b37f40cf94fba4 on 2026-11-04; all 15 files match.
+[Roppo’s domain core](src/vendor/dsh-core) comes from
+[deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype/tree/8c32a9dc5d72c033816c6a8110b37f40cf94fba4)
+under the [MIT license](src/vendor/LICENSE). Roppo changes the host restart
+message in [reasons.ts](src/vendor/dsh-core/reasons.ts). The upstream
+[engine tests](tests/upstream/core-engine.spec.ts) use a local import path.
 
 ## WeKnora adaptations
 
@@ -32,9 +27,10 @@ The WeCom adapter imports @wecom/aibot-node-sdk 1.0.7 from the WecomTeam
 package, which declares MIT licensing. Its source is not vendored here; exact
 versions and integrity hashes are retained in package-lock.json.
 
-- The free Affect UI Button and Segmented Control components were adapted to
-  native DOM. Their MIT notice is in [src/vendor/affectui/LICENSE](src/vendor/affectui/LICENSE).
-  No paid Affect UI component source is included.
+- The former Execution page adapted affectUI’s [Button](https://www.affectui.com/components/button)
+  and [Segmented Control](https://www.affectui.com/components/segmented-control)
+  under the [MIT license](src/vendor/affectui/LICENSE). See the [component sources](src/vendor/affectui/provenance.json)
+  and [Tool Access Map animation reference](src/vendor/tool-access-map/provenance.json).
 - Chat uses React, Lucide, and Vite. Versions, attribution, and
   bundled notices are recorded in [docs/THIRD_PARTY_CHAT.md](docs/THIRD_PARTY_CHAT.md).
 - Workspace terminals use xterm.js headless and its serialization addon for terminal state and replay, and node-pty for the native PTY. Both projects distribute their MIT notices with the installed packages. [xterm.js](https://github.com/xtermjs/xterm.js) · [node-pty](https://github.com/microsoft/node-pty)

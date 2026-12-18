@@ -10,4 +10,4 @@
 | 管理实例 | [部署](operations/deploy.md) · [设备与 SSH](operations/devices.md) · [升级和恢复](operations/maintenance.md) |
 | 参与开发 | [架构](development/architecture.md) · [连接器](development/connectors.md) · [插件](development/plugins.md) · [界面](development/ui.md) · [基准测试](development/benchmarks.md) |
 
-[上游对照](PARITY.md) · [第三方声明](../THIRD_PARTY.md) · [贡献指南](../CONTRIBUTING.zh-CN.md)
+[第三方声明](../THIRD_PARTY.md) · [贡献指南](../CONTRIBUTING.zh-CN.md)

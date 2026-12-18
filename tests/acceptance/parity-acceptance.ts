@@ -29,12 +29,16 @@ const live:Record<string,string>={
  P40:'Actual 0.6.0 -> 0.7.0 -> restore 0.6.0 -> re-upgrade Runtime exercise passed; files and external side effects are outside DB rollback.',
  P47:'WeCom adds anchored cached message/media resources; it does not provide arbitrary group history.',
 }
-const rows=readFileSync('docs/PARITY.md','utf8').split('\n').filter(l=>/^\| P\d\d \|/.test(l)).map(l=>l.split('|').slice(1,-1).map(s=>s.trim()))
-if(rows.length!==51||new Set(rows.map(r=>r[0])).size!==51)throw Error('Expected exactly 51 distinct prototype sections')
-const sections=rows.map(([id,upstream,implementation,behavior])=>{
- const files=(id==='P45'?new Set(report.assertions.map((a:any)=>a.file)):new Set((selected[id!]??[]).map(n=>'tests/'+n+'.spec.ts')))
+type Section = {id:string, upstream:string, implementation:string, behavior:string}
+const rows:Section[]=JSON.parse(readFileSync('tests/fixtures/upstream-sections.json','utf8'))
+if(!Array.isArray(rows)||rows.length!==51||rows.some((row,i)=>
+ row?.id!=='P'+String(i+1).padStart(2,'0')||
+ ![row.upstream,row.implementation,row.behavior].every(value=>typeof value==='string'&&value.trim())
+))throw Error('Expected complete upstream sections P01 through P51')
+const sections=rows.map(({id,upstream,implementation,behavior})=>{
+ const files=(id==='P45'?new Set(report.assertions.map((a:any)=>a.file)):new Set((selected[id]??[]).map(n=>'tests/'+n+'.spec.ts')))
  const cases=report.assertions.filter((a:any)=>files.has(a.file))
- return {id,upstream,implementationMapping:implementation,behavior,automatedEvidence:{status:implementation==='说明'?'documentation':cases.length&&cases.every((a:any)=>a.status==='passed')?'matched_tests_passed':'no_current_test_mapping',testCount:cases.length,files:[...files],testNames:cases.map((a:any)=>a.name)},productAcceptance:live[id!]??(implementation==='说明'?'Documentation review; no runtime pass claimed.':'Matched automated evidence only; historical and external acceptance boundaries remain in PARITY.md.'),wholeSectionAcceptance:'not_claimed'}
+ return {id,upstream,implementationMapping:implementation,behavior,automatedEvidence:{status:implementation==='说明'?'documentation':cases.length&&cases.every((a:any)=>a.status==='passed')?'matched_tests_passed':'no_current_test_mapping',testCount:cases.length,files:[...files],testNames:cases.map((a:any)=>a.name)},productAcceptance:live[id]??(implementation==='说明'?'Documentation review; no runtime pass claimed.':'Matched automated evidence only.'),wholeSectionAcceptance:'not_claimed'}
 })
 const result={at:new Date().toISOString(),version:report.version,upstream:baseline,coreFilesVerified:Object.keys(hashes).length,sectionCount:sections.length,explanatorySections:sections.filter(s=>s.implementationMapping==='说明').length,linux:{kernel:report.kernel,architecture:report.architecture,uid:report.uid,tests:report.tests,passed:report.passed},scope:'Section-by-section evidence index, not 51/51 whole-product or all-platform acceptance. File-level test matching is not proof that every sentence of a section is verified.',sections}
 mkdirSync(dirname(resolve(output)),{recursive:true});writeFileSync(output,JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify({output,sections:sections.length,explanatory:result.explanatorySections,withCurrentTestEvidence:sections.filter(s=>s.automatedEvidence.status==='matched_tests_passed').length,wholeProductAcceptanceClaimed:false}))

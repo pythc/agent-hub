@@ -102,21 +102,3 @@ For help, open a [discussion](https://github.com/pythc/agent-hub/discussions) wi
 Optional managed-team delegation uses isolated local instances and a separate signed loopback service. Cross-machine delegation and a Worker directly coordinating another instance are outside the final scope. See [delegation operation and recovery](../guides/agents.md). Enabling it raises the database barrier to 10 (11 for remote goal nodes); Webhook protocol activation remains independent. Preserve the instance identity, stop the supervisor before restore, and review the incompatible-version gate before switching code. The database backup is still not a complete installation backup.
 
 For container setup and its verified platform limits, see [Docker deployment](deploy.md). Local service templates still require deployment-specific review.
-
-## Configuration compatibility
-
-Roppo pins Zod to **4.6.7**, including the constrained-collection fix for [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5). Use the committed lockfile with `npm ci`; no Zod 3 compatibility import is used by Roppo's schemas.
-
-### Preserved behavior
-
-- Omitted object settings still receive their nested defaults. The schema uses Zod 4 input defaults (`prefault`) where Zod 3 parsed an empty default object.
-- Sparse settings patches still update only supplied keys. Explicit empty objects keep their existing reset-to-default behavior; omitted keys do not materialize defaults.
-- Prompt previews without a draft use saved instructions. Supplying a draft or an empty object affects only the preview and does not save settings.
-- String-keyed provider parameters and tool arguments still allow arbitrary JSON values, subject to the existing reserved-key and downstream tool validation.
-- MCP tools continue to advertise required arguments and pagination defaults, and use the same host APIs.
-
-Synthetic fixtures captured with Zod 3.25.76 at commit `02202ad` cover minimal and configured deployments. The upgrade suite compares normalized values, serialized round trips, persisted settings, sparse saves, revision conflicts, transaction failure, restart, and database backup/restore. Existing Worker, model-adapter, account, and browser tests remain part of `npm run check`.
-
-### Intentional validation changes
-
-An oversized bounded array now returns a collection-size error without enumerating invalid elements. This applies, for example, to Worker profiles and incoming attachments. Invalid elements within the limit are still rejected. Unconstrained arrays do not acquire a limit from this patch.
