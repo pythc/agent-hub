@@ -16,6 +16,7 @@ import type {ToolContent} from './model.ts'
 import type {ToolConnection} from './connector-config.ts'
 import {officeAppKinds,type AppToolGrant,type OfficeAppKind,type OfficeMcp} from './office-mcp.ts'
 import {abortable} from './abortable.ts'
+import {kaggleResult} from './kaggle-mcp.ts'
 
 import {redactTrialValue,type TrialEvent} from './flow-trace-extractor.ts'
 interface Receipt {id:string;ticketId:string;agentId?:string;connection:string;tool:string;fingerprint:string;state:'running'|'complete'|'uncertain';result?:any;reason?:string;trialEvent?:TrialEvent}
@@ -50,7 +51,7 @@ export class ToolConnections {
     const trigger=this.host.taskAuthority(owner.ticketId)?.parentTrigger??this.host.store.tickets.get(owner.ticketId)?.origin.triggerId
     const actor=trigger&&this.host.chat.permissionActor(trigger,owner.ticketId)
     if(!actor)return
-    const principal=kind==='huggingface'?this.host.store.get<{owner:string}>('chat-conversation',actor.conversationId)?.owner:undefined
+    const principal=this.host.store.get<{owner:string}>('chat-conversation',actor.conversationId)?.owner
     return this.officeMcp.access(kind,principal)
   }
   private grants(owner:WorkOwner):string[]{
@@ -242,7 +243,8 @@ export class ToolConnections {
     const receipt:Receipt={id,ticketId:owner.ticketId,agentId:owner.agentId,connection:input.connection,tool:input.tool,fingerprint,state:'running'}
     this.host.store.put('tool-receipt',id,receipt)
     try{
-      const result=action?await action.invoke(input.arguments as JsonObject,signal,config.timeoutMs):await abortable(this.pluginRead(owner,input),signal)
+      const rawResult=action?await action.invoke(input.arguments as JsonObject,signal,config.timeoutMs):await abortable(this.pluginRead(owner,input),signal)
+      const result=app?.kind==='kaggle'?kaggleResult(input.tool,rawResult):rawResult
       if(Buffer.byteLength(JSON.stringify(result))>maxMcpResultBytes)throw Error('Tool result exceeds the durable receipt limit')
       receipt.state='complete';receipt.result=result
       if(Buffer.byteLength(JSON.stringify([input.arguments,result]))<=64_000){
@@ -275,7 +277,7 @@ export class ToolConnections {
   private async pluginRead(owner:WorkOwner,input:{connection:string;tool:string;arguments:Record<string,unknown>}){
     const resource=this.pluginAuthorization(owner,input)
     const result=await this.host.resources.read({resource},{ticketId:owner.ticketId,agentId:owner.agentId})
-    return {content:[{type:'text',text:JSON.stringify(result)}]}
+    return {content:[{type:'text' as const,text:JSON.stringify(result)}]}
   }
   private result(receipt:Receipt):ToolResult{
     if(receipt.state!=='complete')return {success:false,contentItems:[{type:'inputText',text:JSON.stringify({status:'uncertain',receipt:receipt.id,reason:receipt.reason})}]}

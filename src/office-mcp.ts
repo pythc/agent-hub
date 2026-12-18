@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
@@ -12,19 +13,23 @@ import { atomicPrivateFile } from './managed-config.ts'
 import { OnboardingError } from './onboarding.ts'
 import type { Store } from './store.ts'
 import type { ToolConnection } from './connector-config.ts'
+import { kaggleBinding, kaggleCatalog, kaggleEndpoint, kagglePublicRead, kaggleRead, kaggleToken, kaggleTool, type KaggleBinding, type KaggleSetup } from './kaggle-mcp.ts'
+
 import { checkHfAccount, fetchHf, hfBinding, hfEndpoint, hfRead, hfToken, hfTool, hfUrl, type HfBinding, type HfSetup } from './huggingface-mcp.ts'
 
-export const officeAppKinds = ['linear', 'notion', 'huggingface'] as const
+export const officeAppKinds = ['linear', 'notion', 'huggingface', 'kaggle'] as const
 export type OfficeAppKind = typeof officeAppKinds[number]
 const apps = {
   linear: { label: 'Linear', url: 'https://mcp.linear.app/mcp', scope: 'read write' },
   notion: { label: 'Notion', url: 'https://mcp.notion.com/mcp', scope: 'default' },
   huggingface: { label: 'Hugging Face', url: hfEndpoint, scope: 'openid profile read-mcp read-repos' },
+  kaggle: { label: 'Kaggle', url: kaggleEndpoint, scope: 'resources.admin:*' },
 }
 const application = (kind: OfficeAppKind) => ({ kind, label: apps[kind].label })
-const metadata = (redirect: string, hf?: HfBinding) => ({
-  client_name: 'Roppo', redirect_uris: [redirect], grant_types: ['authorization_code', 'refresh_token'],
-  response_types: ['code'], token_endpoint_auth_method: hf ? 'client_secret_post' : 'none',
+const metadata = (kind: OfficeAppKind, redirect: string) => ({
+  // Kaggle derives the client ID from this name and rejects the five-character ID "roppo".
+  client_name: kind === 'kaggle' ? 'Roppo Kaggle' : 'Roppo', redirect_uris: [redirect], grant_types: ['authorization_code', 'refresh_token'],
+  response_types: ['code'], token_endpoint_auth_method: kind === 'huggingface' ? 'client_secret_post' : 'none',
 })
 
 const catalogSchema = z.object({
@@ -33,19 +38,24 @@ const catalogSchema = z.object({
 }).strict()
 const oauthGrant = catalogSchema.extend({
   redirect: z.string().url(), client: OAuthClientInformationSchema, tokens: OAuthTokensSchema,
-  expiresAt: z.number().optional(), hf: hfBinding.optional(),
+  expiresAt: z.number().optional(), kaggle: kaggleBinding.optional(), hf: hfBinding.optional(),
 })
-const manualGrant = catalogSchema.extend({ hf: hfBinding, token: hfToken.optional() })
+const manualGrant = catalogSchema.extend({
+  kaggle: kaggleBinding.optional(), hf: hfBinding.optional(), token: z.string().optional(),
+}).refine(g => g.hf ? !g.kaggle && (!g.token || hfToken.safeParse(g.token).success)
+  : !!g.kaggle && (!g.token || kaggleToken.safeParse(g.token).success))
 const grantSchema = z.union([oauthGrant, manualGrant])
 type OAuthGrant = z.infer<typeof oauthGrant>
 type Authorization = Omit<OAuthGrant, 'id'> | Omit<z.infer<typeof manualGrant>, 'id'>
 type Grant = z.infer<typeof grantSchema>
-type SavedGrant = { id: string; toolCount: number; checkedAt: number }
-const savedGrant = z.object({ id: z.string().uuid(), toolCount: z.number().int().positive(), checkedAt: z.number() })
+const savedGrant = z.object({
+  id: z.string().uuid(), toolCount: z.number().int().positive(), checkedAt: z.number(), authRequired: z.boolean().optional(),
+})
+type SavedGrant = z.infer<typeof savedGrant>
 type Attempt = {
   state: string; redirect: string; deadline: number; controller: AbortController; authorize: () => void
   stage: 'preparing' | 'authorize' | 'checking' | 'failed'
-  url?: string; code?: string; verifier?: string; client?: OAuthGrant['client']; tokens?: OAuthTokens; hf?: HfBinding
+  url?: string; code?: string; verifier?: string; client?: OAuthGrant['client']; tokens?: OAuthTokens; kaggle?: KaggleBinding; hf?: HfBinding
   discovery?: Awaited<ReturnType<NonNullable<OAuthClientProvider['discoveryState']>>>
 }
 export type OfficeAppView =
@@ -54,7 +64,9 @@ export type OfficeAppView =
   | { status: 'authorize'; url: string }
   | { status: 'failed'; code: string }
   | { status: 'connected' | 'auth_required'; toolCount: number; checkedAt: number
-      hf?: { method: 'public' | 'oauth' | 'token'; profile: HfBinding['profile']; tools: ReturnType<typeof hfTool>[] } }
+      hf?: { method: 'public' | 'oauth' | 'token'; profile: HfBinding['profile']; tools: ReturnType<typeof hfTool>[] }
+      kaggle?: { method: 'public' | 'oauth' | 'token'; tools: ReturnType<typeof kaggleTool>[] }
+    }
 export type AppToolGrant = { kind: OfficeAppKind; id: string; config: ToolConnection }
 
 const unavailable = () => new OnboardingError('office_oauth_unavailable', 'office_oauth_unavailable', 409)
@@ -73,6 +85,40 @@ function providerUrl(kind: OfficeAppKind, input: string | URL) {
 function serverUrl(kind: OfficeAppKind, grant: Grant) {
   return grant.hf ? hfUrl(grant.hf, 'tokens' in grant || !!grant.token) : apps[kind].url
 }
+// MCP uses POST for reads and writes alike. Never replay an action or an OAuth exchange.
+function canRetry(url: URL, init?: RequestInit) {
+  if (url.pathname.startsWith('/.well-known/')) return (init?.method ?? 'GET') === 'GET'
+  if (url.pathname !== '/mcp' || init?.method !== 'POST' || typeof init.body !== 'string') return false
+  const { method, params } = JSON.parse(init.body)
+  if (method !== 'tools/call') return method === 'initialize' || method === 'notifications/initialized' || method === 'tools/list'
+  return kaggleRead(params.name)
+}
+
+async function fetchWithRetry(url: URL, init: RequestInit | undefined, signal: AbortSignal, send: (signal: AbortSignal) => Promise<Response>) {
+  if (!canRetry(url, init)) return send(signal)
+  for (const wait of [250, 750]) {
+    // A stalled socket can use up the entire tool timeout. Limit only the wait for headers.
+    const attempt = new AbortController()
+    const timer = setTimeout(() => attempt.abort(), 8_000)
+    let response: Response | undefined
+    try {
+      response = await send(AbortSignal.any([signal, attempt.signal]))
+    } catch (error) {
+      if (signal.aborted || !attempt.signal.aborted && !(error instanceof TypeError)) throw error
+    } finally {
+      clearTimeout(timer)
+    }
+    if (response && ![429, 502, 503, 504].includes(response.status)) return response
+    const retryAfter = response?.headers.get('retry-after')
+    const pause = retryAfter ? Number(retryAfter) * 1000 : response?.status === 429 ? wait * 4 : wait
+    // Let the user know about longer limits instead of keeping the connection dialog waiting.
+    if (response && (!Number.isFinite(pause) || pause > 3000)) return response
+    await response?.body?.cancel()
+    await delay(pause, undefined, { signal })
+  }
+  return send(signal)
+}
+
 function providerFetch(kind: OfficeAppKind, signal: AbortSignal, timeoutMs = 15_000, checkAccess?: () => void): FetchLike {
   return (input, init) => {
     const url = providerUrl(kind, input instanceof Request ? input.url : input)
@@ -81,7 +127,8 @@ function providerFetch(kind: OfficeAppKind, signal: AbortSignal, timeoutMs = 15_
       checkAccess?.()
       return fetch(input, { ...init, redirect: 'error', signal: requestSignal })
     }
-    return kind === 'huggingface' ? fetchHf(url, init, deadline, send) : send(deadline)
+    if (kind === 'huggingface') return fetchHf(url, init, deadline, send)
+    return kind === 'kaggle' ? fetchWithRetry(url, init, deadline, send) : send(deadline)
   }
 }
 function oauthOptions(kind: OfficeAppKind, signal: AbortSignal, hf?: HfBinding) {
@@ -94,7 +141,7 @@ function validateTokens(kind: OfficeAppKind, tokens: OAuthTokens) {
   return tokens
 }
 
-async function inspectTools(transport: StreamableHTTPClientTransport, signal: AbortSignal, checkIdentity: boolean) {
+async function inspectTools(transport: StreamableHTTPClientTransport, signal: AbortSignal, binding: { kaggle?: KaggleBinding; hf?: HfBinding }, authenticated: boolean) {
   const client = new Client({ name: 'Roppo', version: '1' })
   try {
     await client.connect(transport, { signal, timeout: 15_000 })
@@ -107,9 +154,10 @@ async function inspectTools(transport: StreamableHTTPClientTransport, signal: Ab
       if (tools.size > 2000 || cursor && (cursors.size >= 50 || cursors.has(cursor))) throw unavailable()
       if (cursor) cursors.add(cursor)
     } while (cursor)
-    if (!tools.size) throw unavailable()
-    if (checkIdentity) await checkHfAccount(client, signal)
-    return [...tools]
+    const catalog = binding.kaggle ? await kaggleCatalog(client, signal, [...tools], authenticated) : [...tools]
+    if (!catalog.length) throw unavailable()
+    if (authenticated && binding.hf?.profile === 'ptc') await checkHfAccount(client, signal)
+    return catalog
   } finally { await client.close().catch(() => {}) }
 }
 
@@ -123,11 +171,20 @@ function hfError(error: unknown) {
   return new OnboardingError('hf_mcp_unavailable', '无法读取 Hugging Face 工具列表，请检查网络后重试。', 502)
 }
 
-/** Local OAuth grants for official hosted apps. Task tools use the same MCP
+function kaggleError(error: unknown) {
+  if (error instanceof OnboardingError && error.code.startsWith('kaggle_')) return error
+  if (error instanceof StreamableHTTPError && error.code === 429)
+    return new OnboardingError('kaggle_rate_limited', 'Kaggle 请求过于频繁，请稍后重试。', 429)
+  if (error instanceof StreamableHTTPError && (error.code === 401 || error.code === 403) ||
+    error instanceof OnboardingError && error.code === 'office_oauth_required')
+    return new OnboardingError('kaggle_auth_required', 'Kaggle 拒绝访问，请检查令牌权限或重新授权。')
+  return new OnboardingError('kaggle_mcp_unavailable', '无法读取 Kaggle 工具列表，请检查网络后重试。', 502)
+}
+
+/** Local grants for official hosted apps. Task tools use the same MCP
  * adapter and approval path as manually configured connections. */
 export class OfficeMcp {
   private readonly grants = new Map<OfficeAppKind, Grant>()
-  private readonly blocked = new Set<OfficeAppKind>()
   private readonly refreshing = new Map<OfficeAppKind, Promise<Grant>>()
   private readonly shutdown = new AbortController()
   constructor(private readonly stateDir: string, private readonly store: Store, private readonly dropConnection: (id: string) => void = () => {}) {
@@ -138,10 +195,12 @@ export class OfficeMcp {
         const path = this.file(kind, saved.id)
         if (!lstatSync(path).isFile()) continue
         const grant = grantSchema.parse(JSON.parse(readFileSync(path, 'utf8')))
-        if (grant.id !== saved.id || (kind === 'huggingface') !== !!grant.hf) continue
+        if (grant.id !== saved.id || (kind === 'kaggle') !== !!grant.kaggle || (kind === 'huggingface') !== !!grant.hf) continue
         if ('tokens' in grant) {
           validateTokens(kind, grant.tokens)
           if (!isCallback(kind, grant.redirect)) continue
+        } else if (grant.kaggle && !grant.token) {
+          grant.tools = grant.tools.filter(kagglePublicRead)
         }
         this.grants.set(kind, grant)
       } catch { /* A fresh authorization repairs a missing or unreadable grant. */ }
@@ -151,13 +210,21 @@ export class OfficeMcp {
   private saved(kind: OfficeAppKind) {
     return savedGrant.safeParse(this.store.get('office-app-connection', kind)).data
   }
+  private requireAuthorization({ kind, id }: AppToolGrant) {
+    const saved = this.saved(kind)
+    // A late rejection must not invalidate a replacement connection.
+    if (saved?.id === id && !saved.authRequired)
+      this.store.put('office-app-connection', kind, { ...saved, authRequired: true })
+  }
   private file(kind: OfficeAppKind, id: string) { return join(this.stateDir, 'setup', kind + '-oauth-' + id + '.json') }
   private remove(kind: OfficeAppKind, id: string) {
     try { unlinkSync(this.file(kind, id)) } catch { /* A missing authorization record keeps this file inactive. */ }
   }
-  private write(kind: OfficeAppKind, grant: Grant) {
+  private write(kind: OfficeAppKind, input: Authorization & { id: string }) {
+    const grant = grantSchema.parse(input)
+    if ((kind === 'kaggle') !== !!grant.kaggle || (kind === 'huggingface') !== !!grant.hf) throw unavailable()
     const previous = this.saved(kind)
-    atomicPrivateFile(this.file(kind, grant.id), JSON.stringify(grantSchema.parse(grant)))
+    atomicPrivateFile(this.file(kind, grant.id), JSON.stringify(grant))
     if (previous?.id !== grant.id || previous.checkedAt !== grant.checkedAt) {
       try {
         this.store.put('office-app-connection', kind, { id: grant.id, toolCount: grant.tools.length, checkedAt: grant.checkedAt } satisfies SavedGrant)
@@ -168,15 +235,17 @@ export class OfficeMcp {
   }
   inventory() { return officeAppKinds.map(kind => ({ ...application(kind), ...this.status(kind) })) }
   private active(kind: OfficeAppKind, grant: Grant, saved = this.saved(kind)) {
-    return saved?.id === grant.id && !this.blocked.has(kind) && !this.shutdown.signal.aborted &&
+    return saved?.id === grant.id && !saved.authRequired && !this.shutdown.signal.aborted &&
       (!('tokens' in grant) || grant.expiresAt === undefined || grant.expiresAt > Date.now() || !!grant.tokens.refresh_token)
   }
   status(kind: OfficeAppKind): OfficeAppView {
     const saved = this.saved(kind), grant = this.grants.get(kind)
     if (!saved) return { status: 'disconnected' }
-    return { status: grant && this.active(kind, grant, saved) ? 'connected' : 'auth_required', toolCount: saved.toolCount, checkedAt: saved.checkedAt,
+    return { status: grant && this.active(kind, grant, saved) ? 'connected' : 'auth_required', toolCount: grant?.tools.length ?? saved.toolCount, checkedAt: saved.checkedAt,
       ...(grant?.hf && { hf: { method: 'tokens' in grant ? 'oauth' : grant.token ? 'token' : 'public',
-        profile: grant.hf.profile, tools: grant.tools.map(hfTool) } }) }
+        profile: grant.hf.profile, tools: grant.tools.map(hfTool) } }),
+      ...(grant?.kaggle && { kaggle: { method: 'tokens' in grant ? 'oauth' : grant.token ? 'token' : 'public', tools: grant.tools.map(kaggleTool) } }),
+    }
   }
   clientRegistration(kind: OfficeAppKind, redirect: string, hf?: HfBinding) {
     const grant = this.grants.get(kind)
@@ -187,24 +256,23 @@ export class OfficeMcp {
     this.shutdown.signal.throwIfAborted()
     const previous = this.grants.get(kind)
     this.write(kind, { ...authorization, id: randomUUID() })
-    this.blocked.delete(kind)
     if (previous) this.dropConnection(previous.id)
   }
   disconnect(kind: OfficeAppKind) {
     const previous = this.saved(kind)
     this.store.put('office-app-connection', kind, null)
     this.grants.delete(kind)
-    this.blocked.delete(kind)
     if (previous) { this.remove(kind, previous.id); this.dropConnection(previous.id) }
     return this.status(kind)
   }
 
   access(kind: OfficeAppKind, owner?: string): AppToolGrant | undefined {
     const grant = this.grants.get(kind)
-    if (!grant || grant.hf && grant.hf.owner !== owner || !this.active(kind, grant)) return
-    const reads = grant.hf && grant.tools.filter(hfRead)
+    const binding = grant?.kaggle ?? grant?.hf
+    if (!grant || binding && binding.owner !== owner || !this.active(kind, grant)) return
+    const reads = binding && grant.tools.filter(grant.hf ? hfRead : kaggleRead)
     return { kind, id: grant.id, config: { enabled: true, label: apps[kind].label, allowedTools: grant.tools,
-      timeoutMs: grant.hf ? 120_000 : 30_000, ...(reads && { readOnlyTools: reads, assistantReadTools: reads }),
+      timeoutMs: binding ? 120_000 : 30_000, ...(reads && { readOnlyTools: reads, assistantReadTools: reads }),
       transport: { kind: 'http', url: serverUrl(kind, grant), headerEnv: {} } } }
   }
   private current(access: AppToolGrant) {
@@ -213,25 +281,24 @@ export class OfficeMcp {
     return grant
   }
 
-  async testHuggingFace(owner: string, authorize: () => void) {
-    const access = this.access('huggingface', owner)
-    if (!access) throw new OnboardingError('hf_auth_required', '请先连接 Hugging Face。')
+  async verify(kind: 'kaggle' | 'huggingface', owner: string, authorize: () => void) {
+    const access = this.access(kind, owner)
+    if (!access) throw new OnboardingError(kind === 'kaggle' ? 'kaggle_auth_required' : 'hf_auth_required', '请先连接 ' + apps[kind].label + '。')
     const previous = this.current(access)
     const tools = await inspectTools(this.transport(access), AbortSignal.timeout(30_000),
-      previous.hf?.profile === 'ptc' && ('tokens' in previous || !!previous.token))
+      previous, 'tokens' in previous || !!previous.token)
       .catch(error => {
-        const failure = hfError(error)
-        if (failure.code === 'hf_auth_required' && this.grants.get(access.kind)?.id === access.id)
-          this.blocked.add(access.kind)
+        const failure = kind === 'kaggle' ? kaggleError(error) : hfError(error)
+        if (failure.code.endsWith('_auth_required')) this.requireAuthorization(access)
         throw failure
       })
     authorize()
     const grant = this.current(access)
     const updated = { ...grant, checkedAt: Date.now() }
     if (grant.tools.length === tools.length && tools.every(name => grant.tools.includes(name)))
-      this.write('huggingface', updated)
-    else this.saveAuthorization('huggingface', { ...updated, tools })
-    return this.status('huggingface')
+      this.write(kind, updated)
+    else this.saveAuthorization(kind, { ...updated, tools })
+    return this.status(kind)
   }
 
   private refresh(access: AppToolGrant, previous: OAuthGrant) {
@@ -250,7 +317,7 @@ export class OfficeMcp {
       if (!previous.tokens.refresh_token) throw reauthorize()
       let next: OAuthTokens | undefined
       const provider: OAuthClientProvider = {
-        redirectUrl: previous.redirect, clientMetadata: metadata(previous.redirect, previous.hf), clientInformation: () => previous.client,
+        redirectUrl: previous.redirect, clientMetadata: metadata(kind, previous.redirect), clientInformation: () => previous.client,
         tokens: () => previous.tokens, saveTokens: value => { next = validateTokens(kind, value) },
         redirectToAuthorization: () => { throw reauthorize() }, saveCodeVerifier() {}, codeVerifier: () => '',
       }
@@ -261,16 +328,17 @@ export class OfficeMcp {
       this.write(kind, grant)
       return grant
     } catch (error) {
-      if ((error instanceof InvalidGrantError || error instanceof OnboardingError && error.code === 'office_oauth_required') &&
-        this.grants.get(kind)?.id === access.id) this.blocked.add(kind)
-      if (this.blocked.has(kind)) throw reauthorize()
+      if (error instanceof InvalidGrantError || error instanceof OnboardingError && error.code === 'office_oauth_required') {
+        this.requireAuthorization(access)
+        throw reauthorize()
+      }
       throw unavailable()
     }
   }
 
   transport(access: AppToolGrant) {
     const { kind } = access, url = new URL(serverUrl(kind, this.current(access)))
-    const fetchMcp = providerFetch(kind, this.shutdown.signal, kind === 'huggingface' ? access.config.timeoutMs : undefined,
+    const fetchMcp = providerFetch(kind, this.shutdown.signal, kind === 'kaggle' || kind === 'huggingface' ? access.config.timeoutMs : undefined,
       () => this.current(access))
     return new StreamableHTTPClientTransport(url, { fetch: async (input, init) => {
       if (providerUrl(kind, input instanceof Request ? input.url : input).href !== url.href) throw unavailable()
@@ -285,7 +353,7 @@ export class OfficeMcp {
       const response = await send(grant)
       if (response.status !== 401) return response
       if (!('tokens' in grant)) {
-        if (grant.token && this.grants.get(kind)?.id === grant.id) this.blocked.add(kind)
+        if (grant.token) this.requireAuthorization(access)
         return response
       }
       await response.body?.cancel()
@@ -317,19 +385,20 @@ export class OfficeAuthorization {
     return { status: attempt.stage }
   }
 
-  start(kind: OfficeAppKind, origin: string, authorize: () => void, setup?: HfSetup) {
+  start(kind: OfficeAppKind, origin: string, authorize: () => void, setup?: KaggleSetup | HfSetup) {
     authorize()
     this.shutdown.signal.throwIfAborted()
-    const hf: HfBinding | undefined = setup && {
-      owner: setup.owner, profile: setup.method === 'public' ? 'ptc' : setup.profile,
-      ...(setup.method === 'oauth' && { write: setup.write, jobs: setup.jobs }),
-    }
+    const kaggle = kind === 'kaggle' && setup ? { owner: setup.owner } : undefined
+    const hf: HfBinding | undefined = kind === 'huggingface' && setup ? {
+      owner: setup.owner, profile: 'profile' in setup ? setup.profile : 'ptc',
+      ...('write' in setup && { write: setup.write, jobs: setup.jobs }),
+    } : undefined
     const manual = setup && setup.method !== 'oauth'
     const redirect = origin + '/api/connectors/' + kind + '/callback'
     if (!manual && !isCallback(kind, redirect)) throw unavailable()
     this.attempts.get(kind)?.controller.abort()
     const attempt: Attempt = {
-      state: randomBytes(32).toString('base64url'), redirect, authorize, stage: manual ? 'checking' : 'preparing', hf,
+      state: randomBytes(32).toString('base64url'), redirect, authorize, stage: manual ? 'checking' : 'preparing', kaggle, hf,
       deadline: Date.now() + 10 * 60_000, controller: new AbortController(), client: this.host().clientRegistration(kind, redirect, hf),
     }
     this.attempts.set(kind, attempt)
@@ -340,7 +409,7 @@ export class OfficeAuthorization {
 
   private provider(kind: OfficeAppKind, attempt: Attempt): OAuthClientProvider {
     return {
-      redirectUrl: attempt.redirect, clientMetadata: metadata(attempt.redirect, attempt.hf), state: () => attempt.state,
+      redirectUrl: attempt.redirect, clientMetadata: metadata(kind, attempt.redirect), state: () => attempt.state,
       clientInformation: () => attempt.client, saveClientInformation: value => { attempt.client = value },
       tokens: () => attempt.tokens, saveTokens: value => { attempt.tokens = validateTokens(kind, value) },
       saveDiscoveryState: value => { attempt.discovery = value }, discoveryState: () => attempt.discovery,
@@ -388,23 +457,23 @@ export class OfficeAuthorization {
     const signal = AbortSignal.any([attempt.controller.signal, AbortSignal.timeout(Math.max(0, attempt.deadline - Date.now()))])
     try {
       attempt.authorize()
-      const hf = attempt.hf
-      let credential: Omit<OAuthGrant, 'id' | 'checkedAt' | 'tools'> | { hf: HfBinding; token?: string }
+      const { kaggle, hf } = attempt
+      let credential: Omit<OAuthGrant, 'id' | 'checkedAt' | 'tools'> | Omit<z.infer<typeof manualGrant>, 'id' | 'checkedAt' | 'tools'>
       if (typeof input === 'string') {
         const result = await auth(this.provider(kind, attempt), { ...oauthOptions(kind, signal, hf), authorizationCode: input })
         const registration = attempt.client, tokens = attempt.tokens
         if (result !== 'AUTHORIZED' || !registration || !tokens) throw unavailable()
-        credential = { redirect: attempt.redirect, client: registration, tokens, expiresAt: expiration(tokens), hf }
+        credential = { redirect: attempt.redirect, client: registration, tokens, expiresAt: expiration(tokens), kaggle, hf }
       } else {
-        if (!hf) throw unavailable()
-        credential = { hf, token: input.token }
+        if (!kaggle && !hf) throw unavailable()
+        credential = { kaggle, hf, token: input.token }
       }
       const token = 'tokens' in credential ? credential.tokens.access_token : credential.token
       const url = hf ? hfUrl(hf, !!token) : apps[kind].url
       const transport = new StreamableHTTPClientTransport(new URL(url), {
         fetch: providerFetch(kind, signal), requestInit: token ? { headers: { authorization: 'Bearer ' + token } } : undefined,
       })
-      const tools = await inspectTools(transport, signal, hf?.profile === 'ptc' && !!token)
+      const tools = await inspectTools(transport, signal, attempt, !!token)
       await this.commit(signal, host => {
         signal.throwIfAborted()
         attempt.authorize()
@@ -412,7 +481,7 @@ export class OfficeAuthorization {
         host.saveAuthorization(kind, { ...credential, checkedAt: Date.now(), tools })
         this.attempts.delete(kind)
       })
-    } catch (error) { this.fail(kind, attempt, attempt.hf ? hfError(error).code : 'office_oauth_unavailable') }
+    } catch (error) { this.fail(kind, attempt, kind === 'kaggle' ? kaggleError(error).code : kind === 'huggingface' ? hfError(error).code : 'office_oauth_unavailable') }
   }
 
   cancel(kind: OfficeAppKind) {

@@ -8,7 +8,7 @@ import {
 } from '#roppo-harness'
 import { z } from 'zod'
 import type { Runtime } from './runtime.ts'
-import { hfConnection } from './huggingface-mcp.ts'
+import { isPersonalMcp } from './connected-apps/visibility.ts'
 import type { WorkOwner } from './work.ts'
 import type { ToolSpec } from './model.ts'
 import type { ToolResult } from './chat-permissions.ts'
@@ -200,7 +200,7 @@ export class DirectConnectors {
   async callMcp(owner: WorkOwner, input: ConnectorCall, revision: string, signal: AbortSignal, exactRead?: JsonObject) {
     const result = await this.mcp.call(owner, input, this.context(owner, input.requestId, signal), revision, exactRead)
     const proof = { connection: input.connection, tool: input.tool, revision }
-    if (input.connection === hfConnection) {
+    if (isPersonalMcp(input.connection)) {
       if (owner.agentId) this.apps.remember(owner.assignmentId, owner.agentId, [proof])
       else this.apps.thread.observe(proof)
     }
@@ -230,7 +230,7 @@ export class DirectConnectors {
     } else if ((await this.mcp.prepare(proof.connection, proof.tool)).revision !== proof.revision)
       throw Error('Recorded connector access expired')
     if (observe) {
-      if (proof.connection === hfConnection) this.apps.thread.observe(proof)
+      if (isPersonalMcp(proof.connection)) this.apps.thread.observe(proof)
       observeDirectAccess(proof)
     }
   }

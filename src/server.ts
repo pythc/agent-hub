@@ -30,6 +30,7 @@ import {officeBotKinds} from './office-bot-registration.ts'
 import {officeGroupActivatedAt,pairedOfficeBot} from './office-groups.ts'
 import {OfficeAuthorization,officeAppKinds} from './office-mcp.ts'
 import {hfSetup} from './huggingface-mcp.ts'
+import {kaggleSetup} from './kaggle-mcp.ts'
 import {DingtalkSource} from './connectors/dingtalk.ts'
 import {WecomSource} from './connectors/wecom.ts'
 import {ExecutionTrace,TraceError} from './execution-trace.ts'
@@ -247,7 +248,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       settingsAuthorizationPage(res,ok)
       return
     }
-    const officeConnector=/^\/api\/connectors\/(dingtalk|wecom|wechat|qq|linear|notion|huggingface)\/(setup(?:\/(?:start|apply|verify|cancel))?|disconnect|callback)$/.exec(path)
+    const officeConnector=/^\/api\/connectors\/(dingtalk|wecom|wechat|qq|linear|notion|huggingface|kaggle)\/(setup(?:\/(?:start|apply|verify|cancel))?|disconnect|callback)$/.exec(path)
     const callbackApp=officeConnector?.[2]==='callback'&&officeAppKinds.find(kind=>kind===officeConnector[1])
     if(callbackApp&&req.method==='GET'){
       const params=new URL(req.url!,requestOrigin).searchParams
@@ -645,10 +646,9 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(options.configurationPreview){send(res,403,{code:'preview_restricted'});return}
       const input=await operatorBody(req)
       const authorize=()=>requireCurrentOperator(req)
-      if(app==='huggingface'&&action==='setup/cancel'){
-        send(res,200,officeAuthorization.cancel(app));return
-      }
-      if(app==='huggingface' && (action==='setup/start'||action==='setup/verify')){
+      if((app==='kaggle'||app==='huggingface') && action?.startsWith('setup/')){
+        if(action==='setup/cancel'){send(res,200,officeAuthorization.cancel(app));return}
+        if(action!=='setup/start'&&action!=='setup/verify'){send(res,404,{code:'not_found'});return}
         const owner=account.status(req).user?.id??'local-operator'
         const check=()=>{
           requireApplyOperator(req)
@@ -656,9 +656,10 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         }
         if(action==='setup/verify'){
           check()
-          send(res,200,await runtime.officeMcp.testHuggingFace(owner,check));return
+          send(res,200,await runtime.officeMcp.verify(app,owner,check));return
         }
-        send(res,200,officeAuthorization.start(app,requestOrigin,check,{owner,...hfSetup.parse(input)}));return
+        const setup=app==='kaggle'?{owner,...kaggleSetup.parse(input)}:{owner,...hfSetup.parse(input)}
+        send(res,200,officeAuthorization.start(app,requestOrigin,check,setup));return
       }
       if(app&&action==='setup/start'){
         z.object({inSettings:z.boolean().optional()}).strict().parse(input)

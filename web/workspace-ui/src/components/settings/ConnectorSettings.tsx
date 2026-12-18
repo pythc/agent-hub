@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { BrandMark, resolveBrandKey } from './BrandMark';
 import { ConnectorPairing, type PairingKind } from './ConnectorPairing';
 import { HuggingFaceSettings, type HuggingFaceAccess } from './HuggingFaceSettings';
+import { KaggleSettings, type KaggleAccess } from './KaggleSettings';
 import { command, request } from '../../live/api';
 import { SettingsButton, SettingsDisclosure, SettingsField, SettingsInput, SettingsNotice, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from './SettingsControls';
 import { type ConfigurationResource, type LiveConfiguration, saveConfiguration, useConfiguration, useSettingsAction, useSettingsResource } from './settings-data';
@@ -19,8 +20,8 @@ type OfficeAppView =
   | {status: 'disconnected' | 'preparing' | 'checking'}
   | {status: 'authorize'; url: string}
   | {status: 'failed'; code: string}
-  | {status: 'connected' | 'auth_required'; toolCount: number; hf?: HuggingFaceAccess};
-type OfficeApp = { kind: 'linear' | 'notion' | 'huggingface'; label: string } & OfficeAppView;
+  | {status: 'connected' | 'auth_required'; toolCount: number; hf?: HuggingFaceAccess; kaggle?: KaggleAccess};
+type OfficeApp = { kind: 'linear' | 'notion' | 'huggingface' | 'kaggle'; label: string } & OfficeAppView;
 interface GithubState { status: string; oauthConfigured?: boolean; account?: string; taskAccess?: string }
 interface ConnectorDefinition {
   kind: string;
@@ -159,6 +160,7 @@ export function ConnectorSettings({ openMcp }: { openMcp: (addSearch: boolean) =
 const categories: Record<string, string> = {
   wechat: '微信 ClawBot 私聊', qq: 'QQ 机器人私聊与群聊 @',
   huggingface: '模型、数据集、论文与 Spaces',
+  kaggle: '数据集、竞赛、模型与 Notebook',
   github: '代码与 Issue', gitlab: '代码与 MR', feishu: '文档与审批', slack: '消息协作',
   notion: '知识库与文档', linear: '项目与任务', dingtalk: '消息与群聊', wecom: '消息与群聊',
 };
@@ -169,21 +171,22 @@ function ConnectorRow({ kind, title, subtitle, children, onPair }: {
   const [expanded, setExpanded] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   const active = ['已连接', '已启用'].includes(subtitle);
+  const isKaggle = kind === 'kaggle';
   return <div ref={row}>
     <div className="settings-provider">
       <BrandMark brand={resolveBrandKey(kind)} size={17} />
       <div className="settings-row-copy">
         <div className="settings-provider-name"><strong>{title}</strong><span className="settings-badge" data-active={active}>{subtitle}</span></div>
-        <div className="settings-row-description">{categories[kind] ?? kind}{kind !== 'wechat' && kind !== 'qq' && kind !== 'huggingface' && ' · ' + subtitle}</div>
+        <div className="settings-row-description">{categories[kind] ?? kind}{kind !== 'wechat' && kind !== 'qq' && !isKaggle && kind !== 'huggingface' && ' · ' + subtitle}</div>
       </div>
       <SettingsButton variant={active || expanded ? 'outline' : 'primary'} aria-expanded={onPair ? undefined : expanded}
         onClick={onPair ?? (() => setExpanded(value => !value))}>
-        {onPair ? '扫码连接' : expanded ? '收起' : active || subtitle === '已停用' ? '配置' : kind === 'huggingface' ? '连接' : '授权连接'}
+        {onPair ? '扫码连接' : expanded ? '收起' : active || subtitle === '已停用' ? '配置' : (isKaggle || kind === 'huggingface') ? '连接' : '授权连接'}
       </SettingsButton>
     </div>
     <AnimatePresence initial={false}>
       {expanded && <motion.div key="configuration" initial={{height:0,opacity:0}} animate={{height:'auto',opacity:1}}
-        onAnimationComplete={() => { if (kind === 'huggingface' && expanded) row.current?.scrollIntoView({ block: 'nearest' }); }}
+        onAnimationComplete={() => { if ((isKaggle || kind === 'huggingface') && expanded) row.current?.scrollIntoView({ block: 'nearest' }); }}
         exit={{height:0,opacity:0}} transition={{height:{type:'spring',stiffness:420,damping:35},opacity:{duration:0.15}}} style={{overflow:'hidden'}}>
         <div className="settings-drawer">{children}</div>
       </motion.div>}
@@ -256,13 +259,15 @@ function OfficeConnector({ app, reload, network, enableNetwork }: {
 }) {
   const path = '/api/connectors/' + app.kind + '/setup';
   const hf = app.kind === 'huggingface';
+  const isKaggle = app.kind === 'kaggle';
+  const access = 'toolCount' in app ? app.kaggle : undefined;
   const [view, setView] = useState<OfficeAppView>(app);
   const [polling, setPolling] = useState(false);
   const [problem, setProblem] = useState<string>();
   const action = useSettingsAction();
   useEffect(() => { if (!polling) setView(app); }, [app]);
   useEffect(() => {
-    if (!hf) return;
+    if (!hf && !isKaggle) return;
     const controller = new AbortController();
     void request<OfficeAppView>(path, { signal: controller.signal }).then(next => {
       if (['preparing', 'checking', 'authorize'].includes(next.status)) {
@@ -271,7 +276,7 @@ function OfficeConnector({ app, reload, network, enableNetwork }: {
       }
     }).catch(error => { if (!controller.signal.aborted) setProblem(error.message); });
     return () => controller.abort();
-  }, [path, hf]);
+  }, [path, hf, isKaggle]);
   useEffect(() => {
     if (!polling) return;
     const controller = new AbortController();
@@ -305,6 +310,10 @@ function OfficeConnector({ app, reload, network, enableNetwork }: {
     hf_auth_required: 'Hugging Face 未确认登录，请检查令牌权限或重新授权。',
     hf_rate_limited: 'Hugging Face 请求过于频繁，请稍后重试。',
     hf_mcp_unavailable: '无法读取 Hugging Face 工具，请检查网络后重试。',
+    kaggle_auth_required: 'Kaggle 未确认登录，请检查 API Token 或重新授权。',
+    kaggle_verify_failed: '暂时无法确认 Kaggle 账号，请稍后重试。',
+    kaggle_rate_limited: 'Kaggle 请求过于频繁，请稍后重试。',
+    kaggle_mcp_unavailable: '无法读取 Kaggle 工具，请检查网络后重试。',
     office_oauth_unavailable: '无法发起授权，请检查网络和本机回调地址。',
     office_oauth_denied: '已取消授权。', office_oauth_expired: '授权链接已过期，请重新连接。',
   }[view.code] ?? view.code) : undefined;
@@ -314,13 +323,18 @@ function OfficeConnector({ app, reload, network, enableNetwork }: {
       pending={polling} clearError={() => { setView(app); setProblem(undefined); }}
       network={network} enableNetwork={enableNetwork} start={start} disconnect={disconnect} busy={action.busy}
       verify={async () => { try { await command(path + '/verify', {}); } finally { reload(); } }} />}
-    {(!hf || polling) && <>
+    {isKaggle && <KaggleSettings key={app.kind + '/' + access?.method}
+      access={access} connected={app.status === 'connected'}
+      pending={polling} clearError={() => { setView(app); setProblem(undefined); }}
+      network={network} enableNetwork={enableNetwork} start={start} disconnect={disconnect} busy={action.busy}
+      verify={async () => { try { await command(path + '/verify', {}); } finally { reload(); } }} />}
+    {((!hf && !isKaggle) || polling) && <>
     <p role="status">{labelFor(view.status)}{'toolCount' in view ? ' · ' + view.toolCount + ' 个工具' : ''}</p>
     <div className="settings-form-footer">
       {view.status === 'authorize' && <a className="settings-button" href={view.url} target="_blank" rel="noopener noreferrer">
         在 {app.label} 确认授权
       </a>}
-      {hf && polling && <SettingsButton disabled={action.busy} onClick={() => void action.run(async () => {
+      {(hf || isKaggle) && polling && <SettingsButton disabled={action.busy} onClick={() => void action.run(async () => {
         setView(await command<OfficeAppView>(path + '/cancel', {}));
         setPolling(false);
         reload();

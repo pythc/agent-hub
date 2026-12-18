@@ -62,6 +62,8 @@ Linux 上的沙箱命令需要 Bubblewrap、socat 和用户命名空间。宿主
 | --- | --- |
 | 在终端里接着聊 | [CLI 安装与登录](docs/guides/cli.md) |
 | 查看议题、消息或已登录的网页 | [GitHub、Linear、Slack 和 MCP](docs/guides/connectors.md) · [浏览器与桌面](docs/guides/browser.md) |
+| 查找模型、数据集或比赛 | [Hugging Face](docs/guides/connectors.md#hugging-face) · [Kaggle](docs/guides/connectors.md#kaggle) |
+| 在微信或 QQ 中与助理对话 | [连接消息渠道](docs/guides/connectors.md#wechat-and-qq) |
 | 管理助理记住的内容 | [记忆设置](docs/guides/memory.md) |
 | 升级或迁移实例 | [备份与恢复](docs/operations/maintenance.md#backups-and-restore) · [远程工作区](docs/operations/devices.md) |
 

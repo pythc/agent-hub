@@ -97,6 +97,41 @@ it.each([
   expect(value(await fixture(raw, tool, 'other', 65536, name).call())).not.toHaveProperty('preview')
 })
 
+it('preserves Kaggle references for large search results without copying the full model card', async () => {
+  const hit = { ref: 'tensorflow/bert', title: 'BERT', url: 'https://www.kaggle.com/models/tensorflow/bert' }
+  const raw = wrap({ models: [{ ...hit, description: 'x'.repeat(8000) }] })
+  const f = fixture(raw, 'list_models', '@kaggle', 65536, 'connector_tool_call')
+  expect(value(await f.call())).toMatchObject({ resultSuccess: true, resource: 'model-tool-receipt/c1', preview: [hit] })
+  expect(f.saved).toEqual([raw])
+})
+
+it.each([
+  ['get_hackathon_write_up', { id: 13, write_up: { id: 29, content_state: 'DRAFT', message: 'x'.repeat(4000) } },
+    { hackathonWriteUpId: 13, writeUpId: 29, state: 'DRAFT' }],
+  ['search_competition_submissions', { submissions: [{ ref: 31, status: 'COMPLETE', total_bytes: '42', description: 'x'.repeat(4000) }] },
+    { ref: 31, status: 'COMPLETE', bytes: '42' }],
+  ['list_submission_episodes', { episodes: [{ id: 7, agents: [{ submission_id: 31, team_name: 'x'.repeat(4000) }, { submission_id: 37, index: 1 }] }] },
+    { episodeId: 7, agents: [{ submissionId: 31, agentIndex: 0 }, { submissionId: 37, agentIndex: 1 }] }],
+] as const)('keeps the next Kaggle IDs in the retained %s preview', async (tool, body, expected) => {
+  const raw = wrap(body)
+  const f = fixture(raw, tool, '@kaggle', 65536, 'connector_tool_call')
+  expect(value(await f.call()).preview).toEqual([expected])
+  expect(f.saved).toEqual([raw])
+})
+
+it('keeps the Kaggle search result link and version when the document body is retained', async () => {
+  const raw = wrap({ documents: [{
+    title: 'MATH-500', slug: 'math-500', document_type: 'BENCHMARK',
+    enriched_info: { url: '/benchmarks/open-benchmarks/math-500' },
+    benchmark_document: { current_published_version_number: 2, current_published_version_description: 'x'.repeat(8000) },
+  }] })
+  const f = fixture(raw, 'search_content', '@kaggle', 65536, 'connector_tool_call')
+  expect(value(await f.call()).preview).toEqual([{
+    title: 'MATH-500', slug: 'math-500', type: 'BENCHMARK',
+    url: 'https://www.kaggle.com/benchmarks/open-benchmarks/math-500', versionNumber: 2,
+  }])
+})
+
 describe('Direct web observations', () => {
   it.each(['direct_connector_read', 'connector_tool_call'])(
     'delivers exact authorized %s results and retains once',

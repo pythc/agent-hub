@@ -13,6 +13,7 @@ import {
 import type { Runtime } from './runtime.ts'
 import type { AppToolGrant } from './office-mcp.ts'
 import { hfConnection } from './huggingface-mcp.ts'
+import { kaggleConnection, kaggleResult } from './kaggle-mcp.ts'
 import type { WorkOwner } from './work.ts'
 import { environmentRevision, configuredMcpTransport } from './connector-transport.ts'
 import type { ToolResult } from './chat-permissions.ts'
@@ -88,6 +89,7 @@ export function presentMcpReceipt(row: DirectReceipt): ToolResult {
 export class DirectMcp {
   private readonly sessions = new McpSessionPool<ScopedMcp & { sshRelease?: string }>()
   private readonly hf?: AppToolGrant
+  private readonly kaggle?: AppToolGrant
   constructor(
     private readonly host: Runtime,
     private readonly root: WorkOwner,
@@ -95,12 +97,21 @@ export class DirectMcp {
     private readonly receipts: ConnectorReceipts<DirectReceipt>,
     private readonly lifetime: AbortSignal,
   ) {
-    if (root.network !== false && host.config.work.network) this.hf = host.officeMcp.access('huggingface', principal)
+    if (root.network !== false && host.config.work.network) {
+      this.hf = host.officeMcp.access('huggingface', principal)
+      this.kaggle = host.officeMcp.access('kaggle', principal)
+    }
   }
-
-  get huggingFace() {
-    if (this.hf && this.host.config.work.network && this.host.officeMcp.access('huggingface', this.principal)?.id === this.hf.id)
+  personalGrant(id: string) {
+    if (id === hfConnection && this.hf && this.host.config.work.network &&
+      this.host.officeMcp.access('huggingface', this.principal)?.id === this.hf.id)
       return this.hf
+    if (id === kaggleConnection && this.kaggle && this.host.config.work.network &&
+      this.host.officeMcp.access('kaggle', this.principal)?.id === this.kaggle.id)
+      return this.kaggle
+  }
+  personalConnections() {
+    return [hfConnection, kaggleConnection].filter(id => this.personalGrant(id))
   }
 
   private receiptId(owner: WorkOwner, requestId: string) {
@@ -112,8 +123,9 @@ export class DirectMcp {
   }
   private configuration(id: string) {
     this.lifetime.throwIfAborted()
-    const config = id === hfConnection && this.hf
-      ? { ...this.hf.config, grantId: this.hf.id }
+    const grant = this.personalGrant(id)
+    const config = grant
+      ? { ...grant.config, grantId: grant.id }
       : sshWorkspaceConnection(this.host, this.principal, id) ?? this.host.config.toolConnections[id]
     if (!config?.enabled || !this.host.direct.connections(this.root).includes(id))
       throw new ToolNotExecutedError('MCP connection was not granted')
@@ -136,10 +148,11 @@ export class DirectMcp {
             return false
           }
         }
+        const grant = this.personalGrant(id)
         const prepared = 'sshWorkspace' in config
           ? await openManagedSshWorkspace(config.sshWorkspace, lifetime)
-          : id === hfConnection && this.hf
-          ? { transport: () => this.host.officeMcp.transport(this.hf!), release: undefined }
+          : grant
+          ? { transport: () => this.host.officeMcp.transport(grant), release: undefined }
           : { transport: configuredMcpTransport(config), release: undefined }
         if (!current()) throw new ToolNotExecutedError('MCP binding changed during initialization')
         const session = await openScopedMcp({
@@ -166,6 +179,9 @@ export class DirectMcp {
       this.host.direct.connections(this.root).map((id) => [id, this.configuration(id).allowedTools]),
     )
     for (const [id,names] of apps?.entries() ?? []) grants.set(id,names)
+    // Discovery may omit the @ prefix. Always return the exact granted ID for calls.
+    if (selection.connection === 'kaggle' && !grants.has('kaggle') && grants.has(kaggleConnection))
+      selection = { ...selection, connection: kaggleConnection }
     const devices = apps?.remoteDevices() ?? []
     const deviceFor = (id: string) => devices.find(device => device.connection === id || device.workspace === id)
     const rows=await discoverConnectorTools(grants, selection, async id =>
@@ -175,6 +191,7 @@ export class DirectMcp {
         if (id.startsWith('app:wechat')) return '微信 WeChat 发送消息 私聊'
         if (id.startsWith('app:qq')) return 'QQ 发送消息 私聊 群聊'
         if (id === hfConnection) return 'Hugging Face Hub HF 模型 数据集 论文 文档 Spaces'
+        if (id === kaggleConnection) return 'Kaggle 竞赛 比赛 数据集 模型 Notebook 代码 笔记本 排行榜 评测'
       })
     return rows.map(row=>{
       const target = sshWorkspaceTarget(this.host, this.principal, row.connection)
@@ -258,7 +275,9 @@ export class DirectMcp {
           if (readOnly) return readFailure(input.tool, 'result_too_large')
           throw Error('Result exceeds the durable receipt limit')
         }
-        return data as Json
+        return input.connection === kaggleConnection
+          ? kaggleResult(input.tool, data as CallToolResult) as Json
+          : data as Json
       } catch (error) {
         if (!readOnly || error instanceof ToolNotExecutedError) throw error
         const reason = ctx.signal.aborted ? 'cancelled'

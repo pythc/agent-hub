@@ -19,6 +19,7 @@ import { webPreview } from './direct-web-results.ts'
 import { webReadTools } from './connector-read-grants.ts'
 import { collectDirectAccess, directAccess, receiptInput, withDirectSignal } from './direct-tool-results.ts'
 import { hfConnection } from './huggingface-mcp.ts'
+import { kaggleConnection } from './kaggle-mcp.ts'
 
 type Result = Awaited<ReturnType<NonNullable<ModelRequest['onTool']>>>
 type ObserveControl = (name:string,args:unknown,run:()=>Promise<Result>)=>Promise<Result>
@@ -77,6 +78,49 @@ function hfSearchPreview(result: ToolResult) {
     return { success: true, contentItems: [{ type: 'inputText', text: JSON.stringify({
       status: 'retained', resultSuccess: true, resource, ...resultMetadata(JSON.stringify(result)),
       returnedCount: data.returnedCount, preview,
+      notice: 'Read the original with ' + reader + ' using resource, offset and limit. Continue from nextOffset.',
+    }) }] }
+  }
+}
+
+// Keep the IDs needed for the next call visible even when the full response is retained.
+function kagglePreview(result: ToolResult) {
+  if (!result.success || result.permission) return
+  const proof = directAccess().find(p =>
+    p.connection === kaggleConnection && (p.tool.startsWith('search_') ||
+      ['list_models', 'get_hackathon_write_up', 'list_hackathon_write_ups', 'list_submission_episodes'].includes(p.tool)))
+  if (!proof) return
+  return (resource: string, reader: string): Result | undefined => {
+    const text = result.contentItems[0]?.text
+    if (!text) return
+    let data
+    try { data = JSON.parse(text) } catch { return }
+    const hits = proof.tool === 'get_hackathon_write_up' ? [data] :
+      data?.datasets ?? data?.models ?? data?.competitions ?? data?.kernels ?? data?.documents ??
+      data?.submissions ?? data?.hackathon_write_ups ?? data?.episodes
+    if (!Array.isArray(hits) || !hits.length || data.errorCount) return
+    const preview = hits.slice(0, 3).map((hit: Record<string, unknown>) => {
+      if (proof.tool === 'search_competition_submissions') return { ref: hit.ref, status: hit.status, bytes: hit.total_bytes }
+      if (proof.tool === 'get_hackathon_write_up' || proof.tool === 'list_hackathon_write_ups') {
+        const draft = hit.write_up as { id?: number; content_state?: string } | undefined
+        return { hackathonWriteUpId: hit.id, writeUpId: draft?.id, state: draft?.content_state }
+      }
+      if (proof.tool === 'list_submission_episodes') {
+        const agents = hit.agents as { submission_id: number; index?: number }[] | undefined
+        return { episodeId: hit.id, state: hit.state,
+          agents: agents?.map(agent => ({ submissionId: agent.submission_id, agentIndex: agent.index ?? 0 })) }
+      }
+      // search_content returns a site-relative link, unlike the dataset and model searches.
+      const url = hit.url ?? (hit.enriched_info as { url?: string } | undefined)?.url
+      return {
+        ref: hit.ref, title: hit.title, slug: hit.slug, type: hit.document_type, license: hit.license_name,
+        url: typeof url === 'string' && url.startsWith('/') ? 'https://www.kaggle.com' + url : url,
+        versionNumber: (hit.benchmark_document as { current_published_version_number?: number } | undefined)?.current_published_version_number,
+      }
+    })
+    return { success: true, contentItems: [{ type: 'inputText', text: JSON.stringify({
+      status: 'retained', resultSuccess: true, resource, ...resultMetadata(JSON.stringify(result)),
+      returnedCount: data.returnedCount ?? hits.length, preview,
       notice: 'Read the original with ' + reader + ' using resource, offset and limit. Continue from nextOffset.',
     }) }] }
   }
@@ -209,7 +253,7 @@ export function withDirectToolSurface(
               const retain = async () => (ref ??= await retainResource(id, raw))
               const limit = raw.contentItems.some(b => b.type === 'inputImage') ? budget : Math.min(3072, budget)
               const web = webPreview(raw, budget, view)
-              const present = web ?? hfSearchPreview(raw)
+              const present = web ?? hfSearchPreview(raw) ?? kagglePreview(raw)
               const shown = await projectHostedResult(raw, limit, retain, reader,
                 present ? { maxBytes: web ? budget : limit, present } : undefined)
               return { raw, shown, retain }
