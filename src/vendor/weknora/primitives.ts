@@ -1,5 +1,5 @@
 /** Selected adaptations from Tencent/WeKnora, MIT. See LICENSE and upstream.json.
- * Modified for AgentHub: literal snippets (no untrusted regular expressions),
+ * Modified for Roppo: literal snippets (no untrusted regular expressions),
  * code-point offsets, and explicit truncation metadata. No WeKnora server runs.
  */
 export function normalizeKeywordScores<T extends {score:number}>(items:T[]):T[]{
@@ -43,7 +43,7 @@ export function renderMemory(items:{id:string;kind:MemoryKind;content:string}[],
 }
 export interface TextChunk {seq:number;start:number;end:number;content:string;contextHeader:string}
 /** Heading-aware adaptation of WeKnora's Chunk position/context invariant.
- * AgentHub's compact implementation uses line/paragraph boundaries; it does not
+ * Roppo's compact implementation uses line/paragraph boundaries; it does not
  * claim the full adaptive/token-aware strategy of the upstream chunker.
  */
 export function splitDocument(text:string,size=1024,overlap=80):TextChunk[]{

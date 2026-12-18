@@ -10,7 +10,7 @@ import {pairedOfficeBot} from './office-groups.ts'
 import {MAX_DB_SCHEMA} from './store.ts'
 
 const overlaySchema=z.object({format:z.literal(1),backends:backendsSchema,sources:z.array(configSchema.shape.sources.element)}).strict()
-const secretsSchema=z.record(z.string().regex(/^AGENTHUB_SETUP_[A-Z0-9_]+$/),z.string().min(1).max(16000))
+const secretsSchema=z.record(z.string().regex(/^(?:ROPPO|AGENTHUB)_SETUP_[A-Z0-9_]+$/),z.string().min(1).max(16000))
 export type ManagedConnections=z.infer<typeof overlaySchema>
 const same=(a:unknown,b:unknown):boolean=>JSON.stringify(normalize(a))===JSON.stringify(normalize(b))
 function normalize(value:any):any{return Array.isArray(value)?value.map(normalize):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(k=>[k,normalize(value[k])])):value}
@@ -91,7 +91,7 @@ export function loadManagedConfig(config:Config){
   if(existing&&!same(deployment(existing),deployment(source)))throw Error('Managed workspace conflicts with startup source: '+source.id)
   if(!existing)next.sources.push(source)
  }
- for(const [key,value] of Object.entries(managedSecrets(config.stateDir)))if(!key.startsWith('AGENTHUB_SETUP_GITHUB_ACCESS_'))process.env[key]=value
+ for(const [key,value] of Object.entries(managedSecrets(config.stateDir)))if(!/^(?:ROPPO|AGENTHUB)_SETUP_GITHUB_ACCESS_/.test(key))process.env[key]=value
  Object.assign(config,next)
 }
 /** Files are reversible until the matching settings revision is committed. */
@@ -115,7 +115,7 @@ export function validateManagedSnapshot(config:Config,connections?:string,secret
  const overlay=connections?parseOverlay(connections):{backends:{},sources:[]},keys=secrets?secretsSchema.parse(JSON.parse(secrets)):{}
  for(const [id,backend]of Object.entries(overlay.backends)){
   if(!same(config.backends[id],backend))throw Error('Backup configuration and managed connections differ')
-  if('apiKeyEnv'in backend&&backend.apiKeyEnv?.startsWith('AGENTHUB_SETUP_')&&!keys[backend.apiKeyEnv])throw Error('Backup is missing managed credentials')
+  if('apiKeyEnv'in backend&&backend.apiKeyEnv&&/^(?:ROPPO|AGENTHUB)_SETUP_/.test(backend.apiKeyEnv)&&!keys[backend.apiKeyEnv])throw Error('Backup is missing managed credentials')
  }
  for(const source of overlay.sources){const saved=config.sources.find(s=>s.id===source.id);if(!saved||!same(deployment(decodeSource(saved)),deployment(source)))throw Error('Backup configuration and managed workspaces differ')}
  return overlay

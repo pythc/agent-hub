@@ -49,7 +49,8 @@ it('finds real globs beyond the workbench index and preserves scoped and legacy 
   symlinkSync(join(root, 'src'), join(root, 'linked'))
   const listing = (args: object) => listPage(root, listInput.parse(args))
   const first = await listing({ glob: 'src/**/?.{ts,js}', limit: 1 })
-  expect(first).toEqual({ files: ['src/lib/z.ts'], nextOffset: 1, truncated: false })
+  expect(first).toEqual({ files: ['src/lib/z.ts'], nextOffset: 1, nextCursor:expect.any(String), truncated: false })
+  expect((await listing({ glob: 'src/**/?.{ts,js}', cursor:first.nextCursor })).files).toEqual(['src/z.ts'])
   expect((await listing({ glob: 'src/**/?.{ts,js}', offset: first.nextOffset })).files).toEqual(['src/z.ts'])
   expect((await listing({ directory: 'src', pattern: 'lib/' })).files).toEqual(['src/lib/z.ts'])
   expect((await listing({ glob: 'linked/**' })).files).toEqual([])
@@ -127,9 +128,9 @@ it.each([
     const root = directory(),
       config = preparePersonalSetup(root).config
     config.execution.workers = [
-      { id: 'builder', backend: 'codex', ...(restricted === 'worker' ? { tools: ['superagent_read'] } : {}) }
+      { id: 'builder', backend: 'codex', ...(restricted === 'worker' ? { tools: ['resource_read'] } : {}) }
     ]
-    if (restricted === 'backend') config.backends.codex!.defaults = { tools: ['superagent_read'] }
+    if (restricted === 'backend') config.backends.codex!.defaults = { tools: ['resource_read'] }
     if (managed) config.sources[0]!.workspace = { mode: 'directory' }
     let observed = false,
       error: unknown
@@ -151,7 +152,7 @@ it.each([
             } else {
               expect(request.tools?.map((t) => t.name)).toEqual(
                 expect.arrayContaining([
-                  'superagent_read',
+                  'resource_read',
                   'direct_read',
                   'direct_list',
                   'direct_search',

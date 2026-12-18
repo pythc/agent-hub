@@ -1,29 +1,40 @@
-import type {ToolTrace} from './tool-trace.ts'
+import { currentToolName } from './tool-names.ts'
+import {resultSites} from './tool-sites.ts'
+import {toolReceipt, type ToolReceipt, type ToolTrace} from './tool-trace.ts'
 import {randomUUID} from 'node:crypto'
 import type {Store} from './store.ts'
 import {chatStatusSchema,type ChatStatus} from './chat-status.ts'
 import type {BackendIssue} from './backends/plugin-contract.ts'
 import type {NativeToolBatch} from './backends/native-tool-batch.ts'
+import {resultWebActivity} from './web-activity.ts'
 
 export interface ExecutionContext {ticketId?:string;workerId?:string;agentId?:string;sourceId?:string;triggerId?:string}
 export interface ExecutionCall extends ExecutionContext {
  id:string;kind:'router'|'worker'|'direct'|'subagent'|'tool';name:string;parentId?:string
  backend?:string;model?:string;startedAt:number;endedAt?:number
  state:'running'|'completed'|'failed'|'interrupted'
- action?:string;target?:string;trace?:ToolTrace;permission?:'pending'|'denied'|'uncertain'|'cancelled';status?:ChatStatus
+ action?:string;target?:string;trace?:ToolTrace;receipt?:ToolReceipt;permission?:'pending'|'denied'|'uncertain'|'cancelled';status?:ChatStatus
+ shellCallKey?:string
+ analysisImageIds?:string[]
  backendIssue?:BackendIssue
  webBatch?:NativeToolBatch
 }
+export type ExecutionDetails=Pick<ExecutionCall,'action'|'target'|'trace'|'shellCallKey'>
+type ObservedToolContent = {type:string;text?:string;imageUrl?:string}
 /** Execution metadata and explicit public status only; never copy prompts, arbitrary arguments, output or provider errors. */
 export class ExecutionActivity {
  private listeners=new Set<(call:ExecutionCall)=>void>()
  subscribe(listener:(call:ExecutionCall)=>void){this.listeners.add(listener);return()=>{this.listeners.delete(listener)}}
  private changed(call:ExecutionCall){for(const listener of this.listeners)listener(call)}
- constructor(private store:Store){
+ constructor(private store:Store,private observeImages?:(id:string,name:string,args:unknown,items:readonly ObservedToolContent[])=>string[]|undefined){
   for(const call of this.list())if(call.state==='running')this.finish(call.id,'interrupted')
  }
- list(){return this.store.list<ExecutionCall>('execution-call')}
- begin(kind:ExecutionCall['kind'],name:string,context:ExecutionContext={},parentId?:string,details:Pick<ExecutionCall,'action'|'target'|'trace'>={}){
+ list(){return this.store.list<ExecutionCall>('execution-call').map(call=>{
+   if(call.kind!=='tool')return call
+   const name=currentToolName(call.name)
+   return name===call.name ? call : {...call,name,...(call.action && {action:currentToolName(call.action)})}
+ })}
+ begin(kind:ExecutionCall['kind'],name:string,context:ExecutionContext={},parentId?:string,details:ExecutionDetails={}){
   const call:ExecutionCall={...context,...details,id:randomUUID(),kind,name:name.slice(0,100),parentId,startedAt:Date.now(),state:'running'}
   this.store.put('execution-call',call.id,call)
   this.changed(call)
@@ -61,16 +72,31 @@ export class ExecutionActivity {
    state:batch.items.some(item=>item.status==='completed')?'completed':'failed',webBatch:batch}
   this.store.put('execution-call',call.id,call);this.changed(call);this.prune()
  }
- finish(id:string,state:Exclude<ExecutionCall['state'],'running'>,permission?:ExecutionCall['permission']){
+ finish(id:string,state:Exclude<ExecutionCall['state'],'running'>,permission?:ExecutionCall['permission'],receipt?:ToolReceipt,trace?:ToolTrace,analysisImageIds?:string[]){
   const call=this.store.get<ExecutionCall>('execution-call',id);if(!call||call.state!=='running')return
-  const next={...call,state,endedAt:Date.now(),...(permission?{permission}:{})}
+  const next={...call,state,endedAt:Date.now(),...(permission?{permission}:{}),...(receipt?{receipt}:{}),...(trace?{trace}:{}),
+    ...(analysisImageIds?.length ? {analysisImageIds} : {})}
   this.store.put('execution-call',id,next);this.changed(next)
   this.prune()
  }
  parent(context:ExecutionContext){return this.list().findLast(c=>c.kind!=='tool'&&c.state==='running'&&c.ticketId===context.ticketId&&c.agentId===context.agentId)?.id}
- async tool<T extends {success:boolean;permission?:ExecutionCall['permission']}>(name:string,context:ExecutionContext,run:()=>Promise<T>,parentId=this.parent(context),details:Pick<ExecutionCall,'action'|'target'|'trace'>={}){
+ async tool<T extends {success:boolean;permission?:ExecutionCall['permission'];contentItems?:readonly ObservedToolContent[]}>(name:string,context:ExecutionContext,run:()=>Promise<T>,parentId=this.parent(context),details:ExecutionDetails={},args?:unknown){
   const id=this.begin('tool',name,context,parentId,details)
-  try{const result=await run();this.finish(id,result.success?'completed':'failed',result.permission);return result}
+  try{
+   const result=await run()
+   const webActivity=resultWebActivity(result)
+   const sites=!webActivity && result.success && !result.permission && details.trace?.kind==='website' && !details.trace.sites?.length
+     ? resultSites(result.contentItems) : undefined
+   const trace=webActivity ? {...details.trace,kind:'website' as const,webActivity}
+     : sites?.length && details.trace ? {...details.trace,sites} : undefined
+   let images: string[]|undefined
+   if(result.success&&!result.permission&&result.contentItems?.length){
+    try{images=this.observeImages?.(id,name,args,result.contentItems)}
+    catch{/* A presentation failure must not turn a tool result into a failed action. */}
+   }
+   this.finish(id,result.success?'completed':'failed',result.permission,toolReceipt(name,result.contentItems,result.success),trace,images)
+   return result
+  }
   catch(error){this.finish(id,'failed');throw error}
  }
 }

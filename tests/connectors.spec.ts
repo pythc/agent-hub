@@ -57,7 +57,7 @@ it('polls GitHub, preserves source identities, ignores own markers and maintains
  const {ctx,events}=context()
  const config=configSchema.parse({sources:[{id:'github',kind:'github',allowedActors:['alice'],cwd:'.',repository:'owner/repo'}]}).sources[0]!
  const api:GithubApi={async request(method,path){
-  if(path.includes('issues/comments'))return [{id:2,issue_url:'https://api.github.com/repos/owner/repo/issues/7',body:'/agent compare',updated_at:'2026-11-04T00:00:01Z',user:{login:'alice',type:'User'}},{id:3,issue_url:'https://api.github.com/repos/owner/repo/issues/7',body:'done <!-- superagent:reply -->',user:{login:'alice'}}]
+  if(path.includes('issues/comments'))return [{id:2,issue_url:'https://api.github.com/repos/owner/repo/issues/7',body:'/agent compare',updated_at:'2026-11-04T00:00:01Z',user:{login:'alice',type:'User'}},{id:3,issue_url:'https://api.github.com/repos/owner/repo/issues/7',body:'done <!-- roppo:reply -->',user:{login:'alice'}}]
   return [{id:1,number:7,title:'Question',body:'/agent compare',updated_at:new Date().toISOString(),user:{login:'alice',type:'User'}}]
  }}
  const source=new GithubSource(config,api)
@@ -90,10 +90,10 @@ it('polls live subscriptions and the two-week horizon after the later of message
  expect(reads).toEqual([2,3,4])
  expect(ctx.store.threads.get('github:owner/repo#1')!.subscriptions).toEqual(['ticket-0'])
 })
-it('does not repeat an already published GitHub reply',async()=>{
+it.each(['roppo','superagent'])('does not repeat an already published GitHub reply marked %s',async brand=>{
  const config=configSchema.parse({sources:[{id:'github',kind:'github',allowedActors:['alice'],cwd:'.',repository:'owner/repo'}]}).sources[0]!
  let posts=0
- const source=new GithubSource(config,{async request(method){if(method==='POST'){posts++;return {id:3}}return [{body:'Existing <!-- superagent:delivery1 -->'}]}})
+ const source=new GithubSource(config,{async request(method){if(method==='POST'){posts++;return {id:3}}return [{body:'Existing <!-- '+brand+':delivery1 -->'}]}})
  await source.deliver({id:'delivery1',kind:'reply',text:'result',channel:{source:'github',thread:'owner/repo#7',address:{number:'7'}}})
  expect(posts).toBe(0)
 })
@@ -175,7 +175,7 @@ it('finds a GitHub delivery marker on later pages before attempting a replay',as
  let posts=0
  const source=new GithubSource(config,{async request(method,path){
   if(method==='POST'){posts++;return {}}
-  return path.includes('page=2')?[{body:'done <!-- superagent:late -->'}]:Array.from({length:100},()=>({body:'other'}))
+  return path.includes('page=2')?[{body:'done <!-- roppo:late -->'}]:Array.from({length:100},()=>({body:'other'}))
  }})
  await source.deliver({id:'late',kind:'reply',text:'done',channel:{source:'github',thread:'owner/repo#7',address:{number:'7'}}})
  expect(posts).toBe(0)
@@ -255,14 +255,14 @@ it('does not sync an empty Feishu directory or read members from an unconfigured
  await expect(source.members('oc_other')).rejects.toThrow('configured')
 })
 
-it('discovers an owned PR by its exact task branch even when its body has a host marker',async()=>{
+it.each(['roppo','superagent'])('discovers an owned PR by its exact %s task branch even when its body has a host marker',async brand=>{
  const {createHash}=await import('node:crypto'),{ctx}=context(),binds:any[]=[]
  ctx.store.tickets.save({id:'task',mandate:{actor:{source:'github'}}} as any);ctx.bind=(...args)=>{binds.push(args)}
  const config=configSchema.parse({sources:[{id:'github',kind:'github',cwd:'.',repository:'owner/repo'}]}).sources[0]!
  const source=new GithubSource(config,{async request(method,path){
   if(path==='user')return {login:'agent'}
-  if(path.endsWith('/pulls/7'))return {head:{ref:'superagent/'+createHash('sha256').update('task').digest('hex').slice(0,20),repo:{full_name:'owner/repo'}}}
-  if(path.includes('/issues?'))return [{id:7,number:7,title:'Draft',body:'<!-- superagent:branch -->',pull_request:{},user:{login:'agent',type:'User'}}]
+  if(path.endsWith('/pulls/7'))return {head:{ref:brand+'/'+createHash('sha256').update('task').digest('hex').slice(0,20),repo:{full_name:'owner/repo'}}}
+  if(path.includes('/issues?'))return [{id:7,number:7,title:'Draft',body:'<!-- '+brand+':branch -->',pull_request:{},user:{login:'agent',type:'User'}}]
   return []
  }})
  await source.poll(ctx);expect(binds).toEqual([['task','owner/repo#7',true]])

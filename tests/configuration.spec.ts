@@ -9,9 +9,9 @@ import {Script} from 'node:vm'
 
 const roots:string[]=[],closers:(()=>Promise<void>)[]=[]
 afterEach(async()=>{for(const close of closers.splice(0))await close();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true})})
-async function fixture(root=mkdtempSync(join(tmpdir(),'agenthub-config-')),preview=false){
+async function fixture(root=mkdtempSync(join(tmpdir(),'roppo-config-')),preview=false){
  if(!roots.includes(root))roots.push(root)
- const config=configSchema.parse({stateDir:join(root,'state'),port:0,work:{sandboxDriver:'disabled'},backends:{responses:{kind:'openai-responses',baseUrl:'http://127.0.0.1:9/v1',model:'fixture',apiKeyEnv:'AGENTHUB_CONFIGURATION_TEST_KEY'}},execution:{backend:'responses'},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]})
+ const config=configSchema.parse({stateDir:join(root,'state'),port:0,work:{sandboxDriver:'disabled'},backends:{responses:{kind:'openai-responses',baseUrl:'http://127.0.0.1:9/v1',model:'fixture',apiKeyEnv:'ROPPO_CONFIGURATION_TEST_KEY'}},execution:{backend:'responses'},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]})
  const runtime=new Runtime(config,{model:{async run(){throw Error('Configuration tests never execute work')}}}),host=await serve(runtime,{configurationPreview:preview})
  const headers={'content-type':'application/json',authorization:'Bearer '+readFileSync(host.tokenPath,'utf8').trim()}
  let closed=false
@@ -21,7 +21,7 @@ async function fixture(root=mkdtempSync(join(tmpdir(),'agenthub-config-')),previ
 }
 it('serves public preview probes without operator authentication and retains private API authorization',async()=>{
  const f=await fixture()
- for(const path of ['/', '/configure', '/configure/', '/configure?preview=1', '/health']){
+ for(const path of ['/', '/chat', '/auth', '/health']){
   const get=await fetch(f.host.url+path),head=await fetch(f.host.url+path,{method:'HEAD'})
   expect(get.status).toBe(200);expect(head.status).toBe(200)
   expect(head.headers.get('content-type')).toBe(get.headers.get('content-type'))
@@ -32,10 +32,10 @@ it('serves public preview probes without operator authentication and retains pri
  expect(f.runtime.store.tickets.list()).toHaveLength(0)
 })
 it('returns an authenticated configuration inventory without testing providers or exposing environment secrets',async()=>{
- const previous=process.env.AGENTHUB_CONFIGURATION_TEST_KEY;process.env.AGENTHUB_CONFIGURATION_TEST_KEY='synthetic-do-not-expose-provider-key'
+ const previous=process.env.ROPPO_CONFIGURATION_TEST_KEY;process.env.ROPPO_CONFIGURATION_TEST_KEY='synthetic-do-not-expose-provider-key'
  try{
   const f=await fixture();expect((await fetch(f.host.url+'/configuration')).status).toBe(401)
-  const page=await fetch(f.host.url+'/configure');expect(page.status).toBe(200);expect(page.headers.get('content-type')).toContain('text/html');expect(page.headers.get('content-security-policy')).toContain("connect-src 'self'")
+  const page=await fetch(f.host.url+'/auth');expect(page.status).toBe(200);expect(page.headers.get('content-type')).toContain('text/html');expect(page.headers.get('content-security-policy')).toContain("connect-src 'self'")
   const scripts=[...(await page.text()).matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match=>match[1]!)
   expect(scripts.length).toBeGreaterThan(0)
   for(const script of scripts)expect(()=>new Script(script)).not.toThrow()
@@ -43,8 +43,8 @@ it('returns an authenticated configuration inventory without testing providers o
   expect(response.status).toBe(200);expect(data.editableKeys).toContain('execution');expect(data.editableKeys).toContain('backends')
   expect(data.restartRequiredKeys).toContain('sources.deployment');expect(data.sourceEditableKeys).toContain('allowedActors')
   expect(data.backendCatalog).toEqual(expect.arrayContaining([expect.objectContaining({id:'responses',kind:'openai-responses',remoteVerified:false}),expect.objectContaining({id:'codex',nativeTakeover:true})]))
-  expect(JSON.stringify(data)).not.toContain('synthetic-do-not-expose-provider-key');expect(data.current.config.backends.responses.apiKeyEnv).toBe('AGENTHUB_CONFIGURATION_TEST_KEY')
- }finally{if(previous===undefined)delete process.env.AGENTHUB_CONFIGURATION_TEST_KEY;else process.env.AGENTHUB_CONFIGURATION_TEST_KEY=previous}
+  expect(JSON.stringify(data)).not.toContain('synthetic-do-not-expose-provider-key');expect(data.current.config.backends.responses.apiKeyEnv).toBe('ROPPO_CONFIGURATION_TEST_KEY')
+ }finally{if(previous===undefined)delete process.env.ROPPO_CONFIGURATION_TEST_KEY;else process.env.ROPPO_CONFIGURATION_TEST_KEY=previous}
 })
 it('persists real settings, preserves unknown nested values and returns a conflict without overwriting the newer revision',async()=>{
  const f=await fixture(),initial=(await(await fetch(f.host.url+'/configuration',{headers:f.headers})).json()).current

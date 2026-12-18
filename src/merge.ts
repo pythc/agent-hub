@@ -1,3 +1,4 @@
+import {canPublishBranch} from './delivery-branch.ts'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {isRepositorySource,repositoryNumber} from './repository-source.ts'
@@ -43,7 +44,7 @@ export class Merger {
   if(!ticket||ticket.ended||!run||run.phase!=='idle'||ticket.mandate.actor.source!==sourceId||!ticket.follows?.some(f=>f.own&&f.thread===sourceId+':'+this.source(sourceId).code.threadPrefix+number))throw Error('Merge requires this live task own PR')
   const branch=(await promisify(execFile)('git',['branch','--show-current'],{cwd:run.cwd,encoding:'utf8',timeout:5000})).stdout.trim()
   const repo=this.source(sourceId).code.id
-  if(!branch.startsWith('superagent/')||snapshot.pull.head.ref!==branch||snapshot.pull.head.repo.full_name.toLowerCase()!==repo?.toLowerCase()||snapshot.pull.base.repo.full_name.toLowerCase()!==repo?.toLowerCase())throw Error('PR branch or repository is outside this task')
+  if(!canPublishBranch(this.host.store,ticketId,branch,this.host.config.delivery)||snapshot.pull.head.ref!==branch||snapshot.pull.head.repo.full_name.toLowerCase()!==repo?.toLowerCase()||snapshot.pull.base.repo.full_name.toLowerCase()!==repo?.toLowerCase())throw Error('PR branch or repository is outside this task')
   return {ticket,run,branch}
  }
  async authorize(ticketId:string,sourceId:string,number:number,expectedHead:string){

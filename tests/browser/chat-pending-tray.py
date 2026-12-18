@@ -1,4 +1,4 @@
-"""Run against a fresh examples/chat-acceptance.ts workflow host."""
+"""Run against a fresh tests/acceptance/chat-acceptance.ts workflow host."""
 import json
 import sys
 from urllib.parse import quote, unquote
@@ -12,7 +12,7 @@ with sync_playwright() as pw:
     ctx = browser.new_context(viewport={'width': 1440, 'height': 960}, reduced_motion='reduce')
     name, value = info['cookie'].split('=', 1)
     ctx.add_cookies([{'name': name, 'value': value, 'url': info['base']}])
-    ctx.add_init_script("localStorage.setItem('agenthub.configuration.language','en')")
+    ctx.add_init_script("localStorage.setItem('roppo.configuration.language','en')")
     page = ctx.new_page()
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))

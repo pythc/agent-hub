@@ -29,7 +29,7 @@ async function fixture(){
  const create=(config:Config,_activation?:string,startupSourceIds?:readonly string[])=>{if(failures-->0)throw Error('SECRET_REBUILD_FAILURE');host=new Runtime(config,{sourceRegistry:registry,startupSourceIds,model:{async run(){calls.model++;throw Error('No inference allowed')}}});return host}
  const startup=configSchema.parse({port:0,stateDir:join(root,'state'),work:{sandboxDriver:'disabled',autoRecover:false},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator'],workspace:{mode:'source'}}]});create(structuredClone(startup));host!.pause(true)
  const http=await serve(host!,{createRuntime:create}),headers={'content-type':'application/json',authorization:'Bearer '+readFileSync(http.tokenPath,'utf8').trim()}
- cleanups.push(async()=>{await new Promise<void>(resolve=>http.server.close(()=>resolve()));if(!host.shuttingDown)await host.close();for(const key of Object.keys(process.env))if(!initialEnv.has(key)&&key.startsWith('AGENTHUB_SETUP_CONNECTOR_'))delete process.env[key];rmSync(root,{recursive:true,force:true})})
+ cleanups.push(async()=>{await new Promise<void>(resolve=>http.server.close(()=>resolve()));if(!host.shuttingDown)await host.close();for(const key of Object.keys(process.env))if(!initialEnv.has(key)&&key.startsWith('ROPPO_SETUP_CONNECTOR_'))delete process.env[key];rmSync(root,{recursive:true,force:true})})
  const post=(path:string,input:unknown)=>fetch(http.url+path,{method:'POST',headers,body:JSON.stringify(input)})
  const draft={revision:0,kind:'fixture-im',label:'Draft',intent:'draft',actors:[],fields:{rooms:'ROOM'},credentials:{token:'SECRET_DRAFT_CREDENTIAL'}}
  return {host:()=>host,http,headers,post,draft,calls,startup,registry,create,fail:(count=1)=>{failures=count}}

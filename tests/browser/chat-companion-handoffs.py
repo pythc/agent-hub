@@ -1,4 +1,4 @@
-"""Run against a fresh examples/chat-space-browser.ts host with CHAT_CREW_WAIT=1."""
+"""Run against a fresh tests/fixtures/chat-space-browser.ts host with CHAT_CREW_WAIT=1."""
 import json
 import os
 import time
@@ -12,8 +12,8 @@ with sync_playwright() as pw:
     context = browser.new_context(viewport={'width': 1512, 'height': 940}, device_scale_factor=2)
     name, value = fixture['cookie'].split('=', 1)
     context.add_cookies([{'name': name, 'value': value, 'url': fixture['url']}])
-    context.add_init_script("""localStorage.setItem('agenthub.configuration.language','zh-CN');
-      localStorage.setItem('agenthub.configuration.theme','light');
+    context.add_init_script("""localStorage.setItem('roppo.configuration.language','zh-CN');
+      localStorage.setItem('roppo.configuration.theme','light');
       window.shots={}; window.widths=[];
       function sample(){
         const shell=document.querySelector('.chat-float-center');

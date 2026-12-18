@@ -19,7 +19,7 @@ const issueFields=`id identifier title description createdAt updatedAt archivedA
 const commentFields=`id body createdAt updatedAt editedAt archivedAt url user { ${userFields} } botActor { id } parent { id } issue { id team { id } archivedAt trashed }`
 const pageFields='pageInfo { hasNextPage endCursor }'
 
-/** Issue/comment transport. Platform workflow state never completes an AgentHub goal. */
+/** Issue/comment transport. Platform workflow state never completes a Roppo goal. */
 export class LinearSource extends MessageSource {
   private current?:SourceContext
   private account?:{id:string;user:string;type:string;verified:true}
@@ -65,7 +65,7 @@ export class LinearSource extends MessageSource {
     return next
   }
   async identity(){
-    const data=await this.api(`query AgentHubIdentity { viewer { ${userFields} } organization { id } }`)
+    const data=await this.api(`query RoppoIdentity { viewer { ${userFields} } organization { id } }`)
     if(data.organization?.id!==this.options.workspaceId||!uuid(data.viewer?.id)||typeof data.viewer.app!=='boolean'||data.viewer.active!==true)throw Error('Linear workspace or account identity mismatch')
     this.account={id:this.options.workspaceId+':'+data.viewer.id,user:data.viewer.id,type:data.viewer.app?'bot':'user',verified:true}
     const saved=this.current?.store.get<any>('source-identity',this.config.id)
@@ -78,7 +78,7 @@ export class LinearSource extends MessageSource {
     const identity=await this.identity(),choices:{id:string;label:string}[]=[]
     // Probe only configured teams; no workspace-wide issue discovery.
     for(const id of this.options.teams){
-      const {team}=await this.api('query AgentHubTeam($id:String!){team(id:$id){id name archivedAt organization{id}}}',{id})
+      const {team}=await this.api('query RoppoTeam($id:String!){team(id:$id){id name archivedAt organization{id}}}',{id})
       if(team?.id!==id||team.archivedAt||team.organization?.id!==this.options.workspaceId)throw Error('Linear team is unavailable')
       choices.push({id,label:team.name})
     }
@@ -88,7 +88,7 @@ export class LinearSource extends MessageSource {
     if(!this.allowed(team))throw Error('Linear team is outside connection')
     await this.identity();let after:string|null=null;const members=new Map<string,{id:string;name:string;bot:boolean}>(),seen=new Set<string>()
     for(let page=0;page<100;page++){
-      const data=await this.api(`query AgentHubMembers($id:String!,$after:String){team(id:$id){id archivedAt organization{id} members(first:100,after:$after){nodes{${userFields}} ${pageFields}}}}`,{id:team,after})
+      const data=await this.api(`query RoppoMembers($id:String!,$after:String){team(id:$id){id archivedAt organization{id} members(first:100,after:$after){nodes{${userFields}} ${pageFields}}}}`,{id:team,after})
       if(data.team?.id!==team||data.team.archivedAt||data.team.organization?.id!==this.options.workspaceId)throw Error('Linear team membership is unavailable')
       const next=this.next(data.team.members,after)
       for(const user of data.team.members.nodes){if(!uuid(user.id)||typeof user.app!=='boolean'||typeof user.active!=='boolean')throw Error('Linear member identity is incomplete');if(user.active)members.set(user.id,{id:user.id,name:user.name,bot:user.app})}
@@ -142,7 +142,7 @@ export class LinearSource extends MessageSource {
         const position=window.stream+':'+window.after;if(seen.has(position))throw Error('Linear pagination cursor repeated');seen.add(position)
         const issueFilter={team:{id:{eq:team}},...(this.options.issueIds?{id:{in:this.options.issueIds}}:{})}
         const filter={...(window.stream==='issues'?issueFilter:{issue:issueFilter}),updatedAt:{gte:window.since,lte:window.until}}
-        const stream=window.stream,query=stream==='issues'?`query AgentHubIssues($filter:IssueFilter!,$after:String,$first:Int!){issues(filter:$filter,after:$after,first:$first,includeArchived:true,orderBy:updatedAt){nodes{${issueFields}} ${pageFields}}}`:`query AgentHubComments($filter:CommentFilter!,$after:String,$first:Int!){comments(filter:$filter,after:$after,first:$first,includeArchived:true,orderBy:updatedAt){nodes{${commentFields}} ${pageFields}}}`
+        const stream=window.stream,query=stream==='issues'?`query RoppoIssues($filter:IssueFilter!,$after:String,$first:Int!){issues(filter:$filter,after:$after,first:$first,includeArchived:true,orderBy:updatedAt){nodes{${issueFields}} ${pageFields}}}`:`query RoppoComments($filter:CommentFilter!,$after:String,$first:Int!){comments(filter:$filter,after:$after,first:$first,includeArchived:true,orderBy:updatedAt){nodes{${commentFields}} ${pageFields}}}`
         const data=await this.api(query,{filter,after:window.after,first:this.options.pageSize??50}),connection=data[stream],next=this.next(connection,window.after)
         for(const item of [...connection.nodes].reverse())await this.observe(item,stream,team,context)
         if(next)window={...window,after:next}
@@ -158,13 +158,13 @@ export class LinearSource extends MessageSource {
   }
   private async issue(team:string,id:string){
     if(!this.allowed(team)||!this.allowedIssue(id))throw Error('Linear issue is outside connection')
-    const data=await this.api(`query AgentHubIssue($id:String!){issue(id:$id){${issueFields}}}`,{id})
+    const data=await this.api(`query RoppoIssue($id:String!){issue(id:$id){${issueFields}}}`,{id})
     return this.assertIssue(data.issue,team,id)
   }
   async workflowState(target:StatusTarget):Promise<TransitionView>{
     if(!this.options.statusTargets?.some(t=>t.key===target.key&&t.entryId===target.entryId&&t.teamId===target.teamId&&t.issueId===target.issueId)||!this.allowed(target.teamId)||!this.allowedIssue(target.issueId))throw Error('Issue is outside configured status targets')
     const account=await this.identity()
-    const {issue,team}=await this.api('query AgentHubWorkflowState($issue: String!, $team: String!){issue(id:$issue){id identifier title updatedAt archivedAt trashed team{id} state{id name}} team(id:$team){id states(first:250){nodes{id name}}}}',{issue:target.issueId,team:target.teamId})
+    const {issue,team}=await this.api('query RoppoWorkflowState($issue: String!, $team: String!){issue(id:$issue){id identifier title updatedAt archivedAt trashed team{id} state{id name}} team(id:$team){id states(first:250){nodes{id name}}}}',{issue:target.issueId,team:target.teamId})
     this.assertIssue(issue,target.teamId,target.issueId)
     if(team?.id!==target.teamId||!Array.isArray(team.states?.nodes)||!date(issue.updatedAt))throw Error('Issue workflow is unavailable')
     return {account:account.id,issue:issue.id,label:issue.identifier+' '+issue.title,revision:issue.updatedAt,current:issue.state,states:team.states.nodes}
@@ -173,7 +173,7 @@ export class LinearSource extends MessageSource {
     const latest=await this.workflowState(target)
     if(latest.account!==expected.account||latest.issue!==expected.issue||latest.revision!==expected.revision||latest.current.id!==expected.current.id||!latest.states.some(s=>s.id===stateId))return 'changed'
     if(this.beforeWorkflowWrite)await this.beforeWorkflowWrite()
-    const {issueUpdate}=await this.api('mutation AgentHubWorkflowUpdate($id:String!,$input:IssueUpdateInput!){issueUpdate(id:$id,input:$input){success issue{id state{id}}}}',{id:target.issueId,input:{stateId}})
+    const {issueUpdate}=await this.api('mutation RoppoWorkflowUpdate($id:String!,$input:IssueUpdateInput!){issueUpdate(id:$id,input:$input){success issue{id state{id}}}}',{id:target.issueId,input:{stateId}})
     if(issueUpdate?.success!==true||issueUpdate.issue?.id!==target.issueId||issueUpdate.issue.state?.id!==stateId)throw Error('Linear status mutation outcome is unknown')
     return 'updated'
   }
@@ -183,7 +183,7 @@ export class LinearSource extends MessageSource {
     const issue=await this.issue(scope,issueId)
     let message:any=issue
     if(entityType==='comment'){
-      const data=await this.api(`query AgentHubComment($id:String!){comment(id:$id){${commentFields}}}`,{id:entityId});message=data.comment
+      const data=await this.api(`query RoppoComment($id:String!){comment(id:$id){${commentFields}}}`,{id:entityId});message=data.comment
       if(!message||message.id!==entityId||message.issue?.id!==issueId||message.archivedAt||message.editedAt)throw Error('Linear comment is unavailable or changed')
       this.assertIssue(message.issue,scope,issueId)
     }else if(entityId!==issueId)throw Error('Linear issue anchor mismatch')
@@ -203,7 +203,7 @@ export class LinearSource extends MessageSource {
     return {messages:data.nodes,next_resource:next?'trigger-source/'+trigger.id+'/thread/'+encodeURIComponent(next):null}
   }
   private async comments(team:string,id:string,first:number,after:string|null){
-    const data=await this.api(`query AgentHubThread($id:String!,$first:Int!,$after:String){issue(id:$id){id team{id} archivedAt trashed comments(first:$first,after:$after){nodes{${commentFields}} ${pageFields}}}}`,{id,first,after})
+    const data=await this.api(`query RoppoThread($id:String!,$first:Int!,$after:String){issue(id:$id){id team{id} archivedAt trashed comments(first:$first,after:$after){nodes{${commentFields}} ${pageFields}}}}`,{id,first,after})
     this.assertIssue(data.issue,team,id);this.next(data.issue.comments,after)
     for(const c of data.issue.comments.nodes)this.assertIssue(c.issue,team,id)
     return data.issue.comments
@@ -218,7 +218,7 @@ export class LinearSource extends MessageSource {
     if(!this.current||message.channel.source!==this.config.id||!this.validThread(message.channel.thread)||message.channel.thread!==team+':'+issueId||!uuid(entityId)||!['issue','comment'].includes(entityType??'')||messageId!==entityType+':'+entityId||!contentHash||!/^[a-f0-9]{64}$/.test(contentHash))throw Error('Linear reply is outside an active connection')
     await this.identity();const issue=await this.issue(team!,issueId!)
     if(entityType==='comment'){
-      const data=await this.api(`query AgentHubReplyAnchor($id:String!){comment(id:$id){${commentFields}}}`,{id:entityId})
+      const data=await this.api(`query RoppoReplyAnchor($id:String!){comment(id:$id){${commentFields}}}`,{id:entityId})
       if(data.comment?.id!==entityId||data.comment.archivedAt||data.comment.editedAt)throw Error('Linear reply anchor changed or disappeared')
       this.assertIssue(data.comment.issue,team!,issueId!)
       if(bodyDigest(data.comment.body)!==contentHash)throw Error('Linear reply anchor content changed')
@@ -228,7 +228,7 @@ export class LinearSource extends MessageSource {
     this.current.store.put('source-message-observation',this.config.id+':'+team+':comment:'+id,{sourceId:this.config.id,scope:team,messageId:'comment:'+id,hash:bodyDigest(message.text),outgoing:true})
     await this.current.checkpoint?.()
     try{
-      const data=await this.api('mutation AgentHubReply($input:CommentCreateInput!){commentCreate(input:$input){success comment{id body issue{id team{id}}}}}',{input:{id,issueId,body:message.text}})
+      const data=await this.api('mutation RoppoReply($input:CommentCreateInput!){commentCreate(input:$input){success comment{id body issue{id team{id}}}}}',{input:{id,issueId,body:message.text}})
       if(data.commentCreate?.success!==true||data.commentCreate.comment?.id!==id||data.commentCreate.comment.body!==message.text)throw Error('Linear comment receipt mismatch')
       this.assertIssue(data.commentCreate.comment.issue,team!,issueId!)
     }catch{throw new UncertainDelivery('Linear reply outcome unknown; reconcile the deterministic comment ID before retry')}

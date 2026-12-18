@@ -27,7 +27,7 @@ def start(root, port):
     info_file = root / 'browser.json'
     last_write = info_file.stat().st_mtime_ns if info_file.exists() else 0
     with (root / 'host.log').open('ab') as log:
-        host = subprocess.Popen(['node', '--import', 'tsx', 'examples/chat-acceptance.ts', 'workflow', str(root)],
+        host = subprocess.Popen(['node', '--import', 'tsx', 'tests/acceptance/chat-acceptance.ts', 'workflow', str(root)],
                                 env={**os.environ, 'ROPPO_CHAT_PORT': str(port)}, stdout=log, stderr=log)
     deadline = time.monotonic() + 20
     while host.poll() is None and time.monotonic() < deadline:
@@ -62,7 +62,7 @@ try:
         name, value = info['cookie'].split('=', 1)
         context.add_cookies([{'name': name, 'value': value, 'url': info['base']}])
         context.add_init_script("""
-          localStorage.setItem('agenthub.configuration.language', 'zh-CN');
+          localStorage.setItem('roppo.configuration.language', 'zh-CN');
           window.chatStreams = [];
           window.sawReconnect = false;
           const NativeEventSource = window.EventSource;

@@ -122,6 +122,7 @@ afterEach(async () => {
   for (const h of hosts.splice(0)) await h.close();
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true });
+  vi.restoreAllMocks();
 });
 const model: Model = {
   async run(r) {
@@ -367,7 +368,7 @@ it("rejects disabled browser grants at the common WorkerTools entry point", asyn
     agentOptions: { browser: { enabled: false } },
   });
   await expect(
-    host.workerTools.call(owner, "superagent_browser", {
+    host.workerTools.call(owner, "browser_control", {
       action: "profiles",
       requestId: "disabled",
     }),
@@ -902,12 +903,12 @@ it("streams only while watched and reconnects with monotonically increasing fram
 });
 it("records bounded browser action metadata without account arguments", async () => {
   const { host, owner } = await fixture();
-  await host.workerTools.call(owner, "superagent_browser", {
+  await host.workerTools.call(owner, "browser_control", {
     action: "profiles",
     requestId: "catalog",
   });
   expect(
-    host.activity.list().find((c) => c.name === "superagent_browser"),
+    host.activity.list().find((c) => c.name === "browser_control"),
   ).toMatchObject({ action: "browser:profiles", state: "completed" });
 });
 it("marks interrupted receipts uncertain on host recovery and never replays them", async () => {
@@ -1121,7 +1122,7 @@ it('reclaims an unwatched finished browser at capacity without closing a watched
 
 it('returns browser screenshots visually to the Worker and includes noninteractive page text',async()=>{
  const {host,owner,driver}=await fixture(),s=await open(host,owner);
- const output=await host.workerTools.call(owner,'superagent_browser',{action:'screenshot',sessionId:s.id,requestId:'visual-proof'});
+ const output=await host.workerTools.call(owner,'browser_control',{action:'screenshot',sessionId:s.id,requestId:'visual-proof'});
  expect(output.success).toBe(true);
  expect(output.contentItems.map(i=>i.type)).toEqual(['inputText','inputImage']);
  expect(output.contentItems[1]).toMatchObject({imageUrl:'data:image/png;base64,'+screenshotBytes.toString('base64')});
@@ -1129,6 +1130,170 @@ it('returns browser screenshots visually to the Worker and includes noninteracti
  const asset=JSON.parse(output.contentItems[0]!.text!).screenshot;
  expect(host.browser.screenshots('browser-conversation')[0]).toMatchObject({id:asset.id,previewUrl:'/api/browser/screenshots/'+asset.id+'?preview=1'});
  await expect(host.resources.read({resource:asset.resource},{...owner,ticketId:'foreign'})).rejects.toThrow();
+});
+
+function taskEgoFixture(){
+  vi.mocked(EgoWorkspaceBrowser.prototype.available).mockReturnValue(true);
+  const spaces=new Map<string,{id:number;url:string}>();
+  const prepare=vi.spyOn(EgoWorkspaceBrowser.prototype,'prepare').mockImplementation(async(ego,human)=>{
+    const entry=spaces.get(ego.name)??{id:100+spaces.size,url:'about:blank'};
+    spaces.set(ego.name,entry);
+    return {ego:{...ego,spaceId:entry.id},paused:!!human};
+  });
+  const run=vi.spyOn(EgoWorkspaceBrowser.prototype,'run').mockImplementation(async(s,args)=>{
+    const entry=spaces.get(s.ego!.name)!;
+    if(args[0]==='open')entry.url=args[1]!;
+    if(args[0]==='tab')return {tabs:[{tabId:'t1',index:0,url:entry.url,title:'Ego test',active:true}]};
+    if(args[0]==='snapshot')return {snapshot:'- button "Continue" [ref=e1]'};
+    if(args[0]==='screenshot')writeFileSync(args[1]!,screenshotBytes);
+    return {};
+  });
+  const close=vi.spyOn(EgoWorkspaceBrowser.prototype,'close').mockResolvedValue(undefined);
+  return {prepare,run,close};
+}
+
+it('captures and shares a browser PNG in ordinary Chat with a current-turn session',async()=>{
+  const ego=taskEgoFixture();
+  const url='https://example.com/',inquiry='Open the page',followup='Send me a screenshot of that page';
+  let previousSession='',captureId='';
+  const {host,driver}=await fixture({async run(request){
+    if(!request.directTurn)return model.run(request);
+    const call=(name:string,args:unknown)=>request.onTool!(name,args,randomUUID());
+    const value=async(name:string,args:unknown)=>{
+      const result=await call(name,args);
+      expect(result.success,result.contentItems[0]?.text).toBe(true);
+      return JSON.parse(result.contentItems[0]!.text!);
+    };
+    const offered=request.tools?.find(tool=>tool.name==='browser_control');
+    const schema=offered?.inputSchema?.properties ? offered : await value('tool_describe',{name:'browser_control'});
+    expect(schema.inputSchema.properties.action.enum).toContain('screenshot');
+    expect(schema.inputSchema.properties.action.enum).not.toContain('tabs');
+    const browser=(args:unknown)=>offered ? call('browser_control',args) : call('tool_write',{name:'browser_control',args});
+    const opened=JSON.parse(request.input).message===inquiry;
+    const turn={threadId:request.threadId??'direct-browser-fixture',turnId:randomUUID()};
+    if(!opened){
+      const stale=await browser({action:'screenshot',sessionId:previousSession,requestId:randomUUID()});
+      expect(stale.success).toBe(false);
+    }
+    const page=await browser({action:'open',url,requestId:randomUUID()});
+    expect(page.success,page.contentItems[0]?.text).toBe(true);
+    const sessionId=JSON.parse(page.contentItems[0]!.text!).id;
+    if(opened){
+      previousSession=sessionId;
+      return {...turn,text:'Opened the page.'};
+    }
+    expect(sessionId).not.toBe(previousSession);
+    const args={action:'screenshot',sessionId,fullPage:true,requestId:randomUUID()};
+    const captured=await browser(args);
+    expect(captured.success,captured.contentItems[0]?.text).toBe(true);
+    expect(captured.contentItems.map(item=>item.type)).toEqual(['inputText']);
+    expect(await browser(args)).toEqual(captured);
+    const {screenshot}=JSON.parse(captured.contentItems[0]!.text!);
+    captureId=screenshot.id;
+    expect(screenshot).toEqual({id:captureId,resource:'asset/'+captureId,mimeType:'image/png',bytes:screenshotBytes.length});
+    await value('chat_send_images',{requestId:randomUUID(),images:[screenshot.resource],caption:'Page screenshot'});
+    return {...turn,text:'Sent the screenshot.'};
+  }});
+  const chat=host.chat.create('alice',undefined,'direct');
+  const send=async(text:string)=>{
+    const {runId}=host.chat.send(chat.id,'alice',{text,clientMessageId:randomUUID(),localUi:true});
+    const job=()=>host.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+runId);
+    await vi.waitFor(async()=>{
+      await host.tick();
+      expect(job()?.state).not.toMatch(/^(pending|running|background)$/);
+    },{timeout:5000});
+    expect(job(),String(job()?.error??'')).toMatchObject({state:'done'});
+    return runId;
+  };
+  await send(inquiry);
+  const runId=await send(followup);
+  const view=host.chat.view(chat.id,'alice');
+  const messages=view.messages.filter(message=>message.imageShare);
+  expect(messages).toMatchObject([{runId,text:'Page screenshot',attachments:[{id:captureId,name:'screenshot.png',mimeType:'image/png'}]}]);
+  expect(view.calls.flatMap(call=>call.analysisImages??[])).toMatchObject([{id:captureId,name:'screenshot.png'}]);
+  expect(view.messages.filter(message=>!message.imageShare).flatMap(message=>message.attachments??[])).toEqual([]);
+  expect(readFileSync(host.browser.screenshot('alice',captureId).path)).toEqual(screenshotBytes);
+  const captures=ego.run.mock.calls.filter(([,args])=>args[0]==='screenshot');
+  expect(captures).toHaveLength(1);
+  expect(captures[0]?.[1].at(-1)).toBe('--full');
+  expect(driver.calls).toHaveLength(0);
+});
+
+it('gives authorized parallel assistants distinct Ego Lite Spaces and rejects sibling sessions',async()=>{
+  const ego=taskEgoFixture();
+  let releaseFirst!:(id:string)=>void;
+  const first=new Promise<string>(resolve=>{releaseFirst=resolve});
+  const sessions=new Set<string>();
+  const {host,driver}=await fixture({async run(request){
+    if(!request.directTurn&&request.role!=='subagent')return model.run(request);
+    const turn={threadId:request.threadId??randomUUID(),turnId:randomUUID()};
+    const call=(name:string,args:unknown)=>request.onTool!(name,args,randomUUID());
+    const value=async(name:string,args:unknown)=>{
+      const result=await call(name,args);
+      expect(result.success,result.contentItems[0]?.text).toBe(true);
+      return JSON.parse(result.contentItems[0]!.text!);
+    };
+    if(request.role!=='subagent'){
+      const jobs=await value('direct_delegate',{tasks:[
+        {task:'first',files:[],browser:true},
+        {task:'second',files:[],browser:true},
+        {task:'no grant',files:[]},
+      ]});
+      expect(jobs.map((job:{state:string})=>job.state)).toEqual(['completed','completed','completed']);
+      return {...turn,text:'Checked both Spaces.'};
+    }
+    const {task}=JSON.parse(request.input);
+    if(task==='no grant'){
+      expect(request.tools?.some(tool=>tool.name==='browser_control')).toBe(false);
+      expect((await call('browser_control',{action:'open',requestId:randomUUID()})).success).toBe(false);
+      return {...turn,text:'Browser grant withheld.'};
+    }
+    const tab=await value('browser_control',{action:'open',url:'https://example.com/'+task,requestId:randomUUID()});
+    expect(tab.provider).toBe('ego-lite');
+    sessions.add(tab.id);
+    if(task==='first')releaseFirst(tab.id);
+    else{
+      const other=await first;
+      expect(tab.id).not.toBe(other);
+      expect((await call('browser_control',{action:'snapshot',sessionId:other,requestId:randomUUID()})).success).toBe(false);
+    }
+    return {...turn,text:'Only this Space was used.'};
+  }});
+  const chat=host.chat.create('alice',undefined,'direct');
+  const {runId}=host.chat.send(chat.id,'alice',{text:'Delegate the browser checks',clientMessageId:randomUUID(),localUi:true});
+  await vi.waitFor(async()=>{
+    await host.tick();
+    const job=host.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+runId);
+    expect(job,String(job?.error??'')).toMatchObject({state:'done'});
+  },{timeout:7500});
+  expect(sessions.size).toBe(2);
+  expect(new Set(ego.prepare.mock.calls.map(([space])=>space.name)).size).toBe(2);
+  expect(ego.close.mock.calls.filter(([session])=>session.ego?.taskScope)).toHaveLength(2);
+  expect(driver.calls).toHaveLength(0);
+});
+
+it('opens only Ego Lite from the ordinary Chat workbench',async()=>{
+  const {host,driver}=await fixture();
+  const chat=host.chat.create('local-operator',undefined,'direct');
+  Object.assign(driver,{provider:'roppo'});
+  host.store.put('browser-workspace','local-operator',{id:randomUUID(),paused:false});
+  const server=await serve(host);
+  servers.push(server.server);
+  const headers={authorization:'Bearer '+readFileSync(server.tokenPath,'utf8').trim(),'content-type':'application/json'};
+  const open=(forwarded?:string)=>fetch(server.url+'/api/browser/open',{
+    method:'POST',headers:{...headers,...(forwarded&&{'x-forwarded-for':forwarded})},
+    body:JSON.stringify({client:randomUUID(),conversationId:chat.id}),
+  });
+  const list=await fetch(server.url+'/api/browser?conversation='+chat.id,{headers});
+  expect(await list.json()).toMatchObject({egoLite:false,sessions:[]});
+  expect((await open()).status).toBe(403);
+  const ego=taskEgoFixture();
+  expect((await open('203.0.113.2')).status).toBe(403);
+  const response=await open();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ego:{needsSetup:false}});
+  expect(ego.prepare.mock.calls[0]?.[0]).toMatchObject({conversationId:chat.id,ordinary:true});
+  expect(driver.calls).toHaveLength(0);
 });
 
 it('authorizes browser file transfers over HTTP and preserves selected files until close',async()=>{

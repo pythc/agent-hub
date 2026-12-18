@@ -1,8 +1,6 @@
 import {afterEach,expect,it,vi} from 'vitest'
 import {createHmac,randomBytes,randomUUID} from 'node:crypto'
 import {createServer} from 'node:http'
-import {execFile} from 'node:child_process'
-import {promisify} from 'node:util'
 import {serve} from '../src/server.ts'
 import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -33,9 +31,9 @@ async function scenario(){
     if(req.url==='/callback'){res.writeHead(204);res.end();return}
     const {query,variables}=JSON.parse(text);let data
     const revision=()=>new Date(1700000000000+version*1000).toISOString()
-    if(query.includes('AgentHubIdentity'))data={viewer:{id:bot,active:true,app:true},organization:{id:workspace}}
-    else if(query.includes('AgentHubWorkflowState'))data={issue:{id:issue,identifier:'OPS-7',title:'Broken CI',updatedAt:revision(),team:{id:team},state},team:{id:team,states:{nodes:[todo,started]}}}
-    else if(query.includes('AgentHubWorkflowUpdate')){
+    if(query.includes('RoppoIdentity'))data={viewer:{id:bot,active:true,app:true},organization:{id:workspace}}
+    else if(query.includes('RoppoWorkflowState'))data={issue:{id:issue,identifier:'OPS-7',title:'Broken CI',updatedAt:revision(),team:{id:team},state},team:{id:team,states:{nodes:[todo,started]}}}
+    else if(query.includes('RoppoWorkflowUpdate')){
       if(variables.id!==issue||variables.input.stateId!==started.id)throw Error('Unexpected mutation')
       state=started;version++;writes++
       if(loseReply){res.destroy();return}
@@ -65,7 +63,7 @@ async function scenario(){
     r.onThread?.(threadId);r.onTurn?.(turnId)
     let output:any={reply:''}
     if(r.role==='worker'){
-      const result=await r.onTool!('superagent_workflow',{action:'propose',sourceId:'tracker',target:'ci-issue',stateId:started.id,requestId:'investigate'},'status')
+      const result=await r.onTool!('issue_workflow',{action:'propose',sourceId:'tracker',target:'ci-issue',stateId:started.id,requestId:'investigate'},'status')
       const proposal=JSON.parse((result.contentItems[0] as any).text),done=['applied','observed'].includes(proposal.state)
       if(done)writeFileSync(join(r.cwd,'result.json'),JSON.stringify(proposal.receipt))
       output={state:'ready',summary:done?'CI diagnosis and Linear receipt retained':'Waiting for a status decision',question:null,reply:'',askedBy:null,handbacks:[]}
@@ -101,14 +99,19 @@ async function scenario(){
     changeIssue:()=>{version++},loseResponse:()=>{loseReply=true},revoke:()=>{config.sources[1]!.options!.statusTargets=[]}}
 }
 
-it.skipIf(!process.env.ROPPO_BROWSER_PYTHON)('approves from the real operator workspace and shows the confirmed receipt',async()=>{
+it('approves through the operator HTTP API after restart and returns the confirmed receipt',async()=>{
  const f=await scenario()
  expect((await f.send()).ok).toBe(true)
  await f.until(()=>f.h.workflows.list()[0]?.state==='pending')
  await f.restart()
  const app=await serve(f.h)
  try{
-  await promisify(execFile)(process.env.ROPPO_BROWSER_PYTHON!,['tests/browser/workflow_approval.py',app.url,app.tokenPath],{timeout:45000})
+  const action=operatorWorkspace(f.h).workflowActions[0]!
+  expect(action.view.label).toContain('OPS-7')
+  const headers={authorization:'Bearer '+readFileSync(app.tokenPath,'utf8').trim(),origin:app.url,'content-type':'application/json'}
+  const response=await fetch(app.url+'/workflow-actions',{method:'POST',headers,body:JSON.stringify({id:f.h.workflows.list()[0]!.id,decision:'approve'})})
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({state:'applied',receipt:{issue,state:started.id}})
   expect(f.writes).toBe(1)
   expect(f.h.workflows.list()[0]).toMatchObject({state:'applied',decision:{via:'operator'},receipt:{issue,state:started.id}})
  }finally{app.server.closeAllConnections();await new Promise<void>(r=>app.server.close(()=>r()))}

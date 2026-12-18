@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { realpath } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { promisify } from 'node:util'
 
 export type CommitKind = 'feature' | 'fix' | 'docs' | 'merge' | 'release'
@@ -42,7 +43,7 @@ const gitEnv = {
 }
 async function git(cwd: string, args: string[], signal: AbortSignal) {
   const {stdout} = await execute('git', [...gitOptions, ...args], {
-    cwd, env: gitEnv, encoding: 'utf8', signal, timeout: 3000, maxBuffer: 2 * 1024 * 1024,
+    cwd, env: {...gitEnv, GIT_CEILING_DIRECTORIES: dirname(cwd)}, encoding: 'utf8', signal, timeout: 3000, maxBuffer: 2 * 1024 * 1024,
   })
   return stdout
 }

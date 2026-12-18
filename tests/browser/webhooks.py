@@ -4,7 +4,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 root=Path(sys.argv[1]); info=json.loads((root/'browser-info.json').read_text()); keys=json.loads((root/'test-keys.json').read_text()); base=info['url']; errors=[]
 with sync_playwright() as p:
- browser=p.chromium.launch(headless=True); context=browser.new_context(viewport={'width':1440,'height':1000},reduced_motion='reduce'); context.add_init_script("localStorage.setItem('agenthub.configuration.language','zh-CN')");page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
+ browser=p.chromium.launch(headless=True); context=browser.new_context(viewport={'width':1440,'height':1000},reduced_motion='reduce'); context.add_init_script("localStorage.setItem('roppo.configuration.language','zh-CN')");page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
  status=context.request.get(base+'/account/status',headers={'authorization':'Bearer '+info['token']}).json()
  if not status.get('configured'):
   setup=context.request.post(base+'/account/setup',headers={'authorization':'Bearer '+info['token'],'origin':base},data={'username':'webhook-test','displayName':'Webhook 验证','password':'isolated-browser-test-only-2026'});assert setup.ok,setup.status

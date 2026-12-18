@@ -1,3 +1,4 @@
+import {managedBranch} from '../src/delivery-branch.ts'
 import {mkdtempSync,rmSync,existsSync,mkdirSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -57,7 +58,7 @@ it('preserves a production review resolution even when ticket and run never chan
 })
 
 it('retains uncertain production draft publication after its run returns to the original phase',async()=>{
- const f=fixture(),source=new GithubSource(f.config.sources[0]!),store=new Store(f.file),branch='superagent/test',sha='a'.repeat(40),key='task:'+branch
+ const f=fixture(),source=new GithubSource(f.config.sources[0]!),store=new Store(f.file),branch=managedBranch('task'),sha='a'.repeat(40),key='task:'+branch
  const ticket={id:'task',mandate:{actor:{source:'github'}}},run={ticketId:'task',assignmentId:'a',cwd:f.root,phase:'idle'}
  store.tickets.save(ticket as any);store.put('run','task',run)
  store.put('pr-delivery',key,{phase:'pushed',id:'task',branch,sha});store.close()

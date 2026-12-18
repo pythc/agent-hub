@@ -1,6 +1,6 @@
 # Roppo 的 Mac 桌面更新
 
-Roppo 直接打开本机的 AgentHub。网页随 AgentHub 部署更新。桌面窗口、Electron 或 Sparkle 有改动时，发布桌面应用的新版本。
+Roppo 直接打开本机的 Roppo。网页随 Roppo 部署更新。桌面窗口、Electron 或 Sparkle 有改动时，发布桌面应用的新版本。
 
 Roppo 运行期间，Sparkle 每 6 小时自动检查一次。也可以随时打开「Roppo → 检查更新…」。用户可在提示中选择安装并重新启动，或稍后处理。更新源位于 `~/Library/Application Support/Roppo Updates/releases`。应用只在回环地址的随机端口提供当前清单及版本包，退出后端口关闭。
 

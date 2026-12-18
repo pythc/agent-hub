@@ -12,7 +12,7 @@ import {SourceRegistry} from '../src/source-plugins.ts'
 import type {Trigger} from '../plugins/sdk.ts'
 const root=fileURLToPath(new URL('../',import.meta.url)),roots:string[]=[],sources:ProcessSource[]=[],stores:Store[]=[],hosts:Runtime[]=[]
 const quiet={async run(){throw Error('No model expected')}}
-afterEach(async()=>{await Promise.allSettled(sources.splice(0).map(s=>s.close()));for(const h of hosts.splice(0))await h.close();for(const s of stores.splice(0))s.close();for(const r of roots.splice(0))rmSync(r,{recursive:true,force:true});delete process.env.AGENTHUB_TEST_AMBIENT_SECRET})
+afterEach(async()=>{await Promise.allSettled(sources.splice(0).map(s=>s.close()));for(const h of hosts.splice(0))await h.close();for(const s of stores.splice(0))s.close();for(const r of roots.splice(0))rmSync(r,{recursive:true,force:true});delete process.env.ROPPO_TEST_AMBIENT_SECRET})
 function directory(){const r=mkdtempSync(join(tmpdir(),'plugin-package-'));roots.push(r);return r}
 async function pack(r:string,version='1.0.0',stateVersion=1){return buildPluginPackage(join(root,'tests/fixtures/package-source.ts'),pluginManifestSchema.omit({apiVersion:true,entry:true,codeSha256:true}).parse({id:'test-plugin',kind:'example',label:'Third party example',version,stateVersion,scopesPath:'/options/scopes',methods:['start','poll','identity','probe','members','read','deliver'],stateKinds:['plugin-state','source-cursor'],cursorMode:'scope',tools:[{name:'message_read',description:'Read the admitted message',resource:'message',inputSchema:{type:'object',required:['triggerId'],properties:{triggerId:{type:'string'}},additionalProperties:false}}],configSchema:{type:'object'}}),join(r,'package-'+version))}
 function config(r:string,pkg:PluginPackage,options:Record<string,unknown>={}){return configSchema.parse({stateDir:join(r,'state'),work:{sandboxDriver:process.platform==='darwin'?'seatbelt':'bubblewrap'},sources:[{id:'example',kind:'example',cwd:r,allowedActors:['alice'],workspace:{mode:'source'},options:{scopes:['room'],...options}}],sourcePlugins:[{directory:pkg.directory,digest:pkg.digest}]})}
@@ -29,7 +29,7 @@ it('loads a third-party package through config alone, persists cursors and resum
 })
 it('enforces real OS filesystem isolation and an explicit credential environment',async()=>{
  const r=directory(),pkg=await pack(r),secret=join(r,'private.txt');writeFileSync(secret,'do-not-read')
- process.env.AGENTHUB_TEST_AMBIENT_SECRET='do-not-inherit'
+ process.env.ROPPO_TEST_AMBIENT_SECRET='do-not-inherit'
  const f=await isolated(config(r,pkg,{privatePath:secret}))
  expect(await f.source.read({resource:'private',pageSize:1})).toBe('denied')
  expect(await f.source.read({resource:'env',pageSize:1})).toMatchObject({present:false})

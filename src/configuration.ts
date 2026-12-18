@@ -1,3 +1,4 @@
+import {configuredConnections} from './connector-records.ts'
 import {backendAdmission} from './backend-admission.ts'
 import {backendPackages} from './backends/plugin-package.ts'
 import {isApiBackend} from './backend-config.ts'
@@ -17,11 +18,11 @@ export function configurationSnapshot(runtime:Runtime){
   editableKeys:Object.keys(patchSchema.shape),
   retiredWorkerIds:runtime.store.list<{profile:{id:string}}>('retired-worker').map(w=>w.profile.id),
   restartRequiredKeys:['stateDir','port','codex','turnTimeoutMs','sources.deployment','sourcePlugins','backendPlugins','backends.pluginDeployment','toolConnections'],
-  adapterCatalog:runtime.sourceRegistry.catalog(),toolConnections:runtime.toolConnections.configured(),
+  adapterCatalog:runtime.sourceRegistry.catalog(),toolConnections:configuredConnections(runtime.config.toolConnections),
   sourceEditableKeys:['allowedActors','allowedBots','enabled','admission','listenScopes','pollSeconds','memberSync'],
   backendCatalog:Object.entries(definitions).map(([id,definition])=>{const admission=backendAdmission(config,id);return {
    id,kind:definition.kind,nativeTakeover:definition.kind==='codex'||definition.kind==='plugin'&&!!packages.get(definition.plugin)?.manifest.capabilities.nativeTakeover,
-   images:definition.kind==='codex'||(definition.kind==='plugin'?!!packages.get(definition.plugin)?.manifest.capabilities.images:definition.images),
+   images:definition.kind!=='plugin'||!!packages.get(definition.plugin)?.manifest.capabilities.images,
    ...(isApiBackend(definition)?{model:definition.model,endpoint:definition.baseUrl}:definition.kind==='plugin'?{model:definition.model,plugin:definition.plugin,capabilities:packages.get(definition.plugin)?.manifest.capabilities,managedEligible:['managed','tools','resume','history','contextBudget'].every(key=>packages.get(definition.plugin)?.manifest.capabilities[key as keyof import('./backends/plugin-contract.ts').BackendCapabilities]===true),managedMissing:['managed','tools','resume','history','contextBudget'].filter(key=>packages.get(definition.plugin)?.manifest.capabilities[key as keyof import('./backends/plugin-contract.ts').BackendCapabilities]!==true)}:{}),
    admission,managedEligible:admission.managedEligible,managedMissing:admission.managedMissing,remoteVerified:false,
   }}),

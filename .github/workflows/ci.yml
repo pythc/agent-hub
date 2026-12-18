@@ -17,7 +17,8 @@ jobs:
   check:
     name: Check (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The macOS suite includes Seatbelt, worktree and terminal integration cases.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 35 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -38,8 +39,18 @@ jobs:
           cache: npm
       - name: Install Linux sandbox
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap socat
       - run: npm ci
+      - name: Verify UI dependencies are ready without a second network install
+        run: npm run prepare:workspace
+        env:
+          npm_config_offline: 'true'
+      - run: npm run setup:latex
+      - run: npm ci --prefix packages/harness
+      - run: npm run check:docs
       - run: npm run check
+      - name: Install and exercise the standalone Harness tarball
+        if: matrix.node == '22.19.0'
+        run: npm --prefix packages/harness run test:packed
       - name: Check whitespace
         run: git show --format= --check HEAD

@@ -28,7 +28,7 @@ function desktopNotifications(workspace, navigate) {
     const response = await session.defaultSession.fetch(new URL(route, workspace).href, {
       credentials: 'include', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(12000)
     })
-    if (!response.ok) throw Object.assign(Error('AgentHub request failed'), {status: response.status})
+    if (!response.ok) throw Object.assign(Error('Roppo request failed'), {status: response.status})
     return response.json()
   }
   function clear() {

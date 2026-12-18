@@ -311,7 +311,7 @@ export class TerminalLayout {
         c.state === 'running' &&
         (c.runId === view.run?.id || tasks.some((t) => t.id === c.ticketId))
     )
-    const tool = calls.findLast((c) => c.kind === 'tool' && c.name !== 'superagent_status')
+    const tool = calls.findLast((c) => c.kind === 'tool' && c.name !== 'chat_status_update')
     const call =
       tool ??
       calls.filter((c) => c.status).sort((a, b) => b.status!.updatedAt - a.status!.updatedAt)[0] ??
@@ -365,7 +365,9 @@ export class TerminalLayout {
         read: ui('Reading file', '正在读文件'),
         resource: ui('Reading resource', '正在读资源'),
         search: ui('Searching', '正在搜索'),
-        command: ui('Running command', '正在执行命令')
+        command: ui('Running command', '正在执行命令'),
+        website: ui('Searching website', '正在搜索网站'),
+        delegate: ui('Creating agents', '正在创建智能体')
       }
       return [names[call.trace.kind], call.trace.label].filter(Boolean).join(' · ')
     }

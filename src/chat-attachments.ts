@@ -16,12 +16,13 @@ interface Upload {id:string;kind:'chat-upload';conversationId:string;name:string
 interface Conversation {executionMode?:'direct'|'team';id:string;owner:string;discussion:string;archived:boolean}
 
 export class ChatAttachments {
-  constructor(private host:Runtime,private conversation:(id:string,owner:string)=>Conversation){
+  constructor(private host:Runtime,private conversation:(id:string,owner:string)=>Conversation,private channel:'roppos'|'conversations'='conversations'){
+    if(channel==='roppos')return
     for(const row of host.store.list<Upload>('asset'))if(row.kind==='chat-upload'&&row.state==='uploading')this.discard(row)
   }
   private discard(row:Upload){rmSync(dirname(row.path),{recursive:true,force:true});this.host.store.db.prepare("DELETE FROM records WHERE kind='asset' AND id=?").run(row.id)}
   private public(row:Upload,includeRegistration=false):ChatAttachment {
-    const url='/api/chat/conversations/'+row.conversationId+'/attachments/'+row.id
+    const url='/api/chat/'+this.channel+'/'+row.conversationId+'/attachments/'+row.id
     const reference:ChatArtifactReference={schema:1,kind:'chat-attachment',id:row.sha256?stableDigest(['chat-attachment-version',row.id,row.sha256]):row.id,version:row.sha256?1:null,sha256:row.sha256??null,visibility:'conversation',retention:'subject_to_history_cleanup',publication:'not_tracked'}
     const candidate=includeRegistration?attachmentArtifactRegistration(reference,{conversationId:row.conversationId,uploadId:row.id}):null
     const registration=candidate?.kind==='chat-attachment'?candidate:undefined
@@ -141,7 +142,17 @@ export class ChatAttachments {
     return row
   }
   directRead(id:string,triggerId:string,offset:number){
-    const row=this.authorize(id,{chatTriggerId:triggerId})
+    return this.readBytes(this.authorize(id,{chatTriggerId:triggerId}),offset)
+  }
+  roomRead(roomId:string,owner:string,messageId:string,id:string,offset:number){
+    const row=this.download(roomId,owner,id)
+    if(this.channel!=='roppos'||row.triggerId!=='room:'+messageId)throw new ChatError('attachment_scope','File is outside this message.',403)
+    const value=this.readBytes(row,offset)
+    if(value.kind!=='file')return value
+    const {path,...metadata}=value
+    return metadata
+  }
+  private readBytes(row:Upload,offset:number){
     const fd=openSync(row.path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
     try{
       const stat=fstatSync(fd)

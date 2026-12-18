@@ -1,5 +1,6 @@
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
+import {setTimeout as delay} from 'node:timers/promises'
 import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {mkdirSync,existsSync,readFileSync,lstatSync} from 'node:fs'
@@ -11,6 +12,8 @@ import type {CuaDesktop} from './cua-desktop.ts'
 import {computerCommand} from './computer-command.ts'
 import {atomicPrivateFile} from './managed-config.ts'
 import {egoSpaceScript} from './ego-space-script.ts'
+import type {EgoObservation} from './ego-snapshot-script.ts'
+import {abortable} from './abortable.ts'
 
 const exec=promisify(execFile)
 const bundleId='com.citrolabs.ego.lite'
@@ -18,9 +21,9 @@ const helper='ego lite.app/Contents/Frameworks/ego Framework.framework/Versions/
 const app='ego lite.app'
 const processes=`ObjC.import('AppKit'); const apps=$.NSRunningApplication.runningApplicationsWithBundleIdentifier('${bundleId}'); JSON.stringify(Array.from({length:Number(apps.count)},(_,i)=>Number(apps.objectAtIndex(i).processIdentifier)))`
 type WindowBinding={pid:number;windowId:number}
-export type EgoWorkspace={conversationId:string;user:string;name:string;spaceId?:number;window?:WindowBinding}
+export type EgoWorkspace={conversationId:string;user:string;name:string;spaceId?:number;window?:WindowBinding;taskScope?:true;ordinary?:true}
 type Status={id:number;ownership:string}
-type Observation={target:string;digest:string}
+type Observation=EgoObservation
 type Pointer=Extract<BrowserInput,{type:'pointer'}>
 type NativeFrame={frame:BrowserFrame;window:WindowBinding}
 const pidList=z.array(z.number().int().positive())
@@ -67,11 +70,12 @@ export class EgoWorkspaceBrowser implements BrowserDriver {
  private readonly snapshots=new Map<string,Observation>()
  private readonly pointers=new Map<string,Pointer>()
  private readonly streamStops=new Set<()=>void>()
+ private readonly launching=new Map<string,Promise<void>>()
  constructor(private settings:z.infer<typeof browserConfigSchema>,private stateDir:string,private desktop:()=>CuaDesktop){}
 
  private command(){return computerCommand(this.settings.egoCommand,'ego-browser',['/Applications/'+helper,join(homedir(),'Applications',helper)])}
  private appPath(){return ['/Applications/'+app,join(homedir(),'Applications',app)].find(path=>existsSync(path+'/Contents/MacOS/ego lite'))}
- available(user:string){return process.platform==='darwin'&&!!this.command()&&!!this.appPath()&&!!(this.settings.workspace?.owner===user||this.settings.egoProfiles?.[user])}
+ available(user:string,ordinary=false){return process.platform==='darwin'&&!!this.command()&&!!this.appPath()&&!!(ordinary||this.settings.workspace?.owner===user||this.settings.egoProfiles?.[user])}
  async version(){return 'Ego Lite'}
  private server(user:string){return 'roppo-'+user.replaceAll('-','')}
  private profilePath(user:string){return join(this.stateDir,'browser','ego-lite',user)}
@@ -79,7 +83,7 @@ export class EgoWorkspaceBrowser implements BrowserDriver {
   const command=this.command()
   if(!command)throw new BrowserError('ego_browser_unavailable','Ego Lite is unavailable on this Mac.',503)
   const profile=this.settings.egoProfiles?.[ego.user]??this.settings.egoProfile
-  return await browserRequest(command,this.server(ego.user),{name:ego.name,id:ego.spaceId,operation,args,profile,expected},this.settings.timeoutMs,signal) as T
+  return await browserRequest(command,this.server(ego.user),{name:ego.name,id:ego.spaceId,operation,args,profile,expected,taskScope:ego.taskScope},this.settings.timeoutMs,signal) as T
  }
  async openOriginal(ego:EgoWorkspace,focus=true){
   const [pid]=await this.pids(ego.user)
@@ -97,10 +101,26 @@ export class EgoWorkspaceBrowser implements BrowserDriver {
   await exec('/usr/bin/open',[focus?'-n':'-gn','-a',path,'--args','--user-data-dir='+profile,'--ego-server-name='+this.server(ego.user),
    '--no-default-browser-check','--no-first-run','--skip-onboarding','about:blank'],{timeout:7000,maxBuffer:16384})
  }
- async prepare(ego:EgoWorkspace,human=true){
-  if(!(await this.pids(ego.user)).length)await this.openOriginal(ego,human)
-  const result=await this.request<{id:number;delegated:boolean}>(ego,'prepare',[human])
-  return {ego:{...ego,spaceId:z.number().int().positive().parse(result.id)},paused:result.delegated}
+ async prepare(ego:EgoWorkspace,human=true,signal?:AbortSignal){
+  const timeout=AbortSignal.timeout(this.settings.timeoutMs)
+  const deadline=signal?AbortSignal.any([signal,timeout]):timeout
+  let launch=this.launching.get(ego.user)
+  if(!launch){
+   launch=(async()=>{
+    if(!(await this.pids(ego.user)).length)await this.openOriginal(ego,human)
+   })().finally(()=>this.launching.delete(ego.user))
+   this.launching.set(ego.user,launch)
+  }
+  await abortable(launch,deadline)
+  for(;;){
+   try{
+    const result=await this.request<{id:number;delegated:boolean}>(ego,'prepare',[human],deadline)
+    return {ego:{...ego,spaceId:z.number().int().positive().parse(result.id)},paused:result.delegated}
+   }catch(error){
+    if(!(error instanceof BrowserError)||error.code!=='ego_browser_unavailable'||deadline.aborted)throw error
+    await delay(250,undefined,{signal:deadline})
+   }
+  }
  }
  private async pids(user:string,signal?:AbortSignal){
   const {stdout}=await exec('/usr/bin/osascript',['-l','JavaScript','-e',processes],{signal,timeout:6000,maxBuffer:16384})
@@ -270,6 +290,10 @@ export class EgoWorkspaceBrowser implements BrowserDriver {
   }
  }
 
- async close(s:DriverSession){this.framesBySession.delete(s.id);this.snapshots.delete(s.id);this.pointers.delete(s.id)}
+ async close(s:DriverSession){
+  this.framesBySession.delete(s.id);this.snapshots.delete(s.id);this.pointers.delete(s.id)
+  if(s.ego?.taskScope&&s.ego.spaceId)
+   await this.request(s.ego,'finish',[],AbortSignal.timeout(5000))
+ }
  async shutdown(){for(const stop of this.streamStops)stop()}
 }

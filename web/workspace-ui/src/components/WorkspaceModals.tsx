@@ -1,0 +1,675 @@
+import type { AssistantWorkProps } from './AssistantWork';
+import { useConnectors } from '../live/connectors';
+import { useWorkspaceData } from '../live/WorkspaceData';
+import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  Check,
+  FolderOpen,
+  GitBranch,
+  Plug,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  UsersRound,
+  X,
+} from 'lucide-react';
+import {
+  ChatSkillItem,
+  ConnectorItem,
+  DirectProject,
+} from '../data/harness';
+import { RoppoButton, ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
+
+const AssistantWork = React.lazy(async () => ({
+  default: (await import('./AssistantWork')).AssistantWork,
+}));
+
+export type SidebarModalKind =
+  | null
+  | 'projects'
+  | 'schedules'
+  | 'skills'
+  | 'connectors';
+
+export type ConversationModalTarget = { id: string; title: string; kind: 'assistant' | 'group' };
+
+interface WorkspaceModalsProps extends AssistantWorkProps {
+  openModal: SidebarModalKind;
+  onClose: () => void;
+  onSelectProject: (project: DirectProject) => void;
+  onChooseTeamTemplate: () => void;
+  activeSkill: ChatSkillItem | null;
+  onActivateSkill: (skill: ChatSkillItem) => void;
+  connectors: ConnectorItem[];
+  onManageConnector: () => void;
+  renameTarget: ConversationModalTarget | null;
+  onCloseRename: (target: ConversationModalTarget) => void;
+  onConfirmRename: (target: ConversationModalTarget, nextTitle: string) => Promise<void>;
+  deleteTarget: ConversationModalTarget | null;
+  onCloseDelete: () => void;
+  onConfirmDelete: (target: ConversationModalTarget) => void;
+}
+
+export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
+  openModal,
+  onClose,
+  onSelectProject,
+  schedules,
+  scheduleTarget,
+  goalChat,
+  onToggleSchedule,
+  onRunScheduleNow,
+  onAddSchedule,
+  onChooseTeamTemplate,
+  activeSkill,
+  onActivateSkill,
+  connectors,
+  onManageConnector,
+  renameTarget,
+  onCloseRename,
+  onConfirmRename,
+  deleteTarget,
+  onCloseDelete,
+  onConfirmDelete,
+}) => {
+  const live = useWorkspaceData();
+  const inventory = useConnectors(!!live && openModal === 'connectors', connectors, live?.report);
+  const reportConnection = (error: unknown) => live?.report(error instanceof Error ? error.message : String(error));
+
+  const anyOpen = (openModal !== null && openModal !== 'schedules') || renameTarget !== null || deleteTarget !== null;
+
+  const handleBackdropClose = () => {
+    if (openModal) onClose();
+    if (renameTarget) onCloseRename(renameTarget);
+    if (deleteTarget) onCloseDelete();
+  };
+
+  React.useEffect(() => {
+    if (!anyOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleBackdropClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  if (openModal === 'schedules') {
+    return <React.Suspense fallback={null}>
+      <AssistantWork key={goalChat?.id ?? 'schedules'} onClose={onClose} goalChat={goalChat}
+        schedules={schedules} scheduleTarget={scheduleTarget} onToggleSchedule={onToggleSchedule}
+        onRunScheduleNow={onRunScheduleNow} onAddSchedule={onAddSchedule} />
+    </React.Suspense>;
+  }
+
+  return (
+    <AnimatePresence>
+      {anyOpen && (
+        <motion.div
+          key="workspace-modal-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, pointerEvents: 'none' }}
+          transition={{ duration: 0.16 }}
+          onClick={handleBackdropClose}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 15, 18, 0.28)',
+            backdropFilter: 'blur(5px)',
+            WebkitBackdropFilter: 'blur(5px)',
+            zIndex: 130,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          {/* 1. Open Existing Project */}
+          {openModal === 'projects' && (
+            <ModalShell
+              icon={<FolderOpen size={16} />}
+              title="打开已有项目"
+              subtitle="选择一个本地工作区目录，立即开启关联该项目的编程线程"
+              onClose={onClose}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {(live?.projects ?? []).map((project) => (
+                  <motion.button
+                    key={project.id}
+                    type="button"
+                    whileHover={{ y: -1, backgroundColor: 'var(--workspace-control-hover, #F7F7F5)' }}
+                    whileTap={{ scale: 0.99 }}
+                    onClick={() => {
+                      onSelectProject(project);
+                      onClose();
+                    }}
+                    style={{
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '11px 13px',
+                      borderRadius: 14,
+                      border: '1px solid var(--workspace-border, #EAEAEF)',
+                      background: 'var(--workspace-control, #FFFFFF)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <div
+                      style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                    >
+                      <strong
+                        style={{
+                          fontSize: 13.5,
+                          color: 'var(--workspace-control-ink, #18181B)',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {project.label}
+                      </strong>
+                      {project.branch && <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 3,
+                          fontSize: 11,
+                          color: 'var(--workspace-subtle, #6E6E77)',
+                          background: 'var(--workspace-control-hover, #F2F2F5)',
+                          padding: '1px 7px',
+                          borderRadius: 999,
+                        }}
+                      >
+                        <GitBranch size={10} />
+                        {project.branch}
+                      </span>}
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 11.5,
+                        color: 'var(--workspace-subtle, #8E8E95)',
+                        fontFamily:
+                          'ui-monospace, SFMono-Regular, Menlo, monospace',
+                      }}
+                    >
+                      {project.cwd}
+                    </span>
+                  </motion.button>
+                ))}
+              </div>
+            </ModalShell>
+          )}
+
+          {/* 3. Skills & Templates */}
+          {openModal === 'skills' && (
+            <ModalShell
+              icon={<Sparkles size={16} />}
+              title="技能与模板"
+              subtitle="团队模板用于新普通会话的第一条消息。技能可通过输入框斜杠菜单挂载。"
+              onClose={onClose}
+              width={520}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={onChooseTeamTemplate}
+                  disabled={live?.readingTeam}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left',
+                    padding: '11px 13px', background: 'var(--workspace-control-hover, #F7F7F9)', borderRadius: 14,
+                    border: '1px solid var(--workspace-border, #EAEAEF)', fontSize: 13, color: 'var(--workspace-control-ink, #18181B)' }}
+                >
+                  <UsersRound size={15} />
+                  <span>{live?.teamDraft ? '更换团队模板' : '加载团队模板'}</span>
+                  <span style={{ marginLeft: 'auto', color: 'var(--workspace-subtle, #71717A)', fontSize: 11.5 }}>
+                    {live?.teamDraft?.name ?? 'YAML / JSON'}
+                  </span>
+                </button>
+                {(live?.skills ?? []).map((skill) => {
+                  const isActive = activeSkill?.id === skill.id;
+                  return (
+                    <div
+                      key={skill.id}
+                      style={{
+                        padding: '11px 13px',
+                        borderRadius: 14,
+                        border: isActive
+                          ? '1px solid var(--workspace-control-ink, #18181B)'
+                          : '1px solid var(--workspace-border, #EAEAEF)',
+                        background: isActive ? 'var(--workspace-control-hover, #F5F5F7)' : 'var(--workspace-control, #FFFFFF)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                          }}
+                        >
+                          <strong
+                            style={{
+                              fontSize: 13.5,
+                              color: 'var(--workspace-control-ink, #18181B)',
+                              fontFamily:
+                                'ui-monospace, SFMono-Regular, Menlo, monospace',
+                            }}
+                          >
+                            /{skill.name}
+                          </strong>
+                          <span
+                            style={{
+                              fontSize: 10.5,
+                              padding: '1px 7px',
+                              borderRadius: 999,
+                              background: 'var(--workspace-control-hover, #F2F2F5)',
+                              color: 'var(--workspace-subtle, #6E6E77)',
+                            }}
+                          >
+                            {skill.source}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            color: 'var(--workspace-subtle, #6E6E77)',
+                            marginTop: 3,
+                          }}
+                        >
+                          {skill.description}
+                        </div>
+                      </div>
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => {
+                          onActivateSkill(skill);
+                          onClose();
+                        }}
+                        style={{
+                          height: 29,
+                          padding: '0 12px',
+                          borderRadius: 999,
+                          background: isActive ? '#2563EB' : 'var(--roppo-active, #18181B)',
+                          color: isActive ? '#FFFFFF' : 'var(--roppo-on-active, #FFFFFF)',
+                          fontSize: 12,
+                          fontWeight: 500,
+                          flexShrink: 0,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                        }}
+                      >
+                        {isActive && <Check size={12} />}
+                        {isActive ? '已挂载' : '使用'}
+                      </motion.button>
+                    </div>
+                  );
+                })}
+              </div>
+            </ModalShell>
+          )}
+
+          {/* 4. Connectors & Tools */}
+          {openModal === 'connectors' && (
+            <ModalShell
+              icon={<Plug size={16} />}
+              title="连接与工具"
+              subtitle="管理 MCP 服务、代码仓库与团队通讯工具连接状态"
+              onClose={onClose}
+              width={520}
+            >
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  gap: 10,
+                }}
+              >
+                {(live ? inventory.connectors : connectors).map((c) => {
+                  const manage = !live || !inventory.canControl(c.id);
+                  const testing = inventory.testing === c.id;
+                  return (
+                    <div
+                      key={c.id}
+                      style={{
+                        padding: '12px 13px',
+                        borderRadius: 14,
+                        border: '1px solid var(--workspace-border, #EAEAEF)',
+                        background: c.connected ? 'var(--workspace-control, #FFFFFF)' : 'var(--workspace-control-hover, #FAFAFB)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                        }}
+                      >
+                        <div>
+                          <div
+                            style={{
+                              fontSize: 13.5,
+                              fontWeight: 600,
+                              color: 'var(--workspace-control-ink, #18181B)',
+                            }}
+                          >
+                            {c.name}
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--workspace-subtle, #8E8E95)' }}>
+                            {c.category}
+                          </div>
+                        </div>
+                        <span
+                          style={{
+                            width: 8,
+                            height: 8,
+                            borderRadius: 999,
+                            background: c.connected ? '#10B981' : 'var(--workspace-border-strong, #D4D4D8)',
+                          }}
+                        />
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          color: 'var(--workspace-subtle, #6E6E77)',
+                          minHeight: 16,
+                        }}
+                      >
+                        {testing
+                          ? '正在探测延迟...'
+                          : c.connected
+                            ? [c.statusText, c.latencyMs ? c.latencyMs + 'ms' : ''].filter(Boolean).join(' · ')
+                            : '未连接'}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          onClick={() => manage ? onManageConnector() : void inventory.toggle(c.id).catch(reportConnection)}
+                          style={{
+                            flex: 1,
+                            height: 27,
+                            borderRadius: 999,
+                            border: '1px solid var(--workspace-border, #E5E5EA)',
+                            background: c.connected ? 'var(--workspace-control-hover, #F4F4F6)' : 'var(--roppo-active, #18181B)',
+                            color: c.connected ? 'var(--workspace-control-ink, #3F3F46)' : 'var(--roppo-on-active, #FFFFFF)',
+                            fontSize: 11.5,
+                            fontWeight: 500,
+                          }}
+                        >
+                          {manage ? '管理连接' : c.connected ? '断开' : '连接'}
+                        </motion.button>
+                        {!manage && c.connected && (
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.94 }}
+                            onClick={() => void inventory.test(c.id).catch(reportConnection)}
+                            disabled={!!inventory.testing}
+                            title="测试连接"
+                            style={{
+                              width: 27,
+                              height: 27,
+                              borderRadius: 999,
+                              border: '1px solid var(--workspace-border, #E5E5EA)',
+                              background: 'var(--workspace-control, #FFFFFF)',
+                              color: 'var(--workspace-subtle, #52525B)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <RefreshCw
+                              size={12}
+                              className={testing ? 'animate-spin' : undefined}
+                            />
+                          </motion.button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+                <RoppoButton size="sm" variant="outline" onClick={onManageConnector}>连接器设置</RoppoButton>
+              </div>
+            </ModalShell>
+          )}
+
+          {renameTarget && (
+            <RenameConversationDialog
+              key={renameTarget.kind + ':' + renameTarget.id}
+              target={renameTarget}
+              onClose={() => onCloseRename(renameTarget)}
+              onSave={onConfirmRename}
+            />
+          )}
+
+          {deleteTarget && (
+            <ModalShell
+              icon={<Trash2 size={15} color="var(--workspace-danger, #DC2626)" />}
+              title={deleteTarget.kind === 'group' ? '删除群聊？' : '删除助理？'}
+              onClose={onCloseDelete}
+              width={400}
+            >
+              <p
+                style={{
+                  fontSize: 13,
+                  color: 'var(--workspace-subtle, #52525B)',
+                  lineHeight: 1.6,
+                  overflowWrap: 'anywhere',
+                  marginBottom: 14,
+                }}
+              >
+                {deleteTarget.kind === 'group'
+                  ? `「${deleteTarget.title}」将从会话列表移除，群聊消息将无法再打开。`
+                  : `「${deleteTarget.title}」将从助理列表移除。已有分叉仍可读取所需的来源记录。`}
+              </p>
+              <div
+                style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}
+              >
+                <button
+                  type="button"
+                  onClick={onCloseDelete}
+                  style={{
+                    height: 32,
+                    padding: '0 14px',
+                    borderRadius: 999,
+                    border: '1px solid var(--workspace-border, #E5E5EA)',
+                    fontSize: 12.5,
+                    color: 'var(--workspace-subtle, #52525B)',
+                  }}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onConfirmDelete(deleteTarget);
+                    onCloseDelete();
+                  }}
+                  style={{
+                    height: 32,
+                    padding: '0 16px',
+                    borderRadius: 999,
+                    background: '#DC2626',
+                    color: '#FFFFFF',
+                    fontSize: 12.5,
+                    fontWeight: 500,
+                  }}
+                >
+                  确认删除
+                </button>
+              </div>
+            </ModalShell>
+          )}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
+function RenameConversationDialog({ target, onClose, onSave }: {
+  target: ConversationModalTarget;
+  onClose: () => void;
+  onSave: WorkspaceModalsProps['onConfirmRename'];
+}) {
+  const [draft, setDraft] = useState(target.title);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const savingNow = React.useRef(false);
+  const isGroup = target.kind === 'group';
+  const name = draft.trim();
+
+  const save = async () => {
+    if (!name || savingNow.current) return;
+    if (name === target.title) { onClose(); return; }
+    setError('');
+    savingNow.current = true;
+    setSaving(true);
+    try {
+      await onSave(target, name);
+      onClose();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '名称保存失败，请重试。');
+    } finally {
+      savingNow.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalShell title={isGroup ? '重命名群聊' : '重命名会话'} onClose={onClose} width={400}>
+      <form onSubmit={event => { event.preventDefault(); void save(); }}
+        style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <input
+          autoFocus
+          aria-label={isGroup ? '群名' : '会话名称'}
+          aria-invalid={!!error}
+          value={draft}
+          maxLength={isGroup ? 80 : 100}
+          readOnly={saving}
+          onChange={event => { setDraft(event.target.value); setError(''); }}
+          placeholder={isGroup ? '输入新的群名' : '输入新的会话名称'}
+          style={{
+            width: '100%',
+            padding: '9px 12px',
+            borderRadius: 12,
+            border: '1px solid var(--workspace-border-strong, #DCDCE2)',
+            fontSize: 13.5,
+            color: 'var(--workspace-control-ink, #18181B)',
+          }}
+        />
+        {error && <p role="alert" style={{ fontSize: 12.5, color: 'var(--workspace-danger, #B91C1C)' }}>{error}</p>}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button type="button" onClick={onClose} style={{
+            height: 32,
+            padding: '0 14px',
+            borderRadius: 999,
+            border: '1px solid var(--workspace-border, #E5E5EA)',
+            fontSize: 12.5,
+            color: 'var(--workspace-subtle, #52525B)',
+          }}>
+            取消
+          </button>
+          <button type="submit" disabled={!name || saving} style={{
+            height: 32,
+            padding: '0 16px',
+            borderRadius: 999,
+            background: 'var(--roppo-active, #18181B)',
+            color: 'var(--roppo-on-active, #FFFFFF)',
+            fontSize: 12.5,
+            fontWeight: 500,
+            opacity: !name || saving ? 0.4 : 1,
+          }}>
+            {saving ? '保存中…' : '保存'}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
+  );
+}
+
+const ModalShell: React.FC<{
+  icon?: React.ReactNode;
+  title: string;
+  subtitle?: string;
+  width?: number;
+  onClose: () => void;
+  children: React.ReactNode;
+}> = ({ icon, title, subtitle, width = 460, onClose, children }) => (
+  <motion.div
+    initial={{ opacity: 0, scale: 0.96, y: 10 }}
+    animate={{ opacity: 1, scale: 1, y: 0 }}
+    exit={{ opacity: 0, scale: 0.96, y: 8 }}
+    transition={ROPPO_SPRING_SNAPPY}
+    onClick={(e) => e.stopPropagation()}
+    style={{
+      width: '100%',
+      maxWidth: width,
+      background: 'var(--workspace-control, #FFFFFF)',
+      borderRadius: 20,
+      border: '1px solid var(--workspace-border, #E6E6EB)',
+      boxShadow: '0 24px 60px rgba(0,0,0,0.14)',
+      overflow: 'hidden',
+    }}
+  >
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
+        gap: 12,
+        padding: '16px 18px 12px',
+        borderBottom: '1px solid var(--workspace-control-hover, #F1F1F4)',
+      }}
+    >
+      <div>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: 15,
+            fontWeight: 600,
+            color: 'var(--workspace-control-ink, #18181B)',
+          }}
+        >
+          {icon}
+          <span>{title}</span>
+        </div>
+        {subtitle && (
+          <p style={{ fontSize: 12, color: 'var(--workspace-subtle, #7A7A84)', marginTop: 3 }}>
+            {subtitle}
+          </p>
+        )}
+      </div>
+      <motion.button
+        type="button"
+        whileHover={{ backgroundColor: 'var(--workspace-control-hover, #F3F3F5)' }}
+        whileTap={{ scale: 0.92 }}
+        onClick={onClose}
+        style={{
+          width: 28,
+          height: 28,
+          borderRadius: 999,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: 'var(--workspace-subtle, #71717A)',
+        }}
+      >
+        <X size={15} />
+      </motion.button>
+    </div>
+    <div style={{ padding: '14px 18px 18px', maxHeight: '72vh', overflowY: 'auto' }}>
+      {children}
+    </div>
+  </motion.div>
+);

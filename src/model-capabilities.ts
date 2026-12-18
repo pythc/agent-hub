@@ -1,8 +1,9 @@
+import {isOpenRouter} from './agent-options.ts'
 import {apiHeaders} from './backends/api-request.ts'
 import {apiModelCatalog,catalogIds as ids,catalogJson,catalogRecord as record,catalogRows,selectableModelIds} from './backends/model-catalog.ts'
 import {isApiBackend,type ApiDefinition,type BackendDefinition} from './backend-config.ts'
 import {connectionFingerprint} from './connection-library.ts'
-import {isReasoningEffort,reasoningEfforts,type ModelCapabilities,type ReasoningCapability} from './reasoning-effort.ts'
+import {isReasoningEffort,reasoningEfforts,type ReasoningEffort,type ModelCapabilities,type ReasoningCapability} from './reasoning-effort.ts'
 import type {Runtime} from './runtime.ts'
 
 const unknown:ReasoningCapability={efforts:[],source:'unknown'}
@@ -12,6 +13,22 @@ const retryDelay=10_000
 function capability(levels:unknown[],preferred:unknown,source:ReasoningCapability['source']):ReasoningCapability {
   const efforts=[...new Set(levels.filter(isReasoningEffort))]
   return {efforts,source,...(isReasoningEffort(preferred)&&efforts.includes(preferred)?{defaultEffort:preferred}:{})}
+}
+
+// OpenRouter distinguishes an omitted list (no selector) from null (all gateway levels).
+export function openRouterReasoning(row:unknown):ReasoningCapability|undefined {
+  const info=record(record(row)?.reasoning)
+  if(!info)return
+  const mandatory=info.mandatory===true
+  const levels=info.supported_efforts
+  const offered=reasoningEfforts.filter(level=>level!=='ultra'&&level!=='none'&&
+    (levels===null||Array.isArray(levels)&&levels.includes(level)))
+  const canDisable=!mandatory&&(info.mandatory===false||levels===null||Array.isArray(levels)&&levels.includes('none'))
+  const result=capability(canDisable?['none',...offered]:offered,info.default_effort,'catalog')
+  if(canDisable&&!offered.length)result.toggle=true
+  if(info.supports_max_tokens===true)result.supportsMaxTokens=true
+  if(mandatory)result.mandatory=true
+  return result
 }
 
 export function catalogReasoning(row:unknown):ReasoningCapability|undefined {
@@ -40,6 +57,7 @@ function officialProvider(definition:ApiDefinition){
   if(base.origin==='https://api.openai.com'&&path==='/v1'&&definition.kind!=='anthropic')return 'openai'
   if(base.origin==='https://api.anthropic.com'&&path==='/v1'&&definition.kind==='anthropic')return 'anthropic'
   if(base.origin==='https://api.deepseek.com'&&(definition.kind==='openai-chat'&&['','/v1'].includes(path)||definition.kind==='anthropic'&&path==='/anthropic'))return 'deepseek'
+  if(base.origin==='https://api.meta.ai'&&path==='/v1'&&(definition.kind==='openai-responses'||definition.kind==='openai-chat'))return 'meta'
   if(base.origin==='https://generativelanguage.googleapis.com'&&path==='/v1beta/openai'&&definition.kind==='openai-chat')return 'gemini'
 }
 
@@ -65,6 +83,10 @@ const officialSpecs:Record<string,Record<string,ReasoningCapability>>={
   deepseek:{
     'deepseek-flash':capability(['low','high','max'],'high','official'),
     'deepseek-v4-pro':capability(['low','high','max'],'high','official'),
+  },
+  // https://dev.meta.ai/docs/muse-ember and /reasoning
+  meta:{
+    'muse-ember-1.1':capability(['minimal','low','medium','high','xhigh','max'],'max','official'),
   },
   // https://ai.google.dev/gemini-api/docs/openai and /thinking
   gemini:{
@@ -99,6 +121,23 @@ export function openAiReasoningSpec(markdown:string,model:string,chat=false):Rea
 type Cached<T>={expires:number;result:Promise<T>}
 type ConnectionCatalog=Cached<unknown[]|undefined>&{fingerprint:string;pending:boolean}
 
+function knownSpec(provider:string,definition:ApiDefinition,model:string) {
+  if(provider==='openai'&&definition.kind==='openai-chat'&&!knownOpenAiChatModels.has(model))return
+  const specs=officialSpecs[provider]!
+  return Object.hasOwn(specs,model)?specs[model]:undefined
+}
+
+// Team preferences must work offline and must not assume a proxy implements an upstream model's options.
+export function preferredTeamEffort(definition:BackendDefinition|undefined,model:string|undefined,preference:ReasoningEffort|undefined) {
+  if(!preference||!definition||!isApiBackend(definition)||definition.subscription)return
+  const provider=officialProvider(definition)
+  if(!provider)return
+  for(const parameters of [definition.parameters,definition.defaults?.parameters]){
+    if(parameters&&['reasoning','reasoning_effort','output_config','thinking'].some(key=>key in parameters))return
+  }
+  if(knownSpec(provider,definition,model??definition.model)?.efforts.includes(preference))return preference
+}
+
 export class ModelCapabilityCatalog {
   private connections=new WeakMap<Runtime,Map<string,ConnectionCatalog>>()
   private specs=new Map<string,Cached<ReasoningCapability|undefined>>()
@@ -126,10 +165,8 @@ export class ModelCapabilityCatalog {
   private official(definition:ApiDefinition,model:string,preview:boolean){
     const provider=officialProvider(definition)
     if(!provider)return Promise.resolve(undefined)
-    const specs=officialSpecs[provider]!
     const chat=definition.kind==='openai-chat'
-    const allowed=provider!=='openai'||!chat||knownOpenAiChatModels.has(model)
-    const initial=allowed&&Object.hasOwn(specs,model)?specs[model]:undefined
+    const initial=knownSpec(provider,definition,model)
     if(initial||provider!=='openai'||preview||!/^[a-z0-9][a-z0-9._-]{0,120}$/i.test(model))return Promise.resolve(initial)
     const key=definition.kind+':'+model,saved=this.specs.get(key)
     if(saved&&saved.expires>Date.now())return saved.result
@@ -157,7 +194,7 @@ export class ModelCapabilityCatalog {
     const available=[...new Set([...offered,...[definition.model,selected].filter((id):id is string=>!!id)])]
     if(!selected)return {models:available,reasoning:unknown,...catalogStatus}
     const row=rows.find(row=>ids(row).includes(selected))
-    let reasoning=catalogReasoning(row)
+    let reasoning=(isOpenRouter(definition)?openRouterReasoning(row):undefined)??catalogReasoning(row)
     if(!reasoning&&isApiBackend(definition)&&(!definition.subscription||row)){
       if(!preview&&officialProvider(definition)==='anthropic'){
         try{reasoning=catalogReasoning(await catalogJson(apiBase(definition)+'/models/'+encodeURIComponent(selected),apiHeaders(definition)))}catch{/* No model metadata. */}

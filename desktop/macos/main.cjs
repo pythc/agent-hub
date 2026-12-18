@@ -82,7 +82,7 @@ function openWorkspace(target) {
     showingError = true
     try {
       const { response } = await dialog.showMessageBox(win, {
-        type: 'warning', message: '暂时无法连接本地 AgentHub',
+        type: 'warning', message: '暂时无法连接本地 Roppo',
         detail: workspace.origin, buttons: ['重试', '关闭窗口'], defaultId: 0, cancelId: 1
       })
       if (!win.isDestroyed()) {

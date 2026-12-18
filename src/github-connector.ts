@@ -1,20 +1,22 @@
 import {randomUUID} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import {z} from 'zod'
+import {ToolNotExecutedError} from '#roppo-harness'
 import type {Tool} from '@modelcontextprotocol/sdk/types.js'
 import {GithubError,githubFailure,githubResult} from './github-errors.ts'
-import {GithubReader,githubRefSchema,githubRepository,githubRepositorySchema,githubReadSchema,githubReadSpec} from './github-read.ts'
+import {GithubReader,githubFilePathSchema,githubRefSchema,githubRepository,githubRepositorySchema,githubReadSchema,githubReadSpec} from './github-read.ts'
 import {githubGit,githubGitRevision,githubGitSchema,githubGitSpec,type GitRevision} from './github-git.ts'
 import {managedConnections,managedSecrets,prepareManagedConfig} from './managed-config.ts'
 import {OperationError} from './operation-errors.ts'
 import {stableDigest} from './sources.ts'
 import type {Runtime} from './runtime.ts'
+import type {GithubApi} from './connectors/github.ts'
 import type {ToolConnection} from './connector-config.ts'
 import type {ToolSpec} from './model.ts'
 import type {ToolResult} from './chat-permissions.ts'
 import {remoteCommitHistory,type CommitHistory} from './chat-commit-trail.ts'
-import {githubCliToken} from './github-cli.ts'
-import {GithubReadCache,type GithubReadOptions} from './github-read-cache.ts'
+import {GithubOAuth,type GithubTokens} from './github-oauth.ts'
+import type {GithubReadOptions} from './github-read-cache.ts'
 import {githubApiPath,githubArguments,githubEvidence,githubRestVerb,githubToolArguments,githubToolConnection,
  githubToolHeaders,githubToolName,githubToolOutput,githubWritePath,githubReadTools,githubWriteTools} from './github-tools.ts'
 import {githubChangePull,githubCheckReviewThread,githubNodeId,githubPullControl,githubReviewThreads} from './github-review.ts'
@@ -60,17 +62,28 @@ export const githubWriteSpec:ToolSpec={type:'function',name:'github_write',input
  description:'Perform a requested GitHub write with the connected account. Use create_pull, update_pull, review_pull, merge_pull, create_issue, update_issue or comment for common writes. merge_pull requires number and the current expectedHead SHA. action tool calls a native GitHub operation by its tool name and arguments (see github_read action catalog); repository supplies owner and repo. action api supports repository-relative REST write routes with verb, apiPath and JSON arguments for issues, PRs, files, git objects, labels, reactions and Actions reruns. action pull_control supports ready, draft, auto_merge, resolve_thread and unresolve_thread by PR number. An uncertain result requires readback before retrying.',
 }
 export {githubReadSpec,githubGitSpec}
-// Cached clients may still send the old repository field.
-const setupSchema=z.union([
- z.object({source:z.literal('token').optional(),token:z.string().trim().min(1).max(500).regex(/^[a-zA-Z0-9_]+$/),repositories:z.array(z.string()).optional()}).strict(),
- z.object({source:z.literal('cli'),account:z.string().trim().regex(/^[a-zA-Z\d][a-zA-Z\d-]{0,38}$/).optional()}).strict(),
-])
 type Write=z.output<typeof githubWriteSchema>
 type NativeWrite=Extract<Write,{action:'tool'|'api'|'pull_control'}>
 type CommonWrite=Exclude<Write,NativeWrite>
-type Connection={id:string;account:string;tools:string[];checkedAt:number;source?:'token'|'cli'}
+type Connection={
+ id:string
+ account:string
+ tools:string[]
+ checkedAt:number
+ source?:'oauth'|'token'|'cli'
+ principal?:string
+ clientId?:string
+ scopes?:string[]
+ expiresAt?:number
+ refreshExpiresAt?:number
+ legacyWritesUnavailable?:boolean
+}
 const namespace='github-access',current='current'
-const secretName=(id:string)=>'AGENTHUB_SETUP_GITHUB_ACCESS_'+id.replaceAll('-','').toUpperCase()
+const secretName=(id:string,oauth=true)=>'ROPPO_SETUP_GITHUB_ACCESS_'+(oauth?'OAUTH_':'')+id.replaceAll('-','').toUpperCase()
+const previousSecretName=(id:string,oauth=true)=>secretName(id,oauth).replace(/^ROPPO_/, 'AGENTHUB_')
+function accessKey(secrets:Record<string,string>,id:string) {
+  return Object.hasOwn(secrets,secretName(id)) ? secretName(id) : previousSecretName(id)
+}
 const headers=(token:string)=>({Authorization:'Bearer '+token,'X-MCP-Toolsets':'issues,pull_requests'})
 const configKey='github-connection-change'
 type Access={connection:Connection;token:string}
@@ -80,74 +93,180 @@ type Plan=WritePlan|GitPlan
 
 export class GithubConnector {
  private readonly reader=new GithubReader()
- private readonly cliReadCredentials=new GithubReadCache(1,4096)
+ readonly oauth:GithubOAuth
+ private readonly refreshes=new Map<string,Promise<string>>()
  private catalog?:{key:string;tools:Tool[]}
  private readonly nativeCatalogs=new Map<boolean,{key:string;tools:Tool[]}>()
  private repositoryChoices?:{id:string;at:number;names:string[]}
  private authFailure?:{id:string;status:GithubError['code']}
- constructor(private readonly host:Runtime){}
+ constructor(private readonly host:Runtime){this.oauth=new GithubOAuth(host.config.stateDir)}
+ chatBinding(principal:string){
+  const row=this.current()
+  return row?.principal===principal && this.snapshot().status==='connected' ? row.id : undefined
+ }
+ issueBinding(account:string){
+  const connection=this.current()
+  if(!connection||connection.account.toLowerCase()!==account.toLowerCase()||this.snapshot().taskAccess!=='ready')return
+  return connection.id
+ }
+ async boundIssue(account:string,revision:string,repository:string,number:number,signal:AbortSignal){
+  return this.boundRepositoryRead(account,revision,repository,'/issues/'+number,signal)
+ }
+ async boundRepositoryRead(account:string,revision:string,repository:string,suffix:string,signal:AbortSignal){
+  const repo=githubRepository(repository)
+  if(!repo || !/^\/(?:issues\/\d+(?:\/comments)?|pulls(?:\/\d+(?:\/files)?)?|commits\/[0-9a-f]{40,64}\/(?:check-runs|status))(?:\?[a-z0-9_=&]+)?$/i.test(suffix))throw new GithubError('invalid_request')
+  return this.boundRead(account,revision,repo,suffix,signal)
+ }
+ /** The built-in event source is pinned to the credential used to subscribe
+  * its repository. The adapter never receives a token. */
+ eventApi(revision:string,repository:string):GithubApi {
+  const root='repos/'+githubRepository(repository)
+  return {request:async(method,path,body,signal)=>{
+   const check=()=>{
+    signal?.throwIfAborted()
+    if(this.current()?.id!==revision || this.snapshot().taskAccess!=='ready')throw new GithubError('access_denied')
+   }
+   check()
+   if(path!=='user' && path!=='graphql' && path!==root && !path.startsWith(root+'/'))throw new GithubError('invalid_request')
+   const access=await this.access(signal,{check})
+   let result
+   if(method==='GET')result=await this.reader.get(path,access.token,signal)
+   else if(method==='POST'||method==='PUT'||method==='PATCH'||method==='DELETE'){
+    if(body!==undefined && (!body||typeof body!=='object'||Array.isArray(body)))throw new GithubError('invalid_request')
+    result=await this.reader.api(path,access.token,{method,body:body as Record<string,unknown>|undefined,beforeSend:check},signal)
+   }else throw new GithubError('invalid_request')
+   check()
+   return result
+  }}
+ }
+ async boundRepositories(account:string,revision:string,page:number,limit:number,signal:AbortSignal){
+  if(!Number.isSafeInteger(page)||page<1||page>10000||!Number.isSafeInteger(limit)||limit<1||limit>50)
+   throw new GithubError('invalid_request')
+  const route='user/repos?'+new URLSearchParams({page:String(page),per_page:String(limit),sort:'full_name',direction:'asc'})
+  return this.boundGet(account,revision,route,signal)
+ }
+ async boundRepositoryFile(account:string,revision:string,repository:string,path:string,ref:string|undefined,signal:AbortSignal){
+  const repo=githubRepository(repository)
+  if(!repo || !githubFilePathSchema.safeParse(path).success || ref!==undefined && !githubRefSchema.safeParse(ref).success)
+   throw new GithubError('invalid_request')
+  const encoded=path.split('/').map(encodeURIComponent).join('/')
+  const suffix='/contents/'+encoded+(ref?'?'+new URLSearchParams({ref}):'')
+  return this.boundRead(account,revision,repo,suffix,signal)
+ }
+ private async boundRead(account:string,revision:string,repo:string,suffix:string,signal:AbortSignal){
+  return this.boundGet(account,revision,'repos/'+repo+suffix,signal)
+ }
+ private async boundGet(account:string,revision:string,route:string,signal:AbortSignal){
+  const check=()=>{signal.throwIfAborted();if(this.issueBinding(account)!==revision)throw new GithubError('access_denied')}
+  check()
+  const access=await this.access(signal,{check})
+  check()
+  // A conditional GET still rechecks the current GitHub ACL and avoids retransmitting unchanged content.
+  const result=await this.reader.readRest(route,access.token,{signal,check,fresh:true,retryReadOnReset:true}).catch(error=>{
+   if(error instanceof GithubError && error.code==='auth_required')this.rememberAuthFailure(access.connection,error.code)
+   throw error
+  })
+  this.live(access)
+  check()
+  return result
+ }
+ async boundComment(account:string,revision:string,repository:string,number:number,body:string,signal:AbortSignal){
+  const repo=githubRepository(repository)
+  if(!repo || !Number.isSafeInteger(number) || number<1 || !body.trim() || body.length>16000)
+   throw new ToolNotExecutedError('Invalid GitHub comment target')
+  const check=()=>{
+   signal.throwIfAborted()
+   if(this.issueBinding(account)!==revision)throw new ToolNotExecutedError('GitHub authorization changed')
+  }
+  let submitted=false
+  let result
+  try{
+   check()
+   const access=await this.access(signal,{check})
+   result=await this.reader.api('repos/'+repo+'/issues/'+number+'/comments',access.token,{
+    method:'POST',body:{body},beforeSend:()=>{check();this.live(access);submitted=true},
+   },signal)
+  }catch(error){
+   if(!submitted || error instanceof GithubError && [401,403,404,405,409,422,429].includes(error.httpStatus??0))
+    throw new ToolNotExecutedError(error instanceof Error?error.message:'GitHub comment rejected')
+   throw error
+  }
+  if (!Number.isSafeInteger(result?.id)) throw Error('GitHub did not acknowledge the comment')
+  return {id:result.id,url:result.html_url??null}
+ }
  private current(){return this.host.store.get<Connection>(namespace,current)}
  snapshot(){
   const connection=this.current()
   if(!connection)return {status:'disconnected' as const}
   const {account,tools,checkedAt}=connection
   const failure=this.authFailure?.id===connection.id?this.authFailure.status:undefined
-  const status=failure??(connection.source==='cli'||managedSecrets(this.host.config.stateDir)[secretName(connection.id)]?'connected':'auth_required')
+  const secrets=this.isOAuth(connection)?managedSecrets(this.host.config.stateDir):{}
+  const status=failure??(secrets[accessKey(secrets,connection.id)]?'connected':'auth_required')
   const taskAccess=status!=='connected'?'account_unavailable' as const:this.host.config.work.network?'ready' as const:'network_disabled' as const
-  return {status,account,tools,checkedAt,source:connection.source??'token',taskAccess}
+  return {status,account,tools,checkedAt,source:connection.source??'token',taskAccess,scopes:connection.scopes}
  }
  taskConnection(){
   const {account,taskAccess}=this.snapshot()
   return account&&taskAccess?{account,state:taskAccess}:undefined
  }
+ private isOAuth(connection:Connection){
+  return connection.source==='oauth' && !!connection.principal && !!connection.clientId && this.oauth.clientId()===connection.clientId
+ }
  private async access(signal?:AbortSignal,read?:Omit<GithubReadOptions,'signal'>):Promise<Access>{
+  signal?.throwIfAborted();read?.check?.()
   const connection=this.current()
   if(!connection)throw new GithubError('unconfigured')
-  try{
-   const token=connection.source==='cli'?(read?await this.cliReadCredentials.read(connection.id,{...read,signal},async activeSignal=>{
-    const data=await githubCliToken(connection.account,activeSignal)
-    return {data,bytes:Buffer.byteLength(data),freshnessMs:5000}
-   }):await githubCliToken(connection.account,signal))
-    :managedSecrets(this.host.config.stateDir)[secretName(connection.id)]
-   if(!token)throw new GithubError('auth_required')
-   const access={connection,token}
-   this.live(access)
-   return access
-  }catch(error){
-   if(error instanceof GithubError&&['auth_required','cli_unavailable'].includes(error.code))
-    this.rememberAuthFailure(connection,error.code)
-   throw error
+  if(!this.isOAuth(connection))throw new GithubError('auth_required')
+  const secrets=managedSecrets(this.host.config.stateDir),key=accessKey(secrets,connection.id)
+  let token=secrets[key]
+  if(!token)throw new GithubError('auth_required')
+  if((connection.expiresAt??Infinity)<=Date.now()+30_000){
+   let pending=this.refreshes.get(connection.id)
+   if(!pending){
+    pending=this.oauth.refresh(connection.clientId!,{accessToken:token,scopes:connection.scopes??[],
+     refreshToken:secrets[key+'_REFRESH'],refreshExpiresAt:connection.refreshExpiresAt}).then(next=>{
+      if(this.current()?.id!==connection.id || !this.isOAuth(connection))throw new GithubError('conflict')
+      this.persist({...connection,scopes:next.scopes,expiresAt:next.expiresAt,refreshExpiresAt:next.refreshExpiresAt},next,true)
+      this.closeCatalogs()
+      return next.accessToken
+     }).catch(error=>{
+      if(error instanceof GithubError && error.code==='auth_required')this.rememberAuthFailure(connection,error.code)
+      throw error
+     }).finally(()=>this.refreshes.delete(connection.id))
+    this.refreshes.set(connection.id,pending)
+   }
+   token=await pending
   }
+  signal?.throwIfAborted();read?.check?.()
+  const access={connection,token}
+  this.live(access)
+  return access
  }
  private live(access:Access){
-  if(this.current()?.id!==access.connection.id)throw new GithubError('conflict')
+  if(this.current()?.id!==access.connection.id || !this.isOAuth(access.connection))throw new GithubError('conflict')
  }
  private rememberAuthFailure(connection:Connection,status:GithubError['code']){
   if(this.current()?.id!==connection.id)return
-  this.cliReadCredentials.clear()
   this.reader.clearReads()
   this.authFailure={id:connection.id,status}
  }
- async connect(input:unknown,authorize:()=>void){
+ async completeOAuth(principal:string,clientId:string,tokens:GithubTokens,authorize:()=>void){
   authorize()
-  const parsed=setupSchema.safeParse(input)
-  if(!parsed.success)throw new GithubError('invalid_request')
+  if(!principal||!clientId||this.oauth.clientId()!==clientId)throw new GithubError('auth_required')
   const previous=this.current(),id=randomUUID(),signal=AbortSignal.timeout(24_000)
-  const source=parsed.data.source??'token'
-  const token=parsed.data.source==='cli'?await githubCliToken(parsed.data.account,signal):parsed.data.token
-  const key=this.managedKey({id,source},token)
+  const token=tokens.accessToken,key=id
   let identity:{login:string},tools:Tool[]
   try{
    const [account,discovered]=await Promise.all([
     this.probe(()=>this.reader.get('user',token,signal),signal),
-    this.probe(()=>this.host.toolConnections.inspectManaged(key,remote,headers(token),signal),signal),
+    // Read-only GitHub access only needs a verified REST identity. The optional
+    // write-tool probe cannot grant operations that were not advertised.
+    this.probe(()=>this.host.connectorMcp.inspectManaged(key,remote,headers(token),signal),signal).catch(()=>[]),
    ])
    if(typeof account?.login!=='string'||!account.login)throw new GithubError('auth_required')
-   if(parsed.data.source==='cli'&&parsed.data.account&&account.login.toLowerCase()!==parsed.data.account.toLowerCase())throw new GithubError('auth_required')
-   if(!discovered.some(tool=>remote.allowedTools.includes(tool.name)&&tool.annotations?.readOnlyHint!==true))throw new GithubError('unsupported')
-   identity=account;tools=discovered
+   identity=account;tools=discovered.filter(tool=>remote.allowedTools.includes(tool.name)&&tool.annotations?.readOnlyHint!==true)
   }catch(error){
-   void this.host.toolConnections.closeManaged(key)
+   void this.host.connectorMcp.closeManaged(key)
    if(error instanceof GithubError)throw error
    throw connectionFailure(error)
   }
@@ -155,24 +274,21 @@ export class GithubConnector {
    authorize()
    if(this.current()?.id!==previous?.id)throw new GithubError('conflict')
    this.closeCatalogs()
-   this.persist(id,{id,account:identity.login,tools:tools.map(tool=>tool.name),checkedAt:Date.now(),source},source==='token'?token:undefined)
+   this.persist({id,account:identity.login,principal,clientId,source:'oauth',scopes:tokens.scopes,expiresAt:tokens.expiresAt,refreshExpiresAt:tokens.refreshExpiresAt,
+    tools:tools.map(tool=>tool.name),checkedAt:Date.now(),...(!tools.length && {legacyWritesUnavailable:true})},tokens)
    this.catalog={key,tools}
    this.repositoryChoices=undefined
    this.authFailure=undefined
   }catch(error){
-   void this.host.toolConnections.closeManaged(key)
+   void this.host.connectorMcp.closeManaged(key)
    throw error
   }
   return this.snapshot()
  }
- private managedKey(connection:Pick<Connection,'id'|'source'>,token:string){
-  return connection.id+(connection.source==='cli'?':'+stableDigest(token):'')
- }
  private closeCatalogs(){
-  this.cliReadCredentials.clear()
   this.reader.clearReads()
   for(const entry of [this.catalog,...this.nativeCatalogs.values()]){
-   if(entry)void this.host.toolConnections.closeManaged(entry.key)
+   if(entry)void this.host.connectorMcp.closeManaged(entry.key)
   }
   this.catalog=undefined
   this.nativeCatalogs.clear()
@@ -187,22 +303,37 @@ export class GithubConnector {
  disconnect(authorize:()=>void){
   authorize()
   const previous=this.current()
+  this.oauth.cancel()
   if(previous){
-   this.persist(randomUUID())
+   this.persist()
    this.closeCatalogs();this.authFailure=undefined;this.repositoryChoices=undefined
   }
   return this.snapshot()
  }
- private persist(id:string,next?:Connection,token?:string){
+ private persist(next?:Connection,tokens?:GithubTokens,refresh=false){
   const state=this.host.config.stateDir,previous=this.current(),secrets=managedSecrets(state)
-  if(previous)delete secrets[secretName(previous.id)]
-  if(next&&token)secrets[secretName(id)]=token
-  const files=prepareManagedConfig(state,id,managedConnections(state),secrets,true)
+  if(previous){
+   for(const key of [secretName,previousSecretName]){
+    delete secrets[key(previous.id,false)]
+    delete secrets[key(previous.id)]
+    delete secrets[key(previous.id)+'_REFRESH']
+   }
+  }
+  if(next && tokens){
+   secrets[secretName(next.id)]=tokens.accessToken
+   if(tokens.refreshToken)secrets[secretName(next.id)+'_REFRESH']=tokens.refreshToken
+  }
+  const transaction=refresh || !next ? randomUUID() : next.id
+  const files=prepareManagedConfig(state,transaction,managedConnections(state),secrets,true)
   try{
    this.host.store.atomic(()=>{
-    // An older release expects this array and must fail closed if rolled back.
+    // Older releases look up a different secret name and cannot reuse this broader grant.
     this.host.store.put(namespace,current,next?{...next,repositories:[]}:null)
-    this.host.store.put(configKey,id,{at:Date.now(),action:next?'connect':'disconnect'})
+    if(!refresh){
+     if(previous?.principal && previous.principal!==next?.principal)this.host.connectedApps.setGithubAccount(previous.principal)
+     if(next?.principal)this.host.connectedApps.setGithubAccount(next.principal,next.id)
+    }
+    this.host.store.put(configKey,transaction,{at:Date.now(),action:refresh?'refresh':next?'connect':'disconnect'})
    })
   }catch(error){files.rollback();throw error}
   files.finish()
@@ -254,23 +385,23 @@ export class GithubConnector {
   return result
  }
  private async getNativeTools(access:Access,readOnly:boolean,signal?:AbortSignal){
-  const key=this.managedKey(access.connection,access.token)+(readOnly?':read':':write')
+  const key=access.connection.id+(readOnly?':read':':write')
   const config=githubToolConnection(readOnly),headers=githubToolHeaders(access.token,readOnly)
   let entry=this.nativeCatalogs.get(readOnly)
   if(entry?.key!==key){
-   if(entry)void this.host.toolConnections.closeManaged(entry.key)
+   if(entry)void this.host.connectorMcp.closeManaged(entry.key)
    try{
     const tools=await this.reader.reuse(['mcp-catalog',key],access.token,{signal,check:()=>this.live(access)},
      (activeSignal,authorize)=>this.reader.schedule(access.token,activeSignal,()=>{
       authorize()
-      return this.host.toolConnections.inspectManaged(key,config,headers,activeSignal).catch(error=>{throw connectionFailure(error)})
+      return this.host.connectorMcp.inspectManaged(key,config,headers,activeSignal).catch(error=>{throw connectionFailure(error)})
      }))
     this.live(access)
     entry={key,tools:tools.filter(tool=>readOnly?tool.annotations?.readOnlyHint===true:
      tool.annotations?.readOnlyHint!==true&&Object.hasOwn(tool.inputSchema.properties??{},'owner')&&Object.hasOwn(tool.inputSchema.properties??{},'repo'))}
     this.nativeCatalogs.set(readOnly,entry)
    }catch(error){
-    if(this.current()?.id!==access.connection.id)void this.host.toolConnections.closeManaged(key)
+    if(this.current()?.id!==access.connection.id)void this.host.connectorMcp.closeManaged(key)
     throw error
    }
   }
@@ -315,7 +446,7 @@ export class GithubConnector {
   const data=await this.reader.reuse(['mcp-read',catalog.key,tool,args],access.token,options,(activeSignal,authorize)=>
    this.reader.schedule(access.token,activeSignal,async()=>{
     authorize()
-    const response=await this.host.toolConnections.invokeManaged(catalog.key,catalog.config,catalog.headers,match,args,authorize,activeSignal)
+    const response=await this.host.connectorMcp.invokeManaged(catalog.key,catalog.config,catalog.headers,match,args,authorize,activeSignal)
      .catch(error=>{throw connectionFailure(error)})
     if(response.invalid)throw new GithubError('invalid_request')
     return githubToolOutput(response.result)
@@ -346,7 +477,7 @@ export class GithubConnector {
  async visibleRepositories(check:()=>void,signal:AbortSignal):Promise<string[]>{
   signal.throwIfAborted()
   check()
-  const access=await this.access(signal),id=this.managedKey(access.connection,access.token),cached=this.repositoryChoices
+  const access=await this.access(signal),id=access.connection.id,cached=this.repositoryChoices
   if(cached?.id===id&&Date.now()-cached.at<60_000)return cached.names
   const rows=await this.reader.get('user/repos?per_page=100&sort=pushed&direction=desc',access.token,signal)
   check()
@@ -383,6 +514,7 @@ export class GithubConnector {
   return {branch,branches,...remoteCommitHistory(raw,head)}
  }
  async prepare(name:'github_write'|'github_git',input:unknown,workspace?:string,signal?:AbortSignal):Promise<Plan>{
+  if(this.current()?.legacyWritesUnavailable)throw new GithubError('unsupported')
   if(name==='github_git'){
    const parsed=githubGitSchema.safeParse(input)
    if(!parsed.success||!workspace)throw new GithubError('invalid_request')
@@ -413,7 +545,7 @@ export class GithubConnector {
  facts(plan:Plan){
   const {args,access}=plan
   const action=args.action==='tool'?args.tool:args.action==='api'?args.verb+' '+args.apiPath:args.action==='pull_control'?args.control:args.action
-  const key=this.managedKey(access.connection,access.token)
+  const key=access.connection.id
   return {tool:plan.name,action,target:args.repository,account:access.connection.account,
    version:stableDigest([key,plan.name==='github_git'?plan.revision:null]),
    ...(plan.name==='github_git'&&plan.revision.sha?{sha:plan.revision.sha,branch:plan.revision.branch!}:{})}
@@ -482,18 +614,11 @@ export class GithubConnector {
  }
  async execute(plan:Plan,check:()=>void,signal?:AbortSignal):Promise<ToolResult>{
  const {access}=plan
+  if((access.connection.expiresAt??Infinity)<=Date.now()+30_000){
+   const renewed=await this.access(signal,{check});this.live(access);access.token=renewed.token
+  }
   const current=()=>{signal?.throwIfAborted();check();this.live(access)}
   current()
-  if(access.connection.source==='cli'){
-   try{
-    const currentAccess=await this.access(signal)
-    current()
-    if(currentAccess.token!==access.token)return githubFailure(new GithubError('conflict'))
-   }catch(error){
-    if(error instanceof GithubError)return githubFailure(error)
-    throw error
-   }
-  }
   try{
    if(plan.name==='github_git'){
     try{
@@ -535,16 +660,16 @@ export class GithubConnector {
     check()
     return githubResult({...receipt(args),status:'complete',sha:out.sha})
    }
-   const key=this.managedKey(connection,token)
+   const key=connection.id
    if(this.catalog?.key!==key){
-    if(this.catalog)void this.host.toolConnections.closeManaged(this.catalog.key)
-    const tools=await this.host.toolConnections.inspectManaged(key,remote,headers(token),signal)
+    if(this.catalog)void this.host.connectorMcp.closeManaged(this.catalog.key)
+    const tools=await this.host.connectorMcp.inspectManaged(key,remote,headers(token),signal)
     check()
     this.catalog={key,tools}
    }
    const tool=this.catalog.tools.find(tool=>tool.name===mcpName[args.action])
    if(!tool)throw new GithubError('unsupported')
-   const response=await this.host.toolConnections.invokeManaged(key,remote,headers(token),tool,mcpArguments(args),beforeSend,signal)
+   const response=await this.host.connectorMcp.invokeManaged(key,remote,headers(token),tool,mcpArguments(args),beforeSend,signal)
    if(response.invalid)return githubFailure(new GithubError('unsupported'))
    const result=response.result
    if(result.isError){
@@ -595,7 +720,7 @@ export class GithubConnector {
      if(!id.success||!pull.success)throw new GithubError('invalid_request')
      await githubCheckReviewThread(this.reader,token,repository,pull.data,id.data,signal)
     }
-    const response=await this.host.toolConnections.invokeManaged(catalog.key,catalog.config,catalog.headers,tool,input,beforeSend,signal)
+    const response=await this.host.connectorMcp.invokeManaged(catalog.key,catalog.config,catalog.headers,tool,input,beforeSend,signal)
     if(response.invalid)throw new GithubError('invalid_request')
     data=githubToolOutput(response.result)
    }

@@ -1,4 +1,4 @@
-"""Pass url.txt from an isolated examples/studio-preview.ts host."""
+"""Pass url.txt from an isolated tests/fixtures/studio-preview.ts host."""
 import json
 import sys
 from pathlib import Path
@@ -39,7 +39,7 @@ with sync_playwright() as p:
         (320, 'en', 'no-preference'),
     ):
         context = browser.new_context(viewport={'width': width, 'height': 900}, reduced_motion=motion)
-        context.add_init_script('localStorage.setItem("agenthub.configuration.language",' + json.dumps(language) + ')')
+        context.add_init_script('localStorage.setItem("roppo.configuration.language",' + json.dumps(language) + ')')
         context.add_init_script("""document.addEventListener('click', event => {
             if (!event.target.closest?.('.return-chat')) return;
             const result = window.companionReturnFrames = {samples: [], done: false};

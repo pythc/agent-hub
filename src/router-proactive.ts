@@ -176,7 +176,8 @@ export class RouterProactive {
  }
  editChatSchedule(input:ChatScheduleChange,context:ScopeContext){
   // The card supplies the edit. Its creation message still identifies the owner and conversation.
-  const change='timing' in input?{action:'schedule.retime',timing:input.timing}:{action:input.active?'schedule.resume':'schedule.pause'}
+  const change='timing' in input?{action:'schedule.retime',timing:input.timing}
+   :'runNow' in input?{action:'schedule.run'}:{action:input.active?'schedule.resume':'schedule.pause'}
   return this.execute({...change,scopeId:context.route.scopeId,id:input.id,expectedRevision:input.expectedRevision,operationId:input.operationId},context)
  }
  private execute(value:unknown,context?:ScopeContext,commandText?:string){

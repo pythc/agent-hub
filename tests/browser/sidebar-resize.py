@@ -14,7 +14,7 @@ with sync_playwright() as p:
     name, value = fixture['cookie'].split('=', 1)
     context.add_cookies([{'name': name, 'value': value, 'url': base}])
     assert context.request.patch(base + '/api/chat/space', data={'display': 'agents'}).ok
-    context.add_init_script("localStorage.setItem('agenthub.configuration.language','en')")
+    context.add_init_script("localStorage.setItem('roppo.configuration.language','en')")
     page = context.new_page()
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))

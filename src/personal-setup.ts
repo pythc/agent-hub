@@ -1,11 +1,11 @@
-import {homedir} from 'node:os'
+import {personalDirectory} from './product-paths.ts'
 import {join,resolve} from 'node:path'
 import {existsSync,mkdirSync,readFileSync,writeFileSync,lstatSync} from 'node:fs'
 import {configSchema,loadConfig} from './config.ts'
 import {atomicPrivateFile} from './managed-config.ts'
 
 /** A first deployment needs no handwritten config, model protocol, source ID or token. */
-export function preparePersonalSetup(directory=join(homedir(),'.agent-hub')){
+export function preparePersonalSetup(directory=personalDirectory()){
  const root=resolve(directory),file=join(root,'config.json')
  if(existsSync(file)){
   if(!lstatSync(file).isFile()||lstatSync(file).isSymbolicLink())throw Error('Personal setup config must be a regular file')

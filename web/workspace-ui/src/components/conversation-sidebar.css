@@ -1,0 +1,146 @@
+.conversation-sidebar {
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+}
+
+.conversation-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 8px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.conversation-row {
+  --row-bg: var(--bg-sidebar);
+  position: relative;
+  flex: none;
+  border-radius: 12px;
+  background: var(--row-bg);
+}
+
+.conversation-row:hover { --row-bg: var(--bg-sidebar-hover); }
+.conversation-row[data-active='true'] { --row-bg: var(--bg-sidebar-active); }
+
+.conversation-row__select {
+  width: 100%;
+  min-height: 54px;
+  padding: 7px 11px 7px 6px;
+  border-radius: inherit;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: start;
+}
+
+.conversation-row__avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  height: 40px;
+}
+
+.conversation-row__copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.conversation-row__title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  font-size: calc(14px + var(--workspace-font-delta, 0px));
+  font-weight: 550;
+  line-height: 1.35;
+}
+
+.conversation-row__title svg { flex: none; color: var(--text-secondary); }
+
+.conversation-row__preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: calc(13px + var(--workspace-font-delta, 0px));
+  line-height: 1.35;
+}
+
+.conversation-row__actions {
+  --fade-width: 26px;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline: calc(var(--fade-width) + 4px) 6px;
+  border-radius: inherit;
+  background: linear-gradient(to right, transparent, var(--row-bg) var(--fade-width),
+    color-mix(in srgb, var(--row-bg), var(--text-primary) 6%));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.conversation-row:is(:hover, :has(:focus-visible)) .conversation-row__actions {
+  opacity: 1;
+}
+
+/* Clicks in the fade still select the conversation. */
+.conversation-row:is(:hover, :has(:focus-visible)) .conversation-row__actions button {
+  pointer-events: auto;
+}
+
+.conversation-row__actions button,
+.conversation-sidebar__dock :is(button, a) {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--text-secondary);
+}
+
+.conversation-row__actions button { width: 24px; height: 24px; }
+
+.conversation-row__actions button:not(.conversation-row__delete):hover {
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  color: var(--text-primary);
+}
+
+.conversation-row__actions .conversation-row__delete {
+  color: var(--workspace-danger, #b91c1c);
+}
+
+.conversation-row__delete:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.conversation-sidebar__dock :is(button, a):hover {
+  background: var(--bg-sidebar-active);
+  color: var(--text-primary);
+}
+
+.conversation-row:has(.conversation-row__select:focus-visible),
+.conversation-sidebar :is(button:not(.conversation-row__select), a):focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: -2px;
+}
+
+.conversation-list__empty {
+  padding: 14px 8px;
+  font-size: calc(13px + var(--workspace-font-delta, 0px));
+  color: var(--text-secondary);
+}
+
+.conversation-sidebar__dock {
+  padding: 6px 10px 4px;
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid var(--border-hairline);
+}

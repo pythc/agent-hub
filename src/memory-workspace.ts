@@ -3,6 +3,7 @@ import {defaultMemoryWriteMode,memoryPolicySchema,type MemoryPolicy} from './mem
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import type {Runtime} from './runtime.ts'
+import type {ChatRun} from './chat.ts'
 import type {ScopeContext,RouterRoute} from './router-scope.ts'
 import {stableDigest} from './sources.ts'
 import {isPreferenceException,preferenceCondition} from './preference-resolution.ts'
@@ -13,16 +14,18 @@ interface Context {id:string;label:string;conversationId?:string;context:ScopeCo
 /** Resolve the signed-in owner's private Chat and manageable public entries anew
  * on every request. A client never chooses a trigger to impersonate. */
 export function memoryContexts(host:Runtime,owner:string):Context[]{
- const conversations=new Map(host.store.list<{id:string;owner:string;title:string}>('chat-conversation').filter(c=>c.owner===owner).map(c=>[c.id,c]))
- const runs=new Map(host.store.list<{id:string;triggerId:string;conversationId:string}>('chat-run').filter(r=>conversations.has(r.conversationId)).map(r=>[r.triggerId,r]))
+ const conversations=new Map(host.store.list<{id:string;owner:string;title:string;deletedAt?:number;roppoDelivery?:unknown}>('chat-conversation')
+  .filter(c=>c.owner===owner&&c.deletedAt===undefined&&!c.roppoDelivery).map(c=>[c.id,c]))
+ const runs=new Map(host.store.list<ChatRun>('chat-run').filter(r=>conversations.has(r.conversationId)).map(r=>[r.triggerId,r]))
  const seen=new Set<string>(),result:Context[]=[]
  for(const route of host.store.list<RouterRoute>('router-route').reverse()){
   if(seen.has(route.entryId))continue
   try{
    const trigger=host.store.triggers.get(route.triggerId);if(!trigger?.human)continue
-   host.routerIngress.authority(trigger.id)
    const entry=host.scopes.binding(route.entryId),run=runs.get(trigger.id)
    if(entry.privateActor&&!run)continue
+   if(run?.executionMode==='direct')host.routerIngress.directAuthority(trigger.id,route.discussion)
+   else host.routerIngress.authority(trigger.id)
    const context=host.scopes.context(trigger,route.discussion)
    if(!context||!host.scopes.canManage(context)||!host.scopes.sourceActive(entry))continue
    if(entry.privateActor&&entry.privateActor!==context.actor)continue

@@ -16,7 +16,7 @@ import type {ScheduledRun} from '../src/router-proactive.ts'
 const roots:string[]=[],hosts:Runtime[]=[]
 afterEach(async()=>{for(const host of hosts.splice(0))await host.close();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true})})
 function fixture(){
- const root=mkdtempSync(join(tmpdir(),'agenthub-trace-'));roots.push(root)
+ const root=mkdtempSync(join(tmpdir(),'roppo-trace-'));roots.push(root)
  const config=configSchema.parse({port:0,stateDir:join(root,'state'),work:{sandboxDriver:'disabled',autoRecover:false},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]})
  const history=vi.fn(async()=>({turns:[{text:'SECRET_PROVIDER_PAYLOAD',reasoning:'PRIVATE_REASONING'}]}))
  const model:Model={describe:()=>({id:'codex',kind:'codex',nativeTakeover:false,images:false,resume:true,tools:true,steering:false,promptRefresh:false}),history,async run(){throw Error('No inference is authorized by this fixture')}}
@@ -461,7 +461,7 @@ it('protects diagnostic export HTTP with operator, origin and strict selector/bo
   for(const query of ['workspace=other','source=other','unknown=true'])expect((await fetch(endpoint+'?'+query,{method:'POST',headers,body:JSON.stringify(input)})).status).toBe(400)
   expect((await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({...input,workspace:'other'})})).status).toBe(400)
   const result=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify(input)})
-  expect(result.status).toBe(200);expect(await result.json()).toMatchObject({payload:{format:'agent-hub-recovery-diagnostic',replayAllowed:false}})
+  expect(result.status).toBe(200);expect(await result.json()).toMatchObject({payload:{format:'roppo-recovery-diagnostic',replayAllowed:false}})
  }finally{server.server.closeAllConnections();await new Promise<void>(resolve=>server.server.close(()=>resolve()));await server.closeRuntime();hosts.splice(hosts.indexOf(host),1)}
 })
 
@@ -495,6 +495,6 @@ it('rejects a partially streamed export after the real operator session is logge
   request.write(text.slice(0,1));await started
   expect((await post('/logout',{},cookie)).status).toBe(200)
   request.end(text.slice(1))
-  const result=await response;expect(result.status).toBe(401);expect(result.body).not.toContain('agent-hub-recovery-diagnostic')
+  const result=await response;expect(result.status).toBe(401);expect(result.body).not.toContain('roppo-recovery-diagnostic')
  }finally{server.server.closeAllConnections();await new Promise<void>(resolve=>server.server.close(()=>resolve()));await server.closeRuntime();hosts.splice(hosts.indexOf(host),1)}
 })

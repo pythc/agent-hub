@@ -8,6 +8,7 @@ import type { Runtime } from "./runtime.ts";
 import {
   browserAction,
   browserUrl,
+  BrowserError,
   profileInput,
   credentialInput,
 } from "./browser-contract.ts";
@@ -43,11 +44,11 @@ export async function browserRequest(
   }
   if (path === "/api/browser" && req.method === "GET") {
     const conversationId=url.searchParams.has('conversation')?z.string().uuid().parse(url.searchParams.get('conversation')):undefined
-    if(conversationId) {
-      host.chat.view(conversationId,user);
-      await manager.restoreWorkspace(user,undefined,localDesktop?conversationId:undefined);
+    const ordinary=!!conversationId&&host.chat.view(conversationId,user).conversation.executionMode==='direct'
+    if(conversationId&&(!ordinary||localDesktop)) {
+      await manager.restoreWorkspace(user,undefined,localDesktop?conversationId:undefined,ordinary);
     }
-    send(manager.list(user, clientId, conversationId,localDesktop));
+    send(manager.list(user, clientId, conversationId,localDesktop,ordinary));
     return;
   }
   if (path === "/api/browser/profiles" && req.method === "POST") {
@@ -57,15 +58,17 @@ export async function browserRequest(
   if(path==='/api/browser/open'&&req.method==='POST'){
     const input=z.object({client,conversationId:z.string().uuid(),
       location:z.object({url:browserUrl,newPage:z.boolean()}).strict().optional()}).strict().parse(await body());
-    host.chat.view(input.conversationId,user);
-    send(await manager.openDefault(user,input.client,input.conversationId,localDesktop,input.location));return;
+    const ordinary=host.chat.view(input.conversationId,user).conversation.executionMode==='direct';
+    if(ordinary&&!localDesktop)throw new BrowserError('local_host_required','Open Ego Lite on the local Roppo host.',403);
+    send(ordinary?{ego:await manager.openEgo(user,input.conversationId,input.client,false,input.location,true)}
+      :await manager.openDefault(user,input.client,input.conversationId,localDesktop,input.location));return;
   }
   if(path==='/api/browser/ego'&&req.method==='POST'){
     if(!localDesktop){send({code:'local_host_required'},403);return;}
     const input=z.object({client,conversationId:z.string().uuid(),action:z.enum(['prepare','connect','original'])}).strict().parse(await body());
-    host.chat.view(input.conversationId,user);
+    const ordinary=host.chat.view(input.conversationId,user).conversation.executionMode==='direct';
     send(input.action==='original' ? await manager.openOriginalEgo(user,input.conversationId)
-      : await manager.openEgo(user,input.conversationId,input.client,input.action==='connect'));
+      : await manager.openEgo(user,input.conversationId,input.client,input.action==='connect',undefined,ordinary));
     return;
   }
   const profile = path.match(
@@ -78,7 +81,8 @@ export async function browserRequest(
         .object({ client, conversationId:z.string().uuid().optional() })
         .strict()
         .parse(await body());
-      if(input.conversationId)host.chat.view(input.conversationId,user)
+      if(input.conversationId&&host.chat.view(input.conversationId,user).conversation.executionMode==='direct')
+        throw new BrowserError('ego_browser_required','Use Ego Lite for ordinary Chat browsers.',409);
       send(await manager.openPersonal(user, id, input.client,input.conversationId));
     } else
       send(manager.saveProfile(user, profileInput.parse(await body()), id));

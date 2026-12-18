@@ -1,5 +1,6 @@
 import type {ExecutionContext} from './execution-activity.ts'
 import type {AgentOptions} from './backend-config.ts'
+import type {JsonObject} from '#roppo-harness'
 export interface NativeControl {
   /** Capability of the executor serving this specific turn, including any harness. */
   supportsSteering?:boolean
@@ -15,17 +16,44 @@ export class ModelOutputLimitError extends Error {
  constructor(){super('The model exhausted its output token budget before completing the reply')}
 }
 export interface NativeRequest { id:string; method:string; params:any }
-export interface ToolSpec {type:'function';name:string;description:string;inputSchema:Record<string,unknown>}
+export interface ToolSpec {
+  type: 'function'
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+  /** Optional provider-facing schema. The host validates against inputSchema. */
+  modelInputSchema?: JsonObject
+}
 export interface ToolContent {type:'inputText'|'inputImage';text?:string;imageUrl?:string}
 /** Public assistant output only. Provider reasoning and tool arguments never enter this channel. */
-export interface ModelOutput {id:string;type:'start'|'delta'|'end';text?:string;phase:'answer'|'commentary'}
+export interface ModelOutput {id:string;type:'start'|'delta'|'end'|'commit';text?:string;phase:'answer'|'commentary'}
 export interface ModelRequest {
   /** Chat owns this model turn and supplies its entire tool surface. */
   directTurn?:boolean
+  commandUpdates?:()=>{completed:string[]; ack:()=>void}|undefined
+  /** Host-built instruction segments. Never persist these in a provider thread. */
+  directLayout?: { source: string; stable: string; live: string }
+  directHistory?: 'focused' | 'full'
+  objective?: import('#roppo-harness').ObjectiveAdmission
+  reportOnly?: true
+  /** Host identity shared across tool loops, child executions and parent continuations. */
+  harnessTask?:import('#roppo-harness').HarnessTaskRef
+  /** Direct checks the conversation and role grants before exposing the SDK question tool. */
+  harnessQuestions?:boolean
+  onHarnessCardsChanged?:()=>void
+  onHarnessActivation?:(activation:import('./backends/harness-turn-store.ts').HarnessActivation)=>void
+  directCodeMode?:boolean
+  onReportPage?:(id:string,offset:number,text:string,unit:'utf16'|'codepoint')=>void
+  /** A previously claimed ID must go through the connector journal for replay or conflict checks. */
+  hasDirectConnectorReceipt?:(requestId:string)=>boolean
+  readDirectPage?:(args:unknown)=>Promise<{success:boolean;contentItems:ToolContent[]}>
+  /** Refresh older native threads when their active direct instructions have changed. */
+  refreshDirectInstructions?:boolean
   /** A tool-free API read of material supplied in this message. */
   suppliedText?:true
   validateSuppliedRead?:()=>void
   onUsage?:(usage:import('./model-usage.ts').ModelUsage)=>void
+  onContextCompaction?:(state:import('./usage-contract.ts').ContextCompaction)=>void
   contextBudget?:import('./context-budget.ts').ContextBudget
   contextId?:string
   /** Host callback to rebuild this same task after an evidenced size rejection. */
@@ -34,7 +62,7 @@ export interface ModelRequest {
   retainToolResult?:(callId:string,result:unknown)=>string|Promise<string>
   options?:AgentOptions
   principal?:{source:string;actor:string}
-  onConfiguration?:(value:{requested:AgentOptions;sent:Record<string,unknown>;confirmed?:Record<string,unknown>})=>void
+  onConfiguration?:(value:{requested:AgentOptions;sent:Record<string,unknown>;confirmed?:Record<string,unknown>;harnessAudit?:import('./backends/harness-turn-store.ts').HarnessTurnAudit})=>void
   activity?:ExecutionContext
   cwd: string; instructions: string; input: string; schema: Record<string, unknown>
   role?: 'router'|'worker'|'subagent'; backendId?:string; onBackend?:(id:string)=>void
@@ -45,10 +73,17 @@ export interface ModelRequest {
   signal?: AbortSignal
   operator?:boolean
   archiveOnComplete?:boolean
+  /** Create an independent conversation at the source thread's current history boundary. */
+  forkFromThreadId?: string
+  resumeArchived?: boolean
+  /** Native tool definitions were persisted and match this assistant activation exactly. */
+  reuseDynamicTools?:boolean
   tools?:ToolSpec[]
   onTool?:(name:string,args:unknown,callId:string)=>Promise<{contentItems:ToolContent[];success:boolean}>
   /** Persist a replay barrier before dispatching an operation with possible side effects. */
-  beforeToolEffect?:(name:string)=>void
+  beforeToolEffect?:(name:string,args?:unknown)=>void
+  /** Carries the interrupted lead's API activation limits across a new provider turn. */
+  teamAdmission?:(steps:number,calls:number,maxSteps:number,maxToolCalls:number)=>void
   /** Host classification for calls whose failure cannot leave an unknown write. */
   isReadOnlyTool?:(name:string,args?:unknown)=>boolean
   workerMcp?:{command:string;args:string[]}

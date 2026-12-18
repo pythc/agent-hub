@@ -1,4 +1,12 @@
-import {messageCharacters} from './execution-limits.ts'
+import {siteIcon} from './chat-site-icons.ts'
+import { renderWordPreview } from './connected-apps/word-preview.ts'
+import {effortSchema,reasoningControlSchema} from './backend-config.ts'
+import { appKinds, isCommunication } from './connected-apps/contract.ts'
+import { visibleLinearTeams } from './connected-apps/development.ts'
+import { SlackLiveSearch, liveSearchRequest } from './connected-apps/slack-live-search.ts'
+import { accessOptions } from './connected-apps/communications-permissions.ts'
+import {configuredConnections} from './connector-records.ts'
+import {maxInlineImagePixels,messageCharacters} from './execution-limits.ts'
 import {TerminalPairing,pairingPage} from './terminal/pairing.ts'
 import {projectRoot,projectSource} from './terminal/project.ts'
 import {terminalTask} from './terminal/tasks.ts'
@@ -32,7 +40,6 @@ import {memoryWorkspace,changeMemoryWorkspace} from './memory-workspace.ts'
 import {personaFiles,importPersonaFile} from './persona.ts'
 import {deploymentMaintenance,DeploymentError} from './deployment-maintenance.ts'
 import {requestHostOrigin} from './http-deployment.ts'
-import {apiUsagePage} from './api-usage.ts'
 import {serveDelegation} from './delegation/server.ts'
 import {DelegationError} from './delegation/contract.ts'
 import {PluginMarket,MarketError} from './plugin-market.ts'
@@ -43,6 +50,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import {HttpDrain} from './http-drain.ts'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createReadStream, statSync, readFileSync, writeFileSync } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
@@ -59,9 +67,9 @@ import {promptStatus} from './prompts.ts'
 import {previewModes} from './execution-prompts.ts'
 import {configurationSnapshot} from './configuration.ts'
 import {SettingsError,patchSchema} from './settings.ts'
-import {routerManagementPage} from './ui/router-management.ts'
-import {routerProactivePage} from './ui/router-proactive.ts'
-import {configurationPage} from './ui/configuration.ts'
+import {checkMcpConnection,editMcpConnection,discoverMcpConnection,removeMcpConnection} from './mcp-settings.ts'
+import {OpenRouterSetup} from './openrouter-setup.ts'
+import {removeModelConnection} from './model-connection-removal.ts'
 import {Onboarding,OnboardingError} from './onboarding.ts'
 import {atomicPrivateFile} from './managed-config.ts'
 import {OperatorSessions} from './operator-session.ts'
@@ -72,9 +80,14 @@ import {operatorWorkspace,operatorTask} from './operator-workspace.ts'
 import {OperatorAttention} from './operator-attention.ts'
 import {PersonalAccount,AccountError,setupAccountSchema,loginAccountSchema,recoverAccountSchema,passwordSchema} from './personal-account.ts'
 import {accountPage} from './ui/account.ts'
-import {chatPage,chatAsset} from './ui/chat-page.ts'
+import {workspaceAssetsPath,workspaceUiAsset,workspaceUiPage} from './ui/workspace-ui-page.ts'
+import {clearSidebarPreviews} from './chat-sidebar.ts'
+import {isOpenRouter} from './agent-options.ts'
 import {ChatError} from './chat.ts'
+import {goalControl,observationControl} from './roppo-goals.ts'
+import {roppoAssistantCreate,roppoRoomRename,roppoUserPost,roppoCreate,roppoMembers} from './chat-roppos.ts'
 import {listWorkbenchFiles,readWorkbenchFile} from './chat-workbench-files.ts'
+import {chatTerminalRequest,terminalPath} from './chat-terminal-http.ts'
 import {openWorkerPatch,sendWorkerPatch,revealLocalFile,revealRetainedDelivery,sendRetainedDelivery} from './chat-file-http.ts'
 import {heartbeatChange} from './heartbeat.ts'
 import {changeChatPersonalization,chatPersonalizationChange} from './chat-personalization.ts'
@@ -86,19 +99,34 @@ import {WebhookError} from './webhook-protocol.ts'
 import {enabledView,viewCatalog,viewArtifactReference,viewVersion} from './workspace-view-package.ts'
 import {viewQuerySchema,workspaceViewData} from './workspace-view-data.ts'
 
+const directModelChoice=z.object({backendId:z.string().min(1).max(100),model:z.string().trim().min(1).max(300).optional(),effort:effortSchema.nullable().optional(),reasoningControl:reasoningControlSchema.optional()}).strict()
 const chatTimeZone = z.string().max(100).transform(value => validTimeZone(value) ? value : undefined).optional()
 const approvalIdSchema = z.union([z.string().uuid(),z.string().regex(/^permission:[a-f0-9]{64}$/)])
+
+// Retired documents must stay absent even before login. Keep POST API routes
+// (in particular /router-proactive) separate from the former GET pages.
+const retiredPages = new Set(['/configure','/account','/usage','/router-management','/router-proactive',
+  '/memory-workbench','/webhook-workbench','/api-usage/view','/chat-assets'])
+
+function settingsAuthorizationPage(res:ServerResponse,accepted:boolean){
+  res.writeHead(accepted?200:400,{'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"})
+  const message=accepted?'请关闭此页签，在设置面板查看授权结果。':'授权没有完成，请在设置面板重新发起授权。'
+  res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>返回 Roppo 设置</title><main><h1>已回到 Roppo</h1><p>'+message+'</p></main></html>')
+}
 
 export async function serve(runtime: Runtime,options:{configurationPreview?:boolean;createRuntime?:(config:Config,activationId?:string,startupSourceIds?:readonly string[])=>Runtime|Promise<Runtime>;pluginGitHub?:PluginGitHub;clientHome?:string;clientName?:string}={}) {
   const tokenPath = join(runtime.config.stateDir, 'access-token')
   const connectionFile=join(runtime.config.stateDir,'connection.json')
+  const slackLiveSearch=new SlackLiveSearch(()=>runtime)
   const library=new CapabilityLibrary(options.clientHome)
+  runtime.direct.skillCatalog=library
   const modelCapabilities=new ModelCapabilityCatalog()
   const account=new PersonalAccount(runtime.config.stateDir,Date.now,runtime.config.http?.publicOrigin)
   const terminalPairs=new TerminalPairing()
   let changing=false,unavailable=false,runtimeClosed=false,endpoint='',stopping=false,closingRuntime:Promise<void>|undefined
   let delegationServer:Awaited<ReturnType<typeof serveDelegation>>|undefined
   const onboarding=new Onboarding(()=>runtime,options.configurationPreview===true)
+  const openRouterSetup=new OpenRouterSetup(onboarding)
   const feishuPairing=new FeishuPairing(()=>runtime,onboarding,join(runtime.config.stateDir,'setup','feishu-pairing.json'))
   const officePairing=new OfficeBotPairing(()=>runtime,onboarding)
   const officeAuthorization=new OfficeAuthorization(()=>runtime.officeMcp,async (signal,save)=>{
@@ -117,7 +145,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     await stopRuntime()
     if(stopping)throw Error('Host is stopping')
     const next=await (options.createRuntime?options.createRuntime(configSchema.parse(config),activationId,startupSourceIds):Runtime.create(configSchema.parse(config),{pluginActivation:activationId,startupSourceIds}))
-    runtime=next;runtimeClosed=false;closingRuntime=undefined;runtime.endpoint=endpoint;delegationServer=runtime.delegation.enabled?await serveDelegation(runtime.delegation,runtime.delegation.preferredPort):undefined;runtime.start()
+    runtime=next;runtime.direct.skillCatalog=library;runtimeClosed=false;closingRuntime=undefined;runtime.endpoint=endpoint;delegationServer=runtime.delegation.enabled?await serveDelegation(runtime.delegation,runtime.delegation.preferredPort):undefined;runtime.start()
   }
   let token: string
   try { token = readFileSync(tokenPath, 'utf8').trim() }
@@ -156,6 +184,13 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     }
     try{return JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw Error('Request body must be valid JSON')}
   }
+  function communicationCookieName(kind:string,origin:string) {
+    return (origin.startsWith('https://')?'__Host-':'')+'roppo-connect-'+kind
+  }
+  function communicationCookie(kind:string,origin:string,value:string,age:number) {
+    return communicationCookieName(kind,origin)+'='+value+'; Path='+(origin.startsWith('https://')?'/':'/api/connected-apps/'+kind+'/callback')+'; HttpOnly; SameSite=Lax; Max-Age='+age+
+      (origin.startsWith('https://')?'; Secure':'')
+  }
   function requireCurrentOperator(req: IncomingMessage) {
     if(stopping||changing||unavailable)throw new OnboardingError('configuration_busy','The host is changing configuration.',503)
     if(!authorized(req)&&!(account.configured?account.authorized(req):sessions.authorized(req)))throw new AccountError('operator_session_ended','Operator session ended',401)
@@ -181,14 +216,42 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     const browserOperator=account.configured?account.authorized(req):sessions.authorized(req)
     const local=['::1','127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress??'') &&
       ['localhost','127.0.0.1','[::1]'].includes(new URL(requestOrigin).hostname)
+    const localDesktop=local&&!options.configurationPreview&&!req.headers.forwarded&&!req.headers['x-forwarded-for']&&!req.headers['x-real-ip']
+    const routerCallback=/^\/model-connections\/openrouter\/callback\/([a-f0-9-]{36})$/.exec(path)
+    if(routerCallback&&req.method==='GET'){
+      // A cross-site redirect lacks the Strict operator cookie. The short-lived Lax
+      // cookie only authorizes the exchange. Reading or saving still needs a session.
+      const accepted=!options.configurationPreview&&!stopping&&!changing&&!unavailable&&
+        await openRouterSetup.callback(req,requestOrigin,routerCallback[1]!)
+      settingsAuthorizationPage(res,accepted)
+      return
+    }
+    const appRoute=/^\/api\/connected-apps\/([a-z]+)\/(callback|start|disconnect|bind|remove|client)$/.exec(path)
+    const appKind=appKinds.find(k=>k===appRoute?.[1])
+    if (appKind && (isCommunication(appKind) || appKind==='github') && appRoute?.[2]==='callback' && req.method==='GET') {
+      const params=new URL(req.url!,requestOrigin).searchParams
+      const live=!options.configurationPreview && !stopping && !changing && !unavailable
+      const key=communicationCookieName(appKind,requestOrigin)
+      const cookies=(req.headers.cookie??'').split(';').map(s=>s.trim()).filter(s=>s.startsWith(key+'='))
+      const browserNonce=cookies.length===1?cookies[0]!.slice(key.length+1):undefined
+      const relay=live && appKind!=='github' && runtime.communicationAccounts.browserRelay(appKind,requestOrigin,params)
+      const ok=live && !relay && (appKind==='github'
+        ? await runtime.github.oauth.callback(requestOrigin,params,browserNonce,(...args)=>runtime.github.completeOAuth(...args))
+        : await runtime.communicationAccounts.callback(appKind,requestOrigin,params,browserNonce))
+      if(ok)res.setHeader('set-cookie',communicationCookie(appKind,requestOrigin,'',0))
+      // Some providers first return to a public callback and must finish on
+      // the initiating origin. Only this protocol relay needs a redirect.
+      if(relay){res.writeHead(303,{location:relay,'referrer-policy':'no-referrer'});res.end();return}
+      settingsAuthorizationPage(res,ok)
+      return
+    }
     const officeConnector=/^\/api\/connectors\/(dingtalk|wecom|linear|notion)\/(setup(?:\/(?:start|apply))?|disconnect|callback)$/.exec(path)
     const callbackApp=officeConnector?.[2]==='callback'&&officeAppKinds.find(kind=>kind===officeConnector[1])
     if(callbackApp&&req.method==='GET'){
-      if(!options.configurationPreview&&!stopping&&!unavailable)
-        officeAuthorization.callback(callbackApp,requestOrigin,new URL(req.url!,requestOrigin).searchParams)
-      res.writeHead(303,{location:'/configure#connectors','referrer-policy':'no-referrer',
-        'content-security-policy':"default-src 'none'; frame-ancestors 'none'"})
-      res.end()
+      const params=new URL(req.url!,requestOrigin).searchParams
+      const accepted=!options.configurationPreview&&!stopping&&!changing&&!unavailable&&
+        officeAuthorization.callback(callbackApp,requestOrigin,params)
+      settingsAuthorizationPage(res,accepted)
       return
     }
     if(path==='/terminal/pair' || path.startsWith('/api/terminal/pair/')){
@@ -211,27 +274,27 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       }
       send(res,403,{code:'pair_request_invalid'});return
     }
-    if((req.method==='GET'||req.method==='HEAD')&&path.startsWith('/chat-assets/')){
-      const name=path.slice('/chat-assets/'.length),asset=chatAsset(name)
-      if(!asset){send(res,404,{code:'not_found'});return}
-      const type=name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':name.endsWith('.png')?'image/png':name.endsWith('.svg')?'image/svg+xml':name.endsWith('.ico')?'image/x-icon':name.endsWith('.woff2')?'font/woff2':'application/octet-stream'
-      res.writeHead(200,{'content-type':type});res.end(req.method==='HEAD'?undefined:asset);return
+    if(req.method==='GET'||req.method==='HEAD'){
+      const pagePath=path.replace(/\/+$/,'')
+      if(retiredPages.has(pagePath)||path.startsWith('/chat-assets/')||
+        ((path==='/chat'||path==='/')&&new URL(req.url!,requestOrigin).searchParams.getAll('view').includes('classic'))){
+        send(res,404,{code:'not_found'});return
+      }
     }
-    if((req.method==='GET'||req.method==='HEAD')&&path==='/chat'){
+    if((req.method==='GET'||req.method==='HEAD')&&path.startsWith(workspaceAssetsPath)){
+      const asset=workspaceUiAsset(path.slice(workspaceAssetsPath.length))
+      if(!asset){send(res,404,{code:'not_found'});return}
+      res.writeHead(200,{'content-type':asset.type,'cache-control':'public, max-age=31536000, immutable'})
+      res.end(req.method==='HEAD'?undefined:asset.bytes);return
+    }
+    if((req.method==='GET'||req.method==='HEAD')&&(path==='/'||path==='/chat'||path==='/auth')){
+      const page=path==='/auth'||!account.authorized(req)?accountPage:workspaceUiPage()
+      if(!page){send(res,503,{code:'workspace_unavailable',error:'Build the workspace UI before starting Roppo.'});return}
       res.setHeader('content-security-policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'")
       res.setHeader('content-type','text/html; charset=utf-8')
-      const page=account.authorized(req)?chatPage():accountPage
       res.end(req.method==='HEAD'?undefined:page);return
     }
-    if ((req.method === 'GET' || req.method === 'HEAD') && ['/', '/configure', '/configure/', '/auth', '/account', '/usage', '/router-management', '/memory-workbench', '/webhook-workbench', '/router-proactive'].includes(path)) {
-      if(path==='/memory-workbench'){res.writeHead(302,{location:'/configure#advanced/memory','cache-control':'no-store'});res.end();return}
-      if(path==='/webhook-workbench'){res.writeHead(302,{location:'/configure'+new URL(req.url!,requestOrigin).search+'#automations','cache-control':'no-store'});res.end();return}
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'" })
-      const page=path==='/usage'?configurationPage:path==='/auth'||path==='/account'||!account.authorized(req)?accountPage:path==='/router-management'?routerManagementPage:path==='/router-proactive'?routerProactivePage:chatPage()
-      res.end(req.method==='HEAD'?undefined:page)
-      return
-    }
-    if ((req.method === 'GET' || req.method === 'HEAD') && path === '/health') { send(res, 200, { ok: !unavailable, version: '0.10.0',...(changing?{restarting:true}:{}) }); return }
+    if ((req.method === 'GET' || req.method === 'HEAD') && path === '/health') { send(res, 200, { ok: !unavailable, version: '0.11.0',...(changing?{restarting:true}:{}) }); return }
     if(req.method==='GET'&&path==='/connect-info'){
       if(account.configured&&!browserOperator&&!authorized(req)){send(res,401,{code:'account_login_required'});return}
       send(res,200,{connectionFile,preview:options.configurationPreview===true});return
@@ -248,7 +311,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(path==='/account/login'){send(res,200,await account.login(loginAccountSchema.parse(await body(req)),res));return}
       if(path==='/account/recover'){send(res,200,await account.recover(recoverAccountSchema.parse(await body(req)),res));return}
       if(!account.authorized(req))throw new AccountError('account_login_required','Sign in to your account.',401)
-      if(path==='/account/logout'||path==='/account/logout-all'){send(res,200,account.logout(req,res,path==='/account/logout-all'));return}
+      if(path==='/account/logout'||path==='/account/logout-all'){send(res,200,account.logout(req,res,path==='/account/logout-all'));clearSidebarPreviews(runtime);return}
       if(path==='/account/profile'){
         const input=z.object({displayName:z.string().trim().min(1).max(60)}).strict().parse(await body(req));send(res,200,account.updateProfile(req,input.displayName));return
       }
@@ -272,7 +335,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     if(req.method==='POST'&&path==='/logout'){
       if(!authorized(req)&&!browserOperator){send(res,401,{code:'token_required'});return}
       if(!authorized(req)&&req.headers.origin!==requestOrigin){send(res,403,{code:'same_origin_required'});return}
-      if(account.configured)account.logout(req,res);else sessions.logout(req,res);send(res,200,{operator:false});return
+      if(account.configured)account.logout(req,res);else sessions.logout(req,res);clearSidebarPreviews(runtime);send(res,200,{operator:false});return
     }
     if(changing||unavailable){send(res,503,{error:'The host is applying configuration. Please try again shortly.',code:unavailable?'setup_recovery_required':'configuration_restarting'});return}
     const operator=authorized(req)||browserOperator
@@ -348,7 +411,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           try{await onboarding.apply(plan.id,rebuild)}finally{changing=false}
         }else if(!registered&&path==='/api/terminal/conversations'){send(res,409,{code:'project_not_registered'});return}
         if(path==='/api/terminal/conversations'){send(res,201,runtime.chat.create(owner,{cwd:project.cwd,sourceId:source.id},executionMode));return}
-        send(res,200,{...project,registered:registered||trust===true,sandbox:source.sandbox});return
+        send(res,200,{...project,registered:registered||trust===true,sandbox:executionMode==='direct'?runtime.direct.workspaces.sandbox:source.sandbox});return
       }
       send(res,404,{code:'not_found'});return
     }
@@ -369,12 +432,13 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(req.method!=='GET'){send(res,405,{code:'method_not_allowed'});return}
       const query=z.object({
         days:z.enum(['7','30']).default('7'),
+        overview:z.literal('year').optional(),
         timeZone:z.string().max(100).refine(isUsageTimeZone).default('UTC'),
       }).strict().safeParse(Object.fromEntries(new URL(req.url!,requestOrigin).searchParams))
       if(!query.success){send(res,400,{code:'usage_statistics_query_invalid'});return}
       res.setHeader('cache-control','no-store')
       try{
-        send(res,200,runtime.usage.statistics(query.data.days==='30'?30:7,query.data.timeZone))
+        send(res,200,runtime.usage.statistics(query.data.days==='30'?30:7,query.data.timeZone,Date.now(),query.data.overview==='year'))
       }catch{send(res,503,{code:'usage_statistics_unavailable'})}
       return
     }
@@ -425,6 +489,109 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(req.method==='POST'&&path==='/api/local-diagnostics/probe'){send(res,200,await localDiagnostics.check(await operatorBody(req),()=>requireCurrentOperator(req)));return}
       send(res,405,{code:'method_not_allowed'});return
     }
+    if(path==='/api/settings/devices'||path==='/api/settings/devices/check'){
+      if(!localDesktop||!browserOperator){send(res,403,{code:'local_host_required',error:'Manage devices from a signed-in browser on this computer.'});return}
+      const owner=account.status(req).user?.id??'local-operator'
+      const devices=runtime.devices
+      const assertSession=()=>{
+        requireCurrentOperator(req)
+        if(runtime.devices!==devices||!(account.configured?account.authorized(req):sessions.authorized(req))||
+          (account.status(req).user?.id??'local-operator')!==owner)throw new AccountError('operator_session_ended','Operator session ended',401)
+      }
+      if(req.method==='GET'&&path==='/api/settings/devices'){send(res,200,devices.inventory(owner));return}
+      if(req.method!=='POST'){send(res,405,{code:'method_not_allowed'});return}
+      if(req.headers.origin!==requestOrigin){send(res,403,{code:'same_origin_required'});return}
+      const input=await operatorBody(req)
+      assertSession()
+      const stop=new AbortController()
+      res.once('close',()=>stop.abort())
+      if(path.endsWith('/check')){
+        const result=await devices.check(owner,input,stop.signal,assertSession)
+        assertSession()
+        send(res,200,result);return
+      }
+      const saved=await devices.update(owner,input,assertSession,stop.signal)
+      assertSession()
+      send(res,200,saved);return
+    }
+    if(path==='/api/connected-apps' || path.startsWith('/api/connected-apps/')){
+      requireCurrentOperator(req)
+      const owner=account.status(req).user?.id??'local-operator'
+      const apps=runtime.connectedApps
+      if(path==='/api/connected-apps' && req.method==='GET'){
+        send(res,200,{...apps.inventory(owner),settingsRevision:runtime.settings.current().revision});return
+      }
+      if (options.configurationPreview){send(res,403,{code:'preview_restricted'});return}
+      if (path==='/api/connected-apps/github/repositories' && req.method==='GET'){
+        send(res,200,await runtime.github.visibleRepositories(()=>requireCurrentOperator(req),AbortSignal.timeout(15000)));return
+      }
+      if (path==='/api/connected-apps/linear/teams' && req.method==='GET'){
+        const teams=await visibleLinearTeams(runtime,owner,()=>requireCurrentOperator(req),AbortSignal.timeout(15000))
+        send(res,200,teams);return
+      }
+      if(req.method!=='POST'){send(res,405,{code:'method_not_allowed'});return}
+      const input=await operatorBody(req)
+      if(path==='/api/connected-apps/slack/search'){
+        const authorize=()=>{
+          requireCurrentOperator(req)
+          if(req.headers.origin!==requestOrigin || !(account.configured?account.authorized(req):sessions.authorized(req)) || (account.status(req).user?.id??'local-operator')!==owner)
+            throw new OnboardingError('live_browser_required','Open Slack search in your signed-in browser.',403)
+        }
+        const stop=new AbortController()
+        const closed=()=>stop.abort()
+        res.once('close',closed)
+        try{
+          const page=await slackLiveSearch.page(owner,liveSearchRequest.parse(input),authorize,AbortSignal.any([stop.signal,AbortSignal.timeout(70000)]))
+          authorize()
+          res.setHeader('cache-control','private, no-store')
+          send(res,200,page)
+        }finally{res.off('close',closed)}
+        return
+      }
+      if(appKind==='github' && appRoute?.[2]==='start'){
+        z.object({inSettings:z.boolean().optional()}).strict().parse(input)
+        const initiatingRuntime=runtime
+        const started=runtime.github.oauth.start(owner,requestOrigin,()=>{
+          requireCurrentOperator(req)
+          if(runtime!==initiatingRuntime || (account.status(req).user?.id??'local-operator')!==owner)throw new GithubError('auth_required')
+        })
+        res.setHeader('set-cookie',communicationCookie('github',requestOrigin,started.browserNonce,600))
+        send(res,200,{url:started.url});return
+      }
+      if(appKind==='github' && appRoute?.[2]==='client'){
+        runtime.github.oauth.configure(input);send(res,200,{configured:true});return
+      }
+      if(appKind==='github' && (appRoute?.[2]==='bind' || appRoute?.[2]==='remove')){
+        send(res,410,{code:'github_oauth_required'});return
+      }
+      if(path==='/api/connected-apps/network'){
+        const {revision}=z.object({revision:z.number().int().nonnegative()}).strict().parse(input)
+        runtime.updateSettings(revision,{work:{...runtime.config.work,network:true}})
+      }else if (appKind && appRoute?.[2]==='bind'){
+        const {resource,version}=z.object({resource:z.string().trim().max(2048).default(''),version:z.number().int().nonnegative()}).strict().parse(input)
+        apps.save(owner,appKind,resource,version)
+      }else if(appKind && appRoute?.[2]==='remove'){
+        const {id,version}=z.object({id:z.string().max(100),version:z.number().int().nonnegative()}).strict().parse(input)
+        if(!apps.settings(owner).bindings.some(b=>b.id===id && b.kind===appKind)){send(res,404,{code:'not_found'});return}
+        apps.remove(owner,id,version)
+      }else if(appKind && isCommunication(appKind) && appRoute?.[2]==='start'){
+        const {allowWrite,...access}=accessOptions.extend({allowWrite:z.boolean().default(false)}).parse(input)
+        const version=apps.settings(owner).version
+        const enable=()=>{
+          if(apps.settings(owner).version===version && runtime.config.work.network) apps.save(owner,appKind,'',version)
+        }
+        const started=runtime.communicationAccounts.start(appKind,owner,requestOrigin,()=>requireCurrentOperator(req),allowWrite,enable,access)
+        res.setHeader('set-cookie',communicationCookie(appKind,requestOrigin,started.browserNonce,600))
+        send(res,200,{url:started.url});return
+      }else if(appKind && isCommunication(appKind) && appRoute?.[2]==='client'){
+        const registration=z.object({clientId:z.string().min(1).max(512),clientSecret:z.string().max(16000).optional(),redirectUri:z.string().url().max(1000).optional()}).strict().parse(input)
+        runtime.communicationAccounts.configure(appKind,registration.clientId,registration.clientSecret,registration.redirectUri)
+      }else if(appKind && isCommunication(appKind) && appRoute?.[2]==='disconnect'){
+        z.object({}).strict().parse(input)
+        runtime.communicationAccounts.disconnect(appKind,owner)
+      }else{send(res,404,{code:'not_found'});return}
+      send(res,200,{...apps.inventory(owner),settingsRevision:runtime.settings.current().revision});return
+    }
     if(officeConnector){
       const kind=officeConnector[1],action=officeConnector[2]
       const app=officeAppKinds.find(value=>value===kind),bot=officeBotKinds.find(value=>value===kind)
@@ -438,7 +605,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       const input=await operatorBody(req)
       const authorize=()=>requireCurrentOperator(req)
       if(app&&action==='setup/start'){
-        z.object({}).strict().parse(input)
+        z.object({inSettings:z.boolean().optional()}).strict().parse(input)
         send(res,200,officeAuthorization.start(app,requestOrigin,()=>requireApplyOperator(req)));return
       }
       if(app&&action==='disconnect'){
@@ -467,7 +634,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(path==='/api/connectors/github/setup'||path==='/api/connectors/github/task-network'||path==='/api/connectors/github/disconnect'||path==='/api/connectors/github/permissions'){
         if(options.configurationPreview){send(res,403,{code:'preview_restricted'});return}
         const authorize=()=>requireCurrentOperator(req)
-        if(path.endsWith('/setup'))send(res,200,await runtime.github.connect(input,authorize))
+        if(path.endsWith('/setup'))send(res,410,{code:'github_oauth_required'})
         else if(path.endsWith('/task-network')){
           const {revision}=z.object({revision:z.number().int().nonnegative()}).strict().parse(input)
           authorize()
@@ -527,7 +694,6 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       return
     }
     if(req.method==='GET'&&path==='/api-usage'){send(res,200,runtime.apiUsage.snapshot());return}
-    if(req.method==='GET'&&path==='/api-usage/view'){res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(apiUsagePage(runtime.apiUsage.snapshot()));return}
     if(path==='/deployment/maintenance'&&req.method==='POST'){
       const input=await body(req)
       if(input?.action==='restore-files'){
@@ -582,7 +748,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       const manifest=market.manifest(input.pluginId),credentials:Record<string,string>={},values=structuredClone(input.options)
       for(const [key,value]of Object.entries(input.credentials)){
         const path=manifest.credentials[key];if(!path||!/^\/options\/[A-Za-z_][A-Za-z0-9_]*$/.test(path))throw Error('This credential needs advanced source configuration')
-        const env='AGENTHUB_SETUP_PLUGIN_'+randomUUID().replaceAll('-','').toUpperCase()+'_'+key
+        const env='ROPPO_SETUP_PLUGIN_'+randomUUID().replaceAll('-','').toUpperCase()+'_'+key
         values[path.split('/')[2]!]=env;credentials[env]=value
       }
       const source=configSchema.shape.sources.element.parse({id:'app-'+randomUUID().slice(0,8),kind:manifest.kind,label:input.label,options:values,allowedActors:input.actors,cwd:runtime.config.sources[0]!.cwd,sandbox:'read-only'})
@@ -690,24 +856,118 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     if(path==='/api/browser/desktop-access'){
       requireCurrentOperator(req)
       if(req.method==='GET'){
-        send(res,200,local&&!options.configurationPreview?await runtime.desktop.runtime.access():{state:'unavailable'});return
+        send(res,200,localDesktop?await runtime.desktop.runtime.access():{state:'unavailable'});return
       }
       if(req.method==='POST'){
-        if(!local||options.configurationPreview){send(res,403,{code:'local_host_required'});return}
+        if(!localDesktop){send(res,403,{code:'local_host_required'});return}
         z.object({}).strict().parse(await operatorBody(req))
         send(res,200,await runtime.desktop.runtime.requestAccess(()=>requireCurrentOperator(req)));return
       }
       send(res,405,{code:'method_not_allowed'});return
     }
     if(path==='/api/browser'||path.startsWith('/api/browser/')){
-      const localDesktop=local&&!options.configurationPreview&&!req.headers.forwarded&&!req.headers['x-forwarded-for']&&!req.headers['x-real-ip']
       await browserRequest(runtime,account.status(req).user?.id??'local-operator',req,res,()=>body(req),
         ()=>!changing&&!unavailable&&!stopping&&(authorized(req)||(account.configured?account.authorized(req):sessions.authorized(req))),localDesktop,()=>httpDrain.trackStream(res));return
     }
     if(path.startsWith('/api/chat/')){
       if(options.configurationPreview&&req.method!=='GET'){send(res,403,{code:'preview_restricted'});return}
       const owner=account.status(req).user?.id??'local-operator'
+      const chooseModel=async(id?:string)=>{
+        const choice=directModelChoice.parse(await operatorBody(req))
+        const definition=runtime.config.backends[choice.backendId]
+        if(isOpenRouter(definition)&&(choice.reasoningControl!==undefined||choice.effort!=null)){
+          const selected=runtime.chat.directModels(id,owner).find(row=>row.backend===choice.backendId)
+          if(!selected)throw new ChatError('model_unavailable','This connection is unavailable.')
+          const capabilities=await modelCapabilities.read(runtime,choice.backendId,choice.model??selected.selected?.model??selected.model)
+          requireCurrentOperator(req)
+          const {reasoning}=capabilities
+          if(definition!==runtime.config.backends[choice.backendId]||
+            (choice.reasoningControl===true&&!reasoning.toggle)||
+            (typeof choice.reasoningControl==='number'&&!reasoning.supportsMaxTokens)||
+            (choice.effort!=null&&!reasoning.efforts.includes(choice.effort)))
+            throw new ChatError('reasoning_effort_unavailable','Refresh the available reasoning settings for this model.',400)
+          choice.model=capabilities.model
+        }
+        return runtime.chat.chooseDirectModel(id,owner,choice)
+      }
       const query=new URL(req.url!,'http://localhost').searchParams
+      const chatId=/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/|$)/.exec(path)?.[1]
+      if(chatId)runtime.chat.assertVisibleConversation(chatId,owner)
+      if(path==='/api/chat/workspace-bootstrap'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        const conversations=runtime.chat.workspaceConversations(owner,query.get('recent')==='1'?40:Infinity)
+        const space=runtime.chat.space(owner,false,undefined,conversations)
+        send(res,200,{
+          conversations,preferredId:space.conversation?.id,
+          approvalMode:space.approvalMode,projects:runtime.chat.directProjects(),
+          models:runtime.chat.directModels(undefined,owner),user:account.status(req).user,
+          roppoRooms:true,
+          personalization:space.personalization,
+          tools:configuredConnections(runtime.config.toolConnections),
+        });return
+      }
+      if(path==='/api/chat/workspace-previews'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        send(res,200,{previews:runtime.chat.workspacePreviews(owner)});return
+      }
+      if(path==='/api/chat/roppos'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        send(res,200,runtime.chat.roppos.directory(owner));return
+      }
+      if(path==='/api/chat/roppos/assistants'&&req.method==='POST'){
+        const profile=roppoAssistantCreate.parse(await operatorBody(req))
+        send(res,201,runtime.chat.createNamedRoppo(owner,{...profile,systemPrompt:'',appearanceSynced:true}));return
+      }
+      if(path==='/api/chat/roppos'&&req.method==='POST'){
+        send(res,201,runtime.chat.roppos.create(owner,roppoCreate.parse(await operatorBody(req))));return
+      }
+      if(path==='/api/chat/roppos/contacts'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        send(res,200,runtime.chat.roppos.contacts(owner));return
+      }
+      const memberRoom=/^\/api\/chat\/roppos\/([a-f0-9-]{36})\/members$/.exec(path)?.[1]
+      if(memberRoom&&req.method==='PATCH'){
+        send(res,200,runtime.chat.roppos.updateMembers(owner,memberRoom,roppoMembers.parse(await operatorBody(req))));return
+      }
+      const roomFile=/^\/api\/chat\/roppos\/([a-f0-9-]{36})\/files\/([a-f0-9-]{36})$/.exec(path)
+      if(roomFile&&(req.method==='GET'||req.method==='HEAD')){
+        const file=runtime.chat.roppos.file(owner,roomFile[1]!,roomFile[2]!)
+        res.writeHead(200,{'content-type':'application/octet-stream','content-length':file.data.length,'content-disposition':'attachment; filename="attachment"; filename*=UTF-8\'\''+encodeURIComponent(file.name),'cache-control':'private, no-store','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox"})
+        res.end(req.method==='HEAD'?undefined:file.data);return
+      }
+      if(path==='/api/chat/roppos/events'&&req.method==='GET'){
+        if(!httpDrain.trackStream(res))return
+        res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','connection':'keep-alive','x-accel-buffering':'no'})
+        res.flushHeaders()
+        const write=(event:string)=>{
+          if(res.writableEnded||res.destroyed)return
+          if(res.writableLength>131072||changing||unavailable||stopping||
+             !authorized(req)&&!(account.configured?account.authorized(req):sessions.authorized(req))){res.end();return}
+          res.write(event)
+        }
+        const unsubscribe=runtime.chat.roppos.subscribe(owner,notice=>write('event: change\ndata: '+JSON.stringify(notice)+'\n\n'))
+        const timer=setInterval(()=>write(': keepalive\n\n'),15_000)
+        timer.unref()
+        res.on('close',()=>{clearInterval(timer);unsubscribe()})
+        return
+      }
+      const roomId=/^\/api\/chat\/roppos\/([a-f0-9-]{36})$/.exec(path)?.[1]
+      if(roomId){
+        if(req.method==='GET'){
+          const before=query.has('before')?z.coerce.number().int().positive().safe().parse(query.get('before')):undefined
+          res.setHeader('cache-control','private, no-store')
+          send(res,200,runtime.chat.roppos.view(owner,roomId,before));return
+        }
+        if(req.method==='POST'){
+          send(res,202,runtime.chat.roppos.post(owner,roomId,roppoUserPost.parse(await operatorBody(req))));return
+        }
+        if(req.method==='PATCH'){
+          send(res,200,runtime.chat.roppos.rename(owner,roomId,roppoRoomRename.parse(await operatorBody(req))));return
+        }
+        if(req.method==='DELETE'){
+          send(res,200,runtime.chat.roppos.delete(owner,roomId));return
+        }
+      }
       if(path==='/api/chat/memory'&&req.method==='GET'){send(res,200,memoryWorkspace(runtime,owner));return}
       if(path==='/api/chat/memory'&&req.method==='POST'){send(res,200,await changeMemoryWorkspace(runtime,owner,await body(req)));return}
       if(path==='/api/chat/skills'&&req.method==='GET'){
@@ -715,7 +975,17 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         const project=runtime.chat.skillProject(owner,conversation===null?undefined:z.string().uuid().parse(conversation))
         send(res,200,library.chatSkills(runtime,endpoint,project));return
       }
-      if(path==='/api/chat/readiness'&&req.method==='GET'){send(res,200,{...runtime.chat.readiness(),...(options.configurationPreview?{ready:false,code:'preview_restricted'}:{}),user:account.status(req).user??null});return}
+      if(path==='/api/chat/readiness'&&req.method==='GET'){
+        const mode=z.enum(['direct','team']).optional().parse(query.get('mode')??undefined)
+        send(res,200,{...runtime.chat.readiness(mode),...(options.configurationPreview?{ready:false,code:'preview_restricted'}:{}),user:account.status(req).user??null});return
+      }
+      if(path==='/api/chat/context'&&req.method==='GET'){
+        send(res,200,await runtime.chat.initialContextUsage(owner));return
+      }
+      if(path==='/api/chat/direct-models'){
+        if(req.method==='GET'){send(res,200,runtime.chat.directModels(undefined,owner));return}
+        if(req.method==='POST'){send(res,201,await chooseModel());return}
+      }
       if(path==='/api/chat/personalization'&&req.method==='POST'){
         const input=chatPersonalizationChange.parse(await operatorBody(req))
         send(res,200,changeChatPersonalization(runtime.store,owner,input));return
@@ -751,9 +1021,60 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         const input=z.object({operationId:z.string().uuid()}).strict().parse(await body(req))
         send(res,202,runtime.chat.reset(owner,input.operationId));return
       }
+      if(path==='/api/chat/projects'){
+        if(req.method==='GET'){send(res,200,runtime.chat.directProjects());return}
+        if(req.method==='POST'){
+          const {sourceId}=z.object({sourceId:z.string().min(1)}).strict().parse(await operatorBody(req))
+          send(res,201,runtime.chat.openDirectProject(owner,sourceId));return
+        }
+      }
       if(path==='/api/chat/conversations'){
         if(req.method==='GET'){send(res,200,{conversations:runtime.chat.list(owner,query.get('archived')==='true')});return}
         if(req.method==='POST'){const mode=z.enum(['direct','team']).optional().parse(query.get('mode')??undefined);const from=query.get('from');send(res,201,from?runtime.chat.createRelated(owner,z.string().uuid().parse(from),mode??'team'):runtime.chat.create(owner,undefined,mode));return}
+      }
+      const icon=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/calls\/([a-f0-9-]{36})\/icons\/([0-7]|web-\d{1,3})$/)
+      if(icon && req.method==='GET'){
+        const source=icon[3]!
+        const web=source.startsWith('web-')
+        const target=runtime.chat.toolSite(icon[1]!,owner,icon[2]!,Number(web?source.slice(4):source),web)
+        const value=target && await siteIcon(target.host,target.allowFetch)
+        if(!value){res.writeHead(404,{'cache-control':target?.allowFetch?'private, max-age=60':'no-store'});res.end();return}
+        res.writeHead(200,{'content-type':value.type,'x-content-type-options':'nosniff','cache-control':'private, max-age=600'})
+        res.end(value.bytes);return
+      }
+      const terminal=path.match(terminalPath)
+      if(terminal){
+        const localTerminal=local&&!options.configurationPreview&&!req.headers.forwarded&&!req.headers['x-forwarded-for']&&!req.headers['x-real-ip']&&
+          (req.method==='GET'||req.headers.origin===requestOrigin)
+        const result=await chatTerminalRequest(runtime,req,res,terminal,owner,localTerminal,query,()=>operatorBody(req),()=>requireCurrentOperator(req))
+        if(!res.destroyed)send(res,200,result)
+        return
+      }
+      const word=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/workbench\/word\/([a-f0-9-]{36})(\/document)?$/)
+      if(word && req.method==='GET'){
+        const key=z.string().regex(/^[a-f0-9]{64}$/).parse(query.get('operation'))
+        const original=query.get('view')==='original'
+        const group=original && query.has('group') ? z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(5).parse(query.get('group')!.split(',')) : []
+        const preview=runtime.chat.wordPreview(word[1]!,owner,word[2]!,key,group)
+        if(!word[3]){send(res,200,preview);return}
+        const binary=runtime.config.officeCliPath
+        if(!binary)throw new ChatError('word_preview_unavailable','Word preview is unavailable.',404)
+        const bytes=await runtime.chat.wordPreviewBytes(word[1]!,owner,preview,original)
+        const controller=new AbortController()
+        const abort=()=>controller.abort()
+        res.on('close',abort)
+        try{
+          const {content,policy}=await renderWordPreview(binary,runtime.config.stateDir,bytes,controller.signal,preview,original || preview.phase !== 'applied',
+            original && !!preview.shared && query.get('stream')==='1')
+          if(res.destroyed)return
+          requireCurrentOperator(req)
+          runtime.chat.wordPreview(word[1]!,owner,word[2]!,key)
+          res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'private, no-store',
+            'content-security-policy':'sandbox allow-scripts; '+policy,
+            'x-content-type-options':'nosniff'})
+          res.end(content)
+        }finally{res.off('close',abort)}
+        return
       }
       const workbench=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/workbench\/(files|file|reveal|jobs)$/)
       if(workbench){
@@ -764,7 +1085,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
             offset:z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0)}).strict().parse(Object.fromEntries(query))
           send(res,200,runtime.chat.workbenchJobs(id,owner,input));return
         }
-        if(action==='files'){send(res,200,await listWorkbenchFiles(runtime.chat.workbenchRoot(id,owner)));return}
+        if(action==='files'){send(res,200,await listWorkbenchFiles(await runtime.chat.prepareWorkbench(id,owner)));return}
         if(action==='reveal'&&(!local||process.platform!=='darwin'||req.headers.origin!==requestOrigin||req.headers.forwarded||req.headers['x-forwarded-for']||req.headers['x-real-ip'])){
           send(res,403,{code:'local_host_required'});return
         }
@@ -809,8 +1130,32 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         }
         const {item,bytes}=runtime.chat.delivery(delivery[1]!,owner,delivery[2]!,acceptance)
         const inline=query.get('preview')==='1'&&!!item.preview
-        res.writeHead(200,{'content-type':inline?item.mime:'application/octet-stream','content-length':item.size,'content-disposition':(inline?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(item.name),'content-security-policy':"default-src 'none'; sandbox",'x-content-type-options':'nosniff','cache-control':'private, no-store'})
+        res.writeHead(200,{'content-type':inline || item.mime==='application/pdf'?item.mime:'application/octet-stream','content-length':item.size,'content-disposition':(inline?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(item.name),'content-security-policy':"default-src 'none'; sandbox",'x-content-type-options':'nosniff','cache-control':'private, no-store'})
         res.end(req.method==='HEAD'?undefined:bytes);return
+      }
+      const processImage=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/process-images\/([a-f0-9-]{36})$/)
+      if(processImage){
+        if(!['GET','HEAD'].includes(req.method??'')){send(res,405,{code:'method_not_allowed'});return}
+        const [conversationId,imageId]=z.tuple([z.string().uuid(),z.string().uuid()]).parse(processImage.slice(1))
+        const file=runtime.chat.processImage(conversationId,owner,imageId)
+        if(!file){send(res,404,{code:'image_unavailable'});return}
+        const thumb=query.get('thumbnail')==='1'
+        let thumbnail:Buffer|undefined
+        if(thumb){
+          try{
+            const {default:sharp}=await import('sharp')
+            thumbnail=await sharp(file.path,{limitInputPixels:maxInlineImagePixels}).autoOrient()
+              .resize({width:320,height:240,fit:'inside',withoutEnlargement:true}).webp({quality:76}).toBuffer()
+          }catch{send(res,404,{code:'image_thumbnail_unavailable'});return}
+        }
+        const inline=thumb||query.get('preview')==='1'
+        res.writeHead(200,{'content-type':thumbnail?'image/webp':file.mime,'content-length':thumbnail?.length??file.bytes,
+          'content-disposition':(inline?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(file.name),
+          'cache-control':'private, no-store','content-security-policy':"default-src 'none'; sandbox",'x-content-type-options':'nosniff'})
+        if(req.method==='HEAD'){res.end();return}
+        if(thumbnail){res.end(thumbnail);return}
+        try{await pipeline(createReadStream(file.path),res)}catch(error){res.destroy(error instanceof Error?error:undefined)}
+        return
       }
       const versionAttachment=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/attachments\/([a-f0-9-]{36})\/versions\/([a-f0-9]{64})$/)
       if(versionAttachment){
@@ -819,34 +1164,51 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         res.writeHead(200,{'content-type':'application/octet-stream','content-length':content.length,'content-disposition':'attachment; filename="attachment"; filename*=UTF-8\'\''+encodeURIComponent(file.name),'cache-control':'no-store','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox"})
         res.end(req.method==='HEAD'?undefined:content);return
       }
-      const attachment=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/attachments(?:\/([a-f0-9-]{36}))?$/)
+      const attachment=path.match(/^\/api\/chat\/(?:conversations|roppos)\/([a-f0-9-]{36})\/attachments(?:\/([a-f0-9-]{36}))?$/)
       if(attachment){
+        const uploads=path.startsWith('/api/chat/roppos/')?runtime.chat.roppos.uploads:runtime.chat.uploads
         const conversationId=z.string().uuid().parse(attachment[1]),id=attachment[2]?z.string().uuid().parse(attachment[2]):undefined
-        if(!id&&req.method==='GET'){send(res,200,{attachments:runtime.chat.uploads.drafts(conversationId,owner)});return}
+        if(!id&&req.method==='GET'){send(res,200,{attachments:uploads.drafts(conversationId,owner)});return}
         if(id&&req.method==='POST'){
           if(Number(req.headers['content-length'])>chatUploadLimits.maxBytes){req.resume();send(res,413,{code:'attachment_too_large'});return}
           const name=z.string().trim().min(1).max(255).refine(s=>!/[\x00-\x1f\x7f/\\]/.test(s),'Invalid filename').parse(query.get('name'))
           const mimeType=z.string().max(150).regex(/^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/).parse((req.headers['content-type']??'application/octet-stream').split(';')[0])
-          send(res,201,await runtime.chat.uploads.upload(conversationId,owner,id,{name,mimeType},req,()=>requireCurrentOperator(req)));return
+          send(res,201,await uploads.upload(conversationId,owner,id,{name,mimeType},req,()=>requireCurrentOperator(req)));return
         }
-        if(id&&req.method==='DELETE'){send(res,200,runtime.chat.uploads.remove(conversationId,owner,id));return}
+        if(id&&req.method==='DELETE'){send(res,200,uploads.remove(conversationId,owner,id));return}
         if(id&&(req.method==='GET'||req.method==='HEAD')){
-          const file=runtime.chat.uploads.download(conversationId,owner,id),preview=query.get('preview')==='1'&&!!file.previewType
+          const file=uploads.download(conversationId,owner,id),preview=query.get('preview')==='1'&&!!file.previewType
           res.writeHead(200,{'content-type':preview?file.previewType!:'application/octet-stream','content-length':file.bytes,'content-disposition':(preview?'inline':'attachment')+'; filename="attachment"; filename*=UTF-8\'\''+encodeURIComponent(file.name),'content-security-policy':"default-src 'none'; sandbox"})
           res.end(req.method==='HEAD'?undefined:readFileSync(file.path));return
         }
       }
-      const match=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/(assistants|model|messages|events|cancel|pause|resume|files|memory|reactions|schedules|context|team-context|references|planning|task-detail|task-acceptance|close-expired-review|approval-history|approvals|decisions|file-reviews))?$/)
+      const match=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/(checkpoints|checkpoint-origin|assistants|model|messages|events|cancel|pause|resume|files|memory|reactions|schedules|goals|experience|context|team-context|references|planning|task-detail|task-acceptance|close-expired-review|approval-history|approvals|decisions|harness-cards|system-permissions|file-reviews))?$/)
       if(match){
         const id=match[1]!,action=match[2]
+        if (action==='system-permissions' && req.method==='POST') {
+          if (!localDesktop) { send(res,403,{code:'local_host_required'});return }
+          const input=z.strictObject({id:z.string().uuid(),action:z.enum(['open','check','deny'])}).parse(await operatorBody(req))
+          send(res,200,await runtime.chat.systemPermission(id,owner,input.id,input.action,()=>requireCurrentOperator(req)))
+          return
+        }
+        if(action==='checkpoints'){
+          const point=z.string().min(3).max(640)
+          if(req.method==='GET'){
+            send(res,200,runtime.chat.checkpoints(id,owner,point.optional().parse(query.get('before')??undefined)));return
+          }
+          if(req.method==='POST'){
+            const input=z.object({point,operationId:z.string().uuid()}).strict().parse(await operatorBody(req))
+            send(res,201,await runtime.chat.forkCheckpoint(id,owner,input.point,input.operationId));return
+          }
+        }
+        if(action==='checkpoint-origin'&&req.method==='GET'){send(res,200,runtime.chat.checkpointOrigin(id,owner));return}
         if(action==='assistants'&&req.method==='POST'){
           const input=z.object({runId:z.string().min(1).max(600),jobId:z.string().min(1).max(200)}).strict().parse(await operatorBody(req))
           send(res,200,await runtime.chat.stopAssistant(id,owner,input.runId,input.jobId));return
         }
         if(action==='model'&&req.method==='GET'){send(res,200,runtime.chat.directModels(id,owner));return}
         if(action==='model'&&req.method==='POST'){
-          const choice=z.object({backendId:z.string().min(1).max(100),model:z.string().trim().min(1).max(300).optional()}).strict().parse(await operatorBody(req))
-          send(res,200,runtime.chat.chooseDirectModel(id,owner,choice));return
+          send(res,200,await chooseModel(id));return
         }
         if(action==='approval-history'&&req.method==='GET'){
           const item=z.string().min(1).max(500),selected=query.get('item')
@@ -859,7 +1221,13 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           const search=z.string().trim().max(120).optional().parse(query.get('q')??undefined)
           send(res,200,runtime.chat.approvalHistory(id,owner,cursor,{query:search,result}));return
         }
-        if(action==='team-context'&&req.method==='GET'){send(res,200,runtime.chat.teamContext(id,owner));return}
+        if(action==='team-context'&&req.method==='GET'){
+          const run=z.string().min(1).max(600).optional().parse(query.get('run')??undefined)
+          if (run && query.get('timeline') === '1') {
+            send(res,200,runtime.chat.timelineContext(id,owner,run));return
+          }
+          send(res,200,runtime.chat.teamContext(id,owner,run));return
+        }
         if(action==='references'&&req.method==='GET'){
           const search=z.string().trim().max(200).parse(query.get('q')??'')
           send(res,200,runtime.chat.references(id,owner,search));return
@@ -883,7 +1251,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           const input=z.object({ticketId:z.string().min(1).max(500),reviewId:z.string().min(1).max(500)}).strict().parse(await operatorBody(req))
           send(res,200,await runtime.chat.closeExpiredReview(id,owner,input.ticketId,input.reviewId));return
         }
-        if(action==='context'&&req.method==='GET'){send(res,200,runtime.chat.contextUsage(id,owner,query.get('activity')??undefined));return}
+        if(action==='context'&&req.method==='GET'){send(res,200,await runtime.chat.contextUsageWithCatalog(id,owner,query.get('activity')??undefined));return}
         if(action==='file-reviews'){
           const messageId=z.string().min(1).max(500)
           if(req.method==='GET'){send(res,200,runtime.chat.fileReviewText(id,owner,messageId.parse(query.get('message'))));return}
@@ -904,6 +1272,28 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           if('action' in input){send(res,200,runtime.chat.decide(id,owner,input));return}
           send(res,202,runtime.chat.answerDecision(id,owner,input.messageId,input.answer,input.locale,input.timeZone));return
         }
+        if(action==='harness-cards'&&req.method==='POST'){
+          const input=z.object({runId:z.string().min(1).max(500),id:z.string().regex(/^[0-9a-f]{64}$/),kind:z.enum(['question','approval']),answer:z.string().trim().min(1).max(8000).optional(),decision:z.enum(['allow','deny']).optional()}).strict().parse(await operatorBody(req))
+          send(res,200,runtime.chat.answerHarnessCard(id,owner,input));return
+        }
+        if(action==='experience'&&req.method==='GET'){
+          send(res,200,{library:runtime.chat.roppos.memory.experience.view(owner,id)});return
+        }
+        if(action==='experience'&&req.method==='PATCH'){
+          const input=await operatorBody(req)
+          send(res,200,{library:runtime.chat.roppos.memory.experience.control(owner,id,input)});return
+        }
+        if(action==='goals'&&req.method==='GET'){
+          send(res,200,{goals:runtime.chat.personalGoals.list(owner,id),observations:runtime.chat.personalGoals.options(owner,id)});return
+        }
+        if(action==='goals'&&req.method==='PATCH'){
+          const input=observationControl.parse(await operatorBody(req))
+          send(res,200,await runtime.chat.personalGoals.configure(owner,id,input));return
+        }
+        if(action==='goals'&&req.method==='POST'){
+          const {goalId,...input}=goalControl.extend({goalId:z.string().uuid()}).parse(await operatorBody(req))
+          send(res,200,await runtime.chat.personalGoals.control(owner,id,goalId,input));return
+        }
         if(action==='schedules'&&req.method==='PATCH'){
           const input=chatScheduleChange.parse(await body(req))
           send(res,200,runtime.chat.changeSchedule(id,owner,input));return
@@ -914,15 +1304,25 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           send(res,200,runtime.chat.memory(id,owner,input));return
         }
         if(!action&&req.method==='PATCH'){
-          const patch=z.object({title:z.string().trim().min(1).max(100).optional(),archived:z.boolean().optional()}).strict().parse(await body(req))
+          const patch=z.object({title:z.string().trim().min(1).max(100).optional(),archived:z.boolean().optional(),appearance:roppoAssistantCreate.shape.appearance.optional()}).strict().parse(await body(req))
           send(res,200,runtime.chat.update(id,owner,patch));return
+        }
+        if(!action&&req.method==='DELETE'){
+          send(res,200,runtime.chat.delete(id,owner));return
         }
         if((!action||action==='messages')&&req.method==='GET'){
           const before=query.has('before')?z.coerce.number().int().positive().parse(query.get('before')):undefined
           const participant=query.has('participant')?z.string().min(1).max(300).parse(query.get('participant')):undefined
           const around=query.has('around')?z.string().min(1).max(500).parse(query.get('around')):undefined
           const decisionsFrom=query.has('decisionsFrom')?z.coerce.number().int().positive().parse(query.get('decisionsFrom')):undefined
-          send(res,200,runtime.chat.view(id,owner,before,participant,around,query.get('run')||undefined,decisionsFrom,query.get('withPending')==='1'));return
+          const toolCommands=query.get('toolCommands')==='1'
+          if(toolCommands)res.setHeader('cache-control','private, no-store')
+          const view=runtime.chat.view(id,owner,before,participant,around,query.get('run')||undefined,decisionsFrom,query.get('withPending')==='1',toolCommands)
+          if (!localDesktop) delete view.systemPermissions
+          if(query.get('workspacePreview')==='1')
+            send(res,200,{...view,conversation:{...view.conversation,preview:runtime.chat.workspacePreview(id,owner)}})
+          else send(res,200,view)
+          return
         }
         if(action==='files'&&req.method==='GET'){
           const input=z.object({ticket:z.string().min(1).optional(),path:z.string().max(1800).optional(),kind:z.enum(['directory','files']).optional(),offset:z.coerce.number().int().nonnegative().optional(),cursor:z.string().uuid().optional()}).strict().parse(Object.fromEntries(query))
@@ -933,16 +1333,18 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           send(res,200,runtime.chat.react(id,owner,input));return
         }
         if(action==='messages'&&req.method==='POST'){
-          const input=z.object({allowSubagents:z.literal(true).optional(),text:z.string().trim().max(messageCharacters),quote:z.object({messageId:z.string().min(1).max(500),excerpt:z.string().trim().min(1).max(8000).optional()}).strict().optional(),attachments:z.array(z.string().uuid()).max(chatUploadLimits.maxFiles).optional(),clientMessageId:z.string().uuid(),skillId:z.string().regex(/^[A-Za-z0-9_-]{28}$/).optional(),startPlan:z.literal(true).optional(),planningId:z.string().uuid().optional(),timeZone:chatTimeZone,openingLocale:z.enum(['en','zh-CN']).optional(),locale:z.string().min(2).max(100).refine(value=>{try{return Intl.getCanonicalLocales(value).length===1}catch{return false}},'Invalid language tag').optional()}).strict().parse(await body(req))
-          send(res,202,runtime.chat.send(id,owner,input,(skillId,project)=>library.chatSkill(runtime,endpoint,project,skillId)));return
+          const input=z.object({teamTemplate:z.string().optional(),resumeAssistantId:z.string().uuid().optional(),allowSubagents:z.literal(true).optional(),text:z.string().trim().max(messageCharacters),quote:z.object({messageId:z.string().min(1).max(500),excerpt:z.string().trim().min(1).max(8000).optional()}).strict().optional(),attachments:z.array(z.string().uuid()).max(chatUploadLimits.maxFiles).optional(),clientMessageId:z.string().uuid(),skillId:z.string().regex(/^[A-Za-z0-9_-]{28}$/).optional(),startPlan:z.literal(true).optional(),planningId:z.string().uuid().optional(),timeZone:chatTimeZone,openingLocale:z.enum(['en','zh-CN']).optional(),locale:z.string().min(2).max(100).refine(value=>{try{return Intl.getCanonicalLocales(value).length===1}catch{return false}},'Invalid language tag').optional()}).strict().parse(await body(req))
+          send(res,202,runtime.chat.send(id,owner,{...input,...(localDesktop&&{localUi:true as const})},
+            (skillId,project)=>library.chatSkill(runtime,endpoint,project,skillId)));return
         }
         if((action==='pause'||action==='resume')&&req.method==='POST'){
           const input=z.object({runId:z.string().min(1).max(500)}).strict().parse(await operatorBody(req))
           send(res,200,runtime.chat.controlPendingWork(id,owner,input.runId,action));return
         }
         if(action==='cancel'&&req.method==='POST'){
-          const input=z.object({runId:z.string().min(1).max(500)}).strict().parse(await body(req))
-          send(res,200,await runtime.chat.cancel(id,owner,input.runId));return
+          const input=z.union([z.object({runId:z.string().min(1).max(500)}).strict(),
+            z.object({clientMessageId:z.string().uuid()}).strict()]).parse(await body(req))
+          send(res,200,'runId' in input ? await runtime.chat.cancel(id,owner,input.runId) : await runtime.chat.cancelMessage(id,owner,input.clientMessageId));return
         }
         if(action==='events'&&req.method==='GET'){
           runtime.chat.revision(id,owner)
@@ -966,7 +1368,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       send(res,404,{code:'not_found'});return
     }
     if(req.method==='POST'&&path==='/integrations/cli-mcp'){send(res,200,cliMcpPreview(await operatorBody(req),homedir(),workerProfiles(runtime.config).map(w=>w.id)));return}
-    if(req.method==='GET'&&path==='/integrations'){send(res,200,{adapters:runtime.sourceRegistry.catalog(),sources:runtime.config.sources.map(s=>({id:s.id,kind:s.kind,enabled:s.enabled,capabilities:s.capabilities})),tools:runtime.toolConnections.configured()});return}
+    if(req.method==='GET'&&path==='/integrations'){send(res,200,{adapters:runtime.sourceRegistry.catalog(),sources:runtime.config.sources.map(s=>({id:s.id,kind:s.kind,enabled:s.enabled,capabilities:s.capabilities})),tools:configuredConnections(runtime.config.toolConnections)});return}
     if(req.method==='POST'&&path==='/workers'){send(res,200,await runtime.manager.call(await body(req)));return}
     if(req.method==='GET'&&path==='/workers'){send(res,200,runtime.manager.list());return}
     if(req.method==='GET'&&path==='/subscription/accounts'){send(res,200,runtime.subscriptions.list());return}
@@ -1011,6 +1413,20 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     if(req.method==='POST'&&path==='/entry-setup/plan'){send(res,200,entries.plan(await body(req)));return}
     if(req.method==='POST'&&path==='/entry-setup/model/plan'){send(res,200,onboarding.connectionPlan(await body(req)));return}
     if(req.method==='POST'&&path==='/entry-setup/model/check'){const input=z.object({id:z.string().uuid()}).strict().parse(await body(req));send(res,200,await onboarding.check(input.id));return}
+    const routerAction=/^\/model-connections\/openrouter\/(start|status|models|plan|cancel)$/.exec(path)
+    if(req.method==='POST'&&routerAction){
+      if(!browserOperator||req.headers.origin!==requestOrigin)throw new OnboardingError('browser_required','请在已登录的 Roppo 浏览器中授权。',403)
+      const input=await operatorBody(req)
+      const owner=account.status(req).user?.id??'local-operator'
+      send(res,200,await openRouterSetup.handle(routerAction[1]!,req,res,requestOrigin,owner,input));return
+    }
+    if(req.method==='POST'&&path==='/model-connections/opencode/test'){
+      send(res,200,await onboarding.testLocalOpenCode(await operatorBody(req)));return
+    }
+    if(req.method==='POST'&&path==='/model-connections/remove'){
+      const input=await operatorBody(req)
+      send(res,200,removeModelConnection(runtime,input));return
+    }
     if(req.method==='POST'&&path==='/model-connections/check'){send(res,200,await onboarding.checkConnection(await body(req)));return}
     if(req.method==='POST'&&path==='/model-connections/models'){send(res,200,await onboarding.models(await body(req)));return}
     if(req.method==='GET'&&path==='/model-connections/capabilities'){
@@ -1098,6 +1514,14 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     }
     if(path==='/agent-persona'&&req.method==='GET'){send(res,200,personaFiles(runtime,Object.fromEntries(new URL(req.url!,'http://localhost').searchParams)));return}
     if(path==='/agent-persona'&&req.method==='POST'){send(res,200,importPersonaFile(runtime,await body(req)));return}
+    if(req.method==='POST'&&(path==='/api/settings/mcp'||path==='/api/settings/mcp/check'||path==='/api/settings/mcp/discover'||path==='/api/settings/mcp/remove')){
+      if(!localDesktop||!browserOperator){send(res,403,{code:'local_host_required',error:'在本机已登录的浏览器中管理 MCP 连接。'});return}
+      const input=await operatorBody(req)
+      const result=path.endsWith('/check')?await checkMcpConnection(runtime,input)
+        :path.endsWith('/discover')?await discoverMcpConnection(runtime,input)
+        :path.endsWith('/remove')?removeMcpConnection(runtime,input):editMcpConnection(runtime,input)
+      send(res,200,result);return
+    }
     if(req.method==='GET'&&path==='/settings'){send(res,200,{current:runtime.settings.current(),history:runtime.settings.history()});return}
     if(req.method==='POST'&&path==='/settings'){
       const input=z.object({revision:z.number().int(),patch:z.unknown()}).strict().parse(await body(req))
@@ -1130,7 +1554,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       send(res,200,context);return
     }
     if (req.method === 'GET' && path === '/status') {
-      const client=String(req.headers['x-agenthub-client']??''),bridge=String(req.headers['x-agenthub-bridge']??''),query=new URL(req.url!,'http://localhost').searchParams
+      const client=String(req.headers['x-roppo-client']??req.headers['x-agenthub-client']??''),bridge=String(req.headers['x-roppo-bridge']??req.headers['x-agenthub-bridge']??''),query=new URL(req.url!,'http://localhost').searchParams
       const filter=z.object({discussion:z.string().min(1).max(300).optional(),requestId:z.string().min(1).max(200).optional()}).strict().parse(Object.fromEntries(['discussion','requestId'].filter(k=>query.has(k)).map(k=>[k,query.get(k)])))
       const bridgeClient=clientIds.includes(client as any)
       if(!bridgeClient&&!filter.discussion&&!filter.requestId){send(res,200,runtime.status());return}
@@ -1149,15 +1573,15 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       const input=z.object({text:z.string().min(1).max(messageCharacters),discussion:z.string().min(1).max(300).optional(),requestId:z.string().min(1).max(200).optional()}).strict().parse(await body(req))
       const source=runtime.config.sources.find(s=>s.kind==='local'&&s.enabled);if(!source)throw new OnboardingError('local_entry_missing','Add a local operator source before connecting a client.')
       const discussion=input.discussion??randomUUID(),requestId=input.requestId??randomUUID(),result=runtime.receive(source.id,source.allowedActors[0]!,{id:requestId,thread:discussion,text:input.text,addressed:true}) as any
-      const client=String(req.headers['x-agenthub-client']??''),bridge=String(req.headers['x-agenthub-bridge']??'').slice(0,100);if(clientIds.includes(client as any))runtime.store.put('entry-client-event',result.triggerId,{client,bridge,at:Date.now()})
+      const client=String(req.headers['x-roppo-client']??req.headers['x-agenthub-client']??''),bridge=String(req.headers['x-roppo-bridge']??req.headers['x-agenthub-bridge']??'').slice(0,100);if(clientIds.includes(client as any))runtime.store.put('entry-client-event',result.triggerId,{client,bridge,at:Date.now()})
       send(res,202,{...result,discussion,requestId,next:{tool:'agent_status',arguments:{discussion,requestId}}});return
     }
     if (req.method === 'POST' && path === '/send') {
       const input = z.object({ source: z.string(), event: incomingSchema }).strict().parse(await body(req))
       const source = runtime.sources.get(input.source)
       if (!source || source.config.kind !== 'local') throw new Error('Use the authenticated connector for external events')
-      const result=runtime.receive(input.source, source.config.allowedActors[0]!, input.event) as any,client=String(req.headers['x-agenthub-client']??'')
-      if(clientIds.includes(client as any))runtime.store.put('entry-client-event',result.triggerId,{client,bridge:String(req.headers['x-agenthub-bridge']??'').slice(0,100),at:Date.now()})
+      const result=runtime.receive(input.source, source.config.allowedActors[0]!, input.event) as any,client=String(req.headers['x-roppo-client']??req.headers['x-agenthub-client']??'')
+      if(clientIds.includes(client as any))runtime.store.put('entry-client-event',result.triggerId,{client,bridge:String(req.headers['x-roppo-bridge']??req.headers['x-agenthub-bridge']??'').slice(0,100),at:Date.now()})
       send(res, 202, result)
       return
     }
@@ -1188,7 +1612,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
   runtime.endpoint='http://'+(runtime.config.http?.listenHost==='::1'?'[::1]':'127.0.0.1')+':'+address.port
   endpoint=runtime.endpoint
   sessions.bindOrigin(runtime.config.http?.publicOrigin??endpoint)
-  try{atomicPrivateFile(connectionFile,JSON.stringify({application:'agent-hub',version:1,url:endpoint,accessToken:token},null,2)+'\n')}catch(error){await new Promise<void>(r=>server.close(()=>r()));throw error}
+  try{atomicPrivateFile(connectionFile,JSON.stringify({application:'roppo',version:1,url:endpoint,accessToken:token},null,2)+'\n')}catch(error){await new Promise<void>(r=>server.close(()=>r()));throw error}
   try{delegationServer=runtime.delegation.enabled?await serveDelegation(runtime.delegation,runtime.delegation.preferredPort):undefined}catch(error){await new Promise<void>(resolve=>server.close(()=>resolve()));await runtime.close();throw error}
   runtime.start()
   async function closeRuntime(){

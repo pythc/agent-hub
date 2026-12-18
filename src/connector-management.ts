@@ -1,6 +1,7 @@
 import {connectorResourceAccess,supportsConnectorResourceControls} from './connector-resource-access.ts'
 import {managedConnections} from './managed-config.ts'
-import {sourceDeployment} from './connector-config.ts'
+import {configuredConnections} from './connector-records.ts'
+import {directConnectionEnabled,sourceDeployment} from './connector-config.ts'
 import {ProcessSource} from './plugin-process.ts'
 import {FeishuSource} from '../plugins/feishu/feishu.ts'
 import {randomUUID,randomBytes,createHmac} from 'node:crypto'
@@ -180,7 +181,7 @@ export class ConnectorManagement {
   const managementScopes=new Map(host.store.list<ManagementScope>('management-scope').map(scope=>[scope.id,scope]))
   const entries=host.scopes.bindings()
   const diagnostics=host.store.list<ConnectorDiagnostic>('connector-diagnostic').map(record=>{const safe=this.publicRecord(record);return safe.status==='running'&&!this.active.has(safe.id)?{...safe,status:'interrupted' as const,code:'probe_interrupted'}:safe})
-  return {revision:current,definitions,github:host.github.snapshot(),officeApps:host.officeMcp.inventory(),instances:host.config.sources.filter(s=>!['local','delegation'].includes(s.kind)).map(config=>{
+  return {revision:current,definitions,github:{...host.github.snapshot(),oauthConfigured:!!host.github.oauth.clientId()},officeApps:host.officeMcp.inventory(),instances:host.config.sources.filter(s=>!['local','delegation'].includes(s.kind)).map(config=>{
    const definition=this.definition(config.kind),scopes=host.sourceRegistry.scopes(config)??(definition.scopesPath?pointer(config,definition.scopesPath):[])??[]
    const records=diagnostics.filter(d=>d.sourceId===config.id)
    const layers=Object.fromEntries((['configuration','reachable','authentication','capabilities'] as const).map(level=>{
@@ -204,7 +205,10 @@ export class ConnectorManagement {
    return {capabilityMatrix,resourceAccessControls:supportsConnectorResourceControls(config.kind)&&config.enabled&&config.capabilities.resources,repairAvailable:this.repairAvailable(config),id:config.id,kind:config.kind,label:config.label??definition.label,enabled:config.enabled,configured:this.configured(config),scopeCount:Array.isArray(scopes)?scopes.length:0,
     ...(config.options.officePairing===true?{officeManaged:true,liveStatus:host.store.get<{status:string}>('source-live',config.id)?.status,
       observedGroups:config.listenScopes?.filter(id=>host.store.get('office-group-observed',config.id+':'+id)).length??0}:{}),capabilities:config.capabilities,layers,realCall:{status:'not_tested' as const},deliveryEvidence:connectorDeliveryEvidence(host.store,config,current),credentialReferences:Object.values(definition.credentials).filter(path=>typeof pointer(config,path)==='string').map(path=>({field:definition.setup?.fields.find(f=>fieldPath(definition,f)===path)?.label??'Credential',available:credentialPresent(String(pointer(config,path)))}))}
-  }),tools:host.toolConnections.configured().map(({id,label,enabled,transport,allowedTools})=>({id,label,enabled,transport,toolCount:allowedTools.length,authorization:enabled?'requires_worker_and_task' as const:'disabled' as const,verification:'not_tested' as const})),diagnostics:diagnostics.slice(-100)}
+  }),tools:configuredConnections(host.config.toolConnections).map(({id,label,enabled,transport,allowedTools})=>({
+    id,label,enabled,transport,toolCount:allowedTools.length,verification:'not_tested' as const,
+    authorization:!enabled?'disabled' as const:directConnectionEnabled(host.config,id)?'requires_direct_or_worker_grant' as const:'requires_worker_and_task' as const,
+  })),diagnostics:diagnostics.slice(-100)}
  }
  /** Secret values stay in this host-only return value. The server passes them
   * directly to Onboarding.sourcePlan and returns only its reviewed plan. */
@@ -226,7 +230,7 @@ export class ConnectorManagement {
     if(input.fields[field.name]!==undefined)throw invalid(field.name,'unsupported_field')
     const secret=input.credentials[field.name]
     if(!secret){if(field.required&&!(original&&typeof pointer(original,path)==='string'))throw invalid(field.name,'required');continue}
-    const name=input.credentialMode==='environment'?secret:'AGENTHUB_SETUP_CONNECTOR_'+randomUUID().replaceAll('-','').toUpperCase()
+    const name=input.credentialMode==='environment'?secret:'ROPPO_SETUP_CONNECTOR_'+randomUUID().replaceAll('-','').toUpperCase()
     if(!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))throw invalid(field.name,'invalid_environment_reference')
     if(input.credentialMode==='value')credentials[name]=secret
     setField(draft,path,name)

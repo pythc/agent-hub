@@ -1,0 +1,195 @@
+.roppo-markdown {
+  --markdown-line: var(--border-card);
+  --markdown-surface: var(--bg-sidebar);
+  --markdown-muted: var(--text-secondary);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.user-bubble .roppo-markdown {
+  --markdown-line: rgb(255 255 255 / 22%);
+  --markdown-surface: rgb(255 255 255 / 10%);
+  --markdown-muted: rgb(255 255 255 / 78%);
+}
+
+.user-bubble .roppo-markdown p,
+.roppo-room__text .roppo-markdown p {
+  white-space: pre-line;
+}
+
+.roppo-markdown > * + * {
+  margin-block-start: 0.72em;
+}
+
+.roppo-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+}
+
+.roppo-markdown :is(h1, h2, h3, h4, h5, h6):not(:first-child) {
+  margin-block-start: 1em;
+}
+
+.roppo-markdown :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-block-start: 0.42em;
+}
+
+.roppo-markdown h1 { font-size: 1.34em; }
+.roppo-markdown h2 { font-size: 1.2em; }
+.roppo-markdown h3 { font-size: 1.08em; }
+.roppo-markdown :is(h4, h5, h6) { font-size: 1em; }
+.roppo-markdown strong { font-weight: 650; }
+
+.roppo-markdown :is(ul, ol) {
+  padding-inline-start: 1.45em;
+}
+
+.roppo-markdown li + li {
+  margin-block-start: 0.16em;
+}
+
+.roppo-markdown li > * + * {
+  margin-block-start: 0.3em;
+}
+
+.roppo-markdown .task-list-item {
+  list-style: none;
+}
+
+.roppo-markdown .task-list-item > input,
+.roppo-markdown .task-list-item > p > input {
+  margin-inline-start: -1.25em;
+  margin-inline-end: 0.32em;
+  vertical-align: -0.05em;
+  accent-color: var(--text-primary);
+}
+
+.roppo-markdown blockquote {
+  padding-inline-start: 0.8em;
+  border-inline-start: 2px solid var(--markdown-line);
+  color: var(--markdown-muted);
+}
+
+.roppo-markdown blockquote > * + * {
+  margin-block-start: 0.55em;
+}
+
+.roppo-markdown hr {
+  border: 0;
+  border-block-start: 1px solid var(--markdown-line);
+}
+
+.roppo-markdown code {
+  font: 0.88em/1.6 var(--roppo-font-mono);
+  letter-spacing: 0;
+}
+
+.roppo-markdown :not(pre) > code {
+  padding: 0.08em 0.32em;
+  border-radius: 4px;
+  background: var(--markdown-surface);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.roppo-markdown :is(.roppo-markdown__code, .roppo-markdown__table) {
+  max-inline-size: 100%;
+  border: 1px solid var(--markdown-line);
+  border-radius: 9px;
+}
+
+.roppo-markdown__code {
+  background: var(--markdown-surface);
+}
+
+.roppo-markdown__code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-block-size: 30px;
+  padding-inline: 12px 6px;
+  border-block-end: 1px solid var(--markdown-line);
+  color: var(--markdown-muted);
+  font-size: 11px;
+}
+
+.roppo-markdown__code-header .copy-button {
+  flex: none;
+}
+
+.user-bubble .roppo-markdown__code-header .copy-button[data-state='idle'] {
+  color: var(--markdown-muted);
+}
+
+.user-bubble .roppo-markdown__code-header .copy-button:hover {
+  background: var(--markdown-surface);
+}
+
+.roppo-markdown pre {
+  padding: 9px 12px;
+  white-space: pre;
+  overflow-wrap: normal;
+  line-height: 1.6;
+}
+
+.roppo-markdown :is(pre, .roppo-markdown__table, .katex-display) {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.roppo-markdown :is(pre, .roppo-markdown__table, .copy-button):focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+.roppo-markdown table {
+  inline-size: max-content;
+  min-inline-size: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: 0.9em;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.roppo-markdown th,
+.roppo-markdown td {
+  max-inline-size: 28ch;
+  padding: 0.5em 0.8em;
+  border-block-end: 1px solid var(--markdown-line);
+  vertical-align: top;
+}
+
+.roppo-markdown th {
+  font-weight: 650;
+  background: var(--markdown-surface);
+  text-align: inherit;
+}
+
+.roppo-markdown tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.roppo-markdown .katex-display {
+  margin-block: 0.55em;
+  padding-block: 0.2em;
+  overflow-y: hidden;
+}
+
+.roppo-markdown .katex-display > .katex {
+  inline-size: max-content;
+  min-inline-size: 100%;
+}
+
+.roppo-markdown__image {
+  max-inline-size: 100%;
+  block-size: auto;
+  border-radius: 8px;
+  vertical-align: middle;
+}

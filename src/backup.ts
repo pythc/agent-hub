@@ -9,7 +9,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import {readRevocations} from './router-memory.ts'
 import {configSchema,type Config} from './config.ts'
 import {managedFiles,recoverManagedFiles,prepareManagedFiles,validateManagedSnapshot,atomicPrivateFile} from './managed-config.ts'
-import {DIRECT_CHAT_DB_SCHEMA,MAX_DB_SCHEMA,GOAL_UPDATE_SOURCES_DB_SCHEMA,WORKFLOW_COMMITMENTS_DB_SCHEMA,WEBHOOK_REHEARSAL_DB_SCHEMA,GOAL_REPLACEMENT_DB_SCHEMA,ASYNC_WORKER_DB_SCHEMA,WORKER_INQUIRY_DB_SCHEMA,CHAT_RESULT_REVIEW_DB_SCHEMA,CHAT_INTERJECTION_DB_SCHEMA} from './store.ts'
+import {TEAM_RECOVERY_DB_SCHEMA,ROPPO_EXPERIENCE_DB_SCHEMA,DIRECT_CHAT_DB_SCHEMA,ROPPO_CHAT_DB_SCHEMA,MAX_DB_SCHEMA,GOAL_UPDATE_SOURCES_DB_SCHEMA,WORKFLOW_COMMITMENTS_DB_SCHEMA,WEBHOOK_REHEARSAL_DB_SCHEMA,GOAL_REPLACEMENT_DB_SCHEMA,ASYNC_WORKER_DB_SCHEMA,WORKER_INQUIRY_DB_SCHEMA,CHAT_RESULT_REVIEW_DB_SCHEMA,CHAT_INTERJECTION_DB_SCHEMA} from './store.ts'
 const hash=(path:string)=>createHash('sha256').update(readFileSync(path)).digest('hex')
 const digest=(text:string)=>createHash('sha256').update(text).digest('hex')
 function captureManaged(state:string){const files=managedFiles(state);if(existsSync(files.journal))throw Error('Setup is changing; retry backup after configuration recovery');return {connections:existsSync(files.connections)?readFileSync(files.connections,'utf8'):undefined,secrets:existsSync(files.secrets)?readFileSync(files.secrets,'utf8'):undefined}}
@@ -50,7 +50,7 @@ export async function backupState(config:Config,destination:string,options:{hist
  const hashes:Record<string,string>={}
  for(const name of ['connections','secrets'] as const)if(managed[name]!==undefined){atomicPrivateFile(join(directory,'setup',name==='connections'?'connections.json':'credentials.json'),managed[name]!);hashes[name]=digest(managed[name]!)}
  const ledger=readRevocations(config.stateDir);if(ledger.length)atomicPrivateFile(join(directory,'memory-revocations.jsonl'),ledger.map(r=>JSON.stringify(r)).join('\n')+'\n')
- const manifest={format:1,history,...(projectFiles?{projectFiles}:{}),...(delegationIdentity?{delegationIdentity}:{}),application:'0.10.0',...(ledger.length?{revocations:hash(join(directory,'memory-revocations.jsonl'))}:{}),schema,at:new Date().toISOString(),sha256:hash(target),...(Object.keys(hashes).length?{managed:hashes}:{})}
+ const manifest={format:1,history,...(projectFiles?{projectFiles}:{}),...(delegationIdentity?{delegationIdentity}:{}),application:'0.11.0',...(ledger.length?{revocations:hash(join(directory,'memory-revocations.jsonl'))}:{}),schema,at:new Date().toISOString(),sha256:hash(target),...(Object.keys(hashes).length?{managed:hashes}:{})}
  writeFileSync(join(directory,'manifest.json'),JSON.stringify(manifest,null,2)+'\n',{mode:0o600})
  writeFileSync(join(directory,'config.json'),JSON.stringify(effective??config,null,2)+'\n',{mode:0o600})
  return {directory,...manifest}
@@ -99,6 +99,15 @@ export async function restoreState(config:Config,directory:string){
    const live=new DatabaseSync(currentPath,{readOnly:true}),old=new DatabaseSync(join(directory,'state.sqlite'),{readOnly:true})
    try{
     const liveSchema=Number(live.prepare('PRAGMA user_version').get()!.user_version)
+    if(liveSchema>=TEAM_RECOVERY_DB_SCHEMA&&verified.schema<TEAM_RECOVERY_DB_SCHEMA)
+      throw Error('Older backup cannot preserve team approvals, effect receipts and delivery versions')
+    if(liveSchema>=ROPPO_EXPERIENCE_DB_SCHEMA&&verified.schema<ROPPO_EXPERIENCE_DB_SCHEMA)
+      throw Error('Older backup cannot preserve the experience controls and private method versions')
+    if(liveSchema>=ROPPO_CHAT_DB_SCHEMA){
+     const roppoState=(db:DatabaseSync)=>db.prepare("SELECT kind,id,body FROM records WHERE kind LIKE 'chat-roppo-%' ORDER BY kind,id").all()
+     if(verified.schema<ROPPO_CHAT_DB_SCHEMA||JSON.stringify(roppoState(live))!==JSON.stringify(roppoState(old)))
+      throw Error('Roppo rooms, delivery receipts or model sessions advanced after backup; reconcile before restore')
+    }
     if(liveSchema>=DIRECT_CHAT_DB_SCHEMA){
      if(verified.schema<DIRECT_CHAT_DB_SCHEMA)throw Error('Downgrade cannot preserve direct Chat sessions and grants')
      const directState=(db:DatabaseSync)=>db.prepare(`WITH directRuns AS

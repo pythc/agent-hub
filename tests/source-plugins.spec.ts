@@ -15,14 +15,14 @@ import {GithubSource} from '../src/connectors/github.ts'
 import {FeishuSource} from '../src/connectors/feishu.ts'
 const roots:string[]=[],hosts:Runtime[]=[],servers:Server[]=[]
 const plugin=fileURLToPath(new URL('../examples/plugins/team-events.ts',import.meta.url))
-afterEach(async()=>{for(const server of servers.splice(0)){server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()))}for(const h of hosts.splice(0))await h.close();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true});delete process.env.AGENTHUB_EVENT_FIXTURE_TOKEN})
+afterEach(async()=>{for(const server of servers.splice(0)){server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()))}for(const h of hosts.splice(0))await h.close();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true});delete process.env.ROPPO_EVENT_FIXTURE_TOKEN})
 function configuration(extra:Record<string,unknown>={}){
  const root=mkdtempSync(join(tmpdir(),'source-plugin-'));roots.push(root)
- return configSchema.parse({stateDir:join(root,'state'),port:0,work:{sandboxDriver:'disabled'},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['alice']},{id:'team',kind:'team-events',cwd:root,allowedActors:['alice'],options:{tenant:'acme'},tokenEnv:'AGENTHUB_EVENT_FIXTURE_TOKEN',workspace:{mode:'source'}}],sourcePlugins:[{module:plugin}],...extra})
+ return configSchema.parse({stateDir:join(root,'state'),port:0,work:{sandboxDriver:'disabled'},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['alice']},{id:'team',kind:'team-events',cwd:root,allowedActors:['alice'],options:{tenant:'acme'},tokenEnv:'ROPPO_EVENT_FIXTURE_TOKEN',workspace:{mode:'source'}}],sourcePlugins:[{module:plugin}],...extra})
 }
 const quiet:Model={async run(){throw Error('No model execution expected')}}
 async function host(config=configuration(),model=quiet){const h=await Runtime.create(config,{model});hosts.push(h);return h}
-async function endpoint(h:Runtime){process.env.AGENTHUB_EVENT_FIXTURE_TOKEN='fixture-connector-token';const http=await serve(h);servers.push(http.server);return {http,headers:{'content-type':'application/json',authorization:'Bearer fixture-connector-token'},operator:{'content-type':'application/json',authorization:'Bearer '+readFileSync(http.tokenPath,'utf8').trim()}}}
+async function endpoint(h:Runtime){process.env.ROPPO_EVENT_FIXTURE_TOKEN='fixture-connector-token';const http=await serve(h);servers.push(http.server);return {http,headers:{'content-type':'application/json',authorization:'Bearer fixture-connector-token'},operator:{'content-type':'application/json',authorization:'Bearer '+readFileSync(http.tokenPath,'utf8').trim()}}}
 const event={id:'one',thread:'acme/topic',text:'Review this work',addressed:true,scope:'engineering',message:{id:'original-message',url:'https://example.test/thread'},attachments:[{id:'file-1',name:'requirements.txt',mimeType:'text/plain'}]}
 async function ticks(h:Runtime,done:()=>boolean){for(let i=0;i<400;i++){await h.tick();await new Promise(r=>setTimeout(r,3));if(done())return}throw Error('Contract did not settle: '+JSON.stringify({tickets:h.status().tickets.map(t=>({id:t.id,ended:t.ended,run:t.run})),routerErrors:h.status().routerErrors,deliveries:h.status().deliveries}))}
 
@@ -164,7 +164,7 @@ it('routes a plugin conversation through one Router and four Workers with actual
    }
    return {threadId,turnId,text:JSON.stringify({reply:data.kind==='worker_result'?'Router summary: evidence reviewed':''})}
   }
-  const result=await r.onTool!('superagent_tool',{connection:'docs',tool:'echo',arguments:{text:'evidence'},requestId:r.threadId?'second-read':'first-read'},'tool')
+  const result=await r.onTool!('connector_tool_call',{connection:'docs',tool:'echo',arguments:{text:'evidence'},requestId:r.threadId?'second-read':'first-read'},'tool')
   expect(result.success).toBe(true)
   return {threadId,turnId,text:JSON.stringify({state:'ready',summary:'Evidence read',reply:'PRIVATE WORKER RESULT',question:null,handbacks:[]})}
  }}

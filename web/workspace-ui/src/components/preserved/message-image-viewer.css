@@ -1,0 +1,88 @@
+.message-image-viewer {
+  --image-viewer-action-size: 42px;
+  --image-viewer-action-gap: 8px;
+  --image-viewer-action-space: calc(2 * var(--image-viewer-action-size) + var(--image-viewer-action-gap) + 10px);
+  --image-viewer-control: rgb(255 255 255 / 12%);
+  position: fixed;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: clamp(12px, 2vw, 24px);
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: #f8f8fa;
+}
+
+.message-image-viewer[open] {
+  display: grid;
+  grid-template-rows: var(--image-viewer-action-size) minmax(0, 1fr);
+  place-items: center;
+  gap: 14px;
+}
+
+.message-image-viewer::backdrop {
+  background: var(--bg-user-bubble, #19191b);
+}
+
+.message-image-viewer__header {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+
+.message-image-viewer__filename {
+  max-inline-size: min(420px, calc(100% - 2 * var(--image-viewer-action-space)));
+  overflow: hidden;
+  padding: 7px 13px;
+  border-radius: 10px;
+  background: var(--image-viewer-control);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.message-image-viewer__actions {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  display: flex;
+  gap: var(--image-viewer-action-gap);
+  pointer-events: auto;
+}
+
+.message-image-viewer__action {
+  display: grid;
+  place-items: center;
+  inline-size: var(--image-viewer-action-size);
+  block-size: var(--image-viewer-action-size);
+  border-radius: 50%;
+  background: var(--image-viewer-control);
+  color: inherit;
+}
+
+.message-image-viewer__action:hover {
+  background: rgb(255 255 255 / 20%);
+}
+
+.message-image-viewer__action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.message-image-viewer__image {
+  display: block;
+  min-block-size: 0;
+  max-inline-size: 100%;
+  max-block-size: 100%;
+  object-fit: contain;
+}

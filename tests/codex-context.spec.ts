@@ -48,9 +48,11 @@ if(m.method==='turn/start'){send({method:'item/completed',params:{threadId:'old'
 });
 `,{mode:0o700})
  const model=new CodexModel({codex:binary,effort:'medium',turnTimeoutMs:10000})
- const promise=model.run({managed:true,threadId:'old',compactBeforeTurn:true,cwd:root,instructions:'keep mandate',input:'continue',schema:{},onContextReady:()=>ready++,onOutput:o=>outputs.push(o),onTool:async()=>{tools++;return {success:true,contentItems:[]}}})
+ const compaction:string[]=[]
+ const promise=model.run({managed:true,threadId:'old',compactBeforeTurn:true,onContextCompaction:state=>compaction.push(state),cwd:root,instructions:'keep mandate',input:'continue',schema:{},onContextReady:()=>ready++,onOutput:o=>outputs.push(o),onTool:async()=>{tools++;return {success:true,contentItems:[]}}})
  if(status==='completed')expect(await promise).toEqual({threadId:'old',turnId:'task',text:'done'})
  else await expect(promise).rejects.toThrow('compaction did not complete')
+ expect(compaction).toEqual(['running',status==='completed'?'completed':'failed'])
  const calls=readFileSync(log,'utf8').trim().split('\n').map(x=>JSON.parse(x))
  expect(calls.filter(c=>c.method==='thread/resume')).toHaveLength(1);expect(calls.some(c=>c.method==='thread/start')).toBe(false)
  expect(calls.some(c=>c.method==='turn/start')).toBe(status==='completed');expect(ready).toBe(status==='completed'?1:0);expect(tools).toBe(0)
@@ -71,6 +73,32 @@ it('checkpoints new and migrated native threads, deferring migration for urgent 
  await backend.run(request);expect(calls.at(-1)?.compactBeforeTurn).toBe(false);expect(store.get<any>('native-context','new').version).toBe(nativeContextProfile)
 })
 
+
+it('refreshes the current direct prompt on legacy resume and tracks each successful update',async()=>{
+ const root=directory(),store=new Store(join(root,'state.sqlite'));stores.push(store)
+ const config=configSchema.parse({stateDir:root,sources:[{id:'local',kind:'local',allowedActors:['operator'],cwd:root}],backends:{codex:{kind:'codex',defaults:{prompt:'SHARED_TEAM_PROMPT'}}}})
+ const backend=new BackendRegistry(config,store),calls:ModelRequest[]=[]
+ vi.spyOn(CodexModel.prototype,'run').mockImplementation(async request=>{
+  calls.push(request)
+  const threadId=request.threadId??'direct-test'
+  request.onThread?.(threadId)
+  request.onContextReady?.()
+  return {threadId,turnId:'turn',text:'ok'}
+ })
+ const request:ModelRequest={managed:true,directTurn:true,role:'worker',cwd:root,instructions:'first direct policy',input:'message',schema:{}}
+ const {threadId}=await backend.run(request)
+ expect(calls.at(-1)?.instructions).toBe('first direct policy')
+ // A thread created by the previous build has no direct policy digest.
+ store.put('native-context',threadId,{version:nativeContextProfile})
+ await backend.run({...request,threadId})
+ expect(calls.at(-1)?.refreshDirectInstructions).toBe(true)
+ await backend.run({...request,threadId})
+ expect(calls.at(-1)?.refreshDirectInstructions).toBe(false)
+ await backend.run({...request,threadId,instructions:'updated direct policy'})
+ expect(calls.at(-1)?.refreshDirectInstructions).toBe(true)
+ await backend.run({...request,directTurn:false})
+ expect(calls.at(-1)?.instructions).toContain('SHARED_TEAM_PROMPT')
+})
 
 it('cancels compaction even when abort arrives before turn/started and never starts the task',async()=>{
  const root=directory(),binary=join(root,'codex'),log=join(root,'rpc.jsonl'),controller=new AbortController();let ready=0

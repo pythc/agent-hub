@@ -10,6 +10,11 @@ import {readRecoveryPackageFile} from '../src/recovery-package-cli.ts'
 const roots:string[]=[]
 afterEach(()=>{for(const r of roots.splice(0))rmSync(r,{recursive:true,force:true})})
 function sample(){return createRecoveryPackage({id:'SECRET_TASK',state:'uncertain',unknownEffects:true,observed:'SECRET_OBSERVATION',revision:42,status:{effects:{state:'unknown'},delivery:{state:'uncertain'}},recovery:{session:'unavailable',nextSafeAction:'inspect_state',checkpoints:[{stage:'tool',origin:'transition',cursor:124}],ticketId:'SECRET_TASK'}} as any)}
+it('writes 0.11 diagnostics while accepting the previous payload format',()=>{
+ const value=sample()
+ expect(value.payload.application).toBe('0.11.0')
+ expect(recoveryPackageSchema.safeParse({...value,payload:{...value.payload,application:'0.10.0'}}).success).toBe(true)
+})
 it('exports only explicit fields with fresh aliases and conservatively reconciles unknown effects',()=>{
  const value=sample(),text=JSON.stringify(value)
  expect(text).not.toMatch(/SECRET_|cursor|revision|observed/)
@@ -38,7 +43,7 @@ it('runs the standalone verifier with a broken environment-file setting and crea
  const root=mkdtempSync(join(tmpdir(),'offline-recovery-'));roots.push(root)
  const file=join(root,'diagnostic.json');writeFileSync(file,JSON.stringify(sample()))
  const script=resolve('src/recovery-package-cli.ts'),tsx=resolve('node_modules/tsx/dist/esm/index.mjs')
- const {stdout}=await promisify(execFile)(process.execPath,['--import',tsx,script,file],{cwd:root,env:{...process.env,AGENTHUB_ENV_FILE:join(root,'DO_NOT_READ_ENV'),HOME:root},timeout:20000})
+ const {stdout}=await promisify(execFile)(process.execPath,['--import',tsx,script,file],{cwd:root,env:{...process.env,ROPPO_ENV_FILE:join(root,'DO_NOT_READ_ENV'),HOME:root},timeout:20000})
  expect(JSON.parse(stdout)).toMatchObject({valid:true,restorationSupported:false,authenticity:'not_verified'})
  expect(readdirSync(root)).toEqual(['diagnostic.json'])
 })

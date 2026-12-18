@@ -17,7 +17,7 @@ async function fixture(){
  let runtime=new Runtime(configSchema.parse({stateDir:join(root,'state'),port:0,work:{sandboxDriver:'disabled',network:false},execution:{management:{enabled:true,maxWorkers:8},workers:[{id:'existing',backend:'codex'}]},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]}),{model})
  const host=await serve(runtime,{createRuntime:config=>{runtime=new Runtime(config,{model});return runtime}})
  const token=readFileSync(host.tokenPath,'utf8').trim(),headers={authorization:'Bearer '+token,origin:host.url,'content-type':'application/json'}
- cleanup.push(async()=>{host.server.closeAllConnections();await new Promise<void>(done=>host.server.close(()=>done()));await host.closeRuntime();rmSync(root,{recursive:true,force:true});for(const key of Object.keys(process.env))if(key.startsWith('AGENTHUB_SETUP_CONNECTOR_'))delete process.env[key]})
+ cleanup.push(async()=>{host.server.closeAllConnections();await new Promise<void>(done=>host.server.close(()=>done()));await host.closeRuntime();rmSync(root,{recursive:true,force:true});for(const key of Object.keys(process.env))if(key.startsWith('ROPPO_SETUP_CONNECTOR_'))delete process.env[key]})
  async function api(path:string,body?:unknown){const response=await fetch(host.url+path,{headers,...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})});return {status:response.status,body:await response.json() as any}}
  return {host,headers,api,get runtime(){return runtime}}
 }

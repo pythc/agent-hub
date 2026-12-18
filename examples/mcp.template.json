@@ -1,12 +1,12 @@
 {
   "mcpServers": {
-    "superagent": {
+    "roppo": {
       "command": "/ABSOLUTE/PATH/TO/node",
       "args": [
-        "--import", "/ABSOLUTE/PATH/TO/agent-hub/node_modules/tsx/dist/loader.mjs",
-        "/ABSOLUTE/PATH/TO/agent-hub/src/cli.ts",
+        "--import", "/ABSOLUTE/PATH/TO/roppo/node_modules/tsx/dist/loader.mjs",
+        "/ABSOLUTE/PATH/TO/roppo/src/cli.ts",
         "mcp", "http://127.0.0.1:4319",
-        "/ABSOLUTE/PATH/TO/agent-hub/.superagent/access-token"
+        "/ABSOLUTE/PATH/TO/roppo/.roppo/access-token"
       ]
     }
   }

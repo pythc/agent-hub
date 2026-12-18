@@ -25,16 +25,16 @@ export function codexRouterCommand(config:Config,launch:RouterLaunch){
   if(p.parameters&&Object.keys(p.parameters).length||p.maxSteps!==undefined||p.maxToolCalls!==undefined||p.maxOutputTokens!==undefined||p.timeoutMs!==undefined)throw Error('CLI Router supports model, effort and prompt; use the native CLI configuration for other frontend parameters')
   if(p.tools&&(p.tools.length!==1||p.tools[0]!=='worker_manage'))throw Error('CLI Router supports only worker_manage in its allowed tools')
  }
- const bridge=clientConfig({client:'codex',url:launch.url,tokenFile:launch.tokenFile,name:'agenthub-router',tagged:true})
+ const bridge=clientConfig({client:'codex',url:launch.url,tokenFile:launch.tokenFile,name:'roppo-router',tagged:true})
  const args=[...(definition.args??[]),'exec','--ignore-user-config','--skip-git-repo-check','--approve-for-me','--model',model]
  const set=(key:string,value:unknown)=>args.push('-c',key+'='+JSON.stringify(value))
  if(effort!==null)set('model_reasoning_effort',effort)
  set('approval_policy','on-request');set('approvals_reviewer','auto_review')
- set('mcp_servers.agenthub-router.command',bridge.server.command);set('mcp_servers.agenthub-router.args',bridge.server.args)
- set('mcp_servers.agenthub-router.enabled_tools',['worker_manage']);set('mcp_servers.agenthub-router.required',true)
- set('mcp_servers.agenthub-router.tools.worker_manage.approval_mode','prompt')
+ set('mcp_servers.roppo-router.command',bridge.server.command);set('mcp_servers.roppo-router.args',bridge.server.args)
+ set('mcp_servers.roppo-router.enabled_tools',['worker_manage']);set('mcp_servers.roppo-router.required',true)
+ set('mcp_servers.roppo-router.tools.worker_manage.approval_mode','prompt')
  set('developer_instructions',[
-  'You are the sole user-facing Router in this Codex CLI conversation. Use only AgentHub worker_manage to delegate work and inspect actual results. Start with list for the current revision and existing Workers. Use one stable discussion ID for this conversation and retain ticket IDs for follow-ups. All Workers report internally to you. Ask the user yourself when needed, and summarize verified Worker evidence in this conversation. Queued is not completed. result can wait up to 5000 ms. Do not call agent_request, start a second Router, or contact Workers through native chats. Do not use local shell, native subagents, other MCP servers or external messaging. Respect approval decisions; report a denial without attempting an alternate route.',
+  'You are the sole user-facing Router in this Codex CLI conversation. Use only Roppo worker_manage to delegate work and inspect actual results. Start with list for the current revision and existing Workers. Use one stable discussion ID for this conversation and retain ticket IDs for follow-ups. All Workers report internally to you. Ask the user yourself when needed, and summarize verified Worker evidence in this conversation. Queued is not completed. result can wait up to 5000 ms. Do not call agent_request, start a second Router, or contact Workers through native chats. Do not use local shell, native subagents, other MCP servers or external messaging. Respect approval decisions; report a denial without attempting an alternate route.',
   definition.defaults?.prompt,profile.prompt,
  ].filter(Boolean).join('\n\n'))
  for(const feature of ['shell_tool','unified_exec','multi_agent','apps','browser_use','computer_use'])args.push('--disable',feature)
@@ -49,7 +49,7 @@ export async function runCodexRouter(launch:RouterLaunch){
  const url=new URL(launch.url)
  if(url.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(url.hostname)||url.pathname!=='/'||url.username||url.password||url.search||url.hash)throw Error('Use a loopback host origin')
  const response=await fetch(url.origin+'/settings',{headers:{authorization:'Bearer '+readFileSync(launch.tokenFile,'utf8').trim()},signal:AbortSignal.timeout(10000)})
- if(!response.ok)throw Error('Cannot read AgentHub settings: HTTP '+response.status)
+ if(!response.ok)throw Error('Cannot read Roppo settings: HTTP '+response.status)
  const settings=await response.json() as any,command=codexRouterCommand(configSchema.parse(settings.current.config),launch)
  const child=spawn(command.binary,command.args,{cwd:command.cwd,env:command.env,stdio:'inherit',shell:false})
  const stop=()=>child.kill('SIGTERM'),interrupt=()=>child.kill('SIGINT');process.once('SIGTERM',stop);process.once('SIGINT',interrupt)

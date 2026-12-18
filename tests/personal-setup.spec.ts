@@ -7,7 +7,7 @@ import {afterEach,it,expect} from 'vitest'
 import {preparePersonalSetup,rememberPersonalPort} from '../src/personal-setup.ts'
 const roots:string[]=[],close:(()=>Promise<void>)[]=[]
 afterEach(async()=>{for(const stop of close.splice(0))await stop();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true})})
-function directory(){const root=mkdtempSync(join(tmpdir(),'agenthub-personal-'));roots.push(root);return root}
+function directory(){const root=mkdtempSync(join(tmpdir(),'roppo-personal-'));roots.push(root);return root}
 it('creates a private, approval-gated working setup without hand-written config and preserves subsequent user edits',()=>{
  const root=directory(),first=preparePersonalSetup(root)
  expect(first.created).toBe(true);expect(first.config.port).toBe(0);expect(first.config.sources[0]).toMatchObject({kind:'local',sandbox:'workspace-write',cwd:join(root,'workspace'),workspace:{mode:'source'},allowedActors:['operator']});expect(statSync(first.file).mode&0o777).toBe(0o600)
@@ -26,7 +26,7 @@ it('starts from one setup command, remembers its chosen port, and reuses the run
  const root=directory(),args=['--import',join(process.cwd(),'node_modules/tsx/dist/loader.mjs'),join(process.cwd(),'src/cli.ts'),'setup',root,'--no-open'],child=spawn(process.execPath,args,{stdio:['ignore','pipe','pipe']})
  const ended=new Promise<void>(r=>child.once('close',()=>r()));close.push(async()=>{child.kill('SIGTERM');await ended})
  const boot=await new Promise<any>((resolve,reject)=>{let output='';const timer=setTimeout(()=>reject(Error('Setup did not start')),10000);child.once('error',reject);child.stdout.on('data',chunk=>{output+=chunk;const line=output.split('\n').find(l=>l.startsWith('{'));if(line){clearTimeout(timer);try{resolve(JSON.parse(line))}catch(error){reject(error)}}});child.stderr.resume()})
- expect(boot.url).toContain('/configure#pair=');const origin=new URL(boot.url).origin
+ expect(boot.url).toContain('/auth#pair=');const origin=new URL(boot.url).origin
  expect((await fetch(origin+'/health')).ok).toBe(true);expect(JSON.parse(readFileSync(join(root,'config.json'),'utf8')).port).toBe(Number(new URL(origin).port))
  const next=await promisify(execFile)(process.execPath,args,{timeout:10000,encoding:'utf8'}),reused=JSON.parse(next.stdout)
  expect(reused.reused).toBe(true);expect(new URL(reused.url).origin).toBe(origin)

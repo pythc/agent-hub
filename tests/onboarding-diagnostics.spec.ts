@@ -18,6 +18,22 @@ it.each([[400,'api_request_invalid'],[401,'api_key_rejected'],[403,'model_access
  const fetch=vi.fn(async()=>json({error:{message:'synthetic-never-transmitted-secret https://secret.example/?token=private',code:'invalid_request'}},status as number));vi.stubGlobal('fetch',fetch)
  const result=await check();expect(result.checks).toEqual([{id:'connection',status:'required',code,detail:'HTTP '+status+' · invalid_request'}]);expect(fetch).toHaveBeenCalledTimes(1);expect(JSON.stringify(result)).not.toMatch(/secret|private|https:|headers/)
 })
+// Gemini bypasses the HTTP adapter and fails as a harness ModelProviderError, so
+// without provider-code classification every Gemini failure used to collapse to
+// the generic connection_failed. Google also reports a bad key as HTTP 400
+// API_KEY_INVALID, not 401, and a model a project cannot call as 404.
+it.each([
+ [400,'API_KEY_INVALID','INVALID_ARGUMENT','api_key_rejected'],
+ [404,'MODEL_NOT_FOUND','NOT_FOUND','model_not_found'],
+ [429,'RESOURCE_EXHAUSTED','RESOURCE_EXHAUSTED','api_rate_limited'],
+ [500,'INTERNAL','INTERNAL','provider_unavailable'],
+] as const)('classifies Gemini HTTP %s %s instead of the generic connection failure',async(status,reason,rpcStatus,code)=>{
+ const fetch=vi.fn(async()=>json({error:{code:status,message:'synthetic provider failure',status:rpcStatus,details:[{reason}]}},status));vi.stubGlobal('fetch',fetch)
+ const result=await check('gemini')
+ expect(result.checks).toEqual([{id:'connection',status:'required',code,detail:'HTTP '+status+' · '+reason}])
+ expect(fetch).toHaveBeenCalledTimes(1)
+ expect(JSON.stringify(result)).not.toMatch(/secret|private|https:|headers/)
+})
 it.each(['openai-chat','openai-responses'])('distinguishes quota and truncation for %s',async protocol=>{
  const fetch=vi.fn(async()=>json({error:{code:'insufficient_quota',message:'secret'}},429));vi.stubGlobal('fetch',fetch)
  expect((await check(protocol)).checks[0]?.code).toBe('api_quota_exhausted')

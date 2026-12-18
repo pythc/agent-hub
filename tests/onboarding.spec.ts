@@ -14,7 +14,7 @@ import {Setup} from '../src/setup.ts'
 const cleanup:(()=>Promise<void>)[]=[],roots:string[]=[],envKeys:string[]=[]
 afterEach(async()=>{for(const close of cleanup.splice(0).reverse())await close();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true});for(const key of envKeys.splice(0))delete process.env[key]})
 async function fixture(options:{preview?:boolean;failRestart?:boolean}={}){
- const root=mkdtempSync(join(tmpdir(),'agenthub-first-run-'));roots.push(root)
+ const root=mkdtempSync(join(tmpdir(),'roppo-first-run-'));roots.push(root)
  const config=configSchema.parse({stateDir:join(root,'state'),port:0,codex:'/missing/codex',work:{sandboxDriver:'disabled',network:false},sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]})
  let failures=options.failRestart?1:0
  const createRuntime=(cfg:Config)=>{if(failures-->0)throw Error('Injected restart failure');return new Runtime(cfg)}
@@ -141,7 +141,7 @@ it('reads API model catalogs with the chosen credentials and keeps errors safe',
  expect((await f.post('/model-connections/models',{...connection,baseUrl:'https://user:password@example.org'})).status).toBe(400)
 })
 it('checks the actual CLI profile and environment for independently configured Workers',async()=>{
- const f=await fixture(),binary=join(f.root,'profile-cli'),log=join(f.root,'profile-checks.jsonl'),key='AGENTHUB_TEST_CLI_PROFILE'
+ const f=await fixture(),binary=join(f.root,'profile-cli'),log=join(f.root,'profile-checks.jsonl'),key='ROPPO_TEST_CLI_PROFILE'
  envKeys.push(key);process.env[key]='fixture-profile'
  writeFileSync(binary,'#!'+process.execPath+'\n'+`require('node:fs').appendFileSync(${JSON.stringify(log)},JSON.stringify({args:process.argv.slice(2),profile:process.env.CLI_PROFILE})+'\\n');console.log('CLI ready')`,{mode:0o700})
  f.runtime.updateSettings(0,{backends:{profile:{kind:'codex',command:binary,args:['--profile','work'],env:{CLI_PROFILE:key}}},execution:{...f.runtime.config.execution,workers:[{id:'independent',backend:'profile'}]}})
@@ -174,7 +174,7 @@ it.each(['openai-responses','openai-chat','anthropic'] as const)('takes a beginn
  const config=f.host.runtime.config,env=Object.values(config.backends).find(d=>'apiKeyEnv'in d&&d.apiKeyEnv)?.kind;expect(env).toBe(protocol)
  for(const d of Object.values(config.backends))if('apiKeyEnv'in d&&d.apiKeyEnv)envKeys.push(d.apiKeyEnv)
  expect(f.host.runtime.store.get<any>('run','retained').threadId).toBe('legacy-native-thread')
- expect(config.sources.find(s=>s.id===applied.body.sourceId)).toMatchObject({sandbox:'read-only',allowedActors:['operator'],cwd:applied.body.workspace})
+ expect(config.sources.find(s=>s.id===applied.body.sourceId)).toMatchObject({sandbox:'workspace-write',allowedActors:['operator'],cwd:applied.body.workspace})
  expect(statSync(managedFiles(config.stateDir).secrets).mode&0o777).toBe(0o600)
  const visible=await f.get('/configuration');expect(JSON.stringify(visible.body)).not.toContain('synthetic-onboarding-key');expect(readFileSync(f.host.tokenPath,'utf8').trim()).toBe(f.token)
  const sent=await f.post('/send',{source:applied.body.sourceId,event:{id:'first-request',thread:'welcome',text:'Say hello',addressed:true}});expect(sent.status).toBe(202)
@@ -186,7 +186,7 @@ it.each(['openai-responses','openai-chat','anthropic'] as const)('takes a beginn
 it('creates a private connection file while exposing only its location before authentication',async()=>{
  const f=await fixture(),hint=await f.get('/connect-info',false),file=JSON.parse(readFileSync(f.host.connectionFile,'utf8'))
  expect(hint.status).toBe(200);expect(hint.body.connectionFile).toBe(f.host.connectionFile);expect(JSON.stringify(hint.body)).not.toContain(f.token)
- expect(file).toMatchObject({application:'agent-hub',version:1,url:f.host.url,accessToken:f.token});expect(statSync(f.host.connectionFile).mode&0o777).toBe(0o600)
+ expect(file).toMatchObject({application:'roppo',version:1,url:f.host.url,accessToken:f.token});expect(statSync(f.host.connectionFile).mode&0o777).toBe(0o600)
  expect((await f.get('/onboarding',false)).status).toBe(401)
 })
 it('rejects private folders, escaping folder aliases, stale revisions and unsafe service URLs before writing deployment files',async()=>{
@@ -218,7 +218,7 @@ it('restores the original pause state when unfinished background work prevents a
 })
 it('recovers an uncommitted file journal only after acquiring the host lock',async()=>{
  const root=mkdtempSync(join(tmpdir(),'managed-recovery-'));roots.push(root);const raw={stateDir:join(root,'state'),sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]},host=new Runtime(configSchema.parse(raw))
- prepareManagedConfig(host.config.stateDir,'uncommitted',{format:1,backends:{fixture:{kind:'codex'}},sources:[]},{AGENTHUB_SETUP_RECOVERY:'synthetic-only'})
+ prepareManagedConfig(host.config.stateDir,'uncommitted',{format:1,backends:{fixture:{kind:'codex'}},sources:[]},{ROPPO_SETUP_RECOVERY:'synthetic-only'})
  expect(()=>new Runtime(configSchema.parse(raw))).toThrow('live host');expect(existsSync(managedFiles(host.config.stateDir).journal)).toBe(true)
  await host.close();const recovered=new Runtime(configSchema.parse(raw));try{expect(managedConnections(recovered.config.stateDir).backends).toEqual({});expect(existsSync(managedFiles(recovered.config.stateDir).secrets)).toBe(false)}finally{await recovered.close()}
 })
@@ -231,9 +231,9 @@ it('loads committed connections and credentials after a completely new host star
 })
 it('retains files for a journal with an atomic deployment commit marker',async()=>{
  const root=mkdtempSync(join(tmpdir(),'managed-committed-'));roots.push(root);const raw={stateDir:join(root,'state'),sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]},host=new Runtime(configSchema.parse(raw))
- prepareManagedConfig(host.config.stateDir,'committed',{format:1,backends:{retained:{kind:'codex'}},sources:[]},{AGENTHUB_SETUP_COMMITTED:'synthetic-committed-key'});envKeys.push('AGENTHUB_SETUP_COMMITTED')
+ prepareManagedConfig(host.config.stateDir,'committed',{format:1,backends:{retained:{kind:'codex'}},sources:[]},{ROPPO_SETUP_COMMITTED:'synthetic-committed-key'});envKeys.push('ROPPO_SETUP_COMMITTED')
  host.store.atomic(()=>host.store.put('onboarding-deployment','committed',{revision:1}));await host.close()
- const restarted=new Runtime(configSchema.parse(raw));try{expect(restarted.config.backends.retained).toMatchObject({kind:'codex'});expect(process.env.AGENTHUB_SETUP_COMMITTED).toBe('synthetic-committed-key');expect(existsSync(managedFiles(restarted.config.stateDir).journal)).toBe(false)}finally{await restarted.close()}
+ const restarted=new Runtime(configSchema.parse(raw));try{expect(restarted.config.backends.retained).toMatchObject({kind:'codex'});expect(process.env.ROPPO_SETUP_COMMITTED).toBe('synthetic-committed-key');expect(existsSync(managedFiles(restarted.config.stateDir).journal)).toBe(false)}finally{await restarted.close()}
 })
 it('reports rejected credentials without echoing or persisting their value',async()=>{
  const f=await fixture(),api=await provider(),plan=await f.post('/onboarding/plan',{revision:0,connection:{kind:'api',protocol:'openai-chat',baseUrl:api.url,model:'fixture',apiKey:'synthetic-wrong-key'}})
@@ -256,7 +256,7 @@ it('backs up managed credentials with integrity checks and restores both pre-set
 })
 it.each([false,true])('recovers interrupted offline restore files from the database commit marker (committed=%s)',async committed=>{
  const root=mkdtempSync(join(tmpdir(),'restore-journal-'));roots.push(root);const raw={stateDir:join(root,'state'),sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]},host=new Runtime(configSchema.parse(raw));await host.close()
- prepareManagedFiles(raw.stateDir,'restore-fixture',{connections:JSON.stringify({format:1,backends:{restored:{kind:'codex'}},sources:[]}),secrets:JSON.stringify({AGENTHUB_SETUP_RESTORE:'synthetic-restored'}),restore:true});envKeys.push('AGENTHUB_SETUP_RESTORE')
+ prepareManagedFiles(raw.stateDir,'restore-fixture',{connections:JSON.stringify({format:1,backends:{restored:{kind:'codex'}},sources:[]}),secrets:JSON.stringify({ROPPO_SETUP_RESTORE:'synthetic-restored'}),restore:true});envKeys.push('ROPPO_SETUP_RESTORE')
  const store=new Store(join(raw.stateDir,'state.sqlite'));store.put('sample','retained',{value:2});if(committed)store.put('restore-commit','restore-fixture',{});store.close()
  const recovered=new Runtime(configSchema.parse(raw));try{expect(!!recovered.config.backends.restored).toBe(committed);expect(recovered.store.get('sample','retained')).toEqual({value:2});expect(existsSync(managedFiles(raw.stateDir).journal)).toBe(false)}finally{await recovered.close()}
 })
@@ -280,4 +280,107 @@ it('reports exhausted reasoning output separately from authentication and hides 
  const draft=await f.post('/entry-setup/model/plan',{revision:0,select:false,connection:{kind:'api',protocol:'openai-chat',baseUrl:rejected.url,model:'fixture',apiKey:secret}})
  const result=await f.post('/entry-setup/model/check',{id:draft.body.id})
  expect(result.body.checks[0]).toEqual({id:'connection',status:'required',code:'api_key_rejected',detail:'HTTP 401'})
+})
+
+async function addRemovalFixture(){
+ const f=await fixture(),api=await provider()
+ const plan=await f.post('/entry-setup/model/plan',{revision:0,select:false,connection:{
+  kind:'api',protocol:'openai-chat',baseUrl:api.url,model:'fixture',apiKey:'synthetic-onboarding-key'
+ }})
+ expect((await f.post('/entry-setup/model/check',{id:plan.body.id})).body.ok).toBe(true)
+ const applied=await f.post('/entry-setup/model/apply',{id:plan.body.id})
+ expect(applied.status).toBe(200)
+ const id=applied.body.connection.id as string,host=f.host.runtime
+ const key=(host.config.backends[id] as {apiKeyEnv:string}).apiKeyEnv
+ envKeys.push(key)
+ return {...f,id,key,active:host,remove:(revision=1)=>f.post('/model-connections/remove',{id,revision})}
+}
+
+it('removes only the selected model connection, its verification and private key, including after restart',async()=>{
+ const f=await addRemovalFixture(),{active:host,id,key}=f
+ const files=managedFiles(host.config.stateDir)
+ expect((await f.remove(0)).body.code).toBe('settings_conflict')
+ expect(host.config.backends[id]).toBeDefined()
+ expect(host.store.get('connection-check',id)).toBeDefined()
+ const removed=await f.remove()
+ expect(removed).toEqual({status:200,body:{removed:id,revision:2}})
+ expect(host.config.backends[id]).toBeUndefined()
+ expect(host.store.get('connection-check',id)).toBeUndefined()
+ expect(managedConnections(host.config.stateDir).backends[id]).toBeUndefined()
+ expect(JSON.parse(readFileSync(files.secrets,'utf8'))[key]).toBeUndefined()
+ expect(process.env[key]).toBeUndefined()
+ expect(existsSync(files.journal)).toBe(false)
+ expect((await f.remove(2)).body.code).toBe('connection_missing')
+ await f.host.closeRuntime()
+ const restart=new Runtime(configSchema.parse(f.config))
+ try{expect(restart.config.backends[id]).toBeUndefined();expect(process.env[key]).toBeUndefined()}finally{await restart.close()}
+})
+
+it('retains a shared credential until the last model connection is removed',async()=>{
+ const f=await addRemovalFixture(),{active:host,id,key}=f
+ host.updateSettings(1,{backends:{...host.config.backends,other:host.config.backends[id]}})
+ expect((await f.remove(2)).status).toBe(200)
+ expect(process.env[key]).toBe('synthetic-onboarding-key')
+ expect((await f.post('/model-connections/check',{id:'other',revision:3})).body.ok).toBe(true)
+ expect((await f.post('/model-connections/remove',{id:'other',revision:3})).status).toBe(200)
+ expect(process.env[key]).toBeUndefined()
+})
+
+it('rolls back a model deletion if the final database write fails',async()=>{
+ const f=await addRemovalFixture(),{active:host,id,key}=f
+ host.store.db.exec("CREATE TRIGGER reject_removal BEFORE INSERT ON records WHEN NEW.kind='onboarding-deployment' BEGIN SELECT RAISE(ABORT,'injected failure'); END")
+ expect((await f.remove()).status).not.toBe(200)
+ expect(host.settings.current().revision).toBe(1)
+ expect(host.config.backends[id]).toBeDefined()
+ expect(managedConnections(host.config.stateDir).backends[id]).toBeDefined()
+ expect(host.store.get('connection-check',id)).toBeDefined()
+ expect(process.env[key]).toBe('synthetic-onboarding-key')
+ expect(existsSync(managedFiles(host.config.stateDir).journal)).toBe(false)
+ host.store.db.exec('DROP TRIGGER reject_removal')
+ expect((await f.remove()).status).toBe(200)
+})
+
+it('guards built-ins, fixed assignments and pending parent and child work',async()=>{
+ const f=await fixture(),h=f.runtime
+ const id='saved',remove=(revision:number)=>f.post('/model-connections/remove',{id,revision})
+ expect((await f.post('/model-connections/remove',{id:'codex',revision:0})).body.code).toBe('connection_protected')
+ h.updateSettings(0,{backends:{saved:{kind:'openai-chat',model:'m',baseUrl:'http://localhost/v1'}},execution:{roles:{subagent:id}}})
+ expect((await remove(1)).body.code).toBe('connection_assigned')
+ h.updateSettings(1,{execution:{roles:{}},decision:{mode:'shadow',provider:{kind:'backend',id}}})
+ expect((await remove(2)).body.code).toBe('connection_assigned')
+ h.updateSettings(2,{decision:{mode:'off'}})
+ h.pause(true)
+ h.store.put('chat-run','p',{router:{backendId:id}})
+ h.store.enqueue('direct:p','direct',{triggerId:'p'})
+ expect((await remove(3)).body.code).toBe('connection_busy')
+ h.store.db.prepare("UPDATE jobs SET state='done' WHERE id='direct:p'").run()
+ const child={id:'c',kind:'agent',state:'running',prompt:JSON.stringify({backendId:id})}
+ h.store.put('work','c',child)
+ expect((await remove(3)).body.code).toBe('connection_busy')
+ h.store.put('work','c',{...child,state:'completed'})
+ expect((await remove(3)).status).toBe(200)
+})
+
+it('keeps previous chats readable and allows explicit reselection without silently changing provider',async()=>{
+ const f=await fixture(),h=f.runtime
+ h.updateSettings(0,{backends:{local:{kind:'openai-chat',model:'opencode/demo',baseUrl:'opencode://local'}}})
+ const c=h.chat.create('owner',undefined,'direct',{backendId:'local',model:'opencode/demo'})
+ expect((await f.post('/model-connections/remove',{revision:1,id:'local'})).status).toBe(200)
+ expect(h.chat.view(c.id,'owner').readiness).toMatchObject({ready:false,code:'model_unavailable'})
+ expect(h.chat.directModels(c.id,'owner').map(item=>item.backend)).toEqual(['codex'])
+ expect(()=>h.chat.send(c.id,'owner',{clientMessageId:'test',text:'hi'})).toThrow('重新选择')
+ expect(h.chat.chooseDirectModel(c.id,'owner',{backendId:'codex'}).backend).toBe('codex')
+ expect(h.chat.view(c.id,'owner').readiness.ready).toBe(true)
+})
+
+it('does not remove an external environment credential or other connections',async()=>{
+ const f=await fixture(),h=f.runtime
+ const key='LIBRARY_EXTERNAL_CREDENTIAL'
+ envKeys.push(key);process.env[key]='external-fixture'
+ const backend={kind:'openai-chat',baseUrl:'https://example.test/v1',model:'fixture',apiKeyEnv:key}
+ h.updateSettings(0,{backends:{external:backend,other:{kind:'codex'}}})
+ expect((await f.post('/model-connections/remove',{id:'external',revision:1})).status).toBe(200)
+ expect(h.config.backends.other).toMatchObject({kind:'codex'})
+ expect(process.env[key]).toBe('external-fixture')
+ expect(existsSync(managedFiles(h.config.stateDir).secrets)).toBe(false)
 })

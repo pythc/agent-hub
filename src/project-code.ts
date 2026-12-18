@@ -11,6 +11,7 @@ import type {GoalDelivery} from './goal-verification.ts'
 import type {Store,Run} from './store.ts'
 import {sandboxCommand,sandboxEnvironment,startSandboxRunner} from './sandbox.ts'
 import {hostPrivateFiles} from './private-files.ts'
+import {gitIdentity} from './git-identity.ts'
 import {stableDigest} from './sources.ts'
 
 export interface ProjectReview {id:string;head:string;roundId:string;deliveryId:string;at:number;state:'pending'|'approved'|'returned';by?:string;feedback?:string;decidedAt?:number}
@@ -151,7 +152,11 @@ export class ProjectCode {
   const inputs=[...new Set([...parents,resumeHead])],files=inputs.map(head=>this.pack(g,head))
   mkdirSync(cwd,{recursive:true,mode:0o700})
   const fetch=(head:string)=>git+' fetch -q --no-tags '+quote(this.pack(g,head))+' '+ref(head)+':refs/project/'+head
-  const lines=['set -e','if [ ! -d .git ]; then',git+' init -q --template= '+(base.length===64?'--object-format=sha256':''),'fi',git+' config user.name '+quote(this.config.delivery.commitName),git+' config user.email '+quote(this.config.delivery.commitEmail),...inputs.map(fetch),
+  const source=this.config.sources.find(s=>s.id===g.project!.sourceId)!.cwd
+  const identity=gitIdentity({source,...this.config.delivery})
+  const lines=['set -e','if [ ! -d .git ]; then',git+' init -q --template= '+(base.length===64?'--object-format=sha256':''),
+   ...Array.from(identity,([key,value])=>git+' config --local '+quote(key)+' '+quote(value)),
+   'fi',...inputs.map(fetch),
    'if ! '+git+' rev-parse --verify HEAD >/dev/null 2>&1; then '+git+' checkout -q -B project refs/project/'+resumeHead+'; fi',
    'if '+git+' rev-parse -q --verify MERGE_HEAD >/dev/null; then echo "Resolve the pending merge and commit it."; exit 0; fi']
   for(const head of parents.slice(1))lines.push('if ! '+git+' merge-base --is-ancestor '+head+' HEAD; then', 'if ! '+git+' merge --no-edit '+head+'; then', 'if '+git+' rev-parse -q --verify MERGE_HEAD >/dev/null; then echo "Resolve this merge and then merge remaining prerequisite commits."; exit 0; fi','exit 1','fi','fi')

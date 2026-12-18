@@ -7,11 +7,14 @@ on:
       - '.dockerignore'
       - 'compose.yaml'
       - 'deployment/**'
+      - 'bin/**'
       - 'src/**'
+      - 'packages/harness/**'
       - 'web/**'
       - 'plugins/**'
       - 'package*.json'
-      - 'examples/container-*'
+      - 'tests/acceptance/container-*'
+      - 'tests/fixtures/container-*'
       - 'tests/container-acceptance-diagnostics.py'
       - 'tests/ci-host-diagnostics.py'
       - 'tests/ci-apparmor.py'
@@ -63,7 +66,7 @@ jobs:
         env:
           AGENTHUB_CI_APPARMOR: '1'
         run: >-
-          python3 examples/container-acceptance.py
+          python3 tests/acceptance/container-acceptance.py
           .local/container-ci
           --project "roppo-acceptance-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           --image roppo:ci
