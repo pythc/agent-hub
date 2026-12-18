@@ -128,6 +128,25 @@ it('uses the current operator rules and owner reply preferences in ordinary chat
   await f.settle(run)
   expect(JSON.parse(f.calls.at(-1)!.input)).not.toHaveProperty('replyPreferences')
 })
+it.each([false,true])('limits workflow discovery and guidance to the active grants (restricted=%s)', async restricted => {
+  const f=fixture(async r=>{
+    const names=['flow_list','flow_inspect','flow_build','flow_run']
+    const available=[]
+    for(const name of names){
+      const results=await use(r,'tool_search',{query:name})
+      if(results.some((tool:{name:string})=>tool.name===name))available.push(name)
+    }
+    expect(available).toEqual(restricted?['flow_list']:names)
+    expect(r.instructions.includes('use flow_build and report')).toBe(!restricted)
+    if(restricted){
+      expect((await r.onTool!('tool_write',{name:'flow_build',args:{}},randomUUID())).success).toBe(false)
+      expect(await use(r,'tool_write',{name:'flow_list',args:{}})).toEqual([])
+    }
+    return 'ok'
+  },restricted?{execution:{router:{mode:'assessment'},direct:{tools:['flow_list']}}}:{})
+  await f.settle(f.send('Show my saved workflows'))
+})
+
 it('resumes a direct workflow question from the owner inbox once',async()=>{
   const f=fixture(async()=>'ok')
   const run=f.send('Build a workflow to summarize news')

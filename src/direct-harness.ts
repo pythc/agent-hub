@@ -3960,7 +3960,7 @@ export class DirectHarness {
           tools.push({type:'function',name:t.name,description:t.description,inputSchema:t.inputSchema})
         }
       }
-      tools.push(...flowSpecs.filter(tool=>tool.name!=='flow_run'||this.toolAllowed(owner,tool.name)),decisionTool)
+      tools.push(...flowSpecs.filter(tool=>this.toolAllowed(owner,tool.name)),decisionTool)
       if(this.toolAllowed(owner,chatSendImagesTool.name))tools.push(chatSendImagesTool)
       if (scoped && this.host.agentMemory.enabled(scoped)) tools.push(...memoryToolSpecs)
       const mcpConnections = roomTurn ? [] : this.connections(owner)
@@ -4028,6 +4028,9 @@ export class DirectHarness {
       }
       tools=tools.filter(tool=>!restrictedTool(tool.name,active.restrictions))
       if(roomTurn)tools=tools.filter(tool=>tool.name===roppoTool.name||tool.name===attachmentTool.name&&this.toolAllowed(owner,tool.name))
+      const canBuildFlow=tools.some(tool=>tool.name==='flow_build')
+      const canRunFlow=tools.some(tool=>tool.name==='flow_run')
+      const canBuildTool=tools.some(tool=>tool.name==='tool_build')
       const recalled=await memory.prepare(principal,message.text,run,signal)
       const grant = () => {
         this.assert(owner, signal)
@@ -4248,13 +4251,13 @@ export class DirectHarness {
           appAssistantReads
             ? 'Discover app reads with connector_tool_search. To let an assistant supply the arguments, use its connection and tool with arguments="assistant" in connectorReads.'
             : undefined,
-          'When asked to build and save a workflow, use flow_build and report its receipt. If a native tool call yields a running cell, keep waiting for that cell to return its result before writing a final answer. Use commentary for progress while it is running.',
-          chatFlowRunGuidance,
-          workflowAnnotations ? 'For a numbered node edit, use workflowAnnotations in the input to resolve the actual node IDs. Inspect its workflow, then pass edit.annotationNumber, edit.flowId and the marked edit.nodeId. Ask about the target node only if the requested node change is ambiguous.' : undefined,
-          'For equivalent workflow tools, honor the tool explicitly named for this task, otherwise use the effective default (including user-configured global preferences). With no configured preference choose an available suitable tool directly. Pass any named tool or applicable preference in nlDescription. Do not ask the user to rank interchangeable tools. If a mandatory tool or external input cannot be provided, ask one concrete question with chat_request_decision and no default.',
-          'For a reusable custom tool, discover tool_build and submit its implementation and examples. Use custom_tool_call for a fresh invocation after registration. Use tool_search to find existing tools.',
-          'For a workflow change, provide a sample that exercises the change and report the verification status from the tool receipt. Check an interrupted attempt against the saved graph and tool receipts. If the change is missing, continue the requested edit.',
-          'For a requested optional input with fallback, use edit.action=add_condition, edit.optionalInputs mapping each new field to its JSON Schema, edit.when={op:"notEmpty",args:[{$ref:"$.inputs.FIELD"}]}, and edit.override={inputBindings,source} for the custom path. Return the target output shape. The host keeps its existing implementation as the default. Use the current tool schema and correct any pre-save validation errors before reporting.',
+          canBuildFlow ? 'When asked to build and save a workflow, use flow_build and report its receipt. If a native tool call yields a running cell, keep waiting for that cell to return its result before writing a final answer. Use commentary for progress while it is running.' : undefined,
+          canRunFlow ? chatFlowRunGuidance : undefined,
+          canBuildFlow && workflowAnnotations ? 'For a numbered node edit, use workflowAnnotations in the input to resolve the actual node IDs. Inspect its workflow, then pass edit.annotationNumber, edit.flowId and the marked edit.nodeId. Ask about the target node only if the requested node change is ambiguous.' : undefined,
+          canBuildFlow ? 'For equivalent workflow tools, honor the tool explicitly named for this task, otherwise use the effective default (including user-configured global preferences). With no configured preference choose an available suitable tool directly. Pass any named tool or applicable preference in nlDescription. Do not ask the user to rank interchangeable tools. If a mandatory tool or external input cannot be provided, ask one concrete question with chat_request_decision and no default.' : undefined,
+          canBuildTool ? 'For a reusable custom tool, discover tool_build and submit its implementation and examples. Use custom_tool_call for a fresh invocation after registration. Use tool_search to find existing tools.' : undefined,
+          canBuildFlow ? 'For a workflow change, provide a sample that exercises the change and report the verification status from the tool receipt. Check an interrupted attempt against the saved graph and tool receipts. If the change is missing, continue the requested edit.' : undefined,
+          canBuildFlow ? 'For a requested optional input with fallback, use edit.action=add_condition, edit.optionalInputs mapping each new field to its JSON Schema, edit.when={op:"notEmpty",args:[{$ref:"$.inputs.FIELD"}]}, and edit.override={inputBindings,source} for the custom path. Return the target output shape. The host keeps its existing implementation as the default. Use the current tool schema and correct any pre-save validation errors before reporting.' : undefined,
           canDelegate && active.adaptive ? dispatchGuidance : undefined,
           canDelegate ? 'Siblings can ask each other directly with assistant_message(scope=peer). Use team_status for progress. If an assistant fails, report completed findings and mark the remaining gaps.' : undefined,
           run.delegationGrant?.scope==='files' ? 'The user granted only these files to assistants: '+JSON.stringify(run.delegationGrant.paths) : undefined,
@@ -4317,6 +4320,7 @@ export class DirectHarness {
           if (name === decisionTool.name)return response(this.host.chat.requestDecision(id,args))
           const workflowTool=flowSpecs.find(tool=>tool.name===name)
           if (workflowTool) {
+            if(!this.toolAllowed(owner,name))throw new ToolNotExecutedError('Workflow tool permission has expired')
             const result=await executeChatWorkflow(this.host,scoped?.route.scopeId??'',id,{
               principal:{source:source.id,actor:conversation.actor},backendId:binding.backendId,model:binding.model,signal:callSignal,
             },workflowTool.name,args,(bindings,doc)=>{
