@@ -70,7 +70,7 @@ Verify light and dark themes, a narrow viewport, keyboard focus, reduced motion,
 - Bind verification evidence to the actual artifact or commit being reviewed.
 - Do not modify vendored domain-core files casually. An upstream update needs an explicit baseline, license review, manifest update, and regression evidence.
 
-See [PARITY.md](docs/PARITY.md) for the distinction between the upstream core and Roppo extensions.
+See [DeepSeek domain core](THIRD_PARTY.md#deepseek-domain-core) for the upstream source and local changes.
 
 ## Submit a pull request
 

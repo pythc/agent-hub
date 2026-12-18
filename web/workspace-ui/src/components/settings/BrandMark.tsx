@@ -9,16 +9,22 @@ import feishuIcon from '../../assets/brands/feishu.ico';
 import geminiIcon from '../../assets/brands/gemini.png';
 import githubIcon from '../../assets/brands/github-black.svg';
 import gitlabIcon from '../../assets/brands/gitlab-docs.png';
+import huggingfaceIcon from '../../assets/brands/huggingface.svg';
+import kaggleIcon from '../../assets/brands/kaggle.ico';
 import linearIcon from '../../assets/brands/linear.svg';
 import notionIcon from '../../assets/brands/notion.ico';
 import openaiIcon from '../../assets/brands/openai.png';
 import opencodeIcon from '../../assets/brands/opencode.png';
 import slackIcon from '../../assets/brands/slack.png';
 import wecomIcon from '../../assets/brands/wecom.ico';
+import wechatIcon from '../../assets/brands/wechat.png';
+import qqIcon from '../../assets/brands/qq.ico';
 
 export type BrandKey =
   | 'github'
   | 'gitlab'
+  | 'huggingface'
+  | 'kaggle'
   | 'slack'
   | 'feishu'
   | 'linear'
@@ -26,6 +32,8 @@ export type BrandKey =
   | 'docker'
   | 'dingtalk'
   | 'wecom'
+  | 'wechat'
+  | 'qq'
   | 'openai'
   | 'codex'
   | 'anthropic'
@@ -39,6 +47,8 @@ export type BrandKey =
 const BRAND_IMAGE_MAP: Partial<Record<BrandKey, string>> = {
   github: githubIcon,
   gitlab: gitlabIcon,
+  huggingface: huggingfaceIcon,
+  kaggle: kaggleIcon,
   slack: slackIcon,
   feishu: feishuIcon,
   linear: linearIcon,
@@ -46,6 +56,8 @@ const BRAND_IMAGE_MAP: Partial<Record<BrandKey, string>> = {
   docker: dockerIcon,
   dingtalk: dingtalkIcon,
   wecom: wecomIcon,
+  wechat: wechatIcon,
+  qq: qqIcon,
   openai: openaiIcon,
   codex: codexIcon,
   anthropic: anthropicIcon,
@@ -58,6 +70,8 @@ export function resolveBrandKey(id: string): BrandKey {
   const key = id.toLowerCase();
   if (key.includes('github') || key.includes('copilot')) return 'github';
   if (key.includes('gitlab')) return 'gitlab';
+  if (key.includes('huggingface') || key.includes('hugging face')) return 'huggingface';
+  if (key.includes('kaggle')) return 'kaggle';
   if (key.includes('slack')) return 'slack';
   if (key.includes('feishu') || key.includes('lark')) return 'feishu';
   if (key.includes('linear')) return 'linear';
@@ -65,6 +79,7 @@ export function resolveBrandKey(id: string): BrandKey {
   if (key.includes('docker')) return 'docker';
   if (key.includes('dingtalk')) return 'dingtalk';
   if (key.includes('wecom')) return 'wecom';
+  if (key === 'wechat' || key === 'qq') return key;
   if (key.includes('codex')) return 'codex';
   if (key.includes('openai') || key.includes('chatgpt')) return 'openai';
   if (key.includes('anthropic') || key.includes('claude')) return 'anthropic';

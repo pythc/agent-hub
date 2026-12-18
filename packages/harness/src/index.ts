@@ -114,3 +114,4 @@ export { WorkingSet, observation, type Observation } from './context/working-set
 export { verificationSummary, type VerificationAttempt } from './environments/verification.js'
 
 export * from './team/state.js'
+export { bindWorkflowTools, createWorkflowTools, invokeWorkflowTool, workflowHandlers, type WorkflowCaller, workflowDefinitions, type WorkflowHandlers, type WorkflowName, type FlowBuildRequest } from './tools/workflows.js'

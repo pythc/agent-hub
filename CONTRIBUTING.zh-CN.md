@@ -55,7 +55,7 @@ npx tsx tests/acceptance/chat-acceptance.ts workspace .local/contributor-chat
 - 验证证据应对应实际被审查的产物或提交。
 - 更新 vendored 领域核心时，明确上游基线、许可证、校验清单和回归结果。
 
-上游核心与产品扩展的区别见 [PARITY.md](docs/PARITY.md)。
+上游核心的来源与本地改动见[第三方声明](THIRD_PARTY.md#deepseek-domain-core)。
 
 ## 提交 PR
 

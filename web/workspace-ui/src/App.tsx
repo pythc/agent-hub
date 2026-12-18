@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useStat
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { roppoVariantFor, type MascotVariant } from './components/BlobMascot';
 import { ChatStage } from './components/ChatStage';
+import type { WorkflowCanvasFrame } from '../../chat/workflows/canvas-frame';
 import { ComputerPreviewModal } from './components/ComputerPreviewModal';
 import { DEFAULT_SIDEBAR_WIDTH, LeftSidebar } from './components/LeftSidebar';
 import { RoppoRoomStage } from './components/RoppoRoomStage';
@@ -26,6 +27,9 @@ import { WorkspaceData } from './live/WorkspaceData';
 
 const SettingsDialog = lazy(async () => ({
   default: (await import('./components/settings/SettingsDialog')).SettingsDialog,
+}));
+const WorkflowSettings = lazy(async () => ({
+  default: (await import('./components/settings/WorkflowSettings')).WorkflowSettings,
 }));
 
 const draftBot: BotProfile = {
@@ -134,6 +138,8 @@ export const App: React.FC = () => {
   const teamView = inspectorOpen && (inspectorActiveTab === 'context' || inspectorActiveTab === 'branches')
     ? inspectorActiveTab : undefined;
   const workspace = useWorkspace(showToast, teamView);
+  const [canvas, setCanvas] = useState<{ id: string; fresh: boolean; conversation?: string | null; openKey?: string }>();
+  const currentCanvas = canvas?.conversation === workspace.selected ? canvas : undefined;
   const [appearance] = useAppearance();
   useWorkspaceReminders(workspace.current);
   const clearWorkspaceDraft = () => {
@@ -229,12 +235,17 @@ export const App: React.FC = () => {
     setInspectorActiveTab(tab);
   }, [compact]);
   const closeInspectorTab = useCallback((tab: InspectorTabId) => {
+    if (tab === 'workflow') setCanvas(undefined);
     const remaining = inspectorTabs.filter(item => item !== tab);
     const next = remaining.length ? remaining : ['home'] as InspectorTabId[];
     setInspectorTabs(next);
     setInspectorActiveTab(value => value === tab ? next[next.length - 1] : value);
   }, [inspectorTabs]);
   const loadInspector = workspace.loadInspector;
+  const openWorkflow = (id?: string) => {
+    setCanvas({ id: id ?? 'workflow-' + crypto.randomUUID(), fresh: !id, conversation: selected, openKey: crypto.randomUUID() });
+    openInspectorTab('workflow');
+  };
   const runId = workspace.current?.run?.id;
   const assistantIds = useMemo(() => (workspace.current?.assistants ?? []).filter(item => item.state !== 'failed')
     .map(item => item.id), [workspace.current?.assistants]);
@@ -278,14 +289,27 @@ export const App: React.FC = () => {
     });
   };
   const handleNewAssistant = (options: { project?: DirectProject; name?: string; variant?: MascotVariant }) => {
-    void workspace.create(options).then(row => {
+    return workspace.create(options).then(row => {
       rooms.close(row.id);
       setNewAssistantDraft(null);
       setRightMaximized(false);
       setCompanionOpen(false);
       setDraft('');
       setQuotedMessage(null);
-    }).catch(report);
+      return row;
+    });
+  };
+  const buildWorkflow = async (request: string) => {
+    const row = await handleNewAssistant({});
+    const text = '帮我构建并保存一个工作流。' + request;
+    try {
+      await workspace.send({ text, skill: null, planMode: false, quote: null, attachments: [] }, row.id);
+      setActiveSkill(null);
+      setPlanMode(false);
+    } catch (error) {
+      setDraft(text);
+      report(error);
+    }
   };
   const handleForkFromCheckpoint = (point: CheckpointRecord) => {
     void workspace.fork(point.id).then(() => { setDrawer(null); setRightMaximized(false); setQuotedMessage(null); }).catch(report);
@@ -371,6 +395,7 @@ export const App: React.FC = () => {
             requesting={requesting}
             onStopStreaming={() => void workspace.stop().catch(report)}
             onOpenInspectorTab={openInspectorTab}
+            onOpenWorkflow={openWorkflow}
             companionOpen={companionOpen}
             onToggleCompanion={() => setCompanionOpen((v) => !v)}
             onCloseCompanion={() => setCompanionOpen(false)}
@@ -433,10 +458,33 @@ export const App: React.FC = () => {
           maximized={chatHidden}
           onToggleMaximize={compact ? undefined : () => setRightMaximized(v => !v)}
           reserveLeftToggle={!leftSidebarOpen && chatHidden}
-          tabs={inspectorTabs}
-          activeTab={inspectorActiveTab}
+          tabs={currentCanvas ? inspectorTabs : inspectorTabs.filter(tab => tab !== 'workflow')}
+          activeTab={inspectorActiveTab === 'workflow' && !currentCanvas ? 'home' : inspectorActiveTab}
           onSelectTab={setInspectorActiveTab}
           onOpenTab={openInspectorTab}
+          workflowLibrary={
+            <Suspense fallback={null}>
+              <WorkflowSettings key={selected} onOpen={openWorkflow} onBuild={buildWorkflow} />
+            </Suspense>
+          }
+          workflowCanvas={currentCanvas && <iframe
+            key={currentCanvas.openKey ?? currentCanvas.id}
+            title="工作流画布"
+            style={{width:'100%',height:'100%',border:0,display:'block'}}
+            src={'/chat?view=workflow-canvas&workflow=' + encodeURIComponent(currentCanvas.id) + (currentCanvas.fresh ? '&new=1' : '')}
+            ref={element => {
+              if (!element) return;
+              const frame = element as WorkflowCanvasFrame;
+              frame.workflowSaved = id => setCanvas(previous => previous?.id === currentCanvas.id ? {...previous, id, fresh:false} : previous);
+              frame.proposeChange = async (text,file) => {
+                if (file) await workspace.upload([{id:crypto.randomUUID(),name:file.name,sizeBytes:file.size,file}]);
+                if (!frame.isConnected) return;
+                workspace.discardRetry();
+                setDraft(previous => previous.trim() ? previous + '\n' + text : text);
+                setRightMaximized(false);
+              };
+            }}
+          />}
           onCloseTab={closeInspectorTab}
           onToggleOpen={() => {
             if (compact) {
@@ -462,7 +510,7 @@ export const App: React.FC = () => {
 
         {settingsState !== 'idle' && (
           <Suspense fallback={null}>
-            <SettingsDialog initialTab={settingsTab} onOpenContext={workspace.selected && !separateRoom ? () => {
+            <SettingsDialog initialTab={settingsTab} onOpenWorkflow={openWorkflow} onBuildWorkflow={buildWorkflow} onOpenContext={workspace.selected && !separateRoom ? () => {
               setSettingsState('closed');
               openInspectorTab('context');
             } : undefined} open={settingsState === 'open'} onClose={() => setSettingsState('closed')}
@@ -520,7 +568,7 @@ export const App: React.FC = () => {
               project: newAssistantDraft?.project ?? undefined,
               name,
               variant,
-            })
+            }).catch(report)
           }
         />
 

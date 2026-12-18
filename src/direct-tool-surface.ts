@@ -3,10 +3,12 @@ import {
   createHostedToolSurface,
   fitResourcePage,
   projectHostedResult,
+  resultMetadata,
   type Json,
   type ToolDefinition,
 } from '#roppo-harness'
 import type { ModelRequest } from './model.ts'
+import type { ToolResult } from './chat-permissions.ts'
 import { isParallelRead } from './tool-dispatch.ts'
 import { modelToolCalls } from './execution-limits.ts'
 import { delegationArguments, delegationRejection } from './delegation-arguments.ts'
@@ -15,7 +17,9 @@ import { DirectWebReads } from './direct-web-reuse.ts'
 import { shellPreview } from './shell-preview.ts'
 import { webPreview } from './direct-web-results.ts'
 import { webReadTools } from './connector-read-grants.ts'
-import { collectDirectAccess, receiptInput, withDirectSignal } from './direct-tool-results.ts'
+import { collectDirectAccess, directAccess, receiptInput, withDirectSignal } from './direct-tool-results.ts'
+import { hfConnection } from './huggingface-mcp.ts'
+import { kaggleConnection } from './kaggle-mcp.ts'
 
 type Result = Awaited<ReturnType<NonNullable<ModelRequest['onTool']>>>
 type ObserveControl = (name:string,args:unknown,run:()=>Promise<Result>)=>Promise<Result>
@@ -58,6 +62,69 @@ const explicitPages = new Set([
   'job_control',
   'read_artifact',
 ])
+
+// Keep identifying links visible when long abstracts or excerpts require a retained result.
+function hfSearchPreview(result: ToolResult) {
+  if (!result.success || result.permission ||
+    !directAccess().some(p => p.connection === hfConnection && p.tool.endsWith('_search'))) return
+  return (resource: string, reader: string): Result | undefined => {
+    const text = result.contentItems[0]?.text
+    if (!text) return
+    let data
+    try { data = JSON.parse(text) } catch { return }
+    if (!Array.isArray(data?.items) || data.errorCount || !data.items[0]?.uri) return
+    const preview = data.items.slice(0, 3).map(({ id, title, uri, fileUri }: Record<string, unknown>) =>
+      ({ id, title, uri, fileUri }))
+    return { success: true, contentItems: [{ type: 'inputText', text: JSON.stringify({
+      status: 'retained', resultSuccess: true, resource, ...resultMetadata(JSON.stringify(result)),
+      returnedCount: data.returnedCount, preview,
+      notice: 'Read the original with ' + reader + ' using resource, offset and limit. Continue from nextOffset.',
+    }) }] }
+  }
+}
+
+// Keep the IDs needed for the next call visible even when the full response is retained.
+function kagglePreview(result: ToolResult) {
+  if (!result.success || result.permission) return
+  const proof = directAccess().find(p =>
+    p.connection === kaggleConnection && (p.tool.startsWith('search_') ||
+      ['list_models', 'get_hackathon_write_up', 'list_hackathon_write_ups', 'list_submission_episodes'].includes(p.tool)))
+  if (!proof) return
+  return (resource: string, reader: string): Result | undefined => {
+    const text = result.contentItems[0]?.text
+    if (!text) return
+    let data
+    try { data = JSON.parse(text) } catch { return }
+    const hits = proof.tool === 'get_hackathon_write_up' ? [data] :
+      data?.datasets ?? data?.models ?? data?.competitions ?? data?.kernels ?? data?.documents ??
+      data?.submissions ?? data?.hackathon_write_ups ?? data?.episodes
+    if (!Array.isArray(hits) || !hits.length || data.errorCount) return
+    const preview = hits.slice(0, 3).map((hit: Record<string, unknown>) => {
+      if (proof.tool === 'search_competition_submissions') return { ref: hit.ref, status: hit.status, bytes: hit.total_bytes }
+      if (proof.tool === 'get_hackathon_write_up' || proof.tool === 'list_hackathon_write_ups') {
+        const draft = hit.write_up as { id?: number; content_state?: string } | undefined
+        return { hackathonWriteUpId: hit.id, writeUpId: draft?.id, state: draft?.content_state }
+      }
+      if (proof.tool === 'list_submission_episodes') {
+        const agents = hit.agents as { submission_id: number; index?: number }[] | undefined
+        return { episodeId: hit.id, state: hit.state,
+          agents: agents?.map(agent => ({ submissionId: agent.submission_id, agentIndex: agent.index ?? 0 })) }
+      }
+      // search_content returns a site-relative link, unlike the dataset and model searches.
+      const url = hit.url ?? (hit.enriched_info as { url?: string } | undefined)?.url
+      return {
+        ref: hit.ref, title: hit.title, slug: hit.slug, type: hit.document_type, license: hit.license_name,
+        url: typeof url === 'string' && url.startsWith('/') ? 'https://www.kaggle.com' + url : url,
+        versionNumber: (hit.benchmark_document as { current_published_version_number?: number } | undefined)?.current_published_version_number,
+      }
+    })
+    return { success: true, contentItems: [{ type: 'inputText', text: JSON.stringify({
+      status: 'retained', resultSuccess: true, resource, ...resultMetadata(JSON.stringify(result)),
+      returnedCount: data.returnedCount ?? hits.length, preview,
+      notice: 'Read the original with ' + reader + ' using resource, offset and limit. Continue from nextOffset.',
+    }) }] }
+  }
+}
 
 /** Direct owns grants, durable history and presentation; the Harness owns the provider-facing tool surface. */
 export function withDirectToolSurface(
@@ -120,14 +187,14 @@ export function withDirectToolSurface(
   const surface = createHostedToolSurface<Result>({
     tools: definitions,
     inline: [...inline, reader],
-    discoveryOnly: ['latex_build'],
+    discoveryOnly: ['latex_build','tool_build','flow_build','flow_inspect','flow_list','flow_run',...programTools.filter(name=>name.startsWith('custom_'))],
     // delegateTool already bounds role IDs and removes field descriptions.
     // Do not replace its typed envelope with an untyped object as grants grow.
     inlineSchemaBytes: {direct_delegate: Infinity, roppo_manage: 4096},
     modelSchemas,
     lazySchemas: request.role === 'subagent' ? ['todo_read'] : undefined,
     // Preserve the existing workspace catalog when these controls are added.
-    threshold: 20 + definitions.filter(tool => ['todo_write', 'todo_read', 'chat_send_images', 'view_image', 'roppo_manage', 'roppo_goal', 'roppo_experience', 'roppo_method', 'desktop_control'].includes(tool.name)).length,
+    threshold: 20 + definitions.filter(tool => ['todo_write', 'todo_read', 'chat_send_images', 'view_image', 'roppo_manage', 'roppo_goal', 'roppo_experience', 'roppo_method', 'desktop_control', 'chat_request_decision'].includes(tool.name)).length,
     maxCalls,
     programTools,
     aliases: Object.fromEntries(programTools.map((name) => ['roppo_' + name, name])),
@@ -185,9 +252,10 @@ export function withDirectToolSurface(
               let ref: string | undefined
               const retain = async () => (ref ??= await retainResource(id, raw))
               const limit = raw.contentItems.some(b => b.type === 'inputImage') ? budget : Math.min(3072, budget)
-              const present = webPreview(raw, budget, view)
+              const web = webPreview(raw, budget, view)
+              const present = web ?? hfSearchPreview(raw) ?? kagglePreview(raw)
               const shown = await projectHostedResult(raw, limit, retain, reader,
-                present ? { maxBytes: budget, present } : undefined)
+                present ? { maxBytes: web ? budget : limit, present } : undefined)
               return { raw, shown, retain }
             })
           }

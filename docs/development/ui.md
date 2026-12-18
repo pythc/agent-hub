@@ -31,4 +31,4 @@ node --import tsx tests/acceptance/connection-library-acceptance.ts .local/ui-mo
 python3 tests/browser/model-connections.py .local/ui-model
 ```
 
-这些测试使用真实界面和本地模型替身。首页截图来自同一工作区测试模式。旧版独立设置页脚本保留在[迁移前的提交](https://github.com/pythc/agent-hub/tree/399762573e388f42f9a2b9dbb4d0e9df8e597fa8/tests/browser)。
+这些测试使用真实界面和本地模型替身。首页截图来自同一工作区测试模式。

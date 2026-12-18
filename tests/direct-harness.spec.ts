@@ -25,6 +25,7 @@ import * as workerCatalog from '../src/progressive-tools.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Runtime } from '../src/runtime.ts'
 import { StageLedger } from '../src/direct-team-stages.ts'
+import { OperatorAttention } from '../src/operator-attention.ts'
 import { configSchema } from '../src/config.ts'
 import type { ModelRequest } from '../src/model.ts'
 import { ApiNetworkFailure } from '../src/backends/api-failure.ts'
@@ -126,6 +127,40 @@ it('uses the current operator rules and owner reply preferences in ordinary chat
   const run=f.h.chat.send(other.id,'other',{text:'Hello',clientMessageId:randomUUID()}).runId
   await f.settle(run)
   expect(JSON.parse(f.calls.at(-1)!.input)).not.toHaveProperty('replyPreferences')
+})
+it.each([false,true])('limits workflow discovery and guidance to the active grants (restricted=%s)', async restricted => {
+  const f=fixture(async r=>{
+    const names=['flow_list','flow_inspect','flow_build','flow_run']
+    const available=[]
+    for(const name of names){
+      const results=await use(r,'tool_search',{query:name})
+      if(results.some((tool:{name:string})=>tool.name===name))available.push(name)
+    }
+    expect(available).toEqual(restricted?['flow_list']:names)
+    expect(r.instructions.includes('use flow_build and report')).toBe(!restricted)
+    if(restricted){
+      expect((await r.onTool!('tool_write',{name:'flow_build',args:{}},randomUUID())).success).toBe(false)
+      expect(await use(r,'tool_write',{name:'flow_list',args:{}})).toEqual([])
+    }
+    return 'ok'
+  },restricted?{execution:{router:{mode:'assessment'},direct:{tools:['flow_list']}}}:{})
+  await f.settle(f.send('Show my saved workflows'))
+})
+
+it('resumes a direct workflow question from the owner inbox once',async()=>{
+  const f=fixture(async()=>'ok')
+  const run=f.send('Build a workflow to summarize news')
+  await f.settle(run)
+  const {messageId}=f.h.chat.requestDecision(run,{question:'Which news source can this workflow read?',options:[
+    {label:'Connect a news feed'},{label:'Use an uploaded file'}]})
+  const inbox=new OperatorAttention(()=>f.h)
+  const questions=(owner:string)=>inbox.snapshot(0,25,Date.now(),owner).items.filter(i=>i.kind==='chat_question')
+  expect(questions('another owner')).toEqual([])
+  expect(questions('owner')).toMatchObject([{question:'Which news source can this workflow read?',next:{kind:'conversation',id:f.c.id}}])
+  const reply=f.h.chat.answerDecision(f.c.id,'owner',messageId,'Use an uploaded file')
+  expect(f.h.chat.answerDecision(f.c.id,'owner',messageId,'Use an uploaded file')).toEqual({...reply,duplicate:true})
+  expect(questions('owner')).toEqual([])
+  await f.settle(reply.runId)
 })
 it('opens current workspace file references and resolves the selected project path against its chat copy',async()=>{
   const f=projectFixture(async()=> 'ready')

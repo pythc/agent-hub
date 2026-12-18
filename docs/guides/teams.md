@@ -105,5 +105,3 @@
 | [MLflow Tracking](https://mlflow.org/docs/latest/ml/tracking/) 与 [DVC Experiments](https://dvc.org/doc/user-guide/experiment-management) | 以独立运行标识关联脚本版本、参数、数据、结果和产物。优先复用项目已有记录系统，小实验也可以只用文件 |
 | [MLAgentBench](https://arxiv.org/abs/2310.03302) 与 [AI Scientist-v2](https://arxiv.org/abs/2504.08066) | 把读写、运行、观察输出和修正纳入实测。需要搜索时另给候选上限和验证集，默认不启动无限搜索 |
 | [Slurm 作业提交](https://slurm.schedmd.com/sbatch.html) 与 [退出状态说明](https://slurm.schedmd.com/job_exit_code.html) | 提交回执只说明调度器收到作业。分别核对作业状态、步骤退出码和结果文件，批处理脚本须传递真实失败 |
-
-这些文献和工具说明支持上述实验记录与评估做法。三人分工来自当前 Roppo 的执行权限和本项目的协作成本考虑，尚未通过不同团队规模的对照证明其最优。

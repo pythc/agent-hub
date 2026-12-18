@@ -1,3 +1,4 @@
+import {flowHttp,FlowCompileError} from './flow-triggers.ts'
 import {siteIcon} from './chat-site-icons.ts'
 import { renderWordPreview } from './connected-apps/word-preview.ts'
 import {effortSchema,reasoningControlSchema} from './backend-config.ts'
@@ -28,6 +29,8 @@ import {OfficeBotPairing} from './office-bot-pairing.ts'
 import {officeBotKinds} from './office-bot-registration.ts'
 import {officeGroupActivatedAt,pairedOfficeBot} from './office-groups.ts'
 import {OfficeAuthorization,officeAppKinds} from './office-mcp.ts'
+import {hfSetup} from './huggingface-mcp.ts'
+import {kaggleSetup} from './kaggle-mcp.ts'
 import {DingtalkSource} from './connectors/dingtalk.ts'
 import {WecomSource} from './connectors/wecom.ts'
 import {ExecutionTrace,TraceError} from './execution-trace.ts'
@@ -174,12 +177,12 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     const expected = Buffer.from('Bearer ' + secret)
     return actual.length === expected.length && timingSafeEqual(actual, expected)
   }
-  async function body(request: IncomingMessage): Promise<any> {
+  async function body(request: IncomingMessage, limitMiB=4): Promise<any> {
     const chunks: Buffer[] = []
     let bytes = 0
     for await (const chunk of request) {
       bytes += chunk.length
-      if (bytes > 4 * 1024 * 1024) throw new Error('JSON request exceeds 4 MiB')
+      if (bytes > limitMiB * 1024 * 1024) throw new Error('JSON request exceeds '+limitMiB+' MiB')
       chunks.push(chunk)
     }
     try{return JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw Error('Request body must be valid JSON')}
@@ -200,8 +203,8 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     if(!authorized(req)&&!(account.configured?account.authorized(req):sessions.authorized(req)))throw new OnboardingError('operator_session_ended','Operator session ended',401)
   }
   const httpDrain=new HttpDrain(server)
-  async function operatorBody(req: IncomingMessage) {
-    const input=await body(req)
+  async function operatorBody(req: IncomingMessage, limitMiB=4) {
+    const input=await body(req,limitMiB)
     requireCurrentOperator(req)
     return input
   }
@@ -245,7 +248,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       settingsAuthorizationPage(res,ok)
       return
     }
-    const officeConnector=/^\/api\/connectors\/(dingtalk|wecom|linear|notion)\/(setup(?:\/(?:start|apply))?|disconnect|callback)$/.exec(path)
+    const officeConnector=/^\/api\/connectors\/(dingtalk|wecom|wechat|qq|linear|notion|huggingface|kaggle)\/(setup(?:\/(?:start|apply|verify|cancel))?|disconnect|callback)$/.exec(path)
     const callbackApp=officeConnector?.[2]==='callback'&&officeAppKinds.find(kind=>kind===officeConnector[1])
     if(callbackApp&&req.method==='GET'){
       const params=new URL(req.url!,requestOrigin).searchParams
@@ -290,7 +293,8 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     if((req.method==='GET'||req.method==='HEAD')&&(path==='/'||path==='/chat'||path==='/auth')){
       const page=path==='/auth'||!account.authorized(req)?accountPage:workspaceUiPage()
       if(!page){send(res,503,{code:'workspace_unavailable',error:'Build the workspace UI before starting Roppo.'});return}
-      res.setHeader('content-security-policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'")
+      const canvas=path==='/chat' && account.authorized(req) && new URL(req.url!,requestOrigin).searchParams.get('view')==='workflow-canvas'
+      res.setHeader('content-security-policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:; frame-ancestors "+(canvas?"'self'":"'none'"))
       res.setHeader('content-type','text/html; charset=utf-8')
       res.end(req.method==='HEAD'?undefined:page);return
     }
@@ -458,6 +462,44 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       }
       send(res,405,{code:'method_not_allowed'});return
     }
+    if(path==='/api/flows'||path.startsWith('/api/flows/')){
+      requireCurrentOperator(req)
+      if (req.method === 'GET' && path === '/api/flows/revision') {
+        res.setHeader('cache-control', 'no-store')
+        send(res, 200, {revision:runtime.store.revisions.version('flows')})
+        return
+      }
+      if (req.method === 'GET' && path.startsWith('/api/flows/catalog/')) {
+        const owner = account.status(req).user?.id ?? 'local-operator'
+        const project = runtime.chat.skillProject(owner, undefined)
+        if (path === '/api/flows/catalog/tools') {
+          const skills = library.chatSkills(runtime, endpoint, project).items.map(skill => ({kind:'skill',name:skill.name,id:skill.id}))
+          const tools = (await runtime.toolConnections.workflowCatalog()).flatMap(c =>
+            c.tools.map(name => ({kind:'mcp', name, id:c.id})))
+          send(res,200,[...skills,...tools])
+          return
+        }
+        if (path === '/api/flows/catalog/tool-schema') {
+          const params=new URL(req.url!,requestOrigin).searchParams
+          const tool=await runtime.toolConnections.flowTool(params.get('connection')??'',params.get('name')??'',()=>{},AbortSignal.timeout(15000)).catch(()=>undefined)
+          send(res,tool?200:404,tool?{schema:tool.inputSchema}:{code:'tool_unavailable'})
+          return
+        }
+        if (path === '/api/flows/catalog/skill') {
+          const id = new URL(req.url!,requestOrigin).searchParams.get('id') ?? ''
+          const skill = library.chatSkill(runtime,endpoint,project,id)
+          send(res,skill ? 200 : 404,skill ? {instructions:skill.instructions} : {code:'skill_unavailable'})
+          return
+        }
+      }
+      try{send(res,200,await flowHttp(runtime,req.method??'',path,req.method==='POST'?await operatorBody(req,/^\/api\/flows\/[^/]+\/(?:verify|run)$/.test(path)?64:4):undefined,account.status(req).user?.id??'local-operator'))}
+      catch(e){
+        if(e instanceof FlowCompileError)send(res,400,{code:e.message,diagnostics:e.diagnostics})
+        else if(e instanceof Error && e.message==='binding_required')send(res,403,{code:e.message})
+        else throw e
+      }
+      return
+    }
     if(path==='/api/worker-templates'||path.startsWith('/api/worker-templates/')){
       requireCurrentOperator(req)
       if(path==='/api/worker-templates'&&req.method==='GET'){send(res,200,templates.snapshot());return}
@@ -604,6 +646,21 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(options.configurationPreview){send(res,403,{code:'preview_restricted'});return}
       const input=await operatorBody(req)
       const authorize=()=>requireCurrentOperator(req)
+      if((app==='kaggle'||app==='huggingface') && action?.startsWith('setup/')){
+        if(action==='setup/cancel'){send(res,200,officeAuthorization.cancel(app));return}
+        if(action!=='setup/start'&&action!=='setup/verify'){send(res,404,{code:'not_found'});return}
+        const owner=account.status(req).user?.id??'local-operator'
+        const check=()=>{
+          requireApplyOperator(req)
+          if(!runtime.config.work.network)throw new OnboardingError('network_disabled','请先开启任务联网。',403)
+        }
+        if(action==='setup/verify'){
+          check()
+          send(res,200,await runtime.officeMcp.verify(app,owner,check));return
+        }
+        const setup=app==='kaggle'?{owner,...kaggleSetup.parse(input)}:{owner,...hfSetup.parse(input)}
+        send(res,200,officeAuthorization.start(app,requestOrigin,check,setup));return
+      }
       if(app&&action==='setup/start'){
         z.object({inSettings:z.boolean().optional()}).strict().parse(input)
         send(res,200,officeAuthorization.start(app,requestOrigin,()=>requireApplyOperator(req)));return
@@ -615,6 +672,10 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(bot&&action==='setup/start'){
         const {sourceId,reset}=z.object({sourceId:z.string().regex(/^[a-z][a-z0-9_-]*$/).max(100).optional(),reset:z.boolean().default(false)}).strict().parse(input)
         send(res,200,officePairing.start(bot,sourceId,reset,authorize));return
+      }
+      if(bot==='wechat'&&action==='setup/verify'){
+        const {id,pin}=z.object({id:z.string().uuid(),pin:z.string().regex(/^\d{1,12}$/)}).strict().parse(input)
+        send(res,200,officePairing.verify(id,pin));return
       }
       if(bot&&action==='setup/apply'){
         const {id,groups}=z.object({id:z.string().uuid(),groups:z.array(z.string().min(1).max(200)).min(1).max(50)}).strict().parse(input)
@@ -1110,6 +1171,15 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         if(!['GET','HEAD'].includes(req.method??'')){send(res,405,{code:'method_not_allowed'});return}
         sendWorkerPatch(req,res,runtime.chat.workerPatch(patch[1]!,owner,patch[2]!),query.get('download')==='1')
         return
+      }
+      const workflowFile=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/workflow-runs\/([a-f0-9-]{36})\/files\/(\d+)$/)
+      if(workflowFile){
+        if(!['GET','HEAD'].includes(req.method??'')){send(res,405,{code:'method_not_allowed'});return}
+        const {name,bytes}=runtime.chat.workflowResultFile(workflowFile[1]!,owner,workflowFile[2]!,Number(workflowFile[3]))
+        res.writeHead(200,{'content-type':'application/octet-stream','content-length':bytes.length,
+          'content-disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(name),
+          'x-content-type-options':'nosniff','cache-control':'private, no-store'})
+        res.end(req.method==='HEAD'?undefined:bytes);return
       }
       const delivery=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/deliveries\/([a-f0-9-]{36})(\/reveal)?$/)
       if(delivery?.[3]){

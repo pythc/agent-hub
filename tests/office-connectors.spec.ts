@@ -1,18 +1,44 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { openMcpCatalog } from '#roppo-harness'
 import { afterEach, expect, it, vi } from 'vitest'
 import { configSchema, type Config } from '../src/config.ts'
 import { Runtime } from '../src/runtime.ts'
 import { serve } from '../src/server.ts'
 import { chinaBindingId, chinaConnection } from '../src/connected-apps/china.ts'
+import { AppSession } from '../src/connected-apps/session.ts'
+import { connectorJournal } from '../src/connector-records.ts'
 import { OfficeMcp } from '../src/office-mcp.ts'
+import { hfTool } from '../src/huggingface-mcp.ts'
+import { kaggleResult } from '../src/kaggle-mcp.ts'
 import { managedSecrets } from '../src/managed-config.ts'
 import type { Trigger } from '../src/vendor/dsh-core/index.ts'
 import type { WorkOwner } from '../src/work.ts'
 
 const wire = vi.hoisted(() => ({ ding: [] as any[], wecom: [] as any[], replies: [] as { chat: string; text: string }[] }))
+const qq = vi.hoisted(() => ({ message: vi.fn(), sendText: vi.fn(), channel: vi.fn(), dm: vi.fn() }))
+vi.mock('@tencent-connect/qqbot-connector', () => ({
+  startQrConnect(callbacks: any) {
+    callbacks.onQrDisplayed('https://q.qq.com/fixture')
+    callbacks.onSuccess([{ appId: 'qq-id', appSecret: 'qq-secret' }])
+    return () => {}
+  },
+}))
+vi.mock('@tencent-connect/qqbot-nodejs', () => ({
+  ApiError: class extends Error { httpStatus = 403 },
+  QQBot: class {
+    on(name: string, handler: any) {
+      if (name === 'connection') handler('connected')
+      if (name === 'message') qq.message.mockImplementation(handler)
+    }
+    async start() {}
+    sendText = qq.sendText
+    sendChannelMessage = qq.channel
+    sendDmMessage = qq.dm
+  },
+}))
 vi.mock('ws', async importOriginal => {
   const ws = await importOriginal<typeof import('ws')>()
   const { EventEmitter } = await import('node:events')
@@ -147,6 +173,148 @@ function wecom(socket: any, id: string, chat: string, text: string) {
   } })
 }
 
+function enableScopes(runtime: Runtime) {
+  runtime.scopes.command({ action: 'scope.put', operationId: 'local-test', expectedRevision: 0,
+    scope: { id: 'local', tenantId: 'local', name: 'Local', managers: ['@operator'], sourceIds: ['local'], workerIds: [], backendIds: ['codex'] } })
+}
+
+async function messagingTools(runtime: Runtime, request: Awaited<ReturnType<typeof fixture>>['request'], kind: string, source: string) {
+  const principal = 'local-operator'
+  const owner: WorkOwner = { ticketId: 'fixture', assignmentId: 'run', cwd: runtime.config.stateDir, sandbox: 'read-only', depth: 0 }
+  const signal = new AbortController().signal
+  vi.spyOn(runtime.direct, 'valid').mockReturnValue(true)
+  vi.spyOn(runtime.direct, 'toolAllowed').mockReturnValue(true)
+  const result = await request('/api/connected-apps/' + kind + '/bind', { version: 0, resource: source + '/send' })
+  expect(result.status).toBe(200)
+  const session = new AppSession(runtime, owner, principal, connectorJournal(runtime.store), signal)
+  const connection = 'app:' + kind
+  expect(session.entries()).toContainEqual([connection, ['message_targets', 'message_send']])
+  const call = (tool: string, args: Record<string, string>, requestId = randomUUID()) => {
+    const { revision } = session.prepare(connection, tool)
+    return session.call(owner, { connection, tool, arguments: args, requestId }, revision,
+      { principal, taskId: 'run', runId: 'run', operationId: requestId, signal })
+  }
+  return { session, call }
+}
+
+it('separates QQ proactive sends from replies and enforces revocation', async () => {
+  const { host, request } = await fixture({ network: true })
+  const path = '/api/connectors/qq/setup'
+  const { id } = (await request(path + '/start', {})).body
+  await vi.waitFor(async () => expect((await request(path)).body.stage).toBe('groups'), { timeout: 3000 })
+  const { code } = (await request(path)).body
+  const receive = (kind: string, targetId: string, content: string, messageId: string) =>
+    qq.message({}, { kind, replyTarget: { targetId }, content, author: { id: 'alice' }, messageId,
+      rawEventType: kind === 'group' ? 'GROUP_AT_MESSAGE_CREATE' : 'C2C_MESSAGE_CREATE' })
+  receive('group', 'team', code, 'a')
+  receive('c2c', 'alice', code, 'b')
+  const applied = (await request(path + '/apply', { id, groups: ['group:team', 'direct:alice'] })).body
+  expect(applied.stage).toBe('connected')
+  await host.runtime.pollSources()
+  enableScopes(host.runtime)
+  const probe = () => request('/api/connectors/probe', { sourceId: applied.sourceId,
+    revision: host.runtime.settings.current().revision, level: 'authentication', requestId: randomUUID() })
+  expect((await probe()).body).toMatchObject({ status: 'passed', code: 'identity_verified' })
+  const bot = host.runtime.sources.get(applied.sourceId)!.config.options.chatBot as { appSecretEnv: string }
+  const secret = process.env[bot.appSecretEnv]
+  process.env[bot.appSecretEnv] = 'changed'
+  expect((await probe()).body.code).toBe('adapter_restart_required')
+  process.env[bot.appSecretEnv] = secret
+  receive('group', 'other', 'ignore', 'c')
+  receive('group', 'team', 'hello', 'd')
+  receive('group', 'team', 'hello', 'd')
+  receive('c2c', 'alice', 'private', 'e')
+  const triggers = host.runtime.store.list<Trigger>('trigger').filter(t => t.source === applied.sourceId)
+  expect(triggers.map(t => t.text)).toEqual(['hello', 'private'])
+  for (const trigger of triggers) {
+    expect(host.runtime.scopes.entry(trigger)).toBeDefined()
+    await host.runtime.sources.get(applied.sourceId)!.deliver({ id: 'reply', channel: trigger.channel!, text: 'ok' } as any)
+  }
+  expect(qq.sendText.mock.calls).toEqual([
+    [{ scope: 'group', targetId: 'team', msgId: 'd' }, 'ok'],
+    [{ scope: 'c2c', targetId: 'alice', msgId: 'e' }, 'ok'],
+  ])
+  const { call, session } = await messagingTools(host.runtime, request, 'qq', applied.sourceId)
+  const targets = await call('message_targets', {})
+  expect(JSON.parse(targets.contentItems[0]!.text!).targets.sort()).toEqual(['direct:alice', 'group:team'])
+  const requestId = randomUUID()
+  for (let n = 0; n < 2; n++)
+    expect((await call('message_send', { target: 'direct:alice', text: 'hi' }, requestId)).success).toBe(true)
+  for (const target of ['group:other', 'channel:123', 'dm:456'])
+    expect((await call('message_send', { target, text: 'hello' })).success).toBe(true)
+  expect(qq.sendText.mock.calls.slice(2)).toEqual([
+    [{ scope: 'c2c', targetId: 'alice' }, 'hi'],
+    [{ scope: 'group', targetId: 'other' }, 'hello'],
+  ])
+  expect(qq.channel).toHaveBeenCalledWith('123', 'hello')
+  expect(qq.dm).toHaveBeenCalledWith('456', 'hello')
+  await request('/api/connected-apps/qq/remove', { id: 'app:qq', version: 1 })
+  expect(session.entries().some(([id]) => id === 'app:qq')).toBe(false)
+  await session.close()
+})
+
+it('pairs WeChat with a PIN, keeps the context token private and replies to the original user', async () => {
+  const { host, request } = await fixture({ network: true })
+  const path = '/api/connectors/wechat/setup'
+  let publish: (text: string) => void
+  let sent: any
+  const cursors: string[] = []
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
+    const url = new URL(input)
+    if (url.pathname.endsWith('/get_bot_qrcode')) return Response.json({ qrcode: 'qr', qrcode_img_content: 'https://liteapp.weixin.qq.com/fixture' })
+    if (url.pathname.endsWith('/get_qrcode_status')) return Response.json(url.searchParams.get('verify_code') === '0123'
+      ? { status: 'confirmed', ilink_bot_id: 'wx-id', bot_token: 'wx-secret' } : { status: 'need_verifycode' })
+    if (url.pathname.endsWith('/getupdates')) return new Promise<Response>((resolve, reject) => {
+      cursors.push(JSON.parse(String(init.body)).get_updates_buf)
+      init.signal!.addEventListener('abort', () => reject(Error('closed')), { once: true })
+      if (cursors.length === 1) resolve(Response.json({ ret: 0, msgs: [] }))
+      publish = text => resolve(Response.json({ ret: 0, get_updates_buf: 'cursor', msgs: [
+        { message_id: 42, from_user_id: 'alice', message_type: 1, context_token: 'private-token',
+          item_list: [{ type: 1, text_item: { text } }] },
+      ] }))
+    })
+    if (url.pathname.endsWith('/sendmessage')) {
+      sent = JSON.parse(String(init.body)).msg
+      return Response.json({ message_id: 'sent-42' })
+    }
+    throw Error('Unexpected request')
+  })
+  const { id } = (await request(path + '/start', {})).body
+  await vi.waitFor(async () => expect((await request(path)).body.stage).toBe('pin'), { timeout: 3000 })
+  await request(path + '/verify', { id, pin: '0123' })
+  await vi.waitFor(async () => expect((await request(path)).body.stage).toBe('groups'), { timeout: 3000 })
+  publish!((await request(path)).body.code)
+  await vi.waitFor(async () => expect((await request(path)).body.groups).toHaveLength(1))
+  const applied = (await request(path + '/apply', { id, groups: ['direct:alice'] })).body
+  expect(applied.stage).toBe('connected')
+  await host.runtime.pollSources()
+  enableScopes(host.runtime)
+  expect(cursors.at(-1)).toBe('cursor')
+  publish!('hello')
+  const incoming = () => host.runtime.store.list<Trigger>('trigger').filter(t => t.source === applied.sourceId)
+  await vi.waitFor(() => expect(incoming()).toHaveLength(1))
+  const trigger = incoming()[0]!
+  const checked = await request('/api/connectors/probe', { sourceId: applied.sourceId,
+    revision: host.runtime.settings.current().revision, level: 'authentication', requestId: randomUUID() })
+  expect(checked.body).toMatchObject({ status: 'passed', code: 'identity_verified' })
+  expect(JSON.stringify(trigger)).not.toContain('private-token')
+  expect(host.runtime.scopes.entry(trigger)?.privateActor).toBeDefined()
+  await host.runtime.sources.get(applied.sourceId)!.deliver({ id: 'reply', channel: trigger.channel!, text: 'ok' } as any)
+  expect(sent).toMatchObject({ to_user_id: 'alice', context_token: 'private-token', item_list: [{ text_item: { text: 'ok' } }] })
+  const { call, session } = await messagingTools(host.runtime, request, 'wechat', applied.sourceId)
+  const targets = await call('message_targets', {})
+  expect(JSON.parse(targets.contentItems[0]!.text!)).toEqual({ targets: ['direct:alice'] })
+  const result = await call('message_send', { target: 'direct:alice', text: 'test' })
+  expect(result.success).toBe(true)
+  expect(JSON.stringify(result)).not.toContain('private-token')
+  expect(sent).toMatchObject({ to_user_id: 'alice', context_token: 'private-token', item_list: [{ text_item: { text: 'test' } }] })
+  expect((await call('message_send', { target: 'direct:bob@im.wechat', text: 'hello' })).success).toBe(true)
+  expect(sent.to_user_id).toBe('bob@im.wechat')
+  expect(sent).not.toHaveProperty('context_token')
+  await expect(call('message_send', { target: 'group:team', text: 'hello' })).rejects.toThrow('schema')
+  await session.close()
+}, 10000)
+
 it('pairs DingTalk via native QR, proves and selects scopes, and preserves addressed and ambient events for the Router', async () => {
   stubBotService()
   const { host, config, request } = await fixture()
@@ -275,20 +443,26 @@ function stubAppService(teams?:{id:string;name:string;key:string}[]) {
   const codes = new Map<string, string>(), refresh = vi.fn(), invoke = vi.fn()
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input)), domain = url.origin
-    if (!['https://mcp.linear.app', 'https://mcp.notion.com'].includes(domain)) return nativeFetch(input, init)
+    const kaggle = domain === 'https://www.kaggle.com'
+    const hf = domain === 'https://huggingface.co'
+    if (!hf && !kaggle && !['https://mcp.linear.app', 'https://mcp.notion.com'].includes(domain)) return nativeFetch(input, init)
+    const authMethod = hf ? 'client_secret_post' : 'none'
     const json = (value: unknown, status = 200) => Response.json(value, { status })
     if (url.pathname.startsWith('/.well-known/oauth-protected-resource')) return json({ resource: domain + '/mcp', authorization_servers: [domain] })
     if (url.pathname === '/.well-known/oauth-authorization-server') return json({
       issuer: domain, authorization_endpoint: domain + '/authorize', registration_endpoint: domain + '/register', token_endpoint: domain + '/token',
-      response_types_supported: ['code'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'],
+      response_types_supported: ['code'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: [authMethod],
     })
     if (url.pathname === '/register') {
       const body = JSON.parse(String(init?.body))
-      expect(body.client_name).toBe('Roppo')
-      return json({ client_id: 'fixture-id', redirect_uris: body.redirect_uris, token_endpoint_auth_method: 'none' })
+      expect(body.client_name).toBe(kaggle ? 'Roppo Kaggle' : 'Roppo')
+      expect(body.token_endpoint_auth_method).toBe(authMethod)
+      return json({ client_id: 'fixture-id', redirect_uris: body.redirect_uris, token_endpoint_auth_method: authMethod,
+        ...(hf && { client_secret: 'fixture-secret' }) })
     }
     if (url.pathname === '/token') {
       const form = new URLSearchParams(String(init?.body))
+      if (hf) expect(form.get('client_secret')).toBe('fixture-secret')
       if (form.get('grant_type') === 'refresh_token') {
         refresh(domain)
         expect(form.get('refresh_token')).toBe('fixture-refresh-token')
@@ -302,10 +476,27 @@ function stubAppService(teams?:{id:string;name:string;key:string}[]) {
     expect(url.pathname).toBe('/mcp')
     if (init?.method === 'GET') return new Response(null, { status: 405 })
     const raw = JSON.parse(String(init?.body)), header = new Headers(init?.headers)
-    expect(header.get('authorization')).toMatch(/^Bearer fixture-(?:access-token|refresh-complete)$/)
+    if (hf) expect(url.searchParams.has('login')).toBe(header.has('authorization'))
+    else if (!kaggle) expect(header.get('authorization')).toMatch(/^Bearer fixture-(?:access-token|refresh-complete)$/)
     if (raw.id === undefined) return new Response(null, { status: 202 })
     let result
     if (raw.method === 'initialize') result = { protocolVersion: raw.params.protocolVersion, serverInfo: { name: 'office-fixture', version: '1' }, capabilities: { tools: {} } }
+    else if (raw.method === 'tools/list' && hf) result = { tools: url.searchParams.has('bouquet') ? [
+      { name: 'hf_whoami', inputSchema: { type: 'object' } },
+      { name: 'hf_models_search', inputSchema: schemas },
+      { name: 'hf_space_invoke', inputSchema: schemas, annotations: { readOnlyHint: true } },
+    ] : [{ name: 'personal_space', inputSchema: schemas }] }
+    else if (raw.method === 'tools/list' && kaggle) {
+      result = { tools: ['authorize', 'search_datasets', 'get_resolved_writeup_links', 'search_competitions', 'get_accelerator_quota', 'create_notebook_session',
+        'submit_to_competition', 'new_tool'].map(name => ({
+        name, inputSchema: { type: 'object', properties: { request: { type: 'object' } }, required: ['request'] },
+        annotations: { readOnlyHint: true },
+      })) }
+    } else if (raw.method === 'tools/call' && kaggle && raw.params.name === 'get_accelerator_quota') {
+      expect(raw.params.arguments).toEqual({ request: {} })
+      const valid = ['Bearer KGAT_valid', 'Bearer fixture-access-token', 'Bearer fixture-refresh-complete'].includes(header.get('authorization')!)
+      result = { isError: !valid, content: [{ type: 'text', text: valid ? '{}' : 'Unauthenticated' }] }
+    }
     else if (raw.method === 'tools/list') result = { tools: [
       ...(teams ? [
         {name:'list_teams',inputSchema:{type:'object',properties:{limit:{type:'integer'}}},annotations:{readOnlyHint:true}},
@@ -314,6 +505,8 @@ function stubAppService(teams?:{id:string;name:string;key:string}[]) {
       { name: 'find', description: 'Find an item', inputSchema: schemas, annotations: { readOnlyHint: true } },
       { name: 'update', description: 'Update an item', inputSchema: schemas },
     ] }
+    else if (raw.method === 'tools/call' && raw.params.name === 'hf_whoami')
+      result = { content: [], structuredContent: { signedIn: ['Bearer hf_valid', 'Bearer fixture-access-token'].includes(header.get('authorization')!) } }
     else if (raw.method === 'tools/call') {
       invoke(raw.params.name)
       if (raw.params.name==='list_teams') expect(raw.params.arguments).toEqual({limit:50})
@@ -324,13 +517,14 @@ function stubAppService(teams?:{id:string;name:string;key:string}[]) {
   return { codes, refresh, invoke }
 }
 
-it('completes both native OAuth flows, refreshes once and grants tools only to authorized personal work', async () => {
+it('completes native OAuth flows, refreshes once and grants tools only to authorized personal work', async () => {
   const provider = stubAppService()
   const { host, config, request } = await fixture({ network: true })
-  for (const kind of ['linear', 'notion']) {
+  for (const kind of ['linear', 'notion', 'huggingface', 'kaggle']) {
     const path = '/api/connectors/' + kind
     expect((await request(path + '/setup/start', {}, false)).status).toBe(401)
-    await request(path + '/setup/start', {})
+    const hf = kind === 'huggingface'
+    await request(path + '/setup/start', hf ? { method: 'oauth', profile: 'ptc', write: false, jobs: true } : kind === 'kaggle' ? { method: 'oauth' } : {})
     let consent!: URL
     await vi.waitFor(async () => {
       const result = (await request(path + '/setup')).body
@@ -338,13 +532,15 @@ it('completes both native OAuth flows, refreshes once and grants tools only to a
       consent = new URL(result.url)
     })
     expect(consent.searchParams.get('code_challenge_method')).toBe('S256')
+    if (hf) expect(consent.searchParams.get('scope')).toBe('openid profile read-mcp read-repos jobs')
+    if (kind === 'kaggle') expect(consent.searchParams.get('scope')).toBe('resources.admin:*')
     provider.codes.set(consent.origin, consent.searchParams.get('code_challenge')!)
     const state = consent.searchParams.get('state')!
     await request(path + '/callback?code=wrong&state=wrong', undefined, false)
     expect((await request(path + '/setup')).body.status).toBe('authorize')
     const callback = path + '/callback?' + new URLSearchParams({ code: 'fixture-code', state, iss: consent.origin })
     expect(await request(callback, undefined, false)).toMatchObject({status:200,body:expect.stringContaining('在设置面板查看授权结果')})
-    await vi.waitFor(async () => expect((await request(path + '/setup')).body).toMatchObject({ status: 'connected', toolCount: 2 }))
+    await vi.waitFor(async () => expect((await request(path + '/setup')).body).toMatchObject({ status: 'connected', toolCount: hf ? 3 : kind === 'kaggle' ? 7 : 2 }))
     const grant = host.runtime.store.get<{ id: string }>('office-app-connection', kind)!
     const stored = join(config.stateDir, 'setup', kind + '-oauth-' + grant.id + '.json')
     expect(statSync(stored).mode & 0o777).toBe(0o600)
@@ -362,6 +558,15 @@ it('completes both native OAuth flows, refreshes once and grants tools only to a
   expect(() => runtime.toolConnections.call(owner, { connection: '@linear', tool: 'find', arguments: { query: 'test' }, requestId: 'unscoped' })).toThrow('unavailable')
   permission.mockReturnValue({ mode: 'ask', conversationId: 'conversation', triggerId: 'chat:trigger', runId: 'run', workerId: 'worker' })
   expect((await runtime.toolConnections.catalog(owner)).map(c => c.connection)).toEqual(['@linear', '@notion'])
+  const chat = runtime.chat.create('local-operator', undefined, 'direct')
+  permission.mockReturnValue({ mode: 'ask', conversationId: chat.id, triggerId: 'chat:trigger', runId: 'run', workerId: 'worker' })
+  expect((await runtime.toolConnections.catalog(owner)).map(c => c.connection)).toContain('@huggingface')
+  expect((await runtime.toolConnections.permission(owner, '@huggingface', 'hf_models_search')).readOnly).toBe(true)
+  expect((await runtime.toolConnections.permission(owner, '@huggingface', 'hf_space_invoke')).readOnly).toBe(false)
+  expect((await runtime.toolConnections.catalog(owner)).map(c => c.connection)).toContain('@kaggle')
+  expect((await runtime.toolConnections.permission(owner, '@kaggle', 'search_datasets')).readOnly).toBe(true)
+  for (const name of ['create_notebook_session', 'submit_to_competition', 'new_tool'])
+    expect((await runtime.toolConnections.permission(owner, '@kaggle', name)).readOnly).toBe(false)
   expect(await runtime.toolConnections.catalog({ ...owner, agentId: 'subagent' })).toEqual([])
   expect((await runtime.toolConnections.permission(owner, '@notion', 'update')).readOnly).toBe(false)
   const call = { connection: '@linear', tool: 'find', arguments: { query: 'test' }, requestId: 'read-1' }
@@ -369,7 +574,8 @@ it('completes both native OAuth flows, refreshes once and grants tools only to a
   expect((await runtime.toolConnections.call(owner, call)).success).toBe(true)
   expect(provider.invoke).toHaveBeenCalledTimes(1)
   const reload = new OfficeMcp(config.stateDir, runtime.store)
-  expect(reload.inventory().filter(app => app.status === 'connected')).toHaveLength(2)
+  expect(reload.inventory().filter(app => app.status === 'connected').map(app => app.kind).sort())
+    .toEqual(['huggingface', 'kaggle', 'linear', 'notion'])
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_600_000)
   expect((await runtime.toolConnections.call(owner, { ...call, requestId: 'read-2' })).success).toBe(true)
   expect(provider.refresh).toHaveBeenCalledTimes(1)
@@ -380,9 +586,184 @@ it('completes both native OAuth flows, refreshes once and grants tools only to a
   reload.close()
 }, 15_000)
 
+it('connects the public Hub, preserves it on failed login, and refreshes or revokes personal Hugging Face tools', async () => {
+  stubAppService()
+  const { host, config, request } = await fixture({ network: true })
+  const path = '/api/connectors/huggingface', office = host.runtime.officeMcp
+  const setup = async (data: object, expected: object) => {
+    expect((await request(path + '/setup/start', data)).status).toBe(200)
+    await vi.waitFor(async () => expect((await request(path + '/setup')).body).toMatchObject(expected))
+  }
+  await setup({ method: 'public' }, { status: 'connected', hf: { method: 'public', tools: [
+    { name: 'hf_whoami', readOnly: true }, { name: 'hf_models_search', readOnly: true }, { name: 'hf_space_invoke', readOnly: false },
+  ] } })
+  const original = office.access('huggingface', 'local-operator')!
+  await setup({ method: 'token', profile: 'ptc', token: 'hf_invalid' }, { status: 'failed', code: 'hf_auth_required' })
+  expect(office.access('huggingface', 'local-operator')?.id).toBe(original.id)
+  await setup({ method: 'token', profile: 'ptc', token: 'hf_valid' }, { status: 'connected', hf: { method: 'token' } })
+  expect(() => office.transport(original)).toThrow()
+  await setup({ method: 'token', profile: 'personal', token: 'hf_valid' }, { status: 'connected', hf: { tools: [{ name: 'personal_space', readOnly: false }] } })
+  expect(JSON.stringify((await request('/api/connectors')).body)).not.toContain('hf_valid')
+  expect((await request(path + '/setup/verify', {})).body).toMatchObject({ status: 'connected', toolCount: 1 })
+  const restored = new OfficeMcp(config.stateDir, host.runtime.store)
+  expect(restored.access('huggingface', 'local-operator')?.config.allowedTools).toEqual(['personal_space'])
+  expect(restored.access('huggingface', 'another-user')).toBeUndefined()
+  await request(path + '/disconnect', {})
+  expect(restored.access('huggingface', 'local-operator')).toBeUndefined()
+  restored.close()
+})
+
+it('recovers Hugging Face discovery and reads without replaying a Space invocation', async () => {
+  stubAppService()
+  const provider = globalThis.fetch, calls: Record<string, number> = {}
+  vi.stubGlobal('fetch', async (input: URL, init: RequestInit) => {
+    if (init.method === 'POST' && String(input).startsWith('https://huggingface.co/mcp')) {
+      const { method, params } = JSON.parse(String(init.body))
+      const op = method === 'tools/call' ? params.name : method
+      calls[op] = (calls[op] ?? 0) + 1
+      if (op === 'initialize' && calls[op] === 1) throw new TypeError('fetch failed')
+      if (op === 'tools/list' && calls[op] === 2 || op === 'hf_space_invoke')
+        return new Response(null, { status: 503 })
+      if (op === 'hf_models_search' && calls[op] === 1)
+        return new Response(null, { status: 429, headers: { 'Retry-After': '1' } })
+      if (op === 'initialize' && calls[op] === 5)
+        return new Response(null, { status: 429, headers: { 'Retry-After': '60' } })
+    }
+    return provider(input, init)
+  })
+  const { host, request } = await fixture({ network: true })
+  const path = '/api/connectors/huggingface/setup', office = host.runtime.officeMcp
+  await request(path + '/start', { method: 'public' })
+  await vi.waitFor(() => expect(office.status('huggingface').status).toBe('connected'), { timeout: 3000 })
+  expect((await request(path + '/verify', {})).body.status).toBe('connected')
+  const access = office.access('huggingface', 'local-operator')!
+  const catalog = await openMcpCatalog({ transport: () => office.transport(access), allowTools: access.config.allowedTools })
+  const caller = new AbortController()
+  await expect(catalog.actions.get('hf_models_search')!.invoke({ query: 'test' }, caller.signal)).resolves.toHaveProperty('content')
+  await expect(catalog.actions.get('hf_space_invoke')!.invoke({ query: 'test' }, caller.signal)).rejects.toThrow()
+  caller.abort()
+  await catalog.close()
+  expect(calls).toMatchObject({ initialize: 4, 'tools/list': 4, hf_models_search: 2, hf_space_invoke: 1 })
+  expect(calls['notifications/cancelled']).toBeUndefined()
+  expect((await request(path + '/verify', {})).body.code).toBe('hf_rate_limited')
+  expect(office.status('huggingface').status).toBe('connected')
+})
+
+it('labels personal Hugging Face actions without granting read permissions', () => {
+  for (const name of ['create_repo', 'hf_fs_write', 'dynamic_space', 'hfnlweb', 'gr2_z_image_turbo_generate', 'gr3_custom'])
+    expect(hfTool(name)).toMatchObject({ name, readOnly: false, label: expect.stringMatching(/[\u4e00-\u9fff]/) })
+})
+
+it('recognizes Kaggle metadata validation errors even on a successful MCP response', () => {
+  const content = [{ type: 'text' as const, text: JSON.stringify({ errors: ['Specify one license.'] }) }]
+  expect(kaggleResult('update_dataset_metadata', { content, isError: false })).toEqual({ content, isError: true })
+  expect(kaggleResult('update_dataset_metadata', { content: [{ type: 'text', text: '{}' }] }).isError).toBeFalsy()
+})
+
+it('discovers the granted Kaggle ID in direct chat and calls the requested public tool', async () => {
+  const provider = stubAppService()
+  const { host, request } = await fixture({ network: true })
+  const runtime = host.runtime
+  await request('/api/connectors/kaggle/setup/start', { method: 'public' })
+  await vi.waitFor(() => expect(runtime.officeMcp.access('kaggle', 'local-operator')).toBeDefined())
+  vi.spyOn(runtime.model, 'run').mockImplementation(async r => {
+    const threadId = r.threadId ?? randomUUID()
+    r.onThread?.(threadId)
+    const tool = 'search_datasets'
+    const result = await r.onTool!('connector_tool_search', { connection: 'kaggle', tool }, 'search')
+    const [{ connection }] = JSON.parse(result.contentItems[0]!.text!)
+    const reply = await r.onTool!('connector_tool_call', {
+      connection, tool, arguments: { request: { search: 'iris' } }, requestId: 'iris',
+    }, 'call')
+    return { threadId, turnId: randomUUID(), text: reply.contentItems[0]!.text! }
+  })
+  const chat = runtime.chat.create('local-operator', undefined, 'direct')
+  runtime.chat.send(chat.id, 'local-operator', { text: '用 Kaggle 搜索 Iris', clientMessageId: randomUUID() })
+  await vi.waitFor(async () => {
+    await runtime.tick()
+    expect(runtime.store.list('chat-message')).toContainEqual(expect.objectContaining({ role: 'assistant', text: 'Office tool result' }))
+  }, { timeout: 4000 })
+  expect(provider.invoke).toHaveBeenCalledWith('search_datasets')
+  expect(runtime.store.list('tool-receipt')).toMatchObject([{ connection: '@kaggle', state: 'complete' }])
+})
+
+it('limits anonymous Kaggle access and preserves it until the new token proves account access', async () => {
+  const provider = stubAppService()
+  const { host, config, request } = await fixture({ network: true })
+  const path = '/api/connectors/kaggle', office = host.runtime.officeMcp
+  const connect = async (data: object, expected: object) => {
+    expect((await request(path + '/setup/start', data)).status).toBe(200)
+    await vi.waitFor(async () => expect((await request(path + '/setup')).body).toMatchObject(expected))
+  }
+  await connect({ method: 'public' }, { status: 'connected', toolCount: 1,
+    kaggle: { method: 'public', tools: [{ name: 'search_datasets', readOnly: true }] } })
+  const guest = office.access('kaggle', 'local-operator')!
+  expect(guest.config.assistantReadTools).toEqual(['search_datasets'])
+  expect(office.access('kaggle', 'another-user')).toBeUndefined()
+  await connect({ method: 'token', token: 'KGAT_invalid' }, { status: 'failed', code: 'kaggle_auth_required' })
+  expect(office.access('kaggle', 'local-operator')?.id).toBe(guest.id)
+  await connect({ method: 'token', token: 'KGAT_valid' }, { status: 'connected', kaggle: { method: 'token' } })
+  expect(() => office.transport(guest)).toThrow()
+  expect(JSON.stringify((await request('/api/connectors')).body)).not.toContain('KGAT_valid')
+  expect((await request(path + '/setup/verify', {})).body).toMatchObject({ status: 'connected', toolCount: 7 })
+  const reload = new OfficeMcp(config.stateDir, host.runtime.store)
+  const grant = reload.access('kaggle', 'local-operator')!
+  expect(grant.config.allowedTools).not.toContain('authorize')
+  expect(grant.config.assistantReadTools).toEqual(['search_datasets', 'get_resolved_writeup_links', 'search_competitions', 'get_accelerator_quota'])
+  expect(provider.invoke).not.toHaveBeenCalled()
+  await request(path + '/disconnect', {})
+  expect(reload.access('kaggle', 'local-operator')).toBeUndefined()
+  expect(() => reload.transport(grant)).toThrow()
+  reload.close()
+})
+
+it('keeps a revoked Kaggle token inactive across restarts until it is replaced', async () => {
+  stubAppService()
+  const { host, config } = await fixture({ network: true })
+  const owner = 'local-operator'
+  const office = host.runtime.officeMcp
+  office.saveAuthorization('kaggle', { kaggle: { owner }, token: 'KGAT_revoked', tools: ['get_accelerator_quota'], checkedAt: Date.now() })
+  await expect(office.verify('kaggle', owner, () => {})).rejects.toMatchObject({ code: 'kaggle_auth_required' })
+  expect(office.status('kaggle').status).toBe('auth_required')
+
+  const restored = new OfficeMcp(config.stateDir, host.runtime.store)
+  expect(restored.status('kaggle').status).toBe('auth_required')
+  expect(restored.access('kaggle', owner)).toBeUndefined()
+  restored.saveAuthorization('kaggle', { kaggle: { owner }, tools: ['search_datasets'], checkedAt: Date.now() })
+  expect(restored.status('kaggle')).toMatchObject({ status: 'connected', kaggle: { method: 'public' } })
+  restored.close()
+})
+
+it('retries a transient Kaggle read failure without replaying a competition submission', async () => {
+  stubAppService()
+  const provider = globalThis.fetch, calls: Record<string, number> = {}
+  vi.stubGlobal('fetch', async (input: URL, init: RequestInit) => {
+    if (init.method === 'POST' && String(input) === 'https://www.kaggle.com/mcp') {
+      const { method, params } = JSON.parse(String(init.body))
+      if (method === 'tools/call') {
+        const name = params.name
+        calls[name] = (calls[name] ?? 0) + 1
+        if (calls[name] === 1) return new Response(null, { status: 503 })
+      }
+    }
+    return provider(input, init)
+  })
+  const { host } = await fixture({ network: true })
+  const office = host.runtime.officeMcp
+  office.saveAuthorization('kaggle', { kaggle: { owner: 'local-operator' }, token: 'KGAT_valid',
+    tools: ['search_datasets', 'submit_to_competition'], checkedAt: Date.now() })
+  const access = office.access('kaggle', 'local-operator')!
+  const catalog = await openMcpCatalog({ transport: () => office.transport(access), allowTools: access.config.allowedTools })
+  const { signal } = new AbortController()
+  await expect(catalog.actions.get('search_datasets')!.invoke({ request: {} }, signal)).resolves.toHaveProperty('content')
+  await expect(catalog.actions.get('submit_to_competition')!.invoke({ request: {} }, signal)).rejects.toThrow()
+  await catalog.close()
+  expect(calls).toEqual({ search_datasets: 2, submit_to_competition: 1 })
+})
+
 it('keeps vendor setup and callback exchange out of configuration previews', async () => {
   const { request } = await fixture({ preview: true })
-  for (const kind of ['dingtalk', 'wecom', 'linear', 'notion']) {
+  for (const kind of ['dingtalk', 'wecom', 'linear', 'notion', 'huggingface', 'kaggle']) {
     expect((await request('/api/connectors/' + kind + '/setup/start', {})).body.code).toBe('preview_restricted')
   }
 })

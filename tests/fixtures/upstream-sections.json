@@ -1,0 +1,308 @@
+[
+  {
+    "id": "P01",
+    "upstream": "[000-philosophy.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/000-philosophy.md) / What follows for the agent",
+    "implementation": "实现完成",
+    "behavior": "从自然语言请求协作；分析任务不需要仓库或 PR。"
+  },
+  {
+    "id": "P02",
+    "upstream": "[000-philosophy.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/000-philosophy.md) / What follows for the design",
+    "implementation": "实现完成",
+    "behavior": "Source、Policy、Executor、Channel 分离，保留领域核心。"
+  },
+  {
+    "id": "P03",
+    "upstream": "[000-philosophy.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/000-philosophy.md) / Responsibility",
+    "implementation": "实现完成",
+    "behavior": "区分受理、执行结果和不确定副作用；不确定执行等待核对。"
+  },
+  {
+    "id": "P04",
+    "upstream": "[001-domain.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/001-domain.md) / Flow",
+    "implementation": "实现完成",
+    "behavior": "接收、评估、授权、执行、输入跟进、交付及结束。"
+  },
+  {
+    "id": "P05",
+    "upstream": "[001-domain.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/001-domain.md) / Concepts",
+    "implementation": "实现完成",
+    "behavior": "原型的 Trigger/Thread/Ticket/Mandate/Assignment 及订阅原样保留。"
+  },
+  {
+    "id": "P06",
+    "upstream": "[001-domain.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/001-domain.md) / Rejected concepts",
+    "implementation": "实现完成",
+    "behavior": "内部保留 Ticket，用户无须填写工单；支持无 Git 文档请求。"
+  },
+  {
+    "id": "P07",
+    "upstream": "[001-domain.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/001-domain.md) / What is reusable",
+    "implementation": "实现完成",
+    "behavior": "自定义 custom-queue 可替换 Source，不修改领域。"
+  },
+  {
+    "id": "P08",
+    "upstream": "[001-domain.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/001-domain.md) / Glossary",
+    "implementation": "说明",
+    "behavior": "名称沿用原型；客户端显示请求、讨论和结果。"
+  },
+  {
+    "id": "P09",
+    "upstream": "[002-authorization.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/002-authorization.md) / Two paths for a Trigger",
+    "implementation": "实现完成",
+    "behavior": "新请求与订阅跟进分流，worker handback 后重评；人类停止独立路由。"
+  },
+  {
+    "id": "P10",
+    "upstream": "[002-authorization.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/002-authorization.md) / Strength",
+    "implementation": "实现完成",
+    "behavior": "显式/推断授权、机器人不得提供显式授权。"
+  },
+  {
+    "id": "P11",
+    "upstream": "[002-authorization.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/002-authorization.md) / Admission",
+    "implementation": "实现完成",
+    "behavior": "配置准入矩阵、来源身份、目录预览/冲突保护、显式成员同步及受控实时提及发现；目录已在真实群读取，实时发现用事件夹具验收。"
+  },
+  {
+    "id": "P12",
+    "upstream": "[002-authorization.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/002-authorization.md) / Routing candidates",
+    "implementation": "实现完成",
+    "behavior": "accept/ignore/attach/stop；精确工作 ID/来源 URL/PR URL 跨讨论引用；禁止按主题相似度附会，context 跟随不扩权。"
+  },
+  {
+    "id": "P13",
+    "upstream": "[002-authorization.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/002-authorization.md) / Accept mode and rules",
+    "implementation": "实现完成",
+    "behavior": "off/observe/auto；推断评估必须覆盖每条规则且匹配 ID 一致。"
+  },
+  {
+    "id": "P14",
+    "upstream": "[002-authorization.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/002-authorization.md) / Policy version",
+    "implementation": "实现完成",
+    "behavior": "规则和准入独立生成版本；变更交给核心重评，不立即撤销运行授权。"
+  },
+  {
+    "id": "P15",
+    "upstream": "[002-authorization.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/002-authorization.md) / Resume and stop",
+    "implementation": "实现完成",
+    "behavior": "停止、暂停跨重启、接管、交还和同 thread 续办；桌面用后台归档释放 writer。"
+  },
+  {
+    "id": "P16",
+    "upstream": "[002-authorization.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/002-authorization.md) / When Eval does not finish",
+    "implementation": "实现完成",
+    "behavior": "原型 Eval 超时重排及 unavailable 保留；模型失败不误报受理成功。"
+  },
+  {
+    "id": "P17",
+    "upstream": "[003-execution.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/003-execution.md) / Ticket stages",
+    "implementation": "实现完成",
+    "behavior": "阶段由原型 ticketStage 计算并在控制台显示。"
+  },
+  {
+    "id": "P18",
+    "upstream": "[003-execution.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/003-execution.md) / The Executor",
+    "implementation": "实现完成",
+    "behavior": "原生 Codex 或宿主 API 持久会话；5/60 秒等待、后台占槽、30 分钟期限、交接豁免、子代理树回收、Assignment 关闭屏障及人类额外槽。"
+  },
+  {
+    "id": "P19",
+    "upstream": "[003-execution.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/003-execution.md) / Merging",
+    "implementation": "实现完成",
+    "behavior": "逐 SHA 或团队策略授权；自有 PR、ready、审批、CI、行数、独立身份、撤权、预期 head PUT 和不确定合并核对。"
+  },
+  {
+    "id": "P20",
+    "upstream": "[003-execution.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/003-execution.md) / How a Ticket ends",
+    "implementation": "实现完成",
+    "behavior": "分析 ready 结束；绑定 PR 等关闭；人工停止保持停止。"
+  },
+  {
+    "id": "P21",
+    "upstream": "[003-execution.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/003-execution.md) / Failure and recovery",
+    "implementation": "实现完成",
+    "behavior": "忙碌执行重启恢复原 thread 并加入核对说明；不重放旧命令；短暂模型故障三次退避；未知外部写入保留核对。"
+  },
+  {
+    "id": "P22",
+    "upstream": "[004-prompts.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/004-prompts.md) / What a team writes",
+    "implementation": "实现完成",
+    "behavior": "原型 15 个内置键兼容，另保留旧键别名、团队角色文本、技能及生成占位符校验。"
+  },
+  {
+    "id": "P23",
+    "upstream": "[004-prompts.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/004-prompts.md) / Assembly and precedence",
+    "implementation": "实现完成",
+    "behavior": "每轮及工具边界重组提示词；Codex 同一 turn 注入，API 下一 HTTP 步生效，保留不可变授权。"
+  },
+  {
+    "id": "P24",
+    "upstream": "[004-prompts.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/004-prompts.md) / Principles of the built-in text",
+    "implementation": "实现完成",
+    "behavior": "一次请求确认、原线程/内联线程回复、修复验证后解决/拒绝解释后解决；机器人审查按 head 限轮。"
+  },
+  {
+    "id": "P25",
+    "upstream": "[004-prompts.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/004-prompts.md) / Versions",
+    "implementation": "实现完成",
+    "behavior": "不可变历史、冲突与占位符校验、默认升级提示；turn 和实际注入工具步记录版本与摘要。"
+  },
+  {
+    "id": "P26",
+    "upstream": "[005-panel.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/005-panel.md) / Three questions",
+    "implementation": "实现完成",
+    "behavior": "展示当前工作、谁需行动和实际结果，待审批及不确定投递可见。"
+  },
+  {
+    "id": "P27",
+    "upstream": "[005-panel.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/005-panel.md) / Tabs",
+    "implementation": "实现完成",
+    "behavior": "关注、来源、讨论、判断、执行、Eval、资源、模型、提示词和设置页面；支持独立记录与作业浏览。"
+  },
+  {
+    "id": "P28",
+    "upstream": "[005-panel.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/005-panel.md) / Settings groups",
+    "implementation": "实现完成",
+    "behavior": "分组设置、允许列表、执行、作业、交付/合并和提示词表单；高级字典 JSON、版本保存与回退。"
+  },
+  {
+    "id": "P29",
+    "upstream": "[005-panel.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/005-panel.md) / Search",
+    "implementation": "实现完成",
+    "behavior": "搜索工作、事件、判断与投递；投递搜索遗漏已修复；0.7.0 另修复事件正文被父讨论过滤的问题，并在浏览器复验。"
+  },
+  {
+    "id": "P30",
+    "upstream": "[005-panel.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/005-panel.md) / Principles",
+    "implementation": "实现完成",
+    "behavior": "原生审批按问题显示、结果与证据可追溯、无横向溢出；不把受理当成功。"
+  },
+  {
+    "id": "P31",
+    "upstream": "[006-deployment.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/006-deployment.md) / What runs",
+    "implementation": "实现完成",
+    "behavior": "独立宿主 supervisor、来源轮询、Codex 进程或 API agent loop 和外置 watchdog。"
+  },
+  {
+    "id": "P32",
+    "upstream": "[006-deployment.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/006-deployment.md) / Prerequisites",
+    "implementation": "实现完成",
+    "behavior": "Node 和所选后端/沙箱检查；API 密钥变量存在检查不冒充远端认证。"
+  },
+  {
+    "id": "P33",
+    "upstream": "[006-deployment.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/006-deployment.md) / Accounts",
+    "implementation": "实现完成",
+    "behavior": "独立 gh/飞书 bot CLI 与凭据入口可配置，managed worker 隔离宿主能力；本机仍使用现有账号，未建立独立 OS 账号。"
+  },
+  {
+    "id": "P34",
+    "upstream": "[006-deployment.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/006-deployment.md) / Install",
+    "implementation": "实现完成",
+    "behavior": "0.4.0 已用官方 CLI 安装；新连接 20 工具。旧桌面目录缓存通过稳定 agent_context 入口兼容，未声称新名称已刷新。"
+  },
+  {
+    "id": "P35",
+    "upstream": "[006-deployment.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/006-deployment.md) / Machine configuration",
+    "implementation": "实现完成",
+    "behavior": "配置验证、绝对路径、单状态目录锁、通用来源和工作目录。"
+  },
+  {
+    "id": "P36",
+    "upstream": "[006-deployment.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/006-deployment.md) / Start and stop",
+    "implementation": "实现完成",
+    "behavior": "LaunchAgent 启停、取消轮询、独立监督和意外退出后恢复。"
+  },
+  {
+    "id": "P37",
+    "upstream": "[006-deployment.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/006-deployment.md) / Settings",
+    "implementation": "实现完成",
+    "behavior": "持久设置版本和暂停；来源部署改动要求受控重启。"
+  },
+  {
+    "id": "P38",
+    "upstream": "[006-deployment.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/006-deployment.md) / Setup checks",
+    "implementation": "实现完成",
+    "behavior": "运行环境/来源身份 setup 检查及具体修复提示；控制台再次检查、成员预览/应用和故障计数。"
+  },
+  {
+    "id": "P39",
+    "upstream": "[006-deployment.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/006-deployment.md) / Try it",
+    "implementation": "实现完成",
+    "behavior": "真实本地文档、代码、桌面 MCP、飞书真人触发与 GitHub 草稿链路。"
+  },
+  {
+    "id": "P40",
+    "upstream": "[006-deployment.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/006-deployment.md) / Upgrade",
+    "implementation": "实现完成",
+    "behavior": "一致 DB 备份、校验、离线排他恢复及实际两套源码的升级/回退/再升级。不是工作文件或外部副作用回滚。"
+  },
+  {
+    "id": "P41",
+    "upstream": "[006-deployment.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/006-deployment.md) / Troubleshooting",
+    "implementation": "说明",
+    "behavior": "提供 writer 冲突、外部不确定写入、备份、停止服务处理方法。"
+  },
+  {
+    "id": "P42",
+    "upstream": "[007-architecture.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/007-architecture.md) / Core classes and glue",
+    "implementation": "实现完成",
+    "behavior": "领域核心原样复制；本宿主实现 ports。"
+  },
+  {
+    "id": "P43",
+    "upstream": "[007-architecture.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/007-architecture.md) / Dependency rules",
+    "implementation": "实现完成",
+    "behavior": "领域不依赖 Codex、HTTP、SQLite 或具体平台。"
+  },
+  {
+    "id": "P44",
+    "upstream": "[007-architecture.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/007-architecture.md) / Modules",
+    "implementation": "实现完成",
+    "behavior": "领域、多后端执行、作业、作用域工具、资源、来源、审查、交付/合并、设置、监督与 MCP 分离。"
+  },
+  {
+    "id": "P45",
+    "upstream": "[007-architecture.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/007-architecture.md) / Tests",
+    "implementation": "实现完成",
+    "behavior": "TypeScript 检查和 293 项测试通过，其中 113 项来自原型核心；真实和隔离验收另列证据。"
+  },
+  {
+    "id": "P46",
+    "upstream": "[007-architecture.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/007-architecture.md) / Persistence",
+    "implementation": "实现完成",
+    "behavior": "事务化业务/队列/出箱；发送前持久意图；重启不会盲目重发 uncertain。"
+  },
+  {
+    "id": "P47",
+    "upstream": "[007-architecture.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/007-architecture.md) / Model-facing interfaces",
+    "implementation": "实现完成",
+    "behavior": "共享分页 reader 覆盖原型资源族与图片；原生工具、scoped MCP、操作员 MCP、HTTP、控制台共用；工作与父代理能力有撤销检查。"
+  },
+  {
+    "id": "P48",
+    "upstream": "[007-architecture.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/007-architecture.md) / Configuration reload",
+    "implementation": "实现完成",
+    "behavior": "策略/团队提示词动态生效，工具步与后续 turn 记录版本；来源部署变更采用受控重启，保留输入与原生会话。"
+  },
+  {
+    "id": "P49",
+    "upstream": "[007-architecture.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/007-architecture.md) / Reviewing a change against real data",
+    "implementation": "说明",
+    "behavior": "真实来源验收只在用户授权仓库/群及隔离 worktree；原 checkout 未改业务内容。"
+  },
+  {
+    "id": "P50",
+    "upstream": "[007-architecture.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/007-architecture.md) / Open questions",
+    "implementation": "说明",
+    "behavior": "保留原型的信任与独立部署问题，不以单机测试证明团队隔离。"
+  },
+  {
+    "id": "P51",
+    "upstream": "[008-cookbook.md](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/008-cookbook.md) / Add a Source",
+    "implementation": "实现完成",
+    "behavior": "新来源通过 Source 接口实现身份、线程、投递、上下文、轮询与可选去重，不改核心。"
+  }
+]

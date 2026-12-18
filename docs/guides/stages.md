@@ -134,14 +134,3 @@ root:
 将单列的预留任务标为 `isReserve: true`。该行和表外的 `reserve` 都不能用来估算数量。每项用量尚待测量时保留任务和额度，省略 `perItem`，表内显示“待测”。已启用检查的模板不能用空数组跳过校验。若工作确实不涉及数量估算，可写 `"capacity":{"notApplicable":"仅需完成一次形式证明"}`，原因会随方案展示。未启用的模板可以省略整个字段。
 
 审查人仍需核实任务是否漏列、预留是否正确标记、估值与单位是否可信，以及文字里算出的数量是否与表格一致。多人共同使用一份资源时，也要核对任务之间是否重复分配。
-
-## 回归测试
-
-```sh
-npx vitest run tests/direct-team-stages.spec.ts tests/team-confirmation.spec.ts tests/direct-harness.spec.ts tests/workspace-request-cards.spec.ts
-npm run typecheck
-npm run build:workspace
-npm run build:workspace
-```
-
-集成用例使用可控的模型响应与本地网页工具夹具，覆盖编辑团队及全套科研模板。评估真实模型时应另行保存输入、模板版本、角色调用、打回原因、实际交付和耗时。

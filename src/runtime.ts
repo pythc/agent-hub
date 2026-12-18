@@ -121,6 +121,9 @@ import {GoalArtifacts} from './goal-artifacts.ts'
 import {heldArtifactReads,reconcileArtifactReads} from './artifact-read-recovery.ts'
 import {reconcileBackendReceipts} from './backend-receipt-recovery.ts'
 import {WorkflowActions} from './workflow-actions.ts'
+import {FlowEngine} from './flow-engine.ts'
+import {executeFlowTool,flowSpecs} from './flow-tools.ts'
+import {buildFlowForChat,chatFlowRunGuidance,executeChatWorkflow} from './flow-triggers.ts'
 import {SavedSkills,skillSpecs} from './saved-skills.ts'
 import {turnContext,withTurnContext} from './turn-context.ts'
 import {RouterProactive,proactiveSpecs,type Intervention} from './router-proactive.ts'
@@ -230,6 +233,7 @@ export class Runtime {
   readonly agentMemory:AgentMemory
   readonly artifacts:GoalArtifacts
   readonly workflows:WorkflowActions
+  readonly flows:FlowEngine
   readonly skills:SavedSkills
   readonly proactive:RouterProactive
   readonly knowledge:Knowledge
@@ -320,6 +324,7 @@ export class Runtime {
     this.routerIngress=new RouterIngress(config,this.store,this.sourceRegistry,this.scopes)
     this.artifacts=new GoalArtifacts(this)
     this.workflows=new WorkflowActions(this,options.clock)
+    this.flows=new FlowEngine(this)
     this.skills=new SavedSkills(this)
     this.proactive=new RouterProactive(this,options.clock)
     try{this.knowledge=new Knowledge(this)}catch(error){this.approvals.close();this.store.close();unlinkSync(this.lock);throw error}
@@ -1047,7 +1052,7 @@ export class Runtime {
       this.chatSteering.shellCompleted(item,note.id)
     }
   }
-  routerToolCatalog(){return [chatStatusTool,chatSendImagesTool,...(this.terminals.sandboxedEnabled?[workspaceTerminalTool]:[]),...managementSpecs,routerReadSpec,chatReactionSpec,...chatArtifactSpecs,...(this.config.execution.teamTargets?.length?teamSpecs:[]),...candidateSpecs,...followupSpecs,...memoryToolSpecs,...skillSpecs,...proactiveSpecs,...knowledgeSpecs,...journalSpecs,...goalSpecs]}
+  routerToolCatalog(){return [chatStatusTool,chatSendImagesTool,...(this.terminals.sandboxedEnabled?[workspaceTerminalTool]:[]),...managementSpecs,routerReadSpec,chatReactionSpec,...chatArtifactSpecs,...(this.config.execution.teamTargets?.length?teamSpecs:[]),...candidateSpecs,...followupSpecs,...memoryToolSpecs,...skillSpecs,...proactiveSpecs,...knowledgeSpecs,...journalSpecs,...goalSpecs,...flowSpecs]}
   availableWorkerSpecs({githubConnector=true,network=true,localOutputs=false,workspaceFiles=false,workspaceWrite=false}:{githubConnector?:boolean;network?:boolean;localOutputs?:boolean;workspaceFiles?:boolean;workspaceWrite?:boolean}={}){
     return workerSpecs.filter(s=>(!workspaceFileNames.has(s.name)||workspaceFiles&&(s.name!=='direct_edit'||workspaceWrite&&this.config.work.sandboxDriver!=='disabled'))&&
       (this.config.work.sandboxDriver!=='disabled'||s.name!=='workspace_shell')&&
@@ -1483,6 +1488,8 @@ export class Runtime {
     else if(['router','router-admit','router-followup'].includes(job.kind))await this.coordinate(job)
     else if(job.kind==='router-batch')await this.proactive.evaluate((job.payload as any).batchId)
     else if(job.kind==='workflow-decision')await this.workflows.decideReply((job.payload as any).triggerId)
+    else if(job.kind==='router-flow-run')await this.proactive.runFlow((job.payload as {runId:string}).runId)
+    else if(job.kind==='webhook-flow')await this.webhooks.runFlow((job.payload as {receiptId:string}).receiptId)
     else if(job.kind==='router-skill-run')this.proactive.runSkill((job.payload as any).runId)
     else if(job.kind==='router-scheduled-followup')await this.proactive.followSchedule((job.payload as any).runId)
     else if (job.kind === 'assess') await this.assess(job.payload as Candidate)
@@ -1589,7 +1596,11 @@ export class Runtime {
     this.goals.beforeTurn(triggerId,!!messageId)
     const batchInputs=batchId?this.proactive.batchInputs(batchId):undefined
     const mandate=batchInputs&&admittedMandate?.strength==='explicit'?{...admittedMandate,scope:batchInputs.map(t=>t.text).join('\n\n')}:admittedMandate
-    const scoped=reportMessage?.ticketId?this.scopes.contextForTask(trigger,discussion,reportMessage.ticketId):this.scopes.context(trigger,discussion),profile=scoped?this.scopes.scope(scoped.route.scopeId).router:undefined
+    const scoped=reportMessage?.ticketId?this.scopes.contextForTask(trigger,discussion,reportMessage.ticketId):this.scopes.context(trigger,discussion)
+    const scope=scoped ? this.scopes.scope(scoped.route.scopeId) : undefined
+    const replyModel=source.replyModel
+    if(replyModel && scope && !scope.backendIds.includes(replyModel.backend))throw Error('Reply model is outside the authorized scope')
+    const profile=replyModel ? {...(scope?.router ?? this.config.execution.router), backend:replyModel.backend, model:replyModel.model} : scope?.router
     const chatBinding=this.chat.binding(triggerId)
     const permissionActor=()=>this.chat.permissionActor(triggerId)
     const fullAccess=permissionActor()?.mode==='full'
@@ -1604,7 +1615,7 @@ export class Runtime {
     const tools=(followups?followupSpecs:[...(candidates?candidateSpecs:[]),...managementSpecs,routerReadSpec,...artifactTools,
       ...(browserRun && browserOwner && this.terminals.sandboxedEnabled && permissionActor() ? [workspaceTerminalTool] : []),
       ...(chatBinding?[chatReactionSpec,decisionTool,chatSendImagesTool]:[]),...(this.config.execution.teamTargets?.length?teamSpecs:[]),
-      ...(scoped?[...memoryToolSpecs,...skillSpecs,...proactiveSpecs,...knowledgeSpecs,...journalSpecs,...goalSpecs]:[])])
+      ...(scoped?[...memoryToolSpecs,...skillSpecs,...proactiveSpecs,...knowledgeSpecs,...journalSpecs,...goalSpecs,...flowSpecs]:browserOwner?flowSpecs:[])])
       .map(fullAccess?withoutPendingNotice:withPendingNotice)
     const allowedTools=new Set(tools.map(tool=>tool.name))
     const backendIdentity=stableDigest([profile??this.config.execution.router,chatBinding,this.config.execution.roles.router??this.config.execution.backend,
@@ -1681,7 +1692,8 @@ export class Runtime {
     if(scoped)await this.agentMemory.prepare(scoped,trigger.text)
     const rawInput={...(messageId?{kind:'worker_result',messages:pendingMessages,mandate}:currentInput),tasks:scopedTasks,goals:scoped?this.goals.list(scoped):[],currentGoalId:this.goals.forInput(triggerId)?.id}
     const configuredRouter=profile??this.config.execution.router
-    const routerBackend=this.config.backends[profile?.backend??chatBinding?.backendId??configuredRouter?.backend??this.config.execution.roles.router??this.config.execution.backend]
+    const routerBackendId=profile?.backend??chatBinding?.backendId??configuredRouter?.backend??this.config.execution.roles.router??this.config.execution.backend
+    const routerBackend=this.config.backends[routerBackendId]
     const toolFilter=(profile?profile.tools:chatBinding?chatBinding.options?.tools:configuredRouter?.tools)??routerBackend?.defaults?.tools
     const canReadHistory=!candidates&&!followups&&allowedTools.has('router_read')&&(!toolFilter||toolFilter.includes('router_read'))&&!this.delegation.authority(triggerId)
     const packetBudget=scoped&&canReadHistory?Math.floor(workingInputBudget(this.scopes.scope(scoped.route.scopeId).contextBytes)*0.55):undefined
@@ -1711,7 +1723,15 @@ export class Runtime {
     let recovery=freshReview?undefined:inspectRecovery()
     let continuity=scoped&&packet?this.continuity.prepare(scoped,packet,backendIdentity,recovery?.evidence,{paged:canReadHistory,inquiry:!!status,indexed,fresh:freshReview}):undefined
     const sessionKey=continuity?.key??packet?.manifest.sessionKey??discussion,previous=this.store.get<any>('router-session',sessionKey)
-    const threadId=recovery?undefined:scoped?continuity?.reuse:!chatBinding||previous?.backendIdentity===backendIdentity?previous?.threadId:undefined
+    // Native threads keep their model, so compare the resolved defaults as well as explicit choices.
+    const sessionModel=source.kind==='qq'||source.kind==='wechat' ? {
+      backend:routerBackendId,
+      model:(replyModel ? replyModel.model : configuredRouter?.model??this.config.models.router)
+        ??routerBackend?.model??(routerBackendId==='codex'||routerBackend?.kind==='codex'?this.config.model:undefined),
+    } : undefined
+    const sameReplyModel=previous?.replyModel?.backend===sessionModel?.backend && previous?.replyModel?.model===sessionModel?.model
+    const reuseThread=sameReplyModel && (!chatBinding || previous?.backendIdentity===backendIdentity)
+    const threadId=recovery?undefined:scoped?continuity?.reuse:reuseThread?previous?.threadId:undefined
     const knowledgeRefs:{documentId:string;revision:number}[]=[]
     this.controllers.set(key,controller)
     let reviewOutputFence:Error|undefined
@@ -1805,6 +1825,16 @@ export class Runtime {
               return result?.kind==='image'?{success:true,contentItems:[{type:'inputImage',imageUrl:'data:'+result.mimeType+';base64,'+result.data}]}:{success:true,contentItems:[{type:'inputText',text:JSON.stringify(result)}]}
             }
             if(name==='router_skill'&&scoped)return {success:true,contentItems:[{type:'inputText',text:JSON.stringify(this.skills.readTool(args,scoped))}]}
+            const workflowTool=flowSpecs.find(spec=>spec.name===name)
+            if((scoped||browserOwner)&&workflowTool){
+              const scopeId=scoped?.route.scopeId??''
+              const author={
+                principal:{source:trigger.source,actor:trigger.actor.id},backendId:request.backendId,model:request.model,useConnectionDefault:request.useConnectionDefault,signal:request.signal
+              }
+              const result=browserOwner?await executeChatWorkflow(this,scopeId,triggerId,author,workflowTool.name,args)
+                :await executeFlowTool(this.flows,{scopeId,build:r=>buildFlowForChat(this,scopeId,r,author,chatBinding?triggerId:undefined)},name,args)
+              return {success:true,contentItems:[{type:'inputText',text:JSON.stringify(result)}]}
+            }
             if(name==='router_goal'&&scoped){
               const action=(args as {action?:string})?.action
               const result=this.store.atomic(()=>{
@@ -1949,9 +1979,10 @@ export class Runtime {
       const chatOutput=!!chatBinding&&!candidates&&!followups
       const streamAnswer=chatOutput&&!review
       const showCommentary=chatOutput&&this.chat.progressMode(triggerId)==='autonomous'
-      const request:ModelRequest={role:'router',coordinationTurn:!followups&&!candidates,...chatBinding,contextId:packet?.manifest.id,activity:{sourceId:source.id,triggerId},cwd:source.cwd,threadId,...(profile?{backendId:profile.backend,model:profile.model,useConnectionDefault:undefined,options:agentOptionsSchema.parse(Object.fromEntries(Object.entries(profile).filter(([k])=>k in agentOptionsSchema.shape)))}:{}),signal:handoff?.signal??controller.signal,schema,managed:true,skipContextCompaction:!!followups,privateState:this.config.stateDir,archiveOnComplete:true,sandbox:'read-only',
+      const request:ModelRequest={role:'router',coordinationTurn:!followups&&!candidates,...chatBinding,contextId:packet?.manifest.id,activity:{sourceId:source.id,triggerId},cwd:source.cwd,threadId,...(profile?{backendId:profile.backend,model:profile.model,...(replyModel&&!replyModel.model?{useConnectionDefault:true}:{}),options:agentOptionsSchema.parse(Object.fromEntries(Object.entries(profile).filter(([k])=>k in agentOptionsSchema.shape)))}:{}),signal:handoff?.signal??controller.signal,schema,managed:true,skipContextCompaction:!!followups,privateState:this.config.stateDir,archiveOnComplete:true,sandbox:'read-only',
         instructions:composeExecutionPrompt(this.config,{role:'router',hostRouter:true,environment:{source:source.id,cwd:source.cwd,discussion,agentName:profile?.label??this.config.execution.router?.label??'Router',replyLocale:this.chat.locale(triggerId),...(scoped?{routerId:scoped.route.routerId,scopeId:scoped.route.scopeId}: {})},scoped:!!scoped,project:!!source.workspace?.project}).text+
           (chatBinding?(fullAccess?'':'\n'+permissionInstructions)+'\nGive the Worker the user request, selected skill, relevant file context and the outcome the user needs. For diagnosis, delegate the question and relevant artifact, leaving the Worker free to choose read-only checks. Delegate file creation. To return an existing file, use chat_artifact_find and chat_artifact_deliver with the selected ID. Clarify ambiguous versions. Do not dispatch a Worker or resume a goal for a pickup. Mention a completed explicit file review once when the host supplies fileReviewReceipt. Set requested schedules with router_manage.':'')
+          +(browserOwner?'\n'+chatFlowRunGuidance:'')
           +(scoped&&chatBinding?'\nWhen the user asks to continue earlier work, use router_goal list to find the same goal and resume it. For an ended local goal, start the continuation with continueFrom and its retained task. An empty delivery index does not mean the old workspace lacks the files. Prefer inspecting that workspace to creating a file retrieval task or requesting another upload.':'')
           +(chatBinding?'\nKeep automatic retries, technical errors, receipt IDs and reconciliation states in the host logs. Describe verified user-visible progress. If no work is running, say that progress is saved. Ask only a concrete outstanding question when the user can act.':'')
           +(approvedPlan?'\nThe user approved the exact proposal in approvedPlan. Use their original request and clarification answers and perform that plan within the current permissions. Ask the user before materially changing it.':'')
@@ -1995,7 +2026,7 @@ export class Runtime {
             if(!currentReview(this,review))throw Error('Worker report was superseded')
           }:validateReplyContext)
         }}:{}),
-        onThread:id=>!continuity?.isolatedInquiry&&this.store.put('router-session',sessionKey,{...this.store.get<any>('router-session',sessionKey),backendIdentity,discussion,threadId:id,source:source.id,triggerId,routerId:scoped?.route.routerId,contextId:packet?.manifest.id,...(continuity?{signature:continuity.signature,eventIds:continuity.eventIds,contextIds:continuity.contextIds,inputBytes:continuity.inputBytes,turns:continuity.reuse?(previous?.turns??0)+1:1,knowledge:continuity.reuse?previous?.knowledge??[]:[]}:{}),at:Date.now()})}
+        onThread:id=>!continuity?.isolatedInquiry&&this.store.put('router-session',sessionKey,{...this.store.get<any>('router-session',sessionKey),backendIdentity,replyModel:sessionModel,discussion,threadId:id,source:source.id,triggerId,routerId:scoped?.route.routerId,contextId:packet?.manifest.id,...(continuity?{signature:continuity.signature,eventIds:continuity.eventIds,contextIds:continuity.contextIds,inputBytes:continuity.inputBytes,turns:continuity.reuse?(previous?.turns??0)+1:1,knowledge:continuity.reuse?previous?.knowledge??[]:[]}:{}),at:Date.now()})}
       const desktop=browserRun?.openingLocale&&!permissionId&&!fileReviewId&&!teamResultId
       const execute=(input:ModelRequest)=>{
         if(freshReview)validateReplyContext()
@@ -3203,7 +3234,12 @@ export class Runtime {
       return saved
     })
     if(!this.config.work.network){this.connectedApps.close();this.devices.close()}
-    for(const source of this.sources.values()){const current=this.config.sources.find(s=>s.id===source.config.id);if(current)Object.assign(source.config,current)}
+    for(const source of this.sources.values()){
+      const current=this.config.sources.find(s=>s.id===source.config.id)
+      if(!current)continue
+      if(!current.replyModel)delete source.config.replyModel
+      Object.assign(source.config,current)
+    }
     const next=makePolicy(this.config,()=>this.paused,this.sourceRegistry).version
     if(previous!==next)this.engine.policyChanged(previous,next)
     return saved
