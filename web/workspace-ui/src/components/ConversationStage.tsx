@@ -1,8 +1,9 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { BookCheck, CircleAlert, ClipboardList, FileDiff, Quote, X } from 'lucide-react';
+import { BookCheck, ChevronRight, Workflow, CircleAlert, ClipboardList, FileDiff, Quote, X } from 'lucide-react';
 import { useUiText } from '../live/interfaceText';
 import type { MethodReceipt } from '../live/contracts';
+import { WorkflowRunResult } from './WorkflowRunResult';
 import type { ChatMessageAttachment, ChatMessageItem, ChoiceOption } from '../data/bots';
 import type { QuotedMessageRef } from '../data/harness';
 import { useWorkspaceFile } from '../live/workbench';
@@ -66,6 +67,7 @@ interface ConversationStageProps {
     autoExpandDiff: boolean;
     onQuote: (ref: QuotedMessageRef) => void;
     onOpenInspectorTab: (tab: InspectorTabId) => void;
+    onOpenWorkflow: (id: string) => void;
     onSelectChoiceOption: (cardId: string, option: ChoiceOption) => void;
     onResetChoiceOption: (cardId: string) => void;
     onResolveApproval?: (id: string, decision: 'approved' | 'rejected') => void | Promise<boolean>;
@@ -253,7 +255,7 @@ export function ConversationStage({
                     )}
 
                     {/* 2. Agent reply on the canvas */}
-                    {!isUser && (!!text || !!msg.attachments?.length || !!msg.imageShares?.length) && (
+                    {!isUser && (!!text || !!msg.attachments?.length || !!msg.imageShares?.length || !!msg.workflowPreviews?.length || !!msg.workflowResults?.length) && (
                       <div className="message assistant-message">
                         <div className="assistant-body">
                           <div className="message-line">
@@ -288,6 +290,14 @@ export function ConversationStage({
                               {msg.methodReceipt && msg.methodReceipt.status !== 'saved' && <MethodSaveStatus receipt={msg.methodReceipt} />}
                               {text && <ChatMarkdown text={text} files={msg.attachments} openReference={actions ? setPreviewRef : undefined} />}
                               {msg.methodReceipt?.status === 'saved' && <MethodSaveStatus receipt={msg.methodReceipt} />}
+                              {msg.workflowResults && <WorkflowRunResult results={msg.workflowResults} trial={!!msg.workflowPreviews?.length} />}
+                              {actions && msg.workflowPreviews?.map(flow => (
+                                <button key={flow.id} type="button" className="workflow-preview" onClick={() => actions.onOpenWorkflow(flow.id)}>
+                                  <Workflow size={18} aria-hidden="true" />
+                                  <span><strong>{flow.name}</strong><small>工作流画布</small></span>
+                                  打开 <ChevronRight size={15} aria-hidden="true" />
+                                </button>
+                              ))}
                             </div>
                           </div>
 

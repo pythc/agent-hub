@@ -32,8 +32,11 @@ export interface ChatMessageAttachment {
   isImage?: boolean;
 }
 
+import type { WorkflowResult } from '../live/contracts';
 export interface ChatMessageItem {
   methodReceipt?: import('../live/contracts').MethodReceipt;
+  workflowPreviews?: { id: string; name: string }[];
+  workflowResults?: WorkflowResult[];
   id: string;
   renderKey?: string;
   role: 'user' | 'bot';

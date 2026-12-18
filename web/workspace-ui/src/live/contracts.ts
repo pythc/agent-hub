@@ -171,6 +171,15 @@ export interface Schedule {
   timing: { kind?: string; time?: string; startAt?: string; hour?: number; minute?: number; at?: number; timeZone?: string; days?: string[] };
   lastRun: { state: string; at: number } | null;
 }
+export interface WorkflowResult {
+  id: string;
+  name: string;
+  state: string;
+  durationMs?: number;
+  error?: string;
+  documents: string[];
+  files: { name: string; size: number; url: string }[];
+}
 export interface SystemPermissionCard {
   id: string;
   runId: string;
@@ -183,6 +192,8 @@ export interface SystemPermissionCard {
 export interface Snapshot {
   goalRevision?: string;
   experienceRevision?: string | null;
+  workflowPreviews?: Record<string, { id: string; name: string }[]>;
+  workflowResults?: Record<string, WorkflowResult[]>;
   conversation: Conversation;
   messages: Message[];
   hasMore: boolean;

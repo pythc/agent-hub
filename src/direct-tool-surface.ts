@@ -120,14 +120,14 @@ export function withDirectToolSurface(
   const surface = createHostedToolSurface<Result>({
     tools: definitions,
     inline: [...inline, reader],
-    discoveryOnly: ['latex_build'],
+    discoveryOnly: ['latex_build','tool_build','flow_build','flow_inspect','flow_list','flow_run',...programTools.filter(name=>name.startsWith('custom_'))],
     // delegateTool already bounds role IDs and removes field descriptions.
     // Do not replace its typed envelope with an untyped object as grants grow.
     inlineSchemaBytes: {direct_delegate: Infinity, roppo_manage: 4096},
     modelSchemas,
     lazySchemas: request.role === 'subagent' ? ['todo_read'] : undefined,
     // Preserve the existing workspace catalog when these controls are added.
-    threshold: 20 + definitions.filter(tool => ['todo_write', 'todo_read', 'chat_send_images', 'view_image', 'roppo_manage', 'roppo_goal', 'roppo_experience', 'roppo_method', 'desktop_control'].includes(tool.name)).length,
+    threshold: 20 + definitions.filter(tool => ['todo_write', 'todo_read', 'chat_send_images', 'view_image', 'roppo_manage', 'roppo_goal', 'roppo_experience', 'roppo_method', 'desktop_control', 'chat_request_decision'].includes(tool.name)).length,
     maxCalls,
     programTools,
     aliases: Object.fromEntries(programTools.map((name) => ['roppo_' + name, name])),
