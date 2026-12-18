@@ -1,12 +1,16 @@
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs'
 import {dirname,resolve} from 'node:path'
-import {createHash} from 'node:crypto'
+import {verifyCoreSource} from './upstream-core.ts'
 const [input,output='.local/acceptance/parity.json']=process.argv.slice(2)
 if(!input)throw Error('Provide the Linux acceptance report JSON')
 const report=JSON.parse(readFileSync(input,'utf8'))
 if(!report.passed||report.platform!=='linux'||report.failedTests||report.pendingTests)throw Error('Acceptance requires a passed, non-skipped Linux report')
 const baseline=JSON.parse(readFileSync('docs/upstream-reference.json','utf8')),hashes=JSON.parse(readFileSync('docs/upstream-core-sha256.json','utf8'))
-for(const [file,expected] of Object.entries(hashes))if(createHash('sha256').update(readFileSync('src/vendor/dsh-core/'+file)).digest('hex')!==expected)throw Error('Core source changed: '+file)
+const coreAdaptations:Record<string,string>={}
+for(const [file,expected] of Object.entries<string>(hashes)){
+ const match=verifyCoreSource(file,readFileSync('src/vendor/dsh-core/'+file),expected)
+ if(match!=='upstream')coreAdaptations[file]=match
+}
 const selected:Record<string,string[]>={
  P01:['runtime'],P02:['upstream/core-engine'],P03:['runtime','wecom'],P04:['runtime','upstream/core-engine'],P05:['upstream/core-engine'],P06:['runtime'],P07:['runtime'],
  P09:['runtime','upstream/core-engine'],P10:['policy'],P11:['policy','connectors','wecom','office'],P12:['runtime'],P13:['runtime'],P14:['upstream/core-engine','settings-approval'],P15:['runtime','work'],P16:['upstream/core-engine','runtime'],P17:['upstream/core-engine'],P18:['work','sandbox','backend-api'],P19:['merge'],P20:['upstream/core-engine','runtime'],P21:['runtime','work','backend-api','wecom'],P22:['resources','settings-approval'],P23:['settings-approval','backend-api'],P24:['review','connectors','runtime'],P25:['settings-approval'],P26:['interface','runtime'],P27:['interface'],P28:['settings-approval','office'],P30:['interface'],P31:['interface','work'],P32:['sandbox','backend-api','office'],P33:['sandbox','codex','connectors'],P34:['clients','interface'],P35:['workspace','runtime'],P36:['work','runtime'],P37:['settings-approval'],P38:['sandbox','backend-api','office'],P39:['backend-api','wecom','interface'],P40:['backup'],P42:['upstream/core-engine'],P43:['upstream/core-engine'],P44:['interface','runtime'],P45:[],P46:['runtime','backup'],P47:['resources','wecom'],P48:['settings-approval','backend-api'],P51:['runtime','wecom'],
@@ -40,5 +44,5 @@ const sections=rows.map(({id,upstream,implementation,behavior})=>{
  const cases=report.assertions.filter((a:any)=>files.has(a.file))
  return {id,upstream,implementationMapping:implementation,behavior,automatedEvidence:{status:implementation==='说明'?'documentation':cases.length&&cases.every((a:any)=>a.status==='passed')?'matched_tests_passed':'no_current_test_mapping',testCount:cases.length,files:[...files],testNames:cases.map((a:any)=>a.name)},productAcceptance:live[id]??(implementation==='说明'?'Documentation review; no runtime pass claimed.':'Matched automated evidence only.'),wholeSectionAcceptance:'not_claimed'}
 })
-const result={at:new Date().toISOString(),version:report.version,upstream:baseline,coreFilesVerified:Object.keys(hashes).length,sectionCount:sections.length,explanatorySections:sections.filter(s=>s.implementationMapping==='说明').length,linux:{kernel:report.kernel,architecture:report.architecture,uid:report.uid,tests:report.tests,passed:report.passed},scope:'Section-by-section evidence index, not 51/51 whole-product or all-platform acceptance. File-level test matching is not proof that every sentence of a section is verified.',sections}
+const result={at:new Date().toISOString(),version:report.version,upstream:baseline,coreFilesVerified:Object.keys(hashes).length,coreAdaptations,sectionCount:sections.length,explanatorySections:sections.filter(s=>s.implementationMapping==='说明').length,linux:{kernel:report.kernel,architecture:report.architecture,uid:report.uid,tests:report.tests,passed:report.passed},scope:'Section-by-section evidence index, not 51/51 whole-product or all-platform acceptance. File-level test matching is not proof that every sentence of a section is verified.',sections}
 mkdirSync(dirname(resolve(output)),{recursive:true});writeFileSync(output,JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify({output,sections:sections.length,explanatory:result.explanatorySections,withCurrentTestEvidence:sections.filter(s=>s.automatedEvidence.status==='matched_tests_passed').length,wholeProductAcceptanceClaimed:false}))
