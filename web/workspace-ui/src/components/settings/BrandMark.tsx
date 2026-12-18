@@ -9,6 +9,7 @@ import feishuIcon from '../../assets/brands/feishu.ico';
 import geminiIcon from '../../assets/brands/gemini.png';
 import githubIcon from '../../assets/brands/github-black.svg';
 import gitlabIcon from '../../assets/brands/gitlab-docs.png';
+import huggingfaceIcon from '../../assets/brands/huggingface.svg';
 import linearIcon from '../../assets/brands/linear.svg';
 import notionIcon from '../../assets/brands/notion.ico';
 import openaiIcon from '../../assets/brands/openai.png';
@@ -21,6 +22,7 @@ import qqIcon from '../../assets/brands/qq.ico';
 export type BrandKey =
   | 'github'
   | 'gitlab'
+  | 'huggingface'
   | 'slack'
   | 'feishu'
   | 'linear'
@@ -43,6 +45,7 @@ export type BrandKey =
 const BRAND_IMAGE_MAP: Partial<Record<BrandKey, string>> = {
   github: githubIcon,
   gitlab: gitlabIcon,
+  huggingface: huggingfaceIcon,
   slack: slackIcon,
   feishu: feishuIcon,
   linear: linearIcon,
@@ -64,6 +67,7 @@ export function resolveBrandKey(id: string): BrandKey {
   const key = id.toLowerCase();
   if (key.includes('github') || key.includes('copilot')) return 'github';
   if (key.includes('gitlab')) return 'gitlab';
+  if (key.includes('huggingface') || key.includes('hugging face')) return 'huggingface';
   if (key.includes('slack')) return 'slack';
   if (key.includes('feishu') || key.includes('lark')) return 'feishu';
   if (key.includes('linear')) return 'linear';
