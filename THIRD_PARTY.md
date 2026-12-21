@@ -39,6 +39,16 @@ Direct adapts the [subagent checkpoint](https://github.com/anomalyco/opencode/bl
 and [native history projection](https://github.com/anomalyco/opencode/blob/488a781b434df630e8eaf6674c037289d8849bc8/packages/core/src/session/runner/to-llm-message.ts#L401)
 to Roppo assistant identities and work records. See the [MIT notice](docs/licenses/opencode-LICENSE).
 
+The opt-in background text compactor ports OpenCode's
+[precomputation, default thresholds, template and reminder](https://github.com/anomalyco/opencode/blob/488a781b434df630e8eaf6674c037289d8849bc8/packages/core/src/session/compaction.ts),
+[recent text](https://github.com/anomalyco/opencode/blob/488a781b434df630e8eaf6674c037289d8849bc8/packages/core/src/session/recent-text.ts),
+[output limit](https://github.com/anomalyco/opencode/blob/488a781b434df630e8eaf6674c037289d8849bc8/packages/core/src/session/model-request.ts)
+and [token estimate](https://github.com/anomalyco/opencode/blob/488a781b434df630e8eaf6674c037289d8849bc8/packages/core/src/util/token.ts).
+Session ownership, cancellation and validation follow
+[Codex async compaction](https://github.com/openai/codex/blob/24031ede1f0fd4ba164d9e653d4dc13cace3068e/codex-rs/core/src/session/async_compaction.rs).
+Roppo validates a digest of its retained wire prefix and uses its existing archive and recall path on a miss.
+Pending text is local to the registry. This adapter does not implement the Codex remote compaction protocol.
+
 ## Deep Agents
 
 The optional text offload threshold and preview adapt [filesystem.py](https://github.com/langchain-ai/deepagents/blob/bd22f401582ee016cf9fa9354db3092551fd0dae/libs/deepagents/deepagents/middleware/filesystem.py),

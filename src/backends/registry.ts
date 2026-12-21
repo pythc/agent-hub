@@ -13,6 +13,7 @@ import {SubscriptionAccounts} from './subscription.ts'
 import {CodexModel,nativeContextProfile} from '../../plugins/backend-codex/model.ts'
 import type {BackendDescription,Model,ModelRequest,ModelResult} from '../model.ts'
 import type {ImageSupport} from './image-input.ts'
+import {BackgroundCompactions} from './background-compaction.ts'
 import {ApiModel,type ThreadStore} from './api.ts'
 interface Binding {
  id:string;kind:string;endpoint?:string;identity?:string
@@ -24,6 +25,8 @@ function catalogIdentity(d:CatalogEndpoint,subject?:string){
 }
 /** New work follows role settings; existing conversations stay bound to their original backend. */
 export class BackendRegistry implements Model {
+ readonly backgroundCompactions=new BackgroundCompactions()
+ async close(){await this.backgroundCompactions.close()}
  private readonly writers=new Set<string>()
  private catalogCache=new Map<string,{key:string;expires:number;rows:Promise<unknown[]>}>()
  private cachedCatalog(id:string,d:CatalogEndpoint,{subject,credential,specialized}:{
@@ -151,7 +154,7 @@ export class BackendRegistry implements Model {
   const turnTimeoutMs=options.timeoutMs??defaultTimeoutMs
   if(d.kind==='codex')return new CodexModel({...this.config,model:d.model??this.config.model,codex:d.command??this.config.codex,turnTimeoutMs},d.args??[],d.env)
   const definition=apiOptions(d,options)
-  return new ApiModel(id,definition,this.store,turnTimeoutMs,credential??(d.subscription?()=>new SubscriptionAccounts(this.config.stateDir).credential(d.subscription!.account):undefined),images)
+  return new ApiModel(id,definition,this.store,turnTimeoutMs,credential??(d.subscription?()=>new SubscriptionAccounts(this.config.stateDir).credential(d.subscription!.account):undefined),images,this.backgroundCompactions)
  }
  describe(threadId?:string,role:'router'|'worker'|'subagent'='worker'):BackendDescription{
   if(!threadId){const id=this.selected(role);return {...this.model(id).describe!(),id}}
@@ -291,6 +294,8 @@ export class BackendRegistry implements Model {
         ...r,
         ...(r.directTurn && isApiBackend(definition) && {
           ...(this.config.execution.direct?.loopDetection === 'gemini' && {loopDetection:'gemini' as const}),
+          backgroundCompaction: r.backgroundCompaction ?? this.config.execution.direct?.backgroundCompaction,
+          compactionWindowTokens: window?.context,
           toolReplay: r.toolReplay ?? this.config.execution.direct?.toolReplay,
           historyCollapse: r.historyCollapse ?? this.config.execution.direct?.historyCollapse,
           promptCache: r.promptCache ?? this.config.execution.direct?.promptCache,

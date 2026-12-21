@@ -45,6 +45,8 @@ export interface ModelRequest {
   directTurn?:boolean
   loopDetection?:'off'|'gemini'
   toolReplay?:'off'|'pi'
+  backgroundCompaction?:'off'|'opencode'
+  compactionWindowTokens?:number
   compactionSubagents?:()=>import('./backends/subagent-checkpoint.ts').Entry[]
   stopHooks?:import('./backends/stop-hooks.ts').StopHooks
   stopAgent?:{id:string;type:string}

@@ -1,5 +1,6 @@
 import { delegationReceipt, delegationWireArguments, delegationValidationSchema } from '../delegation-arguments.ts'
 import { replayTool, toolIntent, type ToolIntent } from './durable-tool.ts'
+import { BackgroundCompactions, measure, prefixVersion, summaryOutputLimit, type SummaryHistory } from './background-compaction.ts'
 import { formatSubagents, type Checkpoint } from './subagent-checkpoint.ts'
 import { stopHandler, STOP_HOOK_BLOCK_CAP } from './stop-hooks.ts'
 import { collapseToolHistory } from './history-collapse.ts'
@@ -53,16 +54,17 @@ interface ContextStep {
  outputTokens?: number
  nonCachedInputTokens?: number
  compacted: boolean
+ backgroundSummary?: {pending:boolean;waitMs:number}
  collapsedCalls: number
  historyReads: number
  readsAfterCompaction: number
 }
-interface ApiThread {
+interface ApiThread extends SummaryHistory {
  subagentCheckpoint?: Checkpoint
  contextSteps?: ContextStep[]
  collapsedCallIds?: string[]
  imageOmittedThrough?:number
- format:1;id:string;backendId:string;kind:string;endpoint:string;model:string;cwd:string;messages:any[];turns:any[];effects:Record<string,Effect>;pending?:Call[];geminiHistoryBinding?:string
+ format:1;backendId:string;kind:string;endpoint:string;model:string;cwd:string;turns:any[];effects:Record<string,Effect>;pending?:Call[];geminiHistoryBinding?:string
 }
 const ajv=new Ajv({strict:false,allErrors:true})
 const unboundedResponse=new Agent({headersTimeout:0,bodyTimeout:0})
@@ -84,7 +86,8 @@ export class ApiModel implements Model {
  // Track projections only until admission. Token-count probes never commit a checkpoint.
  private checkpoints = new WeakMap<object,Checkpoint>()
  private active=new Set<string>()
- constructor(readonly id:string,readonly definition:ApiDefinition,private store:ThreadStore,private turnTimeoutMs:number,private credential?:()=>string|undefined|Promise<string|undefined>,private imageSupport?:ImageSupport){}
+ constructor(readonly id:string,readonly definition:ApiDefinition,private store:ThreadStore,private turnTimeoutMs:number,private credential?:()=>string|undefined|Promise<string|undefined>,private imageSupport?:ImageSupport,
+   readonly backgroundCompactions=new BackgroundCompactions()){}
  describe():BackendDescription{return {id:this.id,kind:this.definition.kind,model:this.definition.model,nativeTakeover:false,images:this.definition.baseUrl!==localOpenCode&&this.imageSupport!==false,resume:true,tools:true,steering:true,promptRefresh:true}}
  private endpoint(path:string){return this.definition.baseUrl.replace(/\/+$/,'')+'/'+path}
  private async http(path:string,signal:AbortSignal,body?:string,onOutput?:ModelRequest['onOutput'],onUsage?:(value:any)=>void,onHeaders?:(headers:Headers)=>void,sessionId?:string):Promise<any>{
@@ -157,6 +160,7 @@ export class ApiModel implements Model {
   if(this.active.has(threadId))throw Error('Thread writer must stop before deletion')
   const t=this.store.get<any>('backend-thread',threadId)
   if(t&&!t.deleted)this.thread(threadId,cwd)
+  this.backgroundCompactions.discard(threadId)
   this.store.put('backend-thread',threadId,protocolTombstone(threadId,t))
   if(!this.store.get<any>('backend-thread',threadId)?.deleted)throw Error('Protocol deletion readback failed')
   return {local:'verified' as const,provider:'not_managed' as const}
@@ -203,6 +207,14 @@ export class ApiModel implements Model {
  }
  private body(t:ApiThread,instructions:string,r:ModelRequest,historyBytes=Infinity,onArchive?:(ids?:string[])=>void){
   const configured=r.tools??[]
+  if(t.summary && r.backgroundCompaction==='opencode' && r.directHistory!=='full') {
+    const {through,text}=t.summary
+    // Retain the canonical timeline for recall. Only the provider's copy has a new origin.
+    const turns=t.turns.filter((turn,i)=>i===t.turns.length-1 || t.turns[i+1]?.wireStart>through)
+      .map(turn=>({...turn,wireStart:turn.wireStart<=through?0:turn.wireStart-through+1,
+        responseStarts:turn.responseStarts?.filter((n:number)=>n>=through).map((n:number)=>n-through+1)}))
+    t={...t,turns,messages:[{role:'user',content:text},...t.messages.slice(through)]}
+  }
   const {historyLimit,boundResponsesTurn}=this.historyWindow(r,historyBytes)
   if (r.historyCollapse === 'gemini' && r.directTurn && r.directHistory !== 'full' &&
       configured.some(tool => tool.name === recallSpec.name)) {
@@ -580,6 +592,19 @@ export class ApiModel implements Model {
       }
     }
     if (this.active.has(t.id)) throw Error('Backend thread already has an active writer')
+    const window=r.compactionWindowTokens ?? (this.definition.compaction && this.definition.compaction.models?.[t.model]?.context)
+    const background=r.backgroundCompaction==='opencode' && r.directTurn && canRecall && !r.skipContextCompaction &&
+      r.directHistory!=='full' && !r.objective && !r.reportOnly && !r.teamAdmission &&
+      this.definition.kind!=='gemini' && this.definition.baseUrl!==localOpenCode && this.definition.compaction!==false &&
+      typeof window==='number' && Number.isSafeInteger(window) && window>0 ? window : undefined
+    let instructions = r.instructions
+    const binding=()=>hash(JSON.stringify([t.model,t.endpoint,this.definition.subscription?.account,
+      r.principal,r.options,r.tools,instructions,background,r.directHistory,r.historyCollapse,r.promptCache]))
+    if(!background || (t.summary && (t.summary.binding!==binding() || t.summary.version!==prefixVersion(t.messages,t.summary.through)))) {
+      this.backgroundCompactions.discard(t.id)
+      delete t.measurement
+      delete t.summary
+    }
     this.active.add(t.id)
     const controller = new AbortController(),
       signal = r.signal ? AbortSignal.any([controller.signal, r.signal]) : controller.signal
@@ -597,8 +622,7 @@ export class ApiModel implements Model {
         responseStarts: [] as number[],
       },
       queue: { text: string; onRead?: () => void }[] = []
-    let instructions = r.instructions,
-      repairs = 0,
+    let repairs = 0,
       toolCalls = 0,
       acceptingInput = true
     // A successful steer is an acknowledgement that this turn can consume it.
@@ -803,6 +827,36 @@ export class ApiModel implements Model {
       }))
       const check = r.loopDetection === 'gemini' && this.definition.kind === 'gemini' ? new GeminiLoopCheck() : undefined
       let consecutiveBlocks = 0
+      // The background request uses the already admitted model, authorization,
+      // instructions, tools and prefix. Only its text and usage are consumed.
+      let lastBody: ReturnType<ApiModel['body']> | undefined
+      const session = () => {
+        const anchor=t.measurement
+        let prefix=lastBody
+        return {
+          history:t,window:background!,binding:binding(),
+          through:anchor && anchor.end<=turn.wireStart ? turn.wireStart : undefined,
+          jobs:r.compactionSubagents ? ()=>formatSubagents(r.compactionSubagents!()) : undefined,
+          send:async(prompts:string[],backgroundSignal:AbortSignal)=>{
+            if(!anchor) throw Error('Missing measured prompt')
+            prefix ??= this.body({...t,messages:t.messages.slice(0,anchor.start)},instructions,r)
+            const extra=prompts.map(content=>({role:'user',content}))
+            const body='input' in prefix ? {...prefix,input:[...prefix.input,...extra]}
+              : {...prefix,messages:[...prefix.messages,...extra]}
+            const d=this.definition
+            const field=d.kind==='openai-responses' ? 'max_output_tokens' : d.kind==='anthropic' ? 'max_tokens' : d.chatTokenField
+            const limits:Record<string,unknown>=body
+            const cap=limits[field]
+            if(typeof cap==='number') limits[field]=summaryOutputLimit(cap,background!,anchor.input,prompts)
+            checkBudget(body,{maxBytes:this.definition.maxContextBytes,outputReserveBytes:0,toolReserveBytes:0},'api-wire','connection-input')
+            checkBudget(body,r.contextBudget,'api-wire','request')
+            const reply=await this.infer({...t,effects:{}},{
+              cwd:r.cwd,input:'',instructions:'',schema:{},directTurn:true,promptCache:r.promptCache,onUsage:r.onUsage,
+            },body,backgroundSignal,'compaction:'+turn.id+':'+anchor.start+':'+prompts.length)
+            return reply.calls.length?'':reply.text
+          },
+        }
+      }
       const provider: ModelProvider = {
         id: this.id + '/' + t.model,
         checkForLoop: check && (async (round, messages, activeSignal) => {
@@ -837,6 +891,36 @@ export class ApiModel implements Model {
             const attempt = r.workerInputState?.()
             if (attempt && !attempt.current)
               throw new WorkerToolNotDispatched(attempt.attemptId, attempt.dataRevision)
+            let adopted:ContextStep['backgroundSummary']
+            if(background && t.measurement && hasToolImages(t.messages)) {
+              this.backgroundCompactions.discard(t.id)
+              delete t.measurement
+            }
+            if(background && !reportOnly && t.measurement) {
+              const candidate=session()
+              let waited=false
+              const swap=await this.backgroundCompactions.beforeStep(candidate,activeSignal,()=>{
+                waited=true
+                r.onContextCompaction?.('running')
+              })
+              activeSignal.throwIfAborted()
+              if(swap && candidate.binding===binding()) {
+                try {
+                  const projected=this.body({...t,summary:swap.checkpoint},instructions,r)
+                  checkBudget(projected,{maxBytes:this.definition.maxContextBytes,outputReserveBytes:0,toolReserveBytes:0},'api-wire','connection-input')
+                  checkBudget(projected,r.contextBudget,'api-wire','request')
+                  t.summary=swap.checkpoint
+                  delete t.measurement
+                  lastBody=undefined
+                  adopted={pending:swap.pending,waitMs:swap.waitMs}
+                } catch(error) {
+                  // A checkpoint that exceeds either byte budget cannot replace the original.
+                  if(!(error instanceof ContextBudgetExceeded)) throw error
+                }
+              }
+              if(waited)r.onContextCompaction?.(adopted?'completed':'unchanged')
+            }
+            // Steering received during a wait still goes into this foreground request.
             const last = messages.at(-1)
             if ((step > 0 || reportOnly) && last?.role === 'user') appendUser(last.content)
             const incoming = queue.splice(0)
@@ -866,6 +950,8 @@ export class ApiModel implements Model {
               if (typeof imageSupport === 'function') imageSupport = await imageSupport()
               if (imageSupport === false) t.imageOmittedThrough = t.messages.length
             }
+            const measuredBinding=background ? binding() : undefined
+            const created=background ? Date.now() : 0
             const usageId = turn.id + ':' + step++
             let started = false
             let newCollapse: string[] | undefined
@@ -966,12 +1052,13 @@ export class ApiModel implements Model {
               steps.push({ stepId:usageId,
                 inputTokens:input, cachedInputTokens:cached, outputTokens:usage?.outputTokens,
                 ...(input !== undefined && cached !== undefined && {nonCachedInputTokens:Math.max(0,input-cached)}),
-                compacted, collapsedCalls:newCollapse ? newCollapse.length - (t.collapsedCallIds?.length ?? 0) : 0,
+                compacted:compacted||!!adopted,...(adopted && {backgroundSummary:adopted}),
+                collapsedCalls:newCollapse ? newCollapse.length - (t.collapsedCallIds?.length ?? 0) : 0,
                 historyReads, readsAfterCompaction:afterCompaction ? historyReads : 0,
               })
             }
             if (newCollapse) t.collapsedCallIds = newCollapse
-            afterCompaction ||= compacted
+            afterCompaction ||= compacted || !!adopted
             historyReads = 0
             prefixCached = !!usage?.inputTokens && (usage.cachedInputTokens ?? 0) >= usage.inputTokens / 2
             if (closing && accepted.calls.length) throw new ObjectiveBudgetExhausted()
@@ -1021,7 +1108,18 @@ export class ApiModel implements Model {
               }
             }
             if (r.directTurn) turn.responseStarts.push(t.messages.length)
+            const anchorStart=t.messages.length
             t.messages.push(...accepted.wire)
+            if(background) {
+              if(!closing && !compacted && usage?.inputTokens && usage.outputTokens!==undefined &&
+                 measuredBinding && measuredBinding===binding() && !hasToolImages(t.messages)) {
+                measure(t,measuredBinding,anchorStart,created,usage.inputTokens,usage.outputTokens)
+                lastBody=sent
+              } else {
+                this.backgroundCompactions.discard(t.id)
+                delete t.measurement
+              }
+            }
             turn.items.push(
               ...accepted.calls.map((c) => ({
                 type: 'functionCall',
@@ -1158,6 +1256,7 @@ export class ApiModel implements Model {
         }
         throw providerError ?? budgetError ?? new Error(run.output ?? 'Harness turn failed')
       }
+      if(background && t.measurement) this.backgroundCompactions.precompute(session())
       turn.status = 'completed'
       persist()
       const text = run.output!
@@ -1167,6 +1266,7 @@ export class ApiModel implements Model {
         text: r.directTurn ? text : r.suppliedText ? text.trim() : JSON.stringify(JSON.parse(text)),
       }
     } catch (error) {
+      this.backgroundCompactions.discard(t.id)
       turn.status = signal.aborted ? 'interrupted' : 'failed'
       turn.items.push({ type: 'error', text: signal.aborted ? 'Backend turn interrupted' : String(error) })
       persist()

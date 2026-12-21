@@ -40,8 +40,9 @@ export class UsageLedger {
   if(usage.contextWindowTokens===undefined&&prior?.contextWindowTokens!==undefined)usage.contextWindowTokens=prior.contextWindowTokens
   if(JSON.stringify(r.steps[key])===JSON.stringify(usage))return
   r.steps[key]=usage
-  const current=attempt>=Math.max(...Object.keys(r.attempts??{}).map(Number))
-    && Object.keys(r.steps).findLast(k=>k.startsWith(attempt+':'))===key
+  // Background summary usage is billable but does not describe the active prompt.
+  const current=!usage.id.startsWith('compaction:') && attempt>=Math.max(...Object.keys(r.attempts??{}).map(Number))
+    && Object.keys(r.steps).findLast(k=>k.startsWith(attempt+':')&&!k.startsWith(attempt+':compaction:'))===key
   if(current&&(usage.inputTokens!==undefined||usage.requestInputTokens!==undefined))r.latestReading={key,at:Date.now()}
   this.store.put('model-usage',id,r)
   return current

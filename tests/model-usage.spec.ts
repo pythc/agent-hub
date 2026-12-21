@@ -123,3 +123,16 @@ it('records every runtime retry and classifies verification without changing the
  await (h as any).runModel({cwd:dir,role:'subagent',activity:{agentId:'goal-verify:round'},instructions:'test',input:'{}',schema:{}})
  expect(h.usage.summary()).toMatchObject({calls:1,partialCalls:1,steps:2,tokens:{inputTokens:200,outputTokens:20,totalTokens:220},groups:[{purpose:'verification'}]})
 })
+
+it('records late background summary costs without replacing the active context reading',()=>{
+ const {store,usage}=ledger()
+ usage.begin('parallel','direct')
+ usage.record('parallel',0,{id:'answer',inputTokens:800,outputTokens:15})
+ usage.finish('parallel','completed')
+ expect(usage.record('parallel',0,{id:'compaction:1',inputTokens:5000,outputTokens:300})).toBe(false)
+ expect(usage.record('parallel',0,{id:'answer',inputTokens:800,outputTokens:21})).toBe(true)
+ const record=store.get<any>('model-usage','parallel')
+ expect(record.latestReading.key).toBe('0:answer')
+ expect(record.steps['0:compaction:1'].inputTokens).toBe(5000)
+ expect(record.state).toBe('completed')
+})

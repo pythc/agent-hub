@@ -3370,6 +3370,7 @@ export class Runtime {
     this.closing = true
     this.chatSteering.revalidatePending()
     this.direct.close()
+    if(this.model instanceof BackendRegistry)await this.model.close()
     this.terminals.close()
     if (this.timer) clearInterval(this.timer)
     this.approvals.close()

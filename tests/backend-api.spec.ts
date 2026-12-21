@@ -1509,3 +1509,80 @@ it('Claude Stop overrides the ninth consecutive block, resetting the count on a 
  expect(checks).toBe(10)
  expect((await model.history(result.threadId,tmpdir())).turns[0].items.at(-1)).toMatchObject({type:'stopHook',overridden:true})
 })
+
+it.each(kinds)('%s overlaps summary generation, isolates calls and keeps steering and raw receipts on resume',async kind=>{
+ let release!:()=>void
+ const gate=new Promise<void>(resolve=>{release=resolve})
+ const store=memory(),usage=new Set<string>(),calls:string[]=[],states:string[]=[]
+ let main=0,summaries=0,control:Parameters<NonNullable<ModelRequest['onActive']>>[0]
+ const fixture=await server(async body=>{
+  const summarizing=JSON.stringify(body).includes('<template>')
+  const call=(id:string)=>[{id,name:'read_marker',args:{path:id}}]
+  const tokens=(n:number)=>kind==='openai-chat'?{prompt_tokens:n,completion_tokens:30}:{input_tokens:n,output_tokens:30}
+  if(summarizing){
+   summaries++
+   await gate
+   return {...(summaries===1?output(kind,'',call('forbidden')):output(kind,'## Objective\n- SOURCE')),usage:tokens(6500)}
+  }
+  main++
+  return {...(main<=2?output(kind,'',call('read-'+main)):output(kind,'done')),usage:tokens([5900,7900,990,1000][main-1]!)}
+ })
+ const model=new ApiModel('test',definition(kind,fixture.url),store,8000)
+ const out=await model.run(request({directTurn:true,schema:{},backgroundCompaction:'opencode',compactionWindowTokens:12000,
+  onActive:c=>control=c,onUsage:u=>usage.add(u.id),
+  onContextCompaction:state=>{
+   states.push(state)
+   if(state==='running'){
+    void control.steer!('latest direction')
+    release()
+   }
+  },
+  onTool:async(_,args)=>{
+   calls.push(String((args as {path:string}).path))
+   return {success:true,contentItems:[{type:'inputText',text:'z'.repeat(calls.length===1?11500:16000)+' END-EVIDENCE'}]}
+  }}))
+ expect(out.text).toBe('done')
+ expect(calls).toEqual(['read-1','read-2'])
+ expect(states).toEqual(['running','completed'])
+ expect(summaries).toEqual(2)
+ expect([...usage].filter(id=>id.startsWith('compaction:'))).toHaveLength(2)
+ const last=JSON.stringify(fixture.requests.at(-1)!.body)
+ expect(last).toContain('<conversation-checkpoint>')
+ expect(last).toContain('SOURCE')
+ expect(last).not.toContain('END-EVIDENCE')
+ expect(last.indexOf('latest direction')).toBeGreaterThan(last.indexOf('</conversation-checkpoint>'))
+ expect(last).not.toContain('forbidden')
+ const raw=store.get<any>('backend-thread',out.threadId)
+ expect(raw.contextSteps.at(-1).backgroundSummary.pending).toBe(true)
+ expect(JSON.stringify(raw.messages)).toContain('END-EVIDENCE')
+ expect(JSON.stringify(raw.messages)).not.toContain('SOURCE')
+ await model.run(request({threadId:out.threadId,directTurn:true,schema:{},input:'resume'}))
+ const resumed=JSON.stringify(fixture.requests.at(-1)!.body)
+ expect(resumed).not.toContain('<conversation-checkpoint>')
+ expect(resumed).toContain('END-EVIDENCE')
+ await model.backgroundCompactions.close()
+})
+
+it.each(['resume','changed','full','off','oversized'])('uses only eligible idle summaries across Direct turns (%s)',async mode=>{
+ const kind='openai-responses',store=memory()
+ let main=0
+ const fixture=await server(body=>{
+  const summary=JSON.stringify(body).includes('<template>')
+  const text=summary?'## Objective\n- idle'+(mode==='oversized'?'z'.repeat(40000):''):'answer'
+  return {...output(kind,text),usage:{input_tokens:summary?9000:++main===1?10500:1000,output_tokens:30}}
+ })
+ const api=new ApiModel('test',definition(kind,fixture.url,{maxContextBytes:100000}),store,8000)
+ const first=await api.run(request({input:'original task',directTurn:true,schema:{},backgroundCompaction:'opencode',compactionWindowTokens:12000}))
+ await api.backgroundCompactions.waitForIdle()
+ expect(fixture.requests).toHaveLength(2)
+ const resumed=new ApiModel('test',api.definition,store,8000,undefined,undefined,api.backgroundCompactions)
+ await resumed.run(request({input:'newest task',threadId:first.threadId,directTurn:true,schema:{},
+   contextBudget:scopeBudget(28000),backgroundCompaction:mode==='off'?'off':'opencode',compactionWindowTokens:12000,
+   ...(mode==='full' && {directHistory:'full'}),...(mode==='changed' && {instructions:'updated'}),
+ }))
+ const messages=fixture.requests.at(-1)!.body.input
+ expect(messages.at(-1)).toEqual({role:'user',content:'newest task'})
+ expect(JSON.stringify(messages).includes('<conversation-checkpoint>')).toBe(mode==='resume')
+ expect(JSON.stringify(messages).includes('original task')).toBe(mode!=='resume')
+ await api.backgroundCompactions.close()
+})
