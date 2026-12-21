@@ -1238,3 +1238,92 @@ it('returns scoped, terminal feedback through SDK receipts and describes only en
  expect(results).toContain('delegation_grant_unavailable')
  expect(results).not.toContain('startingPaths')
 })
+
+it.each(kinds)('%s Gemini CLI loop recovery preserves tool pairing and sends the feedback once',async kind=>{
+ let step=0, dispatched=0
+ const wire=await server(()=>++step<=5 ? output(kind,'',[{id:'call'+step,name:'read_marker',args:{path:'same'}}]) : output(kind,'corrected'))
+ const model=new ApiModel('fixture',definition(kind,wire.url,{maxSteps:9}),memory(),5000)
+ const result=await model.run(request({directTurn:true,schema:{},loopDetection:'gemini',
+   onTool:async()=>{dispatched++;return {success:true,contentItems:[{type:'inputText',text:'ok'}]}}
+ }))
+ expect(dispatched).toBe(4)
+ expect(result.text).toBe('corrected')
+ const last=JSON.stringify(wire.requests.at(-1)?.body)
+ expect(last.match(/System: Potential loop detected/g)).toHaveLength(1)
+ expect(last).toContain('executed')
+ expect(last).toContain('call5')
+})
+it('rechecks live steering before accepting the previous answer',async()=>{
+ let count=0,steer:NonNullable<Parameters<NonNullable<ModelRequest['onActive']>>[0]>
+ const wire=await server(async()=>{
+   if(++count===1){await steer.steer('use the new plan');return output('openai-chat','stale')}
+   return output('openai-chat','current')
+ })
+ const model=new ApiModel('live',definition('openai-chat',wire.url),memory(),5000)
+ const result=await model.run(request({directTurn:true,schema:{},onActive:control=>{steer=control}}))
+ expect(result.text).toBe('current')
+ expect(JSON.stringify(wire.requests.at(-1)?.body)).toContain('use the new plan')
+ await expect(steer!.steer('late')).rejects.toThrow(/no longer accepts/)
+})
+
+it.each([undefined,0.89,0.95])('Gemini CLI model check respects opt-in and confirmation (%s)',async confidence=>{
+ let main=0
+ const inspected:string[]=[]
+ const part=(value:object)=>({candidates:[{finishReason:'STOP',content:{role:'model',parts:[value]}}]})
+ const wire=await server((body,path)=>{
+   if(path.includes('gemini-3-')){
+     const flash=path.includes('flash')
+     inspected.push((flash?'flash':'pro')+':'+main)
+     return part({text:JSON.stringify({unproductive_state_confidence:flash?0.95:confidence,unproductive_state_analysis:'same state'})})
+   }
+   return ++main<=29 ? part({functionCall:{name:'read_marker',id:'c'+main,args:{path:'file'+main}}}) : part({text:'done'})
+ })
+ const def=backendDefinition.parse({kind:'gemini',baseUrl:wire.url+'/v1',model:'fixture-model',maxSteps:40}) as ApiDefinition
+ const result=await new ApiModel('test',def,memory(),15000).run(request({directTurn:true,schema:{},
+   ...(confidence!==undefined && {loopDetection:'gemini'}),
+   onTool:async()=>({success:true,contentItems:[{type:'inputText',text:'last evidence'}]})
+ }))
+ expect(result.text).toBe('done')
+ expect(inspected).toEqual(confidence===undefined?[]:['flash:29','pro:29'])
+ for(const {body} of wire.requests.filter(r=>r.path.includes('gemini-3-'))){
+   expect(body.tools?.length??0).toBe(0)
+   expect(JSON.stringify(body)).toContain('original_user_request')
+   expect(JSON.stringify(body)).toContain('last evidence')
+   expect(JSON.stringify(body)).toContain('file29')
+   expect(JSON.stringify(body)).not.toContain('"file1"')
+ }
+ expect(JSON.stringify(wire.requests.at(-1)?.body).includes('System: Potential loop detected')).toBe(confidence===0.95)
+})
+
+it('Gemini CLI second match closes pending call IDs without replay on the next turn',async()=>{
+ let step=0, dispatched=0, threadId=''
+ const store=memory()
+ const wire=await server(()=>++step<=6 ? output('openai-chat','',[{id:'call'+step,name:'read_marker',args:{path:'same'}}]) : output('openai-chat','new answer'))
+ const model=new ApiModel('fixture',definition('openai-chat',wire.url,{maxSteps:9}),store,5000)
+ await expect(model.run(request({directTurn:true,schema:{},loopDetection:'gemini',onThread:id=>{threadId=id},
+   onTool:async()=>{dispatched++;return {success:true,contentItems:[{type:'inputText',text:'ok'}]}}
+ }))).rejects.toThrow(/Loop detected again/)
+ expect(dispatched).toBe(4)
+ const thread=store.get<any>('backend-thread',threadId)
+ expect(thread.pending).toBeUndefined()
+ expect(thread.turns.at(-1).harnessAudit.events.filter((e:any)=>e.type==='task.loop_detected').map((e:any)=>e.data.stopped)).toEqual([false,true])
+ const next=await model.run(request({directTurn:true,schema:{},threadId,input:'continue'}))
+ expect(next.text).toBe('new answer')
+ const receipt=wire.requests.at(-1)?.body.messages.find((m:any)=>m.tool_call_id==='call6')
+ expect(receipt.content).toContain('"executed":false')
+})
+
+it.each([undefined,'off','gemini'] as const)('Direct config enables Gemini CLI detection only by explicit opt-in (%s)',async mode=>{
+ let step=0, dispatched=0
+ const wire=await server(()=>++step<=5 ? output('openai-chat','',[{id:'c'+step,name:'read_marker',args:{path:'same'}}]) : output('openai-chat','done'))
+ const config=configSchema.parse({execution:{backend:'api',direct:{loopDetection:mode}},
+   sources:[{id:'local',kind:'local',cwd:tmpdir(),allowedActors:['operator']}],
+   backends:{api:{kind:'openai-chat',baseUrl:wire.url+'/v1',model:'fixture-model',maxSteps:9}}})
+ const registry=new BackendRegistry(config,memory())
+ const result=await registry.run(request({directTurn:true,schema:{},onTool:async()=>{
+   dispatched++;return {success:true,contentItems:[{type:'inputText',text:'observed'}]}
+ }}))
+ expect(result.text).toBe('done')
+ expect(dispatched).toBe(mode==='gemini'?4:5)
+ expect(JSON.stringify(wire.requests).includes('Potential loop detected')).toBe(mode==='gemini')
+})

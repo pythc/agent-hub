@@ -4,6 +4,14 @@ Original Roppo code is distributed under Apache-2.0; this does not relicense
 the following components. Package versions and integrity hashes are pinned in
 `package-lock.json`. Preserve their notices when redistributing.
 
+## Gemini CLI
+
+The optional loop detector adapts [LoopDetectionService](https://github.com/google-gemini/gemini-cli/blob/84cf74b131c2fce9c57d6f7aa7fff2602149b146/packages/core/src/services/loopDetectionService.ts)
+and [loop recovery](https://github.com/google-gemini/gemini-cli/blob/84cf74b131c2fce9c57d6f7aa7fff2602149b146/packages/core/src/core/client.ts#L1431)
+from Gemini CLI, Copyright 2025 Google LLC, licensed under [Apache-2.0](https://github.com/google-gemini/gemini-cli/blob/84cf74b131c2fce9c57d6f7aa7fff2602149b146/LICENSE).
+Roppo replays text boundaries at the reply boundary, pairs skipped tool calls with receipts,
+and uses its own Gemini transport for the optional model check.
+
 ## Hugging Face
 
 The [Hugging Face logo](https://huggingface.co/front/assets/huggingface_logo-noborder.svg)

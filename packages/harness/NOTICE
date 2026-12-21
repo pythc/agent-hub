@@ -2,3 +2,7 @@ Roppo Harness
 Copyright 2026 Roppo contributors
 
 Original project code is licensed under the Apache License, Version 2.0.
+
+Portions of the optional loop detector are adapted from Gemini CLI.
+Copyright 2025 Google LLC. Licensed under the Apache License, Version 2.0.
+https://github.com/google-gemini/gemini-cli/tree/84cf74b131c2fce9c57d6f7aa7fff2602149b146

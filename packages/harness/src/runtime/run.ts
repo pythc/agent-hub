@@ -38,6 +38,7 @@ import { outputAcceptance } from './acceptance.js'
 import { awaitApproval } from './approval.js'
 import { awaitQuestion } from './question.js'
 import { parseAskUser, questionGuidance, questionTools } from './questions.js'
+import { GeminiLoopDetector } from './gemini-loop.js'
 import { budget } from './budget.js'
 import { handoffs, inlineDelegation, reportPage, reportReader } from './handoff.js'
 import { TaskTeam, teamDefinitions } from './team.js'
@@ -955,11 +956,36 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
     const seen = new Set<string>(),
       consumed = new Set<string>()
     const progress = new TaskProgress()
+    const detector = options.loopDetection === 'gemini' ? new GeminiLoopDetector() : undefined
+    const recoverLoop = (hit: NonNullable<ReturnType<GeminiLoopDetector['observe']>>, turn: number) => {
+      const exhausted = turn + 1 >= task.maxSteps
+      const marker = 'loop/' + task.id + '/' + turn + '/' + hit.type
+      if (!log.read(marker)) log.commit(marker, { count: hit.count }, {
+        taskId: task.id, type: 'task.loop_detected', data: { count: hit.count, kind: hit.type, turn, stopped: hit.count > 1 || exhausted },
+      })
+      if (hit.count > 1) throw new Error('Loop detected again after recovery. Stopping the current task.')
+      if (exhausted) throw new Error('Task model step budget exhausted')
+    }
     let repairs = 0
     for (let turn = 0; turn < task.maxSteps; turn++) {
       task.signal.throwIfAborted()
       const key = 'model/' + task.id + '/' + turn
       const saved = log.read(key)
+      if (detector && task.provider.checkForLoop) {
+        const checkKey = 'loop-check/' + task.id + '/' + turn
+        const record = log.read(checkKey)
+        const detail = record ? record.detail : saved ? undefined :
+          await task.provider.checkForLoop(turn + 1, messages, task.signal)
+        task.signal.throwIfAborted()
+        if (typeof detail === 'string') {
+          if (!record) log.commit(checkKey, { detail })
+          const hit = detector.modelMatch(detail)
+          recoverLoop(hit, turn)
+          messages.push({ role: 'user', content: hit.feedbackText })
+          // Gemini CLI restarts the turn with one fewer turn remaining.
+          continue
+        }
+      }
       const notes =
         (saved?.notes as unknown as ReturnType<typeof controls.messages> | undefined) ??
         controls.messages(task.id, consumed)
@@ -1020,6 +1046,18 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
         calls: reply.calls,
         ...(reply.providerState && { providerState: reply.providerState }),
       })
+      // Replay observes the same committed replies in order. Keep all vendor
+      // call IDs paired, but do not dispatch the triggering event or its tail.
+      const hit = detector?.observe(reply, log.read(key)?.textChunks as number[] | undefined)
+      if (hit) {
+        recoverLoop(hit, turn)
+        if (hit.index) await appendResults(task, reply.calls.slice(0, hit.index), messages, progress, withheld)
+        for (const call of reply.calls.slice(hit.index)) {
+          messages.push({ role: 'tool', callId: call.id, content: JSON.stringify({ executed: false, error: 'Loop detected' }) })
+        }
+        messages.push({ role: 'user', content: hit.feedbackText })
+        continue
+      }
       if (reply.calls.length) {
         const from = messages.length
         await appendResults(task, reply.calls, messages, progress, withheld)

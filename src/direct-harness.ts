@@ -352,6 +352,7 @@ function assistantResultPage(result: unknown, id: string, full: boolean, offset:
   }
 }
 type Active = {
+  steering?: { turnId: string; send(text: string): Promise<void> }
   anchors: ReadAnchors
   restrictions?: Restriction[]
   resources?: DirectSkillResources
@@ -451,6 +452,12 @@ export class DirectHarness {
     this.sessions=new DirectAssistantSessions(host.store)
     this.objectives=new DirectObjectives(host.store)
     this.workspaces=new DirectWorkspaces(host.config) }
+  // As in Codex turn/steer, never redirect stale input to the next turn.
+  steeringTurn(conversationId: string, runId: string) {
+    const active = this.active.get(runId)
+    if (active?.conversationId === conversationId && !active.controller.signal.aborted && !active.parked)
+      return active.steering
+  }
   private hasTurnSlot(conversationId:string) {
     const foreground=[...this.active.values()].filter(turn=>!turn.parked)
     return foreground.length<4 && !foreground.some(turn=>turn.conversationId===conversationId)
@@ -4403,7 +4410,35 @@ export class DirectHarness {
         delivered=true
         return
       }
-      let result = await this.infer(this.teamRequest(request))
+      // The root may make several backend turns within one chat run. Bind each
+      // control only for the lifetime of its own turn, never across a join.
+      const inferLead = async (next: ModelRequest) => {
+        if (roomTurn || detached || run.goalWake) return this.infer(next)
+        let turnId: string | undefined
+        try {
+          return await this.infer({
+            ...next,
+            onTurn: id => {
+              active.steering = undefined
+              turnId = id
+              next.onTurn?.(id)
+            },
+            onActive: control => {
+              next.onActive?.(control)
+              if (!turnId || control.supportsSteering === false) return
+              active.steering = { turnId, send: text => {
+                grant()
+                return control.steer(text)
+              }}
+              this.host.chat.changed(conversationId)
+            },
+          })
+        } finally {
+          active.steering = undefined
+          this.host.chat.changed(conversationId)
+        }
+      }
+      let result = await inferLead(this.teamRequest(request))
       let corrections = 0
       while (active.team.pending(id).length || active.commands.size || stages?.pending()) {
         if(!active.commands.size)await this.finishPeerWakes(owner,active,signal)
@@ -4413,7 +4448,7 @@ export class DirectHarness {
             result.text = stages.incomplete(run.locale?.startsWith('zh') ?? run.openingLocale==='zh-CN')
             break
           }
-          result = await this.infer({...this.teamRequest(request),contextId:binding.contextId,threadId:result.threadId,
+          result = await inferLead({...this.teamRequest(request),contextId:binding.contextId,threadId:result.threadId,
             input:JSON.stringify({message:stages.reminder()})})
           continue
         }
@@ -4484,7 +4519,7 @@ export class DirectHarness {
           ...(commands.length ? { commands, priorResponse:result.text.slice(-1000),
             continuation:'Check the completed jobs against the prior response. Reuse delivered work. Report new outcomes or corrections and avoid replaying unchanged work.' } : {})
         }
-        result = await this.infer({ ...this.teamRequest(request), contextId:binding.contextId, threadId: result.threadId, input: JSON.stringify(update) })
+        result = await inferLead({ ...this.teamRequest(request), contextId:binding.contextId, threadId: result.threadId, input: JSON.stringify(update) })
       }
       grant()
       const prepared=active.session && !ledger?.stopped && !stages?.pending()

@@ -2,6 +2,23 @@
 
 普通会话可以独立完成任务，也可按需委派。用 [团队模板](teams.md) 定义角色和分工。需要明确验收顺序时使用[阶段](stages.md)。
 
+## 运行中补充消息
+
+Direct 网页会话运行中，输入普通文字可选「插入当前轮」或「排到下一轮」。前者使用当前发送快捷键，后者用 Alt+Enter。附件、引用、技能和计划模式不走实时插入。只有当前主助手的后端支持实时输入时才显示插入按钮。
+
+- 「插入当前轮」绑定会话、运行和后端轮次。轮次已结束或已切换时会拒绝提交，不会改投下一轮。收到确认表示后端已接收，已经开始的工具不会因此撤销。模型何时读到消息取决于后端。
+- 「排到下一轮」沿用正常发送队列。排队期间仍然可以给正在执行的轮次补充指令。
+
+交互参考 [Pi 的消息队列](https://github.com/earendil-works/pi/blob/3f5ab4750def27ff2a2f0a28451a4ade8b925bbf/packages/agent/src/agent-loop.ts)。目标轮次校验参考 [Codex 的 turn/steer](https://github.com/openai/codex/blob/24031ede1f0fd4ba164d9e653d4dc13cace3068e/codex-rs/app-server-protocol/src/protocol/v2/turn.rs)。
+
+## 可选循环检测
+
+默认关闭。要启用，在现有配置的 `execution.direct` 下设置 `loopDetection: "gemini"`，保留其他配置。设为 `"off"` 或删除该项可关闭。独立 Harness SDK 在 `runHarness` 的选项中设置同名字段。
+
+Direct 的 API 后端在收到完整回复、派发工具前检查重复文本和连续重复五次的工具调用序列（周期 1 至 5）。首次命中时跳过触发调用及其后的调用，把 [Gemini CLI 的恢复提示](https://github.com/google-gemini/gemini-cli/blob/84cf74b131c2fce9c57d6f7aa7fff2602149b146/packages/core/src/core/client.ts#L1431) 交给模型自行判断。若本次任务预算不足，或同一任务再次命中，停止当前任务。固定参数的正常轮询也可能命中。原生 Codex 插件的内部推理循环由 Codex 管理。
+
+仅使用原生 Gemini API 后端且开启检测时，从第 30 步起还会将原始请求和最近最多 20 条上下文发往同一端点的 `gemini-3-flash-preview` 做检查。置信度达到 0.9 时交由 `gemini-3-pro-preview` 复核。会增加请求、延迟及可能的计费。检查不携带工具定义、附件或模型签名。宿主没有 Gemini CLI 的模型可用性快照，若复核请求失败，本次模型检查不判定命中。其他 API 后端仅进行本地检查。
+
 ## 工作区
 
 Git 项目按会话隔离，非 Git 工作区使用独立目录。编程助手从父级检查点出发，继承当时的暂存与未暂存改动。它不会实时读取父级后续的修改。工作树隔离代码版本，绝对路径、网络和进程的访问受宿主执行策略控制。

@@ -10,3 +10,7 @@ that notice as well.
 
 Other third-party components retain their own licenses. See THIRD_PARTY.md,
 src/vendor/affectui/LICENSE, and docs/licenses/ for notices distributed here.
+
+Portions of the optional loop detector are adapted from Gemini CLI.
+Copyright 2025 Google LLC. Licensed under the Apache License, Version 2.0.
+https://github.com/google-gemini/gemini-cli/tree/84cf74b131c2fce9c57d6f7aa7fff2602149b146

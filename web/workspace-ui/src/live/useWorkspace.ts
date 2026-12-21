@@ -21,6 +21,7 @@ interface Capabilities {
 }
 
 interface Draft {
+  steering?: { runId: string; expectedTurnId: string };
   text: string;
   skill: ChatSkillItem | null;
   planMode: boolean;
@@ -513,6 +514,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     try {
       id = newAssistantId ?? await ensureThread();
       const fields = {
+        ...(draft.steering && {steering: draft.steering}),
         text: draft.text,
         ...(draft.skill ? { skillId: draft.skill.id } : {}),
         ...(team ? { teamTemplate: team.source } : {}),
@@ -523,11 +525,15 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
       const attempt = messageAttempt(id, fields, !newAssistantId && current?.planning?.state === 'question' ? current.planning.id : undefined, previous);
       if (team && !canLoadTeam && attempt !== previous) throw new Error(teamError('team_template_requires_new_chat'));
       const { clientMessageId, planningId } = attempt;
-      activeSend.current = { id, clientMessageId };
+      if (!draft.steering) activeSend.current = { id, clientMessageId };
       setSending(id);
       showRequest(id);
       try {
-        await command(threadPath(id, '/messages'), { ...fields, clientMessageId, planningId, ...locale() });
+        if (draft.steering) {
+          await command(threadPath(id, '/steer'), { ...draft.steering, text: draft.text, clientMessageId });
+        } else {
+          await command(threadPath(id, '/messages'), { ...fields, clientMessageId, planningId, ...locale() });
+        }
         if (selection.current === id) chooseTimeline(undefined);
       } catch (error) {
         if (selection.current === id && uncertainDelivery(error)) retry.current = attempt;
@@ -556,7 +562,9 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
       await command(threadPath(target, '/cancel'), { clientMessageId: sending.clientMessageId });
     } else {
       const view = current?.conversation.id === target ? current : await request<Snapshot>(threadPath(target));
-      if (view?.run) await command(threadPath(target, '/cancel'), { runId: view.run.id });
+      const runId = view?.conversation.executionMode === 'direct' && view.reply?.state === 'running'
+        ? view.reply.runId : view?.run?.id;
+      if (runId) await command(threadPath(target, '/cancel'), { runId });
     }
     await refresh(target);
   }, [current, refresh]);
@@ -648,7 +656,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     effort: selectedRow?.reasoningControl === true ? 'enabled' as const
       : typeof selectedRow?.reasoningControl === 'number' ? 'budget' as const
       : (selected ? selectedRow?.effort : startup?.models[0]?.selected?.effort) ?? null,
-    isRunning, requestingConversations, canLoadTeam, teamDraft, readingTeam, loadTeamFile,
+    isRunning, isSending, requestingConversations, canLoadTeam, teamDraft, readingTeam, loadTeamFile,
     removeTeamDraft: () => saveTeam(selection.current, null),
     attachments, upload, removeAttachment, uploading: uploading > 0,
     create, ensureThread, rename, remove, chooseModel, changeApproval, send, discardRetry, stop, answerApproval, answerQuestion, answerChoice, confirmPlan, cancelPlan, refresh,

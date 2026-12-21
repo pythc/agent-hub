@@ -62,6 +62,8 @@ export interface ModelCapacity {
 }
 
 export interface ModelProvider {
+  /** Optional upstream Gemini utility, only on explicitly enabled, host-managed turns. */
+  checkForLoop?(turn: number, messages: readonly Message[], signal: AbortSignal): Promise<string | undefined>
   /** Non-secret binding identity used when checking repeated requests. */
   readonly id: string
   readonly capacity?: Readonly<ModelCapacity>
@@ -226,6 +228,8 @@ export interface RepositoryRepairPolicy {
 }
 
 export interface RunOptions {
+  /** Opt in to Gemini CLI's repeated tool and text detection for each task. */
+  loopDetection?: 'off' | 'gemini'
   /** A durable work budget shared by replacement executors and child runs. */
   objective?: import('../runtime/work-objective.js').ObjectiveAdmission
   connectors?: ConnectorScope

@@ -37,6 +37,7 @@ export interface ModelRequest {
   callerValidatesOutput?:boolean
   /** Chat owns this model turn and supplies its entire tool surface. */
   directTurn?:boolean
+  loopDetection?:'off'|'gemini'
   commandUpdates?:()=>{completed:string[]; ack:()=>void}|undefined
   /** Host-built instruction segments. Never persist these in a provider thread. */
   directLayout?: { source: string; stable: string; live: string }

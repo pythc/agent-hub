@@ -199,7 +199,7 @@ export interface Snapshot {
   hasMore: boolean;
   run: Run | null;
   contextActivity?: { id: string; runId: string; usageRevision?: number; compaction?: ContextUsageSnapshot['compaction'] };
-  reply?: { runId: string; state: string } | null;
+  reply?: { runId: string; state: string; steeringTurnId?: string } | null;
   calls: Call[];
   processImages?: Array<Attachment & { runId: string }>;
   assistants: Assistant[];

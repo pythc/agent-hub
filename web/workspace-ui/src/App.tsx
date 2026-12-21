@@ -272,6 +272,7 @@ export const App: React.FC = () => {
   }, [runId, assistantIds, snapshotReady, selected, workspace.isRunning, openInspectorTab, compact, drawer]);
 
   const handleSendMessage = (payload: {
+    steering?: { runId: string; expectedTurnId: string };
     text: string;
     skill: ChatSkillItem | null;
     planMode: boolean;

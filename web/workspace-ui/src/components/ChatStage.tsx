@@ -74,6 +74,7 @@ interface ChatStageProps {
   sendShortcut: SendShortcutMode;
   autoExpandDiff: boolean;
   onSendMessage: (payload: {
+    steering?: { runId: string; expectedTurnId: string };
     text: string;
     skill: ChatSkillItem | null;
     planMode: boolean;

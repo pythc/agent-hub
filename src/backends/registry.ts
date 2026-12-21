@@ -289,6 +289,7 @@ export class BackendRegistry implements Model {
       const previousPrompt = r.threadId ? this.store.get<{directPrompt?: string}>('native-context', r.threadId)?.directPrompt : undefined
       const prepared: ModelRequest = {
         ...r,
+        ...(r.directTurn && isApiBackend(definition) && this.config.execution.direct?.loopDetection === 'gemini' && {loopDetection:'gemini' as const}),
         options,
         compactBeforeTurn: !!compact,
         refreshDirectInstructions: !!r.threadId && !!directPrompt && previousPrompt !== directPrompt,

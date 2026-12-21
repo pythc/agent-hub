@@ -97,3 +97,18 @@
 @media (prefers-reduced-motion: reduce) {
   .chat-composer-frame { transition: none; }
 }
+
+.chat-live-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 3px 0;
+}
+.chat-live-actions button {
+  font-size: 12px;
+  color: var(--text-primary);
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  padding: 4px 10px;
+}
+.chat-live-actions button:hover { background: var(--workspace-control-hover); }

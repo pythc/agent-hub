@@ -59,7 +59,7 @@ export function inferenceRunner(
   emit: (id: string, type: string, data: JsonObject) => void,
   attemptId: (id: string) => string,
   retry: RetryPolicy,
-  options: Pick<RunOptions, 'onText' | 'onTextReset' | 'objective' | 'requestId'>,
+  options: Pick<RunOptions, 'onText' | 'onTextReset' | 'loopDetection' | 'objective' | 'requestId'>,
 ) {
   return async (ctx: InferenceContext): Promise<ModelStepResult> => {
     const { taskId, turn, provider, signal, key, saved } = ctx
@@ -183,6 +183,7 @@ export function inferenceRunner(
           const started = performance.now()
           let usage: ModelUsage | undefined
           try {
+            const chunks: string[] | undefined = options.loopDetection === 'gemini' ? [] : undefined
             const reply = await provider.step({
               messages, tools,
               ...(reportOnly && {reportOnly:true}),
@@ -190,7 +191,10 @@ export function inferenceRunner(
               onText:
                 options.onText &&
                 ((delta) => {
-                  if (delta) emitted = true
+                  if (delta) {
+                    emitted = true
+                    chunks?.push(delta)
+                  }
                   options.onText!(delta, taskId, step)
                 }),
             })
@@ -211,6 +215,7 @@ export function inferenceRunner(
               key,
               {
                 reply: JSON.parse(JSON.stringify(reply)),
+                ...(chunks?.length && chunks.join('') === reply.text && {textChunks: chunks.map(s => s.length)}),
                 notes: ctx.notes as unknown as Json,
                 ...(targetBytes !== undefined && { targetBytes }),
               },

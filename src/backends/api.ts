@@ -1,4 +1,5 @@
 import { delegationReceipt, delegationWireArguments, delegationValidationSchema } from '../delegation-arguments.ts'
+import { GeminiLoopCheck } from './gemini-loop-check.ts'
 import { StreamFailure } from './stream-failure.ts'
 import { hasToolImages, omitToolImages, type ImageSupport } from './image-input.ts'
 import { responsesInstructions } from './direct-instructions.ts'
@@ -731,9 +732,35 @@ export class ApiModel implements Model {
           return { callId: call.id, success: result.success }
         },
       }))
+      const check = r.loopDetection === 'gemini' && this.definition.kind === 'gemini' ? new GeminiLoopCheck() : undefined
       const provider: ModelProvider = {
         id: this.id + '/' + t.model,
-        step: async ({ messages, tools: offered, signal: activeSignal, reportOnly }) => {
+        checkForLoop: check && (async (round, messages, activeSignal) => {
+          if (!check.due(round)) return
+          settle(messages)
+          return check.check(round, r.input, t.messages, async (model, history, schema) => {
+            // Reuse the same authorized Gemini endpoint and accounting. No tools
+            // or signed history from the main model may cross into this request.
+            for (let attempt = 0; attempt < 2; attempt++) {
+              activeSignal.throwIfAborted()
+              r.teamAdmission?.(1,0,this.definition.maxSteps,this.definition.maxToolCalls)
+              try {
+                const judge = new ApiModel(this.id, {...this.definition, outputFormat:'json-schema',parameters:{}},
+                  this.store, this.turnTimeoutMs, this.credential)
+                const reply = await judge.infer({...t, model, turns:[], geminiHistoryBinding:undefined},
+                  {cwd:r.cwd, ephemeral:true, schema, input:'', instructions:'',onUsage:r.onUsage,
+                    contextBudget:r.contextBudget, onBudget:r.onBudget},
+                  {model, messages:history, tools:[]}, activeSignal, turn.id+':loop:'+round+':'+model+':'+attempt)
+                const verdict = JSON.parse(reply.text)
+                if (typeof verdict?.unproductive_state_confidence === 'number') return verdict
+              } catch (error) {
+                activeSignal.throwIfAborted()
+                if (error instanceof ContextBudgetExceeded) return
+              }
+            }
+          })
+        }),
+        step: async ({ messages, tools: offered, signal: activeSignal, reportOnly, onText }) => {
           try {
             settle(messages)
             if (providerError) throw providerError
@@ -832,7 +859,12 @@ export class ApiModel implements Model {
               started = true
               r.onUsage?.({ id: usageId, ...(requestInputTokens !== undefined && { requestInputTokens }) })
               sent = admitted
-              return this.infer(t, request, admitted, activeSignal, usageId)
+              const output = request.onOutput
+              if (!output || !onText) return this.infer(t, request, admitted, activeSignal, usageId)
+              return this.infer(t, { ...request, onOutput(event) {
+                if (event.type === 'delta' && event.phase === 'answer' && event.text) onText(event.text)
+                output(event)
+              } }, admitted, activeSignal, usageId)
             }
             r.teamAdmission?.(1,0,this.definition.maxSteps,this.definition.maxToolCalls)
             const accepted = await infer().catch(error => {
@@ -947,6 +979,9 @@ export class ApiModel implements Model {
         },
       }
       const run = await runHarness({
+        loopDetection: r.loopDetection,
+        // The host owns streaming. Observe boundaries without publishing deltas twice.
+        ...(r.loopDetection === 'gemini' && r.onOutput && { onText: () => {}, onTextReset: () => {} }),
         objective: r.objective && {closingEvidence:r.objective.closingEvidence,admit(id) {
           try { return r.objective!.admit(id) } catch (error) { providerError=error; throw error }
         }},
@@ -1004,8 +1039,16 @@ export class ApiModel implements Model {
           }
         },
       })
-      if (run.status !== 'completed')
+      if (run.status !== 'completed') {
+        // A terminal loop hit stops before dispatch. Close these IDs now so
+        // a later turn never reports them as possibly executed after a crash.
+        if (t.pending && ledger.stoppedBeforeDispatch()) {
+          settle(t.pending.map(call => ({
+            role: 'tool', callId: call.id, content: JSON.stringify({ executed: false, error: 'Loop detected' }),
+          })))
+        }
         throw providerError ?? budgetError ?? new Error(run.output ?? 'Harness turn failed')
+      }
       turn.status = 'completed'
       persist()
       const text = run.output!

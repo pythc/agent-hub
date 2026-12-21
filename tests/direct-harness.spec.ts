@@ -8669,3 +8669,44 @@ it('transmits OpenRouter thinking controls on direct turns without leaving the o
     expect(requests.every(r=>!('reasoning_effort' in r))).toBe(true)
   }finally{vi.unstubAllGlobals()}
 })
+
+it('binds a live chat correction to the current lead turn and keeps the next message queued', async () => {
+  const received:string[]=[]
+  let turns=0
+  let unblock!:()=>void
+  const gate=new Promise<void>(resolve=>{unblock=resolve})
+  const f=fixture(async r=>{
+    if (++turns===1) {
+      r.onTurn?.('active-a')
+      r.onActive?.({interrupt:async()=>{},steer:async text=>{received.push(text)}})
+      await gate
+    }
+    return 'done'
+  })
+  const runId=f.send('start')
+  const view=()=>f.h.chat.view(f.c.id,'owner')
+  await f.wait(()=>view().reply?.steeringTurnId==='active-a')
+  const input={runId,expectedTurnId:'active-a',clientMessageId:randomUUID(),text:'only review'}
+  const steer=(patch:Partial<typeof input>={})=>f.h.chat.steer(f.c.id,'owner',{...input,...patch})
+  try {
+    await expect(f.h.chat.steer(f.c.id,'other',input)).rejects.toMatchObject({status:404})
+    await expect(steer({expectedTurnId:'stale'})).rejects.toMatchObject({code:'turn_changed'})
+    await expect(steer({runId:'other'})).rejects.toMatchObject({code:'turn_unavailable'})
+    const results=await Promise.all([steer(),steer()])
+    expect(results.map(r=>r.duplicate)).toEqual([false,true])
+    expect(received).toEqual(['only review'])
+    expect(view().messages.filter(m=>m.text==='only review')).toHaveLength(1)
+    await expect(steer({text:'different'})).rejects.toMatchObject({code:'steer_conflict'})
+    const next=f.send('do this later')
+    await f.h.tick()
+    expect(f.state(next)?.state).toBe('pending')
+    expect(view().reply).toMatchObject({runId, steeringTurnId:'active-a'})
+    expect(turns).toBe(1)
+    unblock()
+    await f.settle(runId)
+    await f.settle(next)
+    expect(turns).toBe(2)
+    await expect(steer()).resolves.toMatchObject({duplicate:true})
+    await expect(steer({clientMessageId:randomUUID()})).rejects.toMatchObject({code:'turn_changed'})
+  } finally { unblock() }
+})

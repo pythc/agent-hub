@@ -177,6 +177,7 @@ interface HarnessComposerProps {
   referenceCandidates: QuotedMessageRef[];
   sendShortcut: SendShortcutMode;
   onSend: (payload: {
+    steering?: { runId: string; expectedTurnId: string };
     text: string;
     skill: ChatSkillItem | null;
     planMode: boolean;
@@ -458,12 +459,20 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
     id: crypto.randomUUID(), name: file.name, sizeBytes: file.size, file,
   })));
 
-  const submitMessage = () => {
-    if (!canSend) return;
+  // Pi separates steering a live turn from queuing a follow-up.
+  const reply = live?.current?.reply;
+  const liveText = isStreaming && live?.selected === live?.current?.conversation.id && !live?.isSending &&
+    live?.current?.conversation.executionMode === 'direct' && reply?.state === 'running' && !live.uploading && !loadingTeam && !teamDraft && !attachments.length &&
+    !activeSkill && !quotedMessage && !planMode && !!draft.trim() && !/^\/plan(?:\s|$)/i.test(draft.trim());
+  const steering = liveText && reply?.steeringTurnId
+    ? { runId: reply.runId, expectedTurnId: reply.steeringTurnId } : undefined;
+  const submitMessage = (followUp = false) => {
+    if (isStreaming ? !(followUp ? liveText : steering) : !canSend) return;
     const textToSend =
       draft.trim() ||
       (activeSkill ? activeSkill.promptHint : `已附加 ${attachments.length} 个文件，请帮我分析。`);
     onSend({
+      ...(!followUp && steering ? { steering } : {}),
       text: textToSend,
       skill: activeSkill,
       planMode,
@@ -501,6 +510,11 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
       }
     }
 
+    if (liveText && e.key === 'Enter' && e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      submitMessage(true);
+      return;
+    }
     if (isComposerSend(e, sendShortcut)) {
       e.preventDefault();
       submitMessage();
@@ -1355,6 +1369,10 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
           onKeyDown={handleKeyDown}
         />
 
+        {liveText && <div className="chat-live-actions">
+          <button type="button" title="Alt + Enter" onClick={() => submitMessage(true)}>排到下一轮</button>
+          {steering && <button type="button" onClick={() => submitMessage()}>插入当前轮</button>}
+        </div>}
         <div className="chat-composer-toolbar">
           {/* Left Controls */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
@@ -1517,7 +1535,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               <UsageRing fraction={knownFraction} size={19} />
             </motion.button>
 
-            <ChatComposerSend disabled={!canSend} shortcut={sendShortcut} onSend={submitMessage}
+            <ChatComposerSend disabled={!canSend} shortcut={sendShortcut} onSend={() => submitMessage()}
               onStop={isStreaming ? onStopStreaming : undefined} />
           </div>
         </div>

@@ -111,6 +111,7 @@ interface Conversation {
 interface Speaker {id:string;label:string;kind:'router'|'worker'}
 export interface FileReview {fileId:string;resolvedAt?:number;notice?:string;state:'pending'|'approved'|'denied'|'superseded'|'cancelled'}
 interface Message {
+  steeringTurnId?:string
   methodReceipt?:{status:'saved';count:number}|{status:'not_saved'|'withdrawn'}
   checkpointAt?: number
   timelineAt?: number
@@ -2479,6 +2480,38 @@ export class ChatSessions {
     this.changed(id)
     return {state:action==='pause'?'paused':current==='running'?'running':'queued'}
   }
+  private steeringRequests = new Map<string, {text:string; delivery:Promise<void>}>()
+  async steer(id:string,owner:string,input:{runId:string;expectedTurnId:string;clientMessageId:string;text:string}) {
+    const c=this.get(id,owner)
+    const {runId,expectedTurnId,clientMessageId,text}=input
+    const key='steer:'+id+':'+clientMessageId
+    const run=this.host.store.get<ChatRun>('chat-run',runId)
+    if(c.executionMode!=='direct'||c.roppoDelivery||c.archived||run?.conversationId!==id||run.executionMode!=='direct')
+      throw new ChatError('turn_unavailable','当前会话无法追加指令。')
+    const previous=this.host.store.get<Message>('chat-message',key)
+    const pending=this.steeringRequests.get(key)
+    const signature=JSON.stringify([runId,expectedTurnId,text])
+    if(previous||pending){
+      if(previous ? previous.runId!==runId||previous.text!==text||previous.steeringTurnId!==expectedTurnId : pending!.text!==signature)
+        throw new ChatError('steer_conflict','该消息已用于另一条指令。')
+      await pending?.delivery
+      return {turnId:expectedTurnId,duplicate:true}
+    }
+    const turn=this.host.direct.steeringTurn(id,runId)
+    if(run.cancelled||run.cancelRequested||!turn||turn.turnId!==expectedTurnId)
+      throw new ChatError('turn_changed','原轮次已结束或发生变化，请确认当前任务后再发送。')
+    const delivery=turn.send(text).then(()=>{
+      this.host.store.atomic(()=>{
+        this.message(this.get(id,owner),{id:key,runId,role:'user',text,clientMessageId,steeringTurnId:expectedTurnId})
+        this.changed(id)
+      })
+    })
+    this.steeringRequests.set(key,{text:signature,delivery})
+    try {
+      await delivery
+      return {turnId:expectedTurnId,duplicate:false}
+    } finally {this.steeringRequests.delete(key)}
+  }
   send(id:string,owner:string,input:ChatSendInput,resolveSkill?:ResolveChatSkill,approval?:PlanApproval,roppoDelivery?:RoppoDelivery,goalWake?:GoalWake){
     return this.host.store.atomic(()=>{
       const command=!approval&&!roppoDelivery&&/^\/plan(?:\s+([\s\S]*))?$/iu.exec(input.text.trim())
@@ -3236,7 +3269,7 @@ export class ChatSessions {
         if (messageId) (workflowResults[messageId] ??= []).push(workflowResult(run, id))
       }
     }
-    const result={workflowPreviews,workflowResults,backgroundRuns:backgroundTasks,wordPreviews,pausedTasks,handoffs,pendingCards,approvals,plans,publicPlans,sessionRouterPlans,conversation:this.publicConversation(c),messages:page.map(m=>({...m,...(m.role==='user' && assistantsByRun.has(m.runId) ? {assistants:assistantsByRun.get(m.runId)} : {}),text:transcriptText(m.id,m.text),quote:m.quote?this.resolveQuote(c,m.quote):undefined,agentReactions:m.agentReactions?.map(r=>({...r,actor:{...r.actor,label:displaySpeaker(r.actor).label}})),...(m.speaker?{speaker:displaySpeaker(m.speaker)}:{}),...(m.recipient?{recipient:displaySpeaker(m.recipient)}:{})})),hasMore:messages.length>100,hasLater:!!before&&before<=c.sequence,run:last?{id:last.id,state,...directRun,...(pendingWork?{beforeWork:true as const}:{}),...(state==='waiting'&&currentTasks.some(t=>t.state==='waiting')?{waitingOnTask:true as const}:{}),...(heldTargets?.size?{questionTicketIds:runGoals.filter(g=>heldTargets.has(g.id)).flatMap(g=>g.taskIds)}:{}),createdAt:last.createdAt,...(last.recovery?{recovery:last.recovery}:{})}:null,workers,calls,contextActivity,routerId:router.id,participants:agents,readiness:this.readiness(c.executionMode,c.directModel)}
+    const result={workflowPreviews,workflowResults,backgroundRuns:backgroundTasks,wordPreviews,pausedTasks,handoffs,pendingCards,approvals,plans,publicPlans,sessionRouterPlans,conversation:this.publicConversation(c),messages:page.map(m=>({...m,...(m.role==='user' && !m.steeringTurnId && assistantsByRun.has(m.runId) ? {assistants:assistantsByRun.get(m.runId)} : {}),text:transcriptText(m.id,m.text),quote:m.quote?this.resolveQuote(c,m.quote):undefined,agentReactions:m.agentReactions?.map(r=>({...r,actor:{...r.actor,label:displaySpeaker(r.actor).label}})),...(m.speaker?{speaker:displaySpeaker(m.speaker)}:{}),...(m.recipient?{recipient:displaySpeaker(m.recipient)}:{})})),hasMore:messages.length>100,hasLater:!!before&&before<=c.sequence,run:last?{id:last.id,state,...directRun,...(pendingWork?{beforeWork:true as const}:{}),...(state==='waiting'&&currentTasks.some(t=>t.state==='waiting')?{waitingOnTask:true as const}:{}),...(heldTargets?.size?{questionTicketIds:runGoals.filter(g=>heldTargets.has(g.id)).flatMap(g=>g.taskIds)}:{}),createdAt:last.createdAt,...(last.recovery?{recovery:last.recovery}:{})}:null,workers,calls,contextActivity,routerId:router.id,participants:agents,readiness:this.readiness(c.executionMode,c.directModel)}
     const captures=this.host.browser.screenshots(id)
     const processImages=captures.flatMap(file=>{
       if(!file.runId||!pageRuns.has(file.runId)||!file.mimeType.startsWith('image/')||
@@ -3279,7 +3312,11 @@ export class ChatSessions {
     const personal=c.executionMode==='direct'&&!c.roppoDelivery
     const goalRevision=personal?this.personalGoals.stamp(id):undefined
     const experienceRevision=personal?this.roppos.memory.experience.stamp(c):undefined
-    return {...result,...(goalRevision&&{goalRevision}),...(personal&&{experienceRevision}),processImages,assistants:last ? assistantsByRun.get(last.id) ?? [] : [],planning,decisions,...(systemPermissions.length && {systemPermissions}),harnessCards,earlierCards,tasks:runId?currentTasks:tasks,schedulingAvailable:this.host.scopes.enabled()||canBootstrapPersonalChat(this.host),deliveries:this.deliveries.list(id),schedules:this.publicSchedules(c),replyRunIds,reply:replying?{id:String(replying.id),runId:String(replying.runId),state:replying.state==='running'?'running' as const:'queued' as const}:null,browsers:this.host.browser.conversation(owner,id)}
+    return {...result,...(goalRevision&&{goalRevision}),...(personal&&{experienceRevision}),processImages,assistants:last ? assistantsByRun.get(last.id) ?? [] : [],planning,decisions,...(systemPermissions.length && {systemPermissions}),harnessCards,earlierCards,tasks:runId?currentTasks:tasks,schedulingAvailable:this.host.scopes.enabled()||canBootstrapPersonalChat(this.host),deliveries:this.deliveries.list(id),schedules:this.publicSchedules(c),replyRunIds,reply:replying?{
+      id:String(replying.id),runId:String(replying.runId),state:replying.state==='running'?'running' as const:'queued' as const,
+      ...(replying.state==='running' && !closedRuns.has(String(replying.runId)) &&
+        {steeringTurnId:this.host.direct.steeringTurn(id,String(replying.runId))?.turnId}),
+    }:null,browsers:this.host.browser.conversation(owner,id)}
   }
   private handoffs(id:string){
     const rows=this.host.store.db.prepare(`SELECT body FROM records WHERE kind='chat-message'

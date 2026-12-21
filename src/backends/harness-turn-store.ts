@@ -71,6 +71,11 @@ const stringFields = ['operationId', 'callId', 'name', 'effect', 'inputDigest', 
 const numericFields = ['step', 'round', 'index', 'calls', 'durationMs', 'bytes', 'inputBytes']
 
 function metadata({ type, data }: EventInput): JsonObject {
+  if (type === 'task.loop_detected') {
+    const { count, kind, turn, stopped } = data
+    if (typeof count === 'number' && typeof kind === 'string' && typeof turn === 'number' && typeof stopped === 'boolean')
+      return { count, kind, turn, stopped }
+  }
   const projected: JsonObject = {}
   // The host adapter's acknowledgement contains no tool payload. Its success
   // flag distinguishes a completed callback from a host-declined operation.
@@ -161,6 +166,9 @@ export class HarnessTurnStore implements RunStore {
       data: { id: decision.id, answer: decision.answer, operationId: request.operationId ?? null, attemptId: request.attemptId ?? null } })
   }
   /** SDK-owned calls have no host result. Only a completed question is a successful SDK receipt. */
+  stoppedBeforeDispatch() {
+    return this.audit?.events.some(event => event.type === 'task.loop_detected' && event.data.stopped === true)
+  }
   sdkReceipt(call: { name: string; id: string }, text: string): { success: boolean; contentItems: ToolContent[] } {
     const success = call.name === 'ask_user' && this.audit?.events.findLast(event =>
       event.data.callId === call.id && event.data.name === call.name && event.type.startsWith('tool.'))?.type === 'tool.completed'

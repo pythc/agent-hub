@@ -133,6 +133,7 @@ export function configure(options: RunOptions) {
     ...(retention.store && { storeId: retention.store.id }), ...(retention.maxBytes !== undefined && { maxBytes: retention.maxBytes }),
     ...(retention.inlineBytes !== undefined && { inlineBytes: retention.inlineBytes }), ...(retention.ttlMs !== undefined && { ttlMs: retention.ttlMs }),
   }
+  if (options.loopDetection === 'gemini') extra.loopDetection = 'gemini'
   if (options.codeMode) extra.codeMode = true
   if (options.contextBytes !== undefined) extra.contextBytes = integer('contextBytes', options.contextBytes, 0, 64 * 1024 * 1024)
   if (maxDepth !== 1) extra.maxDepth = maxDepth

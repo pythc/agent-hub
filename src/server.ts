@@ -1252,7 +1252,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           res.end(req.method==='HEAD'?undefined:readFileSync(file.path));return
         }
       }
-      const match=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/(checkpoints|checkpoint-origin|assistants|model|messages|events|cancel|pause|resume|files|memory|reactions|schedules|goals|experience|context|team-context|references|planning|task-detail|task-acceptance|close-expired-review|approval-history|approvals|decisions|harness-cards|system-permissions|file-reviews))?$/)
+      const match=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/(checkpoints|checkpoint-origin|assistants|model|messages|steer|events|cancel|pause|resume|files|memory|reactions|schedules|goals|experience|context|team-context|references|planning|task-detail|task-acceptance|close-expired-review|approval-history|approvals|decisions|harness-cards|system-permissions|file-reviews))?$/)
       if(match){
         const id=match[1]!,action=match[2]
         if (action==='system-permissions' && req.method==='POST') {
@@ -1401,6 +1401,11 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         if(action==='reactions'&&req.method==='POST'){
           const input=z.object({messageId:z.string().min(1).max(500),emoji:z.string().min(1).max(32),active:z.boolean(),timeZone:chatTimeZone}).strict().parse(await body(req))
           send(res,200,runtime.chat.react(id,owner,input));return
+        }
+        if(action==='steer'&&req.method==='POST'){
+          const input=z.strictObject({runId:z.string().min(1).max(500),expectedTurnId:z.string().min(1).max(500),
+            clientMessageId:z.string().uuid(),text:z.string().trim().min(1).max(messageCharacters)}).parse(await body(req))
+          send(res,200,await runtime.chat.steer(id,owner,input));return
         }
         if(action==='messages'&&req.method==='POST'){
           const input=z.object({teamTemplate:z.string().optional(),resumeAssistantId:z.string().uuid().optional(),allowSubagents:z.literal(true).optional(),text:z.string().trim().max(messageCharacters),quote:z.object({messageId:z.string().min(1).max(500),excerpt:z.string().trim().min(1).max(8000).optional()}).strict().optional(),attachments:z.array(z.string().uuid()).max(chatUploadLimits.maxFiles).optional(),clientMessageId:z.string().uuid(),skillId:z.string().regex(/^[A-Za-z0-9_-]{28}$/).optional(),startPlan:z.literal(true).optional(),planningId:z.string().uuid().optional(),timeZone:chatTimeZone,openingLocale:z.enum(['en','zh-CN']).optional(),locale:z.string().min(2).max(100).refine(value=>{try{return Intl.getCanonicalLocales(value).length===1}catch{return false}},'Invalid language tag').optional()}).strict().parse(await body(req))
