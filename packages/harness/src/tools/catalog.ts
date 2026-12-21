@@ -40,27 +40,41 @@ export function toolSummary(description: string) {
   return first.length <= 140 ? first : first.slice(0, 137) + '…'
 }
 
-/** Search only the caller's catalog. Deterministic ordering also stabilizes provider prefix caches. */
-export function findTools<T extends { name: string; description?: string }>(
-  tools: readonly T[],
-  query: string,
-  limit = 3,
-): T[] {
-  const terms = words(query)
-  if (!terms.length) return []
-  return tools
-    .map((tool) => {
-      const name = tool.name.toLowerCase(),
-        label = new Set(words(name)),
-        body = new Set(words(tool.description ?? ''))
-      let score = name === query.trim().toLowerCase() ? 10000 : 0
-      for (const term of terms) score += label.has(term) ? 8 : body.has(term) ? 2 : 0
-      return { tool, score }
-    })
-    .filter((item) => item.score > 0)
-    .sort((a, b) => b.score - a.score || a.tool.name.localeCompare(b.tool.name))
-    .slice(0, limit)
-    .map((item) => item.tool)
+type Searchable = { name: string; description?: string }
+
+// Codex ToolSearchHandlerCache / OnceLock, adapted to a synchronous catalog.
+// Cache search terms only. Always resolve hits against this caller's own tools,
+// never against a previous activation's grants, schema or execution callback.
+export class ToolSearchCache {
+  private cached?: { sources: string; entries: { name: string; label: Set<string>; body: Set<string> }[] }
+
+  search<T extends Searchable>(tools: readonly T[], query: string, limit = 3): T[] {
+    const terms = words(query)
+    if (!terms.length) return []
+    const sources = JSON.stringify(tools.map(t => [t.name, t.description, 'inputSchema' in t ? t.inputSchema : null]))
+    if (this.cached?.sources !== sources) {
+      this.cached = { sources, entries: tools.map(tool => ({
+        name: tool.name.toLowerCase(),
+        label: new Set(words(tool.name.toLowerCase())),
+        body: new Set(words(tool.description ?? '')),
+      })) }
+    }
+    // Preserve Roppo's existing multilingual ranking and deterministic ties.
+    return this.cached.entries
+      .map(({name, label, body}, i) => {
+        let score = name === query.trim().toLowerCase() ? 10000 : 0
+        for (const term of terms) score += label.has(term) ? 8 : body.has(term) ? 2 : 0
+        return { tool: tools[i]!, score }
+      })
+      .filter(item => item.score > 0)
+      .sort((a, b) => b.score - a.score || a.tool.name.localeCompare(b.tool.name))
+      .slice(0, limit)
+      .map(item => item.tool)
+  }
+}
+
+export function findTools<T extends Searchable>(tools: readonly T[], query: string, limit = 3): T[] {
+  return new ToolSearchCache().search(tools, query, limit)
 }
 // Seed at most one unambiguous action. Generic verbs also occur in ordinary prompts and should not activate tools.
 export function suggestedTool(tools: readonly ToolDefinition[], prompt: string): string | undefined {

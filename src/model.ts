@@ -30,6 +30,10 @@ export interface ToolContent {type:'inputText'|'inputImage';text?:string;imageUr
 /** Public assistant output only. Provider reasoning and tool arguments never enter this channel. */
 export interface ModelOutput {id:string;type:'start'|'delta'|'end'|'commit';text?:string;phase:'answer'|'commentary'}
 export interface ModelRequest {
+  historyCollapse?: 'off' | 'gemini'
+  promptCache?: 'off' | 'codex'
+  toolDiscovery?: 'off' | 'codex'
+  largeToolResults?: 'off' | 'deepagents'
   /** Ordered workflow prompt, when the provider accepts native chat messages. */
   promptMessages?:{role:'user'|'assistant';content:string}[]
 

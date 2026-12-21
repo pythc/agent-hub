@@ -2,7 +2,7 @@ import { ToolOutcomeUnknownError } from '../contracts/errors.js'
 import type { Json, JsonObject, ToolDefinition } from '../contracts/index.js'
 import { schemaCompiler, schemaError } from '../runtime/registry.js'
 import { codeTool, runToolProgram } from './code-mode.js'
-import { definitionJson, describeTool, findTools, searchTools, toolSummary } from './catalog.js'
+import { definitionJson, describeTool, ToolSearchCache, searchTools, toolSummary } from './catalog.js'
 import { originalPage } from './results.js'
 
 export interface HostedSurfaceOptions<R> {
@@ -16,6 +16,9 @@ export interface HostedSurfaceOptions<R> {
   inlineSchemaBytes?: Readonly<Record<string, number>>
   /** Advertise a simpler contract while keeping discovery and execution on the canonical definition. */
   modelSchemas?: ReadonlyMap<string, JsonObject>
+  /** Load the matched schemas on search, without modifying the provider's fixed tool list. */
+  toolDiscovery?: 'codex' | 'off'
+  searchCache?: ToolSearchCache
   threshold: number
   maxCalls: number
   codeMode: boolean
@@ -69,6 +72,10 @@ export function createHostedToolSurface<R>(options: HostedSurfaceOptions<R>) {
     options.lazySchemas?.includes(tool.name) || Buffer.byteLength(JSON.stringify(tool)) > (options.inlineSchemaBytes?.[tool.name] ?? descriptionLimit)
   const describe = discover || !!options.modelSchemas?.size || options.tools.some(compactSchema)
   const hidden = options.tools.filter(hiddenTool)
+  const search = options.searchCache ?? new ToolSearchCache()
+  const searchSpec = options.toolDiscovery === 'codex'
+    ? { ...fixedSearch, description: 'Find available tools by purpose. Call a match with tool_read or tool_write. Use tool_describe for missing parameters.' }
+    : fixedSearch
   const definitions = options.tools
     .filter(t => !hiddenTool(t))
     .map(tool => {
@@ -87,7 +94,7 @@ export function createHostedToolSurface<R>(options: HostedSurfaceOptions<R>) {
   const controls = [
     ...(discover
       ? [
-          fixedSearch,
+          searchSpec,
           ...routes.filter((t) => hidden.some((h) => options.read(h.name) === (t.name === 'tool_read'))),
         ]
       : []),
@@ -129,7 +136,7 @@ export function createHostedToolSurface<R>(options: HostedSurfaceOptions<R>) {
   return {
     tools: [...definitions, ...controls],
     guidance: discover
-      ? fixedSearch.description
+      ? searchSpec.description
       : describe
         ? 'Use tool_describe for full parameters when needed.'
         : '',
@@ -144,17 +151,19 @@ export function createHostedToolSurface<R>(options: HostedSurfaceOptions<R>) {
       const issue = validate(spec, args)
       if (issue) return invalid(issue)
       const input = args as JsonObject
-      if (name === fixedSearch.name)
-        return text(
-          JSON.stringify(
-            findTools(hidden, String(input.query)).map((t) => ({
-              name: t.name,
-              effect: options.read(t.name) ? 'read' : 'write',
-              description: toolSummary(t.description),
-            })),
-          ),
-          true,
-        )
+      if (name === fixedSearch.name) {
+        const matches = search.search(hidden, String(input.query))
+        const summaries = matches.map(t => ({
+          name: t.name, effect: options.read(t.name) ? 'read' : 'write', description: toolSummary(t.description),
+        }))
+        if (options.toolDiscovery === 'codex') {
+          const loaded = text(JSON.stringify(matches.map((tool, i) => ({
+            ...definitionJson(tool), effect: summaries[i]!.effect,
+          }))), true)
+          if (Buffer.byteLength(JSON.stringify(loaded)) <= options.pageBytes) return loaded
+        }
+        return text(JSON.stringify(summaries), true)
+      }
       if (name === describeTool.name)
         return describeResult(resolveName(String(input.name)), input.offset as number | undefined)
       if (name !== codeTool.name) {

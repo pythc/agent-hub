@@ -19,7 +19,7 @@ import {publicPlanTool,decisionTool} from './chat-workflow.ts'
 import {chatSendImagesTool,fitChatAttachmentImage} from './chat-images.ts'
 import {DirectHarness} from './direct-harness.ts'
 import {chatOpeningSchema,chatOpeningTool,chatStatusTool,firstReplyInstructions,firstReplySchema} from './chat-status.ts'
-import {codeTool} from '#roppo-harness'
+import {codeTool,ToolSearchCache} from '#roppo-harness'
 import {withCodeMode} from './code-mode.ts'
 import { defaultDirectToolBudget, withDirectToolSurface } from './direct-tool-surface.ts'
 import { checkDirectProgram, directAccess, withDirectMcpRead } from './direct-tool-results.ts'
@@ -166,6 +166,7 @@ const isOperationDecision=(input:TicketInput)=>input.kind==='text'&&
   (input.text.startsWith('{"kind":"approval_decision",')||input.text.startsWith('{"kind":"native_permission_decision",'))
 
 export class Runtime {
+  private readonly directSearchCache = new ToolSearchCache()
   readonly watchdog:HostWatchdog
   get isPaused(){return this.paused}
   get activeExecutions(){return this.controllers.size}
@@ -882,9 +883,16 @@ export class Runtime {
         })
       }}
     }
-    if (request.directTurn) request = withDirectToolSurface(request,toolLimit,(name,args,run)=>
-      this.activity.tool(name,context,run,activity,chatToolDetails(name,args),args))
-    else {
+    if (request.directTurn) {
+      if (backend && isApiBackend(backend)) {
+        request = {...request,
+          toolDiscovery: request.toolDiscovery ?? this.config.execution.direct?.toolDiscovery,
+          largeToolResults: request.largeToolResults ?? this.config.execution.direct?.largeToolResults,
+        }
+      }
+      request = withDirectToolSurface(request,toolLimit,(name,args,run)=>
+        this.activity.tool(name,context,run,activity,chatToolDetails(name,args),args),this.directSearchCache)
+    } else {
       if(role!=='router')request=withCodeMode(request,toolLimit,true)
       if(request.managed&&(role==='router'||role==='worker')&&this.model instanceof BackendRegistry)request=withProgressiveTools(request)
     }

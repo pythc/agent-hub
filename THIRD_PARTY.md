@@ -12,6 +12,23 @@ from Gemini CLI, Copyright 2025 Google LLC, licensed under [Apache-2.0](https://
 Roppo replays text boundaries at the reply boundary, pairs skipped tool calls with receipts,
 and uses its own Gemini transport for the optional model check.
 
+The optional history projection adapts [chatCompressionService.ts](https://github.com/google-gemini/gemini-cli/blob/84cf74b131c2fce9c57d6f7aa7fff2602149b146/packages/core/src/context/chatCompressionService.ts).
+It maps Roppo receipts to tool turns and preserves originals for recall.
+
+## OpenAI Codex
+
+The optional [Responses cache identity](https://github.com/openai/codex/blob/24031ede1f0fd4ba164d9e653d4dc13cace3068e/codex-rs/core/src/client.rs)
+and [lazy discovery cache](https://github.com/openai/codex/blob/24031ede1f0fd4ba164d9e653d4dc13cace3068e/codex-rs/core/src/tools/handlers/tool_search.rs)
+follow OpenAI Codex, Copyright 2025 OpenAI, [Apache-2.0](https://github.com/openai/codex/blob/24031ede1f0fd4ba164d9e653d4dc13cace3068e/LICENSE).
+Roppo keeps its own ranking and tool execution protocol.
+
+## Deep Agents
+
+The optional text offload threshold and preview adapt [filesystem.py](https://github.com/langchain-ai/deepagents/blob/bd22f401582ee016cf9fa9354db3092551fd0dae/libs/deepagents/deepagents/middleware/filesystem.py),
+[_message_eviction.py](https://github.com/langchain-ai/deepagents/blob/bd22f401582ee016cf9fa9354db3092551fd0dae/libs/deepagents/deepagents/middleware/_message_eviction.py)
+and [backends/utils.py](https://github.com/langchain-ai/deepagents/blob/bd22f401582ee016cf9fa9354db3092551fd0dae/libs/deepagents/deepagents/backends/utils.py).
+Roppo uses its existing scoped receipt store and pagination. See the [MIT notice](docs/licenses/deepagents-LICENSE).
+
 ## Hugging Face
 
 The [Hugging Face logo](https://huggingface.co/front/assets/huggingface_logo-noborder.svg)

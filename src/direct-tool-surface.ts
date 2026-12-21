@@ -5,6 +5,7 @@ import {
   projectHostedResult,
   resultMetadata,
   type Json,
+  type ToolSearchCache,
   type ToolDefinition,
 } from '#roppo-harness'
 import type { ModelRequest } from './model.ts'
@@ -13,6 +14,7 @@ import { isParallelRead } from './tool-dispatch.ts'
 import { modelToolCalls } from './execution-limits.ts'
 import { delegationArguments, delegationRejection } from './delegation-arguments.ts'
 import { z } from 'zod'
+import { deepAgentResult } from './backends/deepagents-results.ts'
 import { DirectWebReads } from './direct-web-reuse.ts'
 import { shellPreview } from './shell-preview.ts'
 import { webPreview } from './direct-web-results.ts'
@@ -131,6 +133,7 @@ export function withDirectToolSurface(
   request: ModelRequest,
   maxCalls = modelToolCalls.default,
   observeControl?: ObserveControl,
+  searchCache?: ToolSearchCache,
 ): ModelRequest {
   const { onTool, retainToolResult, tools } = request
   if (!onTool || !tools?.length) return request
@@ -186,6 +189,8 @@ export function withDirectToolSurface(
   }
   const surface = createHostedToolSurface<Result>({
     tools: definitions,
+    searchCache,
+    toolDiscovery: request.toolDiscovery,
     inline: [...inline, reader],
     discoveryOnly: ['latex_build','tool_build','flow_build','flow_inspect','flow_list','flow_run',...programTools.filter(name=>name.startsWith('custom_'))],
     // delegateTool already bounds role IDs and removes field descriptions.
@@ -330,6 +335,14 @@ export function withDirectToolSurface(
         const observed = activityControls.has(name) || !!scopedReader && name===reader
         const result = await (observeControl && observed ? observeControl(name,args,call) : call())
         if (name === reader) return account(result,fitResourcePage(result, Math.min(16 * 1024, budget)))
+        // Special web projections already own their persistent receipt. Never
+        // wrap a receipt in another receipt or apply this to a resource page.
+        if (request.largeToolResults === 'deepagents' && retainToolResult && canReadReceipt &&
+            !webViewTools.has(name) && !explicitPages.has(name)) {
+          const target = (name === 'tool_read' || name === 'tool_write') && args && typeof args === 'object' &&
+            'name' in args && typeof args.name === 'string' ? args.name : name
+          return account(result, await deepAgentResult(target, result, budget, r => retainResource(id, r), reader))
+        }
         // A requested page or image is direct evidence. A delegated batch is
         // already bounded and can show several reports without another turn.
         const limit =

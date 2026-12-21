@@ -3,7 +3,7 @@ import type { HarnessTool, JsonObject, RunOptions, ToolContext, ToolDefinition }
 import {
   definitionJson,
   describeTool,
-  findTools,
+  ToolSearchCache,
   searchTools,
   suggestedTool,
   toolSummary,
@@ -45,11 +45,12 @@ export class TaskToolSurface {
     this.inline = new Set(exposure?.inline?.filter(name => this.catalog.has(name)))
     this.threshold = exposure?.threshold ?? 8
     if (exposure && definitions.length > this.threshold) {
+      const search = new ToolSearchCache()
       this.controls.push({
         ...searchTools,
         effect: 'read',
         execute: async (args) => ({
-          matches: findTools(definitions, String(args.query), Math.min(3, exposure.maxActive ?? 3)).map(
+          matches: search.search(definitions, String(args.query), Math.min(3, exposure.maxActive ?? 3)).map(
             (t) => ({
               name: t.name,
               description: toolSummary(t.description),

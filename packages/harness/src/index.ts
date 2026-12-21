@@ -84,7 +84,7 @@ export { provisionSshWorkspace } from './remote/portable-workspace.js'
 export { feishuThreadConnection, feishuReplyUuid } from './connectors/feishu-thread.js'
 export { githubIssueConnection, connectGithubIssueMcp, type IssueBinding } from './connectors/github-issue.js'
 export { runToolProgram, codeTool } from './tools/code-mode.js'
-export { findTools, toolSummary, definitionJson } from './tools/catalog.js'
+export { ToolSearchCache, findTools, toolSummary, definitionJson } from './tools/catalog.js'
 export { resultMetadata } from './tools/results.js'
 
 export { schemaCompiler as createToolSchemaCompiler, schemaError as toolSchemaError } from './runtime/registry.js'

@@ -141,3 +141,35 @@ test('queued tool calls run under the submitting task context', async () => {
   release()
   assert.deepEqual(await Promise.all([one, two]), ['first', 'second'])
 })
+
+test('Codex search loads parameters only on demand, keeps routes fixed and obeys the current grants', async () => {
+  const { ToolSearchCache } = await import('../dist/index.js')
+  const searchCache = new ToolSearchCache()
+  const create = (tools, pageBytes = 3072, toolDiscovery = 'codex') => createHostedToolSurface({
+    tools, searchCache, toolDiscovery, pageBytes, inline: [], threshold: 0, codeMode: false,
+    maxCalls: 30, read: () => true, text: (value, ok) => ({value, ok}),
+    invoke: async (name) => ({ok:true, value:name}), programInput: async () => null,
+  })
+  const old = { name: 'library_lookup', description: '借阅查询', inputSchema: { type:'object', required:['title'], properties:{title:{type:'string'}} } }
+  const current = { ...old, inputSchema:{ type:'object', properties:{ author:{type:'string'} } } }
+  const search = async (surface,query) => JSON.parse((await surface.call('tool_search', { query }, 's')).value)
+  const one = create([old])
+  const fixed = JSON.stringify(one.tools)
+  assert.equal(searchCache.cached, undefined)
+  assert.deepEqual((await search(one,'借阅'))[0].inputSchema,old.inputSchema)
+  const first = searchCache.cached
+  assert.ok(first)
+  await search(create([structuredClone(old)]),'library_lookup')
+  assert.equal(searchCache.cached,first)
+  assert.equal(JSON.stringify(one.tools),fixed)
+  assert.deepEqual((await search(create([current]),'借阅'))[0].inputSchema,current.inputSchema)
+  assert.notEqual(searchCache.cached,first)
+  const next = create([{ ...old, name:'new_tool', description:'其他操作' }])
+  assert.deepEqual(await search(next,'library_lookup'),[])
+  assert.equal((await next.call('tool_read',{name:'library_lookup',args:{title:'x'}},'x')).ok,false)
+  assert.equal((await search(create([old],3072,'off'),'借阅'))[0].inputSchema,undefined)
+  const large = { ...old, inputSchema:{type:'object',description:'🧭'.repeat(5000)} }
+  const capped = create([large])
+  assert.equal((await search(capped,'借阅'))[0].inputSchema,undefined)
+  assert.equal((await capped.call('tool_describe',{name:large.name},'desc')).ok,true)
+})

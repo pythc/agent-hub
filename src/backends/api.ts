@@ -1,4 +1,5 @@
 import { delegationReceipt, delegationWireArguments, delegationValidationSchema } from '../delegation-arguments.ts'
+import { collapseToolHistory } from './history-collapse.ts'
 import { GeminiLoopCheck } from './gemini-loop-check.ts'
 import { StreamFailure } from './stream-failure.ts'
 import { hasToolImages, omitToolImages, type ImageSupport } from './image-input.ts'
@@ -42,7 +43,20 @@ export interface ThreadStore {
 type Call={id:string;name:string;arguments:string;namespace?:string}
 type ToolResult={contentItems:ToolContent[];success:boolean}
 type Effect=EvidenceEffect & ({call:Call;digest:string;state:'started'|'completed'} | {state:'inherited'})
+interface ContextStep {
+ stepId: string
+ inputTokens?: number
+ cachedInputTokens?: number
+ outputTokens?: number
+ nonCachedInputTokens?: number
+ compacted: boolean
+ collapsedCalls: number
+ historyReads: number
+ readsAfterCompaction: number
+}
 interface ApiThread {
+ contextSteps?: ContextStep[]
+ collapsedCallIds?: string[]
  imageOmittedThrough?:number
  format:1;id:string;backendId:string;kind:string;endpoint:string;model:string;cwd:string;messages:any[];turns:any[];effects:Record<string,Effect>;pending?:Call[];geminiHistoryBinding?:string
 }
@@ -67,10 +81,12 @@ export class ApiModel implements Model {
  constructor(readonly id:string,readonly definition:ApiDefinition,private store:ThreadStore,private turnTimeoutMs:number,private credential?:()=>string|undefined|Promise<string|undefined>,private imageSupport?:ImageSupport){}
  describe():BackendDescription{return {id:this.id,kind:this.definition.kind,model:this.definition.model,nativeTakeover:false,images:this.definition.baseUrl!==localOpenCode&&this.imageSupport!==false,resume:true,tools:true,steering:true,promptRefresh:true}}
  private endpoint(path:string){return this.definition.baseUrl.replace(/\/+$/,'')+'/'+path}
- private async http(path:string,signal:AbortSignal,body?:string,onOutput?:ModelRequest['onOutput'],onUsage?:(value:any)=>void,onHeaders?:(headers:Headers)=>void):Promise<any>{
+ private async http(path:string,signal:AbortSignal,body?:string,onOutput?:ModelRequest['onOutput'],onUsage?:(value:any)=>void,onHeaders?:(headers:Headers)=>void,sessionId?:string):Promise<any>{
   const d=this.definition,credential=this.credential?await this.credential():d.apiKeyEnv?process.env[d.apiKeyEnv]:undefined
   if(d.apiKeyEnv&&!credential?.trim())throw Error('Backend '+this.id+' requires environment variable '+d.apiKeyEnv)
   const headers=apiHeaders(d,credential)
+  if (sessionId && !Object.keys(headers).some(key => key.toLowerCase() === 'session-id'))
+    headers['session-id'] = sessionId
   const timeout=d.requestTimeoutMs?AbortSignal.timeout(d.requestTimeoutMs):undefined
   const requestSignal=timeout?AbortSignal.any([signal,timeout]):signal
   if(d.baseUrl===localOpenCode){
@@ -130,7 +146,7 @@ export class ApiModel implements Model {
   if(this.definition.subscription)return this.http('models',AbortSignal.timeout(20000))
   return {provider:this.id,kind:this.definition.kind,data:[{id:this.definition.model}],configuredOnly:true,capabilities:this.describe()}
  }
- async history(threadId:string,cwd:string){const t=this.thread(threadId,cwd);return {id:t.id,backendId:this.id,model:t.model,turns:t.turns}}
+ async history(threadId:string,cwd:string){const t=this.thread(threadId,cwd);return {id:t.id,backendId:this.id,model:t.model,turns:t.turns,...(t.contextSteps && {contextSteps:t.contextSteps})}}
  async purge(threadId:string,cwd:string){
   if(this.active.has(threadId))throw Error('Thread writer must stop before deletion')
   const t=this.store.get<any>('backend-thread',threadId)
@@ -174,9 +190,20 @@ export class ApiModel implements Model {
     boundResponsesTurn ? directResponsesHistoryBytes : Infinity)
   return {historyLimit,boundResponsesTurn}
  }
- private body(t:ApiThread,instructions:string,r:ModelRequest,historyBytes=Infinity,onArchive?:()=>void){
+ // Codex client.rs: keep the same session identity across retries and turns.
+ private cacheSession(t: ApiThread, r: ModelRequest) {
+  if (this.definition.kind === 'openai-responses' && r.directTurn && r.promptCache === 'codex')
+   return t.id.slice(t.id.lastIndexOf(':') + 1)
+ }
+ private body(t:ApiThread,instructions:string,r:ModelRequest,historyBytes=Infinity,onArchive?:(ids?:string[])=>void){
   const d=this.definition,configured=r.tools??[],tools=r.reportOnly ? [] : configured
   const {historyLimit,boundResponsesTurn}=this.historyWindow(r,historyBytes)
+  if (r.historyCollapse === 'gemini' && r.directTurn && r.directHistory !== 'full' &&
+      configured.some(tool => tool.name === recallSpec.name)) {
+    const projected = collapseToolHistory(t.messages, t.collapsedCallIds)
+    if (projected.changed) onArchive?.(projected.ids)
+    t = { ...t, messages: projected.messages }
+  }
   if(t.imageOmittedThrough)t={...t,messages:omitToolImages(t.messages,t.imageOmittedThrough)}
   const context=configured.some(t=>t.name===recallSpec.name)?contextProjection(t,historyLimit,r.input,r.directTurn ? r.directHistory ?? 'auto' : undefined,boundResponsesTurn):{messages:t.messages,notice:''}
   if(context.notice)onArchive?.()
@@ -192,6 +219,7 @@ export class ApiModel implements Model {
    const layout = responsesInstructions(r,t.model,d.baseUrl,finalInstructions)
    const functions=tools.map(s=>({type:'function',name:s.name,description:s.description,parameters:s.inputSchema,strict:false}))
    return {
+    ...(this.cacheSession(t,r) && {prompt_cache_key:this.cacheSession(t,r)}),
     ...this.parameters(),
     model:t.model,
     ...(!d.subscription&&{max_output_tokens:d.maxOutputTokens}),
@@ -264,6 +292,7 @@ export class ApiModel implements Model {
     onOutput: ModelRequest['onOutput'],
     onUsage: (value: any) => void,
     hasToolReceipts: boolean,
+    sessionId?: string,
   ) {
     // Tools only run after an accepted response. Retry this body without replaying any receipt.
     const delays = hasToolReceipts ? checkpointRetryDelaysMs : inferenceRetryDelaysMs
@@ -283,7 +312,7 @@ export class ApiModel implements Model {
         return await this.http(path, signal, body, publish, recordUsage, headers => {
           const id = headers.get('x-request-id') || headers.get('request-id')
           if (id) requestIdHash = hash(id).slice(0,16)
-        })
+        }, sessionId)
       } catch (error) {
         signal.throwIfAborted()
         // Retry only this inference. Prior tool calls have durable receipts and
@@ -418,7 +447,7 @@ export class ApiModel implements Model {
     const wire = JSON.stringify(body)
     const response = d.subscription || r.directTurn
       ? await this.retryInference(path, t.id, usageId, signal, wire, r.onOutput, onUsage,
-          Object.values(t.effects).some(effect => effect.state === 'completed'))
+          Object.values(t.effects).some(effect => effect.state === 'completed'), this.cacheSession(t,r))
       : await this.http(path, signal, wire, r.onOutput, onUsage)
     if (typeof response.model === 'string') r.onModel?.(response.model)
     return {
@@ -633,6 +662,8 @@ export class ApiModel implements Model {
       let calls = new Map<string, Call>()
       let step = 0
       let prefixCached = false
+      let historyReads = 0
+      let afterCompaction = false
       let imageSupport = this.definition.baseUrl===localOpenCode ? false : this.imageSupport
       const record = (call: Call, result: ToolResult) => {
         const webEvidence = r.directTurn && webEvidenceKind(result)
@@ -711,6 +742,7 @@ export class ApiModel implements Model {
             // A default-size page must advance the original cursor instead of producing another retained reference.
             const budget = Math.min(r.contextBudget?.toolReserveBytes ?? Infinity, inlineToolBytes(this.historyWindow(r).historyLimit))
             result = recall(t, args as Parameters<typeof recall>[1], budget)
+            if (result.success) historyReads++
           } else if (!r.onTool || call.name !== spec.name) result = failure('Tool is not in this activation capability set')
           else {
             r.onProgress?.('backend/tool/' + call.name)
@@ -798,11 +830,16 @@ export class ApiModel implements Model {
             }
             const usageId = turn.id + ':' + step++
             let started = false
+            let newCollapse: string[] | undefined
+            let compacted = false
             let sent: ReturnType<ApiModel['body']> | undefined
             const infer = async () => {
               // Only the admitted inference counts. Budget previews and candidate projections are not requests.
               let archived=false
-              const body = this.body(t, guidance, request, Infinity, ()=>{archived=true})
+              const body = this.body(t, guidance, request, Infinity, ids => {
+                archived = true
+                if (ids) newCollapse = ids
+              })
               sent = body
               // Native Gemini constructs its final wire envelope in the standalone provider.
               if (this.definition.kind !== 'gemini') {
@@ -837,7 +874,8 @@ export class ApiModel implements Model {
                 throw error
               }
               // Byte-based archiving is synchronous. Never invent a pending phase for it.
-              if (archived || admitted !== body) r.onContextCompaction?.('completed')
+              compacted = archived || admitted !== body
+              if (compacted) r.onContextCompaction?.('completed')
               else if (fitting) r.onContextCompaction?.('unchanged')
               persist()
               if (!started) for (const item of incoming) item.onRead?.()
@@ -880,6 +918,21 @@ export class ApiModel implements Model {
             })
             const seen = new Set<string>()
             const usage = accepted.usage
+            if (r.directTurn && !r.ephemeral) {
+              // Like Codex TokenUsage::non_cached_input. Unknown cache usage is
+              // not zero, and uncached input is not necessarily new content.
+              const input = usage?.inputTokens, cached = usage?.cachedInputTokens
+              const steps = t.contextSteps ??= []
+              steps.push({ stepId:usageId,
+                inputTokens:input, cachedInputTokens:cached, outputTokens:usage?.outputTokens,
+                ...(input !== undefined && cached !== undefined && {nonCachedInputTokens:Math.max(0,input-cached)}),
+                compacted, collapsedCalls:newCollapse ? newCollapse.length - (t.collapsedCallIds?.length ?? 0) : 0,
+                historyReads, readsAfterCompaction:afterCompaction ? historyReads : 0,
+              })
+            }
+            if (newCollapse) t.collapsedCallIds = newCollapse
+            afterCompaction ||= compacted
+            historyReads = 0
             prefixCached = !!usage?.inputTokens && (usage.cachedInputTokens ?? 0) >= usage.inputTokens / 2
             if (closing && accepted.calls.length) throw new ObjectiveBudgetExhausted()
             if (

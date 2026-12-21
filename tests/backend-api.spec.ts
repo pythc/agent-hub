@@ -1327,3 +1327,55 @@ it.each([undefined,'off','gemini'] as const)('Direct config enables Gemini CLI d
  expect(dispatched).toBe(mode==='gemini'?4:5)
  expect(JSON.stringify(wire.requests).includes('Potential loop detected')).toBe(mode==='gemini')
 })
+
+it('Codex Responses cache identity stays fixed on resume and changes in a fresh conversation', async () => {
+ const wire=await server(()=>output('openai-responses','done'))
+ const model=new ApiModel('test',definition('openai-responses',wire.url),memory(),15000)
+ const run=(extra:Partial<ModelRequest>={})=>model.run(request({schema:{},directTurn:true,promptCache:'codex',...extra}))
+ const first=await run()
+ await run({threadId:first.threadId})
+ await run()
+ await run({promptCache:undefined})
+ const keys=wire.requests.map(q=>q.body.prompt_cache_key)
+ expect(keys[0]).toBe(first.threadId.split(':').at(-1))
+ expect(keys[1]).toBe(keys[0])
+ expect(keys[2]).not.toBe(keys[0])
+ expect(keys[3]).toBeUndefined()
+ expect(wire.requests.map(r=>r.headers['session-id'])).toEqual(keys)
+ const custom=new ApiModel('test',definition('openai-responses',wire.url,{parameters:{prompt_cache_key:'custom'},headers:{'Session-Id':'fixed'}}),memory(),15000)
+ await custom.run(request({schema:{},directTurn:true,promptCache:'codex'}))
+ expect(wire.requests.at(-1)?.headers['session-id']).toBe('fixed')
+ expect(wire.requests.at(-1)?.body.prompt_cache_key).toBe('custom')
+})
+
+it('Direct collapse keeps originals, accounts for cache and later reads, and can be disabled on resume', async () => {
+ const original='X'.repeat(165000)+'ORIGINAL-END'
+ let n=0
+ const wire=await server(()=>{
+   const i=n++
+   const response= i<4?output('openai-responses','',[{id:'step'+i,name:'read_marker',args:{path:'file'+i}}]):
+     i===4?output('openai-responses','',[{id:'recall',name:'backend_recall',args:{callId:'step0',offset:164950,limit:500}}]):
+     output('openai-responses','done')
+   response.usage={input_tokens:1000,output_tokens:4,...(i>0&&{input_tokens_details:{cached_tokens:600}})}
+   return response
+ })
+ const store=memory()
+ const model=new ApiModel('test',definition('openai-responses',wire.url,{maxSteps:10}),store,18000)
+ const result=await model.run(request({directTurn:true,schema:{},historyCollapse:'gemini',
+  onTool:async(_,args:any)=>({success:true,contentItems:[{type:'inputText',text:args.path==='file0'?original:'y'.repeat(42000)}]})}))
+ const at=(i:number,id:string)=>wire.requests[i].body.input.find((x:any)=>x.type==='function_call_output'&&x.call_id===id).output[0].text
+ expect(at(3,'step0')).toBe(original)
+ expect(at(4,'step0')).toContain('Tool output collapsed')
+ expect(at(5,'step0')).toBe(at(4,'step0'))
+ expect(at(5,'recall')).toContain('ORIGINAL-END')
+ expect(store.get<any>('backend-thread',result.threadId).collapsedCallIds).toEqual(['step0'])
+ const records=(await model.history(result.threadId,tmpdir())).contextSteps!
+ expect(records[0]!.nonCachedInputTokens).toBeUndefined()
+ expect(records[4]).toMatchObject({nonCachedInputTokens:400,collapsedCalls:1})
+ expect(records[5]).toMatchObject({historyReads:1,readsAfterCompaction:1,collapsedCalls:0})
+ expect(JSON.stringify(records)).not.toContain('ORIGINAL-END')
+ await model.run(request({directTurn:true,schema:{},threadId:result.threadId,historyCollapse:'off'}))
+ expect(at(6,'step0')).toBe(original)
+ await model.run(request({directTurn:true,schema:{},threadId:result.threadId,historyCollapse:'gemini',directHistory:'full'}))
+ expect(at(7,'step0')).toBe(original)
+})
