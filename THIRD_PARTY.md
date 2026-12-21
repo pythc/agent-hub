@@ -22,6 +22,23 @@ and [lazy discovery cache](https://github.com/openai/codex/blob/24031ede1f0fd4ba
 follow OpenAI Codex, Copyright 2025 OpenAI, [Apache-2.0](https://github.com/openai/codex/blob/24031ede1f0fd4ba164d9e653d4dc13cace3068e/LICENSE).
 Roppo keeps its own ranking and tool execution protocol.
 
+Direct's optional completion callbacks follow the [Codex Stop and SubagentStop handler](https://github.com/openai/codex/blob/24031ede1f0fd4ba164d9e653d4dc13cace3068e/codex-rs/hooks/src/events/stop.rs)
+and [turn continuation](https://github.com/openai/codex/blob/24031ede1f0fd4ba164d9e653d4dc13cace3068e/codex-rs/core/src/session/turn.rs).
+The consecutive continuation cap follows the [Claude Code Stop documentation](https://code.claude.com/docs/en/hooks#stop-input). Roppo accepts structured host callbacks only.
+
+## Pi Durable
+
+Direct adapts the [execute checkpoint and replay rule](https://github.com/earendil-works/pi/blob/3f5ab4750def27ff2a2f0a28451a4ade8b925bbf/packages/durable/src/harness/tool.ts#L274),
+[restart limit](https://github.com/earendil-works/pi/blob/3f5ab4750def27ff2a2f0a28451a4ade8b925bbf/packages/durable/src/harness/agent.ts#L61)
+and [tool search declaration](https://github.com/earendil-works/pi/blob/3f5ab4750def27ff2a2f0a28451a4ade8b925bbf/packages/durable/src/tool-search/tool-search.ts#L35)
+to its existing API thread receipts. See the [MIT notice](docs/licenses/pi-LICENSE).
+
+## OpenCode
+
+Direct adapts the [subagent checkpoint](https://github.com/anomalyco/opencode/blob/488a781b434df630e8eaf6674c037289d8849bc8/packages/core/src/session/compaction-subagents.ts)
+and [native history projection](https://github.com/anomalyco/opencode/blob/488a781b434df630e8eaf6674c037289d8849bc8/packages/core/src/session/runner/to-llm-message.ts#L401)
+to Roppo assistant identities and work records. See the [MIT notice](docs/licenses/opencode-LICENSE).
+
 ## Deep Agents
 
 The optional text offload threshold and preview adapt [filesystem.py](https://github.com/langchain-ai/deepagents/blob/bd22f401582ee016cf9fa9354db3092551fd0dae/libs/deepagents/deepagents/middleware/filesystem.py),

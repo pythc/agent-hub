@@ -85,6 +85,8 @@ export const executionSchema=z.object({suppliedEvidence:z.enum(['gather','fold']
    githubIssues:z.object({owner:z.string().min(1),account:z.string().regex(/^[a-z0-9][a-z0-9-]{0,38}$/i),
      repository:z.string().regex(/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/i)}).strict().optional(),
    loopDetection:z.enum(['off','gemini']).optional(),
+   toolReplay:z.enum(['off','pi']).optional(),
+   compactionSubagents:z.enum(['off','opencode']).optional(),
    historyCollapse:z.enum(['off','gemini']).optional(),
    promptCache:z.enum(['off','codex']).optional(),
    toolDiscovery:z.enum(['off','codex']).optional(),

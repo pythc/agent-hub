@@ -1,3 +1,4 @@
+import { collectSubagents } from './backends/subagent-checkpoint.ts'
 import { stableDigest } from './sources.ts'
 import type { TeamNode, TeamTemplate } from './direct-team-template.ts'
 import type { Store } from './store.ts'
@@ -74,6 +75,22 @@ export class DirectAssistantSessions {
         AND json_extract(r.body,'$.conversationId')=? ORDER BY w.rowid DESC LIMIT 1
     `).get(id,session)
     return row ? JSON.parse(String(row.body)) as WorkItem : undefined
+  }
+  checkpoint(session:string,parent?:string) {
+    // Include descendants and shells for outstanding work, but never project
+    // prompts, tool arguments or reports into the checkpoint.
+    const rows = this.store.db.prepare(`
+      SELECT w.id, json_extract(w.body,'$.kind') AS kind,
+        json_extract(w.body,'$.state') AS state, json_extract(w.body,'$.assistantId') AS assistantId,
+        json_extract(w.body,'$.agentId') AS agentId, json_extract(w.body,'$.assistantParentId') AS assistantParentId,
+        json_extract(w.body,'$.timelineTitle') AS timelineTitle, json_extract(w.body,'$.assistantName') AS assistantName,
+        json_extract(w.body,'$.createdAt') AS createdAt, json_extract(w.body,'$.startedAt') AS startedAt,
+        json_extract(w.body,'$.endedAt') AS endedAt
+      FROM records w JOIN records r ON r.kind='chat-run' AND r.id=json_extract(w.body,'$.assignmentId')
+      WHERE w.kind='work' AND json_extract(w.body,'$.ticketId')='direct:'||r.id
+        AND json_extract(r.body,'$.conversationId')=? ORDER BY w.rowid DESC
+    `).all(session)
+    return collectSubagents(rows as unknown as WorkItem[], parent)
   }
   recent(session: string, parent?: string, limit=4, offset=0) {
     const rows = this.store.db.prepare(`

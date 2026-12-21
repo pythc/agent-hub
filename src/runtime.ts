@@ -166,6 +166,7 @@ const isOperationDecision=(input:TicketInput)=>input.kind==='text'&&
   (input.text.startsWith('{"kind":"approval_decision",')||input.text.startsWith('{"kind":"native_permission_decision",'))
 
 export class Runtime {
+  private readonly stopHooks?:ModelRequest['stopHooks']
   private readonly directSearchCache = new ToolSearchCache()
   readonly watchdog:HostWatchdog
   get isPaused(){return this.paused}
@@ -267,8 +268,9 @@ export class Runtime {
   private paused = false
   private recoverAnsweredQuestionsOnResume=false
   readonly startupSourceIds:readonly string[]
-  static async create(config:Config,options:{model?:Model;sources?:Source[];clock?:()=>number;browserDriver?:BrowserDriver;pluginActivation?:string;startupSourceIds?:readonly string[]}={}){loadMarketConfig(config,options.pluginActivation);return new Runtime(config,{...options,sourceRegistry:await SourceRegistry.load(config)})}
-  constructor(readonly config: Config, options: { workspaceTerminals?: boolean; model?: Model; sources?: Source[];sourceRegistry?:SourceRegistry;clock?:()=>number;browserDriver?:BrowserDriver;memoryEmbed?:EmbedMemory;memoryRerank?:import('./memory-rerank.ts').RerankMemory;pluginActivation?:string;startupSourceIds?:readonly string[] } = {}) {
+  static async create(config:Config,options:{stopHooks?:ModelRequest['stopHooks'];model?:Model;sources?:Source[];clock?:()=>number;browserDriver?:BrowserDriver;pluginActivation?:string;startupSourceIds?:readonly string[]}={}){loadMarketConfig(config,options.pluginActivation);return new Runtime(config,{...options,sourceRegistry:await SourceRegistry.load(config)})}
+  constructor(readonly config: Config, options: { stopHooks?:ModelRequest['stopHooks']; workspaceTerminals?: boolean; model?: Model; sources?: Source[];sourceRegistry?:SourceRegistry;clock?:()=>number;browserDriver?:BrowserDriver;memoryEmbed?:EmbedMemory;memoryRerank?:import('./memory-rerank.ts').RerankMemory;pluginActivation?:string;startupSourceIds?:readonly string[] } = {}) {
+    this.stopHooks=options.stopHooks
     this.clock=options.clock??Date.now
     this.startupSourceIds=Object.freeze([...(options.startupSourceIds??config.sources.map(s=>s.id))])
     if(config.sourcePlugins.length&&!options.sourceRegistry)throw Error('Use Runtime.create to load configured source plugins')
@@ -886,6 +888,8 @@ export class Runtime {
     if (request.directTurn) {
       if (backend && isApiBackend(backend)) {
         request = {...request,
+          ...(this.stopHooks && !request.stopHooks && {stopHooks:this.stopHooks}),
+          toolReplay: request.toolReplay ?? this.config.execution.direct?.toolReplay,
           toolDiscovery: request.toolDiscovery ?? this.config.execution.direct?.toolDiscovery,
           largeToolResults: request.largeToolResults ?? this.config.execution.direct?.largeToolResults,
         }

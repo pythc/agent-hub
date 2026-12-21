@@ -291,6 +291,7 @@ export class BackendRegistry implements Model {
         ...r,
         ...(r.directTurn && isApiBackend(definition) && {
           ...(this.config.execution.direct?.loopDetection === 'gemini' && {loopDetection:'gemini' as const}),
+          toolReplay: r.toolReplay ?? this.config.execution.direct?.toolReplay,
           historyCollapse: r.historyCollapse ?? this.config.execution.direct?.historyCollapse,
           promptCache: r.promptCache ?? this.config.execution.direct?.promptCache,
         }),

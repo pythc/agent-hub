@@ -293,7 +293,9 @@ export function withDirectToolSurface(
   // A display preference on direct calls only. Programs always get the original
   // tool contract and input, and grants never see the presentation option.
   const offered = surface.tools.map((t) => {
-    const spec = { type: 'function' as const, ...t }
+    // pi-durable/src/tool-search/tool-search.ts explicitly declares this control safe.
+    const spec = { type: 'function' as const, ...t,
+      ...(request.toolReplay === 'pi' && t.name === 'tool_search' && !tools.some(tool => tool.name === t.name) && { replay:'safe' as const }) }
     const fields = t.inputSchema.properties
     if (!webViewTools.has(t.name) || !fields || typeof fields !== 'object' || Array.isArray(fields)) return spec
     return { ...spec, inputSchema: { ...t.inputSchema, properties: { ...fields,

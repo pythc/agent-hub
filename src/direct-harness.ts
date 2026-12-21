@@ -675,6 +675,13 @@ export class DirectHarness {
   }
   private taskBinding(sessionId:string, runId:string, taskId = runId, parentTaskId = runId) {
     return {
+      ...(this.host.config.execution.direct?.compactionSubagents==='opencode' && {
+        compactionSubagents: () => {
+          if (taskId===runId) return this.sessions.checkpoint(sessionId)
+          const agent=this.host.store.get<WorkItem>('work',taskId)
+          return agent ? this.sessions.checkpoint(sessionId,assistantIdentity(agent)) : []
+        },
+      }),
       harnessTask: {sessionId, runId, taskId, ...(taskId !== runId && {parentTaskId})},
       onHarnessCardsChanged: () => this.host.chat.harnessCardsChanged(sessionId),
       onHarnessActivation: (activation: import('./backends/harness-turn-store.ts').HarnessActivation) => {
@@ -2534,6 +2541,7 @@ export class DirectHarness {
         role: 'subagent',
         objective,
         ...this.taskBinding(conversation.id, run.id, item.id,item.agentId ?? run.id),
+        stopAgent:{id:assistantIdentity(item),type:input.template?.id ?? 'subagent'},
         harnessQuestions,
         managed: true,
         sandbox: 'read-only',

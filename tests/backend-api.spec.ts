@@ -1379,3 +1379,133 @@ it('Direct collapse keeps originals, accounts for cache and later reads, and can
  await model.run(request({directTurn:true,schema:{},threadId:result.threadId,historyCollapse:'gemini',directHistory:'full'}))
  expect(at(7,'step0')).toBe(original)
 })
+
+it.each(kinds)('%s Pi replays only previously committed safe intent with a current grant',async kind=>{
+ let snapshot:any, threadId='',n=0
+ const wire=await server(()=>++n===1?output(kind,'',[{id:'old',name:'read_marker',args:{path:'x'}}]):output(kind,'ok'))
+ const store=memory(), d=definition(kind,wire.url)
+ const original={...request().tools![0]!,effect:'read' as const,replay:'safe' as const}
+ const base=request({schema:{},directTurn:true,toolReplay:'pi',tools:[original]})
+ const abort=new AbortController()
+ await expect(new ApiModel('test',d,store,10000).run({...base,signal:abort.signal,onThread:id=>threadId=id,onTool:async()=>{
+   snapshot=store.get('backend-thread',threadId);abort.abort();throw Error('process exited')
+ }})).rejects.toThrow()
+ expect(snapshot.effects.old.intent).toEqual({replay:'safe',arguments:{path:'x'},restarts:0})
+ expect(JSON.stringify(wire.requests[0].body)).not.toContain('"replay"')
+ for(const mode of ['safe','off','unsafe','old-policy','missing','revoked','schema','limit','completed','cancelled','fork']){
+   const saved=structuredClone(snapshot)
+   if(mode==='old-policy')saved.effects.old.intent.replay='unsafe'
+   if(mode==='missing')delete saved.effects.old.intent
+   if(mode==='limit')saved.effects.old.intent.restarts=4
+   if(mode==='completed')Object.assign(saved.effects.old,{state:'completed',result:{success:true,contentItems:[{type:'inputText',text:'retained'}]}})
+   if(mode==='cancelled')saved.turns[0].status='interrupted'
+   store.put('backend-thread',threadId,saved)
+   const calls:unknown[]=[]
+   const tools=mode==='revoked'?[]:mode==='schema'?[{...original,inputSchema:{type:'object',required:['token']}}]:
+     mode==='unsafe'?[{...original,replay:'unsafe' as const}]:[original]
+   const model=new ApiModel('test',d,store,10000)
+   await model.run({...base,...(mode==='fork'?{forkFromThreadId:threadId}:{threadId}),
+     toolReplay:mode==='off'?'off':'pi',tools,onTool:async(name,args,id)=>{
+       calls.push({name,args,id});return {success:true,contentItems:[{type:'inputText',text:'evidence'}]}
+     }})
+   expect(calls,mode).toEqual(mode==='safe'?[{name:'read_marker',args:{path:'x'},id:'old'}]:[])
+   const view=JSON.stringify(results(kind,wire.requests.at(-1).body))
+   if(mode==='safe'){
+     expect(view).toContain('evidence')
+     expect(store.get<any>('backend-thread',threadId).effects.old.state).toBe('completed')
+   }
+   if(mode==='limit')expect(view).toContain('interrupted 5 times')
+   if(mode==='completed')expect(view).toContain('retained')
+ }
+})
+
+it.each(kinds)('%s Direct Stop gives feedback once, resets across turns and routes SubagentStop separately',async kind=>{
+ const events:any[]=[]
+ const wire=await server(()=>output(kind,'candidate'))
+ const model=new ApiModel('test',definition(kind,wire.url),memory(),10000)
+ const stopHooks:NonNullable<ModelRequest['stopHooks']>={
+  Stop(input){events.push(input)
+    if(!input.stop_hook_active)return {decision:'block',reason:'Evidence outdated.'}
+  },
+  SubagentStop(input){events.push(input);if(!input.stop_hook_active)return {decision:'block',reason:'Child evidence outdated.'}},
+ }
+ const base=request({schema:{},directTurn:true,stopHooks})
+ const first=await model.run(base)
+ expect(events.map(e=>e.stop_hook_active)).toEqual([false,true])
+ expect(events[0]).toMatchObject({hook_event_name:'Stop',session_id:first.threadId,turn_id:first.turnId,last_assistant_message:'candidate'})
+ expect(JSON.stringify(wire.requests[1].body)).toContain('Evidence outdated.')
+ await model.run({...base,threadId:first.threadId})
+ await model.run({...base,role:'subagent',stopAgent:{id:'worker1',type:'reviewer'}})
+ expect(events.map(e=>e.stop_hook_active)).toEqual([false,true,false,true,false,true])
+ expect(events[4]).toMatchObject({hook_event_name:'SubagentStop',agent_id:'worker1',agent_type:'reviewer'})
+ expect(wire.requests).toHaveLength(6)
+ expect(JSON.stringify(wire.requests[5].body)).toContain('Child evidence outdated.')
+})
+
+it('Direct Stop ignores a blank block, handler failures and continue=false, and preserves cancellation',async()=>{
+ const wire=await server(()=>output('openai-responses','candidate'))
+ const model=new ApiModel('test',definition('openai-responses',wire.url),memory(),5000)
+ const run=(hooks:ModelRequest['stopHooks'],signal?:AbortSignal)=>model.run(request({directTurn:true,schema:{},stopHooks:hooks,signal}))
+ for(const Stop of [()=>({decision:'block' as const,reason:' '}),()=>{throw Error('failed')},
+       ()=>({continue:false,decision:'block' as const,reason:'ignored'})]){
+   const done=await run({Stop})
+   expect(done.text).toBe('candidate')
+   expect((await model.history(done.threadId,tmpdir())).turns[0].items.at(-1).status).toMatch(/failed|stopped/)
+ }
+ expect(wire.requests).toHaveLength(3)
+ const cancel=new AbortController()
+ await expect(run({Stop(){cancel.abort(Error('cancelled'));return new Promise<void>(()=>{})}},cancel.signal)).rejects.toThrow()
+ expect(wire.requests).toHaveLength(4)
+})
+
+it('Direct Stop admits a user update during the callback and keeps it ahead of the stale verdict',async()=>{
+ let control:Parameters<NonNullable<ModelRequest['onActive']>>[0],count=0
+ const wire=await server(()=>output('openai-responses',++count===1?'draft':'updated'))
+ const model=new ApiModel('test',definition('openai-responses',wire.url),memory(),5000)
+ const result=await model.run(request({directTurn:true,schema:{},onActive:c=>{control=c},stopHooks:{
+   async Stop(){if(count===1){await control.steer('new target');return {decision:'block',reason:'old target'}}},
+ }}))
+ expect(result.text).toBe('updated')
+ const next=JSON.stringify(wire.requests[1].body)
+ expect(next).toContain('new target')
+ expect(next).not.toContain('old target')
+})
+
+it('Direct persists OpenCode subagent metadata at an archive boundary and never mutates the original transcript',async()=>{
+ const wire=await server(()=>output('openai-responses','ok'))
+ const store=memory()
+ const d=definition('openai-responses',wire.url,{maxContextBytes:32000})
+ const model=new ApiModel('test',d,store,10000)
+ let calls=0
+ const base=request({directTurn:true,schema:{},compactionSubagents:()=>{
+   calls++
+   return [{id:'job-1',status:'running',title:'verify'}]
+ }})
+ const first=await model.run({...base,input:'z'.repeat(18000)})
+ expect(calls).toBe(0)
+ await model.run({...base,threadId:first.threadId,input:'continue'})
+ expect(JSON.stringify(wire.requests[1].body.input)).toContain('job-1 (running): verify')
+ const saved=store.get<any>('backend-thread',first.threadId)
+ expect(saved.subagentCheckpoint.subagents).toHaveLength(1)
+ expect(JSON.stringify(saved.messages)).not.toContain('<subagents>')
+ const resumed=new ApiModel('test',d,store,10000)
+ await resumed.run({...base,threadId:first.threadId,input:'continue',compactionSubagents:()=>[]})
+ expect(JSON.stringify(wire.requests[2].body.input)).toContain('job-1 (running): verify')
+ await resumed.run({...base,threadId:first.threadId,input:'continue',compactionSubagents:undefined})
+ expect(JSON.stringify(wire.requests[3].body.input)).not.toContain('<subagents>')
+})
+
+it('Claude Stop overrides the ninth consecutive block, resetting the count on a tool call',async()=>{
+ let step=0,checks=0
+ const wire=await server(()=>++step===2
+   ?output('openai-responses','',[{id:'read-once',name:'read_marker',args:{path:'x'}}])
+   :output('openai-responses','draft '+step))
+ const store=memory()
+ const model=new ApiModel('test',definition('openai-responses',wire.url,{maxSteps:16}),store,10000)
+ const result=await model.run(request({directTurn:true,schema:{},
+  stopHooks:{Stop(){checks++;return {decision:'block',reason:'check again'}}},
+  onTool:async()=>({success:true,contentItems:[{type:'inputText',text:'done'}]})}))
+ expect(result.text).toBe('draft 11')
+ expect(checks).toBe(10)
+ expect((await model.history(result.threadId,tmpdir())).turns[0].items.at(-1)).toMatchObject({type:'stopHook',overridden:true})
+})

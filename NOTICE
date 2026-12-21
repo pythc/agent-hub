@@ -21,3 +21,12 @@ https://github.com/openai/codex/tree/24031ede1f0fd4ba164d9e653d4dc13cace3068e
 
 The optional tool text preview is adapted from Deep Agents.
 Copyright (c) LangChain, Inc. MIT license in docs/licenses/deepagents-LICENSE.
+
+The opt-in durable tool recovery follows Pi Durable.
+Copyright (c) 2026 Earendil Inc. MIT license in docs/licenses/pi-LICENSE.
+
+The optional subagent checkpoint adapts OpenCode.
+Copyright (c) 2025 opencode. MIT license in docs/licenses/opencode-LICENSE.
+
+Stop and SubagentStop callbacks follow OpenAI Codex hook handling.
+Copyright 2025 OpenAI. Licensed under the Apache License, Version 2.0.

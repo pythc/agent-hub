@@ -1,4 +1,7 @@
 import { delegationReceipt, delegationWireArguments, delegationValidationSchema } from '../delegation-arguments.ts'
+import { replayTool, toolIntent, type ToolIntent } from './durable-tool.ts'
+import { formatSubagents, type Checkpoint } from './subagent-checkpoint.ts'
+import { stopHandler, STOP_HOOK_BLOCK_CAP } from './stop-hooks.ts'
 import { collapseToolHistory } from './history-collapse.ts'
 import { GeminiLoopCheck } from './gemini-loop-check.ts'
 import { StreamFailure } from './stream-failure.ts'
@@ -42,7 +45,7 @@ export interface ThreadStore {
 }
 type Call={id:string;name:string;arguments:string;namespace?:string}
 type ToolResult={contentItems:ToolContent[];success:boolean}
-type Effect=EvidenceEffect & ({call:Call;digest:string;state:'started'|'completed'} | {state:'inherited'})
+type Effect=EvidenceEffect & ({call:Call;digest:string;state:'started'|'completed';intent?:ToolIntent} | {state:'inherited'})
 interface ContextStep {
  stepId: string
  inputTokens?: number
@@ -55,6 +58,7 @@ interface ContextStep {
  readsAfterCompaction: number
 }
 interface ApiThread {
+ subagentCheckpoint?: Checkpoint
  contextSteps?: ContextStep[]
  collapsedCallIds?: string[]
  imageOmittedThrough?:number
@@ -77,6 +81,8 @@ const image=(s:string)=>{const m=/^data:(image\/(?:png|jpeg|gif|webp));base64,([
 const errorText=(result:ToolResult)=>result.contentItems.filter(c=>c.type==='inputText').map(c=>c.text??'').join('\n')
 /** Provider-neutral agent loop. Providers propose calls; only the host executes scoped tools. */
 export class ApiModel implements Model {
+ // Track projections only until admission. Token-count probes never commit a checkpoint.
+ private checkpoints = new WeakMap<object,Checkpoint>()
  private active=new Set<string>()
  constructor(readonly id:string,readonly definition:ApiDefinition,private store:ThreadStore,private turnTimeoutMs:number,private credential?:()=>string|undefined|Promise<string|undefined>,private imageSupport?:ImageSupport){}
  describe():BackendDescription{return {id:this.id,kind:this.definition.kind,model:this.definition.model,nativeTakeover:false,images:this.definition.baseUrl!==localOpenCode&&this.imageSupport!==false,resume:true,tools:true,steering:true,promptRefresh:true}}
@@ -196,7 +202,7 @@ export class ApiModel implements Model {
    return t.id.slice(t.id.lastIndexOf(':') + 1)
  }
  private body(t:ApiThread,instructions:string,r:ModelRequest,historyBytes=Infinity,onArchive?:(ids?:string[])=>void){
-  const d=this.definition,configured=r.tools??[],tools=r.reportOnly ? [] : configured
+  const configured=r.tools??[]
   const {historyLimit,boundResponsesTurn}=this.historyWindow(r,historyBytes)
   if (r.historyCollapse === 'gemini' && r.directTurn && r.directHistory !== 'full' &&
       configured.some(tool => tool.name === recallSpec.name)) {
@@ -207,12 +213,24 @@ export class ApiModel implements Model {
   if(t.imageOmittedThrough)t={...t,messages:omitToolImages(t.messages,t.imageOmittedThrough)}
   const context=configured.some(t=>t.name===recallSpec.name)?contextProjection(t,historyLimit,r.input,r.directTurn ? r.directHistory ?? 'auto' : undefined,boundResponsesTurn):{messages:t.messages,notice:''}
   if(context.notice)onArchive?.()
-  t={...t,messages:context.messages}
+  let checkpoint:Checkpoint | undefined
+  if(context.notice && r.directTurn && r.compactionSubagents) {
+    checkpoint = t.subagentCheckpoint?.notice === context.notice
+      ? t.subagentCheckpoint : {notice:context.notice,subagents:r.compactionSubagents()}
+    const content = formatSubagents(checkpoint.subagents)
+    if (content) context.messages=[{role:'user',content},...context.messages]
+  }
+  const body = this.wireBody({...t,messages:context.messages},instructions,r,context.notice)
+  if (checkpoint) this.checkpoints.set(body,checkpoint)
+  return body
+ }
+ private wireBody(t:ApiThread,instructions:string,r:ModelRequest,notice:string){
+  const d=this.definition,tools=r.reportOnly ? [] : r.tools ?? []
   const freeText=(r.suppliedText||r.directTurn)&&r.schema.type!=='object'
   const format=freeText?{}:apiOutputFormat(d,r.schema)
-  const finalInstructions=r.directTurn?instructions+(context.notice?'\n'+context.notice:''):r.suppliedText
+  const finalInstructions=r.directTurn?instructions+(notice?'\n'+notice:''):r.suppliedText
     ?instructions
-    :instructions+(context.notice?'\n'+context.notice:'')+'\nReturn the final answer as exactly one JSON object matching this schema, without Markdown fences. Use tools before reporting completion when the task requires evidence.\n'+JSON.stringify(r.schema)
+    :instructions+(notice?'\n'+notice:'')+'\nReturn the final answer as exactly one JSON object matching this schema, without Markdown fences. Use tools before reporting completion when the task requires evidence.\n'+JSON.stringify(r.schema)
   if(d.kind==='gemini')return {model:t.model,messages:[{role:'system',content:finalInstructions},...t.messages],tools}
   if(d.kind==='anthropic')return {...d.parameters,...(r.onOutput?{stream:true}:{}),model:t.model,max_tokens:d.maxOutputTokens,system:finalInstructions,messages:t.messages,...format,...(tools.length?{tools:tools.map(s=>({name:s.name,description:s.description,input_schema:s.inputSchema}))}:{})}
   if(d.kind==='openai-responses'){
@@ -599,8 +617,24 @@ export class ApiModel implements Model {
     const appendUser = (text: string) => t.messages.push({ role: 'user', content: text })
     try {
       signal.throwIfAborted()
-      // A process may have died after a side effect and before its receipt. Never replay it.
+      // Preserve the existing interruption receipt unless a durable intent authorizes replay.
       if (t.pending?.length) {
+        const prior = t.turns.at(-1)
+        // Pi Durable execute checkpoint. A cancelled turn or a fork has no
+        // live intent. Do not repeat settled siblings of an interrupted call.
+        if (prior?.status === 'inProgress' && r.toolReplay === 'pi' && r.directTurn) {
+          for (const call of t.pending) {
+            const effect = t.effects[call.id]
+            if (effect?.state !== 'started' || !effect.intent || effect.call.id !== call.id ||
+                effect.digest !== hash(call.name + '\n' + call.arguments)) continue
+            const result = await replayTool(r,call,effect.intent,persist,signal)
+            if (!result) continue
+            for (const item of result.contentItems) if (item.type === 'inputImage') image(item.imageUrl!)
+            t.effects[call.id] = {call,digest:effect.digest,state:'completed',result}
+            prior.items.push({type:'functionCallOutput',callId:call.id,success:result.success,contentItems:result.contentItems})
+            persist()
+          }
+        }
         const results = t.pending.map((call) => {
           const effect = t.effects[call.id]!
           return effect?.state === 'completed'
@@ -727,10 +761,13 @@ export class ApiModel implements Model {
               budgetError = error
             }
           context.signal.throwIfAborted()
-          t.effects[call.id] = { call, digest: hash(call.name + '\n' + call.arguments), state: 'started' }
+          const attempt = r.workerInputState?.()
+          const intent = !queue.length && (!attempt || attempt.current) && !budgetError &&
+            r.onTool && call.name === spec.name && !(canRecall && call.name === recallSpec.name)
+            ? toolIntent(r,spec,args) : undefined
+          t.effects[call.id] = {call,digest:hash(call.name + '\n' + call.arguments),state:'started',...(intent && {intent})}
           persist()
           let result: ToolResult
-          const attempt = r.workerInputState?.()
           if (queue.length) {
             result = undispatchedToolResult()
           } else if (attempt && !attempt.current) {
@@ -765,6 +802,7 @@ export class ApiModel implements Model {
         },
       }))
       const check = r.loopDetection === 'gemini' && this.definition.kind === 'gemini' ? new GeminiLoopCheck() : undefined
+      let consecutiveBlocks = 0
       const provider: ModelProvider = {
         id: this.id + '/' + t.model,
         checkForLoop: check && (async (round, messages, activeSignal) => {
@@ -874,6 +912,8 @@ export class ApiModel implements Model {
                 throw error
               }
               // Byte-based archiving is synchronous. Never invent a pending phase for it.
+              const checkpoint = this.checkpoints.get(admitted)
+              if (checkpoint) t.subagentCheckpoint=checkpoint
               compacted = archived || admitted !== body
               if (compacted) r.onContextCompaction?.('completed')
               else if (fitting) r.onContextCompaction?.('unchanged')
@@ -994,6 +1034,7 @@ export class ApiModel implements Model {
             calls = new Map(accepted.calls.map((call) => [call.id, call]))
             presented = new Map()
             if (accepted.calls.length) {
+              consecutiveBlocks = 0
               t.pending = accepted.calls
               try {
                 checkBudget(
@@ -1031,6 +1072,8 @@ export class ApiModel implements Model {
           }
         },
       }
+      const checkStop = stopHandler(r,t.id,turn.id,t.model)
+      let stopHookActive = false
       const run = await runHarness({
         loopDetection: r.loopDetection,
         // The host owns streaming. Observe boundaries without publishing deltas twice.
@@ -1063,6 +1106,19 @@ export class ApiModel implements Model {
         acceptOutput: async (text) => {
           if (queue.length)
             return { accepted: false, feedback: 'Consider the latest steering before finishing.' }
+          if (checkStop) {
+            const {feedback,...event} = await checkStop(text,signal,stopHookActive)
+            signal.throwIfAborted()
+            // A steering message accepted while a checker ran supersedes its verdict.
+            if (queue.length) return {accepted:false,feedback:'Consider the latest steering before finishing.'}
+            const capped = !!feedback && consecutiveBlocks >= STOP_HOOK_BLOCK_CAP
+            turn.items.push({type:'stopHook',...event,...(capped && {overridden:true})})
+            if (feedback && !capped) {
+              consecutiveBlocks++
+              stopHookActive = true
+              return {accepted:false,feedback}
+            }
+          }
           if (r.directTurn || r.callerValidatesOutput) return finishInput()
           let value: unknown, parseError: string | undefined
           try {

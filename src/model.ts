@@ -17,6 +17,8 @@ export class ModelOutputLimitError extends Error {
 }
 export interface NativeRequest { id:string; method:string; params:any }
 export interface ToolSpec {
+  /** Host-only Pi Durable declaration. Never inferred from read/write or tool names. */
+  replay?: 'safe' | 'unsafe'
   effect?: 'read' | 'write'
   unmeteredInference?: true
   type: 'function'
@@ -42,6 +44,10 @@ export interface ModelRequest {
   /** Chat owns this model turn and supplies its entire tool surface. */
   directTurn?:boolean
   loopDetection?:'off'|'gemini'
+  toolReplay?:'off'|'pi'
+  compactionSubagents?:()=>import('./backends/subagent-checkpoint.ts').Entry[]
+  stopHooks?:import('./backends/stop-hooks.ts').StopHooks
+  stopAgent?:{id:string;type:string}
   commandUpdates?:()=>{completed:string[]; ack:()=>void}|undefined
   /** Host-built instruction segments. Never persist these in a provider thread. */
   directLayout?: { source: string; stable: string; live: string }
