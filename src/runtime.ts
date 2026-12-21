@@ -890,7 +890,7 @@ export class Runtime {
         request = {...request,
           ...(this.stopHooks && !request.stopHooks && {stopHooks:this.stopHooks}),
           toolReplay: request.toolReplay ?? this.config.execution.direct?.toolReplay,
-          toolDiscovery: request.toolDiscovery ?? this.config.execution.direct?.toolDiscovery,
+          toolDiscovery: request.toolDiscovery ?? this.config.execution.direct?.toolDiscovery ?? 'codex',
           largeToolResults: request.largeToolResults ?? this.config.execution.direct?.largeToolResults,
         }
       }

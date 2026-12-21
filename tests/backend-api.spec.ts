@@ -1328,6 +1328,51 @@ it.each([undefined,'off','gemini'] as const)('Direct config enables Gemini CLI d
  expect(JSON.stringify(wire.requests).includes('Potential loop detected')).toBe(mode==='gemini')
 })
 
+it.each([
+ {label:'no Direct settings',direct:undefined,cache:true,discovery:true},
+ {label:'other settings only',direct:{historyCollapse:'off'},cache:true,discovery:true},
+ {label:'cache off',direct:{promptCache:'off'},cache:false,discovery:true},
+ {label:'discovery off',direct:{toolDiscovery:'off'},cache:true,discovery:false},
+ {label:'both off',direct:{promptCache:'off',toolDiscovery:'off'},cache:false,discovery:false},
+ {label:'per-request opt-out',direct:{promptCache:'codex',toolDiscovery:'codex'},override:'off',cache:false,discovery:false},
+ {label:'per-request opt-in',direct:{promptCache:'off',toolDiscovery:'off'},override:'codex',cache:true,discovery:true},
+] as const)('Direct Responses resolves cache identity and tool parameters independently ($label)',async test=>{
+ const root=mkdtempSync(join(tmpdir(),'direct-defaults-'));roots.push(root)
+ const wire=await server(body=>results('openai-responses',body).length
+   ?output('openai-responses','done')
+   :output('openai-responses','',[{id:'lookup',name:'tool_search',args:{query:'custom_marker'}}]))
+ const config=configSchema.parse({stateDir:join(root,'state'),work:{sandboxDriver:'disabled'},
+   execution:{backend:'api',direct:test.direct},backends:{api:definition('openai-responses',wire.url)},
+   sources:[{id:'local',kind:'local',cwd:root,allowedActors:['operator']}]})
+ const host=new Runtime(config);hosts.push(host)
+ const tool={...request().tools![0]!,name:'custom_marker'}
+ const run=await host['runModel'](request({cwd:root,directTurn:true,schema:{},tools:[tool],
+   ...('override' in test && {promptCache:test.override,toolDiscovery:test.override}),
+   onTool:async()=>{throw Error('Searching for a tool must not invoke it')},
+ }))
+ expect(run.text).toBe('done')
+ expect(wire.requests).toHaveLength(2)
+ const key=test.cache?run.threadId.split(':').at(-1):undefined
+ for(const {body,headers} of wire.requests){
+   expect(body.prompt_cache_key).toBe(key)
+   expect(headers['session-id']).toBe(key)
+ }
+ const matches=JSON.parse(results('openai-responses',wire.requests[1].body)[0].output[0].text)
+ expect(matches[0].name).toBe('custom_marker')
+ expect(matches[0].inputSchema).toEqual(test.discovery?tool.inputSchema:undefined)
+})
+
+it.each(kinds)('%s sends no implicit cache identifiers outside Direct Responses',async kind=>{
+ const wire=await server(()=>output(kind,'{"answer":"done"}'))
+ const config=configSchema.parse({execution:{backend:'api'},backends:{api:definition(kind,wire.url)},
+   sources:[{id:'local',kind:'local',cwd:tmpdir(),allowedActors:['operator']}]})
+ const registry=new BackendRegistry(config,memory())
+ await registry.run(request({directTurn:kind!=='openai-responses'}))
+ expect(wire.requests).toHaveLength(1)
+ expect(wire.requests[0].body.prompt_cache_key).toBeUndefined()
+ expect(wire.requests[0].headers['session-id']).toBeUndefined()
+})
+
 it('Codex Responses cache identity stays fixed on resume and changes in a fresh conversation', async () => {
  const wire=await server(()=>output('openai-responses','done'))
  const model=new ApiModel('test',definition('openai-responses',wire.url),memory(),15000)

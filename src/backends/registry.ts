@@ -298,7 +298,8 @@ export class BackendRegistry implements Model {
           compactionWindowTokens: window?.context,
           toolReplay: r.toolReplay ?? this.config.execution.direct?.toolReplay,
           historyCollapse: r.historyCollapse ?? this.config.execution.direct?.historyCollapse,
-          promptCache: r.promptCache ?? this.config.execution.direct?.promptCache,
+          promptCache: r.promptCache ?? this.config.execution.direct?.promptCache ??
+            (definition.kind === 'openai-responses' ? 'codex' : undefined),
         }),
         options,
         compactBeforeTurn: !!compact,

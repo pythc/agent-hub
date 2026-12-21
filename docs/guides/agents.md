@@ -21,7 +21,7 @@ Direct 的 API 后端在收到完整回复、派发工具前检查重复文本�
 
 ## 可选上下文与工具设置
 
-Direct 的 API 后端支持下列独立选项，放在现有配置的 `execution.direct` 下。省略或设为 `"off"` 即关闭。原生 Codex 插件自行管理上下文。以下设置不启用循环检测。
+Direct 的 API 后端支持下列独立选项，放在现有配置的 `execution.direct` 下。升级后，未配置的 `promptCache` 和 `toolDiscovery` 默认使用 `"codex"`，即使省略整个 `direct` 配置段也会生效。要关闭其中一项，请显式设为 `"off"`。`historyCollapse` 和 `largeToolResults` 仍默认关闭。原生 Codex 插件自行管理上下文。以下设置不启用循环检测。
 
 | 设置 | 开启后的行为 |
 |---|---|
