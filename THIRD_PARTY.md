@@ -4,6 +4,10 @@ Original Roppo code is distributed under Apache-2.0; this does not relicense
 the following components. Package versions and integrity hashes are pinned in
 `package-lock.json`. Preserve their notices when redistributing.
 
+## Twilio Voice
+
+The [Twilio Node.js helper library](https://github.com/twilio/twilio-node) validates signed form submissions and generates TwiML. Its MIT license is included in the installed package.
+
 ## Open Agentic Web demo
 
 The static site build copies the [Cognizant AI Lab browser runtime](https://github.com/cognizant-ai-labs/agentic-web/tree/287d599e180256b79786e30e5a435ef6de88050e/skills/agentify-website/runtime)

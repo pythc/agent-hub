@@ -8,6 +8,7 @@ import feishuPlugin from '../plugins/feishu/index.ts'
 import {WecomSource} from './connectors/wecom.ts'
 import {DingtalkSource} from './connectors/dingtalk.ts'
 import {TencentChatSource} from './connectors/tencent-chat.ts'
+import {TwilioVoiceSource} from './connectors/twilio-voice.ts'
 import type {Ticket} from './vendor/dsh-core/index.ts'
 import {installPluginPackage,pointer,pluginManifestSchema,type PluginPackage} from './plugin-package.ts'
 import {ProcessSource} from './plugin-process.ts'
@@ -38,6 +39,7 @@ export class SourceRegistry {
       ['local','Local operator',(c:SourceConfig)=>new MessageSource(c)],
       ['delegation','Delegated team',(c:SourceConfig)=>new MessageSource(c)],
       ['webhook','HTTP events',(c:SourceConfig)=>new MessageSource(c)],
+      ['twilio-voice','Twilio Voice',(c:SourceConfig)=>new TwilioVoiceSource(c)],
       ['wecom','WeCom',(c:SourceConfig)=>new WecomSource(c)],
     ] as const)this.register({apiVersion:1,kind,label,create,...(kind==='wecom'?{scopes:(c:SourceConfig)=>c.options.officePairing===true?c.listenScopes??[]:c.wecom?.chats.length?c.wecom.chats:undefined}:{})})
     this.register({apiVersion:1,kind:'dingtalk',label:'DingTalk',create:c=>new DingtalkSource(c),scopes:c=>c.listenScopes??[]})

@@ -89,6 +89,7 @@ python3 -m http.server 4173 --bind 127.0.0.1 --directory .local/agentic-web
 | Work with issues, messages, or signed-in sites | [GitHub, Linear, Slack, and MCP](docs/guides/connectors.md) · [Browser and desktop](docs/guides/browser.md) |
 | Find models, datasets, or competitions | [Hugging Face](docs/guides/connectors.md#hugging-face) · [Kaggle](docs/guides/connectors.md#kaggle) |
 | Chat with an assistant in WeChat or QQ | [Messaging setup](docs/guides/connectors.md#wechat-and-qq) |
+| Call a Roppo team by phone | [Twilio Voice setup](docs/operations/twilio-voice.md) |
 | Control what an assistant remembers | [Memory settings](docs/guides/memory.md) |
 | Upgrade or move an installation | [Backups and recovery](docs/operations/maintenance.md#backups-and-restore) · [Remote workspaces](docs/operations/devices.md) |
 

@@ -1,0 +1,37 @@
+{
+  "stateDir": "state",
+  "port": 4334,
+  "backends": {
+    "demo": {
+      "kind": "openai-chat",
+      "baseUrl": "https://api.openai.com/v1",
+      "model": "YOUR_CHAT_MODEL",
+      "apiKeyEnv": "OPENAI_API_KEY",
+      "outputFormat": "json-schema"
+    }
+  },
+  "execution": {
+    "backend": "demo",
+    "router": {
+      "mode": "host",
+      "tools": ["worker_manage"],
+      "prompt": "You are Roppo on a public English phone line. Speak briefly in plain English. Use only what the caller supplies. For a team request, assign the named specialists, then summarize their actual findings aloud. Never claim work is complete before results arrive."
+    },
+    "management": { "enabled": true, "backends": ["demo"] },
+    "workers": [
+      { "id": "planner", "backend": "demo", "tools": [], "prompt": "Suggest one practical next step based on the caller's brief." },
+      { "id": "reviewer", "backend": "demo", "tools": [], "prompt": "Identify the most important risk in the caller's brief." }
+    ]
+  },
+  "browser": { "enabled": false },
+  "work": { "sandboxDriver": "disabled", "network": false },
+  "sources": [{
+    "id": "voice",
+    "kind": "twilio-voice",
+    "cwd": "workspace",
+    "workspace": { "mode": "source" },
+    "sandbox": "read-only",
+    "allowedActors": ["caller"],
+    "capabilities": { "events": true, "replies": true, "resources": false }
+  }]
+}

@@ -1681,8 +1681,17 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
   server.requestTimeout = 5 * 60_000
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(runtime.config.port, runtime.config.http?.listenHost??'127.0.0.1', resolve) })
   let webhookListener:Awaited<ReturnType<typeof serveWebhooks>>|undefined
-  try{if(runtime.config.webhooks&&!options.configurationPreview)webhookListener=await serveWebhooks(()=>runtime,runtime.config.webhooks.port,()=>!changing&&!unavailable&&!runtimeClosed)}catch(error){server.close();throw error}
-  server.once('close',()=>{feishuPairing.close();officePairing.close();officeAuthorization.close();void webhookListener?.close().catch(()=>{})})
+  let voiceListener:{close():Promise<void>}|undefined
+  const available=()=>!changing&&!unavailable&&!runtimeClosed&&!stopping
+  let listenersClosing:Promise<unknown>|undefined
+  const closeListeners=()=>listenersClosing??=Promise.allSettled([webhookListener?.close(),voiceListener?.close()])
+  try{
+    if(!options.configurationPreview){
+      if(runtime.config.webhooks)webhookListener=await serveWebhooks(()=>runtime,runtime.config.webhooks.port,available)
+      if(process.env.ROPPO_TWILIO_ENABLED==='1')voiceListener=await (await import('./twilio-http.ts')).serveVoice(()=>runtime,available)
+    }
+  }catch(error){server.close();await closeListeners();throw error}
+  server.once('close',()=>{feishuPairing.close();officePairing.close();officeAuthorization.close();void closeListeners()})
   const address = server.address() as { port: number }
   runtime.endpoint='http://'+(runtime.config.http?.listenHost==='::1'?'[::1]':'127.0.0.1')+':'+address.port
   endpoint=runtime.endpoint
@@ -1692,7 +1701,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
   runtime.start()
   async function closeRuntime(){
     stopping=true;feishuPairing.close();officePairing.close();officeAuthorization.close()
-    await webhookListener?.close().catch(()=>{});await stopRuntime()
+    await closeListeners();await stopRuntime()
   }
   let shutdownPromise:Promise<void>|undefined
   function shutdown(){
