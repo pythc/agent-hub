@@ -17,7 +17,7 @@
 body, h1, h2, p { margin: 0 }
 button, input, textarea, select { font: inherit; color: inherit }
 button, a, select { cursor: pointer }
-button, input, textarea, select, .studio, #activity, dialog {
+button, input, textarea, select, .studio, #activity, #config {
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -102,9 +102,11 @@ summary { cursor: pointer; font-weight: 600 }
 details p { margin-top: 10px; max-width: 80ch }
 details a { color: var(--accent); text-decoration: underline }
 footer { color: var(--quiet); margin: 26px 0 42px; font-size: 15px }
-dialog { padding: 0; border-radius: 22px; width: min(470px, 96%); color: var(--ink) }
-dialog::backdrop { background: #15143188 }
-dialog p { color: var(--quiet); margin-top: 12px }
+#config { max-height: 92dvh; box-shadow: var(--shadow); padding: 0; font-size: 16px; border-radius: 22px; width: min(470px, 96%); color: var(--ink) }
+#config:popover-open { animation: arrive .18s ease-out }
+#config::backdrop { background: #15143155 }
+#config p { color: var(--quiet); margin-top: 12px }
+#custom { margin-top: 20px }
 #close { font-size: 24px; padding: 0 12px }
 #demo { width: 100% }
 @media (max-width: 930px) {

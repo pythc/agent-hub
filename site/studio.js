@@ -16,28 +16,46 @@ menu.onchange = () => {
   }
 };
 
-$("#settings").onclick = () => config.showModal();
-$("#close").onclick = () => config.close();
-config.onclose = () => { $("#key").value = ""; };
-$("#router").onchange = () => {
+const endpoint = $("#endpoint");
+config.ontoggle = event => {
+  if (event.newState === "closed") $("#key").value = "";
+};
+const router = $("#router");
+let provider = router.value;
+router.onchange = () => {
+  if (provider === router.value) return;
+  provider = router.value;
   $("#key").value = "";
-  $("#model").value = $("#router").selectedIndex === 0 ? "gpt-4.1-mini" : "openai/gpt-4.1-mini";
+  const custom = provider === "custom";
+  $("#custom").hidden = !custom;
+  endpoint.disabled = !custom;
+  $("#model").value = router.selectedOptions[0].dataset.model || "";
+};
+endpoint.oninput = () => {
+  $("#key").value = "";
+  endpoint.setCustomValidity("");
 };
 
 $("#provider").onsubmit = event => {
   event.preventDefault();
+  const url = new URL(endpoint.disabled ? router.value : endpoint.value);
+  if (url.protocol !== "https:" || url.username || url.password || url.href.includes("?") || url.href.includes("#")) {
+    endpoint.setCustomValidity("Use a trusted HTTPS base URL without credentials, query or fragment.");
+    endpoint.reportValidity();
+    return;
+  }
   live = {
-    routerOverride: $("#router").value,
+    routerOverride: url.href.replace(/\/+$/, ""),
     byokKey: $("#key").value.trim(),
     modelOverride: $("#model").value.trim()
   };
   $("#mode").textContent = "Live · " + new URL(live.routerOverride).host + " / " + live.modelOverride;
-  config.close();
+  config.hidePopover();
 };
 $("#demo").onclick = () => {
   live = null;
   $("#mode").textContent = simulationLabel;
-  config.close();
+  config.hidePopover();
 };
 
 function log(agent, message) {
@@ -78,9 +96,18 @@ function setBusy(busy) {
 }
 
 async function loadTeam() {
-  const engine = new Engine({ originUrl: new URL("./", import.meta.url).href, ...live });
+  const engine = new Engine({
+    originUrl: new URL("./", import.meta.url).href,
+    ...live,
+    // Let the engine select the manifest's BYOK default without probing its origin.
+    routerOverride: live?.routerOverride === router.options[0].value ? "" : live?.routerOverride
+  });
   const { network, manifest } = await engine.loadTop();
   if (network.findFrontMan() !== manifest.networks[0].front_man) throw new Error("Invalid front agent");
+  // Refuse an automatic router substitution before the first authenticated request.
+  if (live && (engine.mockLLM || engine.userRouter.baseUrl !== live.routerOverride)) {
+    throw new Error("Provider mismatch");
+  }
   return engine;
 }
 
@@ -107,7 +134,10 @@ $("#task").onsubmit = async event => {
   $("#status").textContent = "Starting";
   try {
     const engine = await loadTeam();
-    if (!live) engine.top.llm.chat = simulatedModel(engine, template, task);
+    if (!live) {
+      if (engine.userRouter.baseUrl !== "browser://mock") throw new Error("Missing browser simulation");
+      engine.top.llm.chat = simulatedModel(engine, template, task);
+    }
     engine.trace.addEventListener("event", showEvent);
     const answer = await engine.run(task);
     if (!answer.trim()) throw new Error("Empty report");

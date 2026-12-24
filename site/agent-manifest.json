@@ -8,9 +8,9 @@
     "sample_queries": ["How could we test whether offline reading helps commuters finish articles?"]
   }],
   "llm_router": {
-    "base_url": "https://api.openai.com/v1",
+    "base_url": "browser://mock",
     "byok_router": "https://api.openai.com/v1",
-    "mock": false
+    "mock": true
   },
   "allowed_peers": [],
   "peer_policy": { "mode": "closed" },

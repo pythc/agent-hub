@@ -58,7 +58,7 @@ If a network interruption skips the optional typesetting download, you can still
 
 ## Open Agentic Web demo
 
-The [static site](site/) adapts Roppo’s multi-agent native workflow for the [Open Agentic Web Challenge](https://cognizant-agenticweb.devpost.com/). Choose a team template and select **Run team**. Your personal agent reads the template, delegates research, planning and review, then returns a downloadable report. The default simulation uses scripted replies. Edited briefs get a generic outline. **Model settings** enables live calls with your own OpenAI or OpenRouter key. Use a model with streaming and tool calling. The provider receives the task and team messages and may charge you. Reloading clears the key.
+The [static site](site/) adapts Roppo’s multi-agent native workflow for the [Open Agentic Web Challenge](https://cognizant-agenticweb.devpost.com/). Choose a team template and select **Run team**. Your personal agent reads the template, delegates research, planning and review, then returns a downloadable report. The default simulation uses scripted replies. Edited briefs get a generic outline. **Model settings** enables live calls with your own key for OpenAI, OpenRouter or a trusted OpenAI-compatible HTTPS endpoint. Enter a base URL such as `https://provider.example/v1`. The provider must allow browser requests. Use a model with streaming and tool calling. The provider receives the task and team messages and may charge you. Reloading clears the key.
 
 Each run lives in one browser tab. For long-running tasks, the [local workspace](docs/guides/agents.md) retains task records and checks interrupted work before resuming it.
 
@@ -72,7 +72,7 @@ Each run lives in one browser tab. For long-running tasks, the [local workspace]
 
 1. Once the PR is merged, choose **Settings → Pages → Source → GitHub Actions**. Publishing replaces this repository’s Pages site.
 2. Under **Actions → Publish Roppo agentic site**, select **Run workflow** on `main`. The [manual workflow](.github/workflows/agentic-web.yml) uploads only the assembled static directory. Rerun it after updates.
-3. Open the URL from the deployment in a signed-out browser. For this repository the default is `https://pythc.github.io/agent-hub/`. Run the example and check that the manifest, network and links return JSON over HTTPS with cross-origin access. Submit the page URL.
+3. Open the URL from the deployment in a signed-out browser. For this repository the default is `https://pythc.github.io/agent-hub/`. Run the example and check that the manifest, network and links return JSON over HTTPS with cross-origin access. Submit the exact page URL that serves the manifest. The organizers use the [Stage 1 checker](https://github.com/cognizant-ai-labs/agentic-web/tree/main/conformance) against that URL. A local scripted pass does not verify public hosting or real model access.
 
 To preview locally, run these commands from the repository root. The first build needs GitHub access. To run the [browser test](tests/acceptance/agentic-web.py), use Python with Playwright and Chromium and run `python3 tests/acceptance/agentic-web.py` after building.
 

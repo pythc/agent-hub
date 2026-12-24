@@ -58,7 +58,7 @@ Linux 上的沙箱命令需要 Bubblewrap、socat 和用户命名空间。宿主
 
 ## Open Agentic Web 演示站
 
-[静态站点](site/) 将 Roppo 原生多智能体协作流程适配到 [Open Agentic Web Challenge](https://cognizant-agenticweb.devpost.com/)。选择团队模板，点击 **Run team**，个人助手会读取模板，委派调研、规划和复核，最后汇总成可下载的报告。默认模拟模式使用预写回复，修改题目后会得到通用提纲。在 **Model settings** 里可选 OpenAI 或 OpenRouter，填入个人密钥和支持流式响应与工具调用的模型。提供商会收到任务及团队消息，可能产生费用。刷新页面会清除密钥。
+[静态站点](site/) 将 Roppo 原生多智能体协作流程适配到 [Open Agentic Web Challenge](https://cognizant-agenticweb.devpost.com/)。选择团队模板，点击 **Run team**，个人助手会读取模板，委派调研、规划和复核，最后汇总成可下载的报告。默认模拟模式使用预写回复，修改题目后会得到通用提纲。在 **Model settings** 里可选 OpenAI、OpenRouter，或填写可信的 OpenAI 兼容 HTTPS 基础地址（例如 `https://provider.example/v1`）。提供商需允许浏览器跨域请求。填入个人密钥和支持流式响应与工具调用的模型。提供商会收到任务及团队消息，可能产生费用。刷新页面会清除密钥。
 
 每次运行只在当前标签页内有效。处理长程任务时，[本地工作区](docs/guides/agents.md) 会保留任务记录，在恢复前核对中断时的执行状态。
 
@@ -72,7 +72,7 @@ Linux 上的沙箱命令需要 Bubblewrap、socat 和用户命名空间。宿主
 
 1. PR 合并后，打开 **Settings → Pages → Source**，选择 **GitHub Actions**。发布会替换本仓库已有的 Pages 站点。
 2. 在 **Actions → Publish Roppo agentic site** 选择 `main`，点击 **Run workflow**。[手动工作流](.github/workflows/agentic-web.yml) 只上传构建出的静态目录。更新后需重新运行。
-3. 用未登录的浏览器打开部署结果中的 URL。本仓库默认地址为 `https://pythc.github.io/agent-hub/`。运行示例，确认清单、网络和链接文件均通过 HTTPS 返回 JSON，且允许跨域读取。提交站点首页 URL。
+3. 用未登录的浏览器打开部署结果中的 URL。本仓库默认地址为 `https://pythc.github.io/agent-hub/`。运行示例，确认清单、网络和链接文件均通过 HTTPS 返回 JSON，且允许跨域读取。提交能直接读取清单的站点首页 URL。主办方会对这个地址运行 [Stage 1 验收脚本](https://github.com/cognizant-ai-labs/agentic-web/tree/main/conformance)。本地模拟通过仍需在上线后确认公网访问和真实模型可用性。
 
 在仓库根目录执行以下命令即可本地预览。首次构建需要访问 GitHub。构建后可在装有 Playwright 和 Chromium 的 Python 环境中运行 `python3 tests/acceptance/agentic-web.py` 执行[浏览器测试](tests/acceptance/agentic-web.py)。
 
