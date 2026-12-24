@@ -80,8 +80,18 @@ function dropLegacyHarness(profile:unknown){
  const {harness,...rest}=profile as Record<string,unknown>
  return rest
 }
+const mekoSettings=z.object({
+ enabled:z.boolean().default(false),
+ owner:z.string().trim().min(1),
+ teamId:name,
+ datapackId:z.string().trim().min(1).max(128),
+ endpoint:apiBase.default('http://127.0.0.1:7777/mcp'),
+ tokenEnv:envName.default('MEKO_TOKEN'),
+}).strict()
+export type MekoSettings=z.infer<typeof mekoSettings>
 export const executionSchema=z.object({suppliedEvidence:z.enum(['gather','fold']).optional(),chatInterjections:z.boolean().optional(),backend:name.default('codex'),roles:z.object({router:name.optional(),worker:name.optional(),subagent:name.optional()}).strict().prefault({}),
  direct:agentOptionsSchema.extend({backend:name.optional(),model:z.string().trim().min(1).optional(),
+   meko:mekoSettings.optional(),
    githubIssues:z.object({owner:z.string().min(1),account:z.string().regex(/^[a-z0-9][a-z0-9-]{0,38}$/i),
      repository:z.string().regex(/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/i)}).strict().optional(),
    loopDetection:z.enum(['off','gemini']).optional(),

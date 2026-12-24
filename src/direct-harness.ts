@@ -35,6 +35,7 @@ import { kaggleConnection, kaggleReadGuidance } from './kaggle-mcp.ts'
 import { webEvidence, type WebEvidence } from './direct-web-evidence.ts'
 import { allowedConnectorRead, isWebReadTool, namedWebRead, type DirectAssignedRead, type PinnedRead, type WebReadTool } from './connector-read-grants.ts'
 import { directInstructions, directAssistantInstructions } from './direct-instructions.ts'
+import { mekoRevision, teamMemory, teamMemoryInput, teamMemoryTool } from './meko-memory.ts'
 import { bodyDigest, stableDigest } from './sources.ts'
 import { reconcileTeamReceipts } from './direct-team-receipts.ts'
 import { basename, extname, isAbsolute, join } from 'node:path'
@@ -357,6 +358,7 @@ type Active = {
   restrictions?: Restriction[]
   resources?: DirectSkillResources
   template?: TeamTemplate
+  mekoRevision?: string
   session?: TeamSession
   resumeAdmission?:boolean
   ledgers: Map<string, StageLedger>
@@ -775,6 +777,8 @@ export class DirectHarness {
       huggingFace: this.host.officeMcp.access('huggingface', conversation.owner)?.id,
       kaggle: this.host.officeMcp.access('kaggle', conversation.owner)?.id,
       ...(devices.length && { devices: devices.map(device => device.generation) }),
+      ...(direct?.meko?.enabled && conversation.team?.id===direct.meko.teamId && direct.meko.owner===conversation.owner &&
+        {meko:mekoRevision(direct.meko)}),
       ...(direct?.githubIssues && {githubIssues:direct.githubIssues, revision:this.host.github.issueBinding(direct.githubIssues.account)}),
       connections: (direct?.toolConnections ?? []).map(id => {
         const connection = config.toolConnections[id]
@@ -2459,6 +2463,7 @@ export class DirectHarness {
       const assistantReads = reads.some(read=>read.arguments==='assistant')
       const egoBrowser=input.browser===true&&(!input.toolLimit||input.toolLimit.includes(directBrowserTool.name))&&this.browserAvailable(owner,true)
       const ordinaryTools=[assistantProgressTool,
+        ...(member && this.active.get(run.id)?.mekoRevision && this.toolAllowed(owner,teamMemoryTool.name) ? [teamMemoryTool] : []),
         ...(stages && this.toolAllowed(owner,reviewTool.name) ? [reviewTool] : []),
         ...(this.toolAllowed(owner,'report_checkpoint') ? [reportCheckpointTool] : []),
         ...directTodoTools.filter(tool=>this.toolAllowed(owner,tool.name)),...workspaceReads,...officeTools,receiptTool,...(mount ? processTools : []),
@@ -2637,7 +2642,7 @@ export class DirectHarness {
             if(name==='direct_delegate') return await this.delegate(processOwner,args,callSignal,id)
             if(name==='assistant_message') return await this.messageAssistant(processOwner,args,callSignal,id)
             if (input.upstream?.length && (item.connectorReads?.length || item.appEvidence?.length)) await this.authorizeAssistantOutput(owner, item)
-            if (name==='todo_read' || name==='todo_write'||name===directBrowserTool.name||name===directDesktopTool.name) return await this.call(processOwner,name,args,callSignal,id)
+            if (name===teamMemoryTool.name || name==='todo_read' || name==='todo_write'||name===directBrowserTool.name||name===directDesktopTool.name) return await this.call(processOwner,name,args,callSignal,id)
             if (name===assistantProgressTool.name) {
               const stage=assistantProgressInput.parse(args),title=shortAssistantTitle(stage.title)
               if(title)this.host.work.recordAssistantStage(owner,{id,at:Date.now(),title,...(stage.blocked && {blocked:true})})
@@ -3061,6 +3066,25 @@ export class DirectHarness {
       if(['file_change','file_patch','direct_edit','apply_artifact'].includes(name))
         this.active.get(owner.assignmentId)?.failures.clear(owner.agentId)
       switch (name) {
+        case 'team_memory': {
+          const {conversation,run}=this.context(owner.assignmentId)
+          const active=this.active.get(run.id)!
+          const config=this.host.config.execution.direct?.meko
+          const path=owner.agentId ? this.actors.get(owner.agentId)?.input.teamPath : []
+          if(!config || !path || !active.mekoRevision)throw Error('Team memory unavailable')
+          const guard=()=>{
+            this.assert(owner,signal)
+            if(!this.host.config.work.network || !this.toolAllowed(owner,name) ||
+                mekoRevision(this.host.config.execution.direct?.meko)!==active.mekoRevision)
+              throw Error('Team memory grant expired')
+          }
+          guard()
+          const input=teamMemoryInput.parse(args)
+          const perform=async()=>response(await teamMemory(config,conversation.id,JSON.stringify(path),input,signal,guard))
+          if(input.action==='search')return await perform()
+          return await this.effect(owner,name,{...input,connection:'meko',revision:active.mekoRevision},
+            {connection:'Meko',target:config.endpoint,datapack:config.datapackId,text:input.text},signal,perform)
+        }
         case 'roppo_method': {
           if(owner.agentId||owner.depth||!this.toolAllowed(owner,name)||!this.toolAllowed(owner,experienceTool.name))
             throw Error('Only the private main assistant can change methods.')
@@ -3908,6 +3932,10 @@ export class DirectHarness {
       active.owner = owner
       if(conversation.team && !run.startPlan) {
         active.template=this.sessions.team(conversation.id)
+        const meko=this.host.config.execution.direct?.meko
+        if (meko?.enabled && meko.owner===conversation.owner && meko.teamId===active.template.id &&
+            !roomTurn && run.delegationGrant?.scope!=='files' && this.host.config.work.network)
+          active.mekoRevision=mekoRevision(meko)
         if (active.template.root.stages && run.allowSubagents && !run.resumeAssistantId)
           active.ledgers.set(id,this.newLedger(active.template.root.stages))
         active.todoHeads=new Map()
@@ -3953,6 +3981,7 @@ export class DirectHarness {
       const trigger = store.triggers.get(id)!,
         scoped = roomTurn ? undefined : this.host.scopes.context(trigger, conversation.discussion)
       let tools = [listTool, searchTool, readTool, deliverTool, attachmentTool, receiptTool, run.allowSubagents ? assistantJobTool : jobTool]
+      if(active.mekoRevision && this.toolAllowed(owner,teamMemoryTool.name))tools.push(teamMemoryTool)
       if(this.toolAllowed(owner,roppoTool.name))tools.push(roppoTurnTool(roomTurn))
       if(this.toolAllowed(owner,viewImageTool.name))tools.push(viewImageTool)
       const goalEnabled=!roomTurn&&!run.feedback&&!run.resumeAssistantId&&this.toolAllowed(owner,goalTool.name)
