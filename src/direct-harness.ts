@@ -49,7 +49,7 @@ import type { ModelRequest, ModelResult, ToolSpec } from './model.ts'
 import type { SourceConfig } from './config.ts'
 import { AssistantPartialFailure, directHostCommandsAllowed, jobInput, type WorkItem, type WorkOwner } from './work.ts'
 import { ParentDecisions } from './direct-parent-decisions.ts'
-import { assistantReport, dispatchGuidance, needsParent, reportGuidance, reportPreview, savedReportsText, type AssistantReport } from './direct-coordination.ts'
+import { assignmentSource, consumeReports, wakeReceipt, assistantReport, dispatchGuidance, needsParent, reportGuidance, reportPreview, savedReportsText, type AssistantReport } from './direct-coordination.ts'
 import { ApiFailure, ApiNetworkFailure } from './backends/api-failure.ts'
 import { assistantActivity, shortAssistantTitle, type AssistantPeerEvent, type AssistantStage } from './assistant-timeline.ts'
 import { ownedCommandReceipt, commandOutputMode, type CommandOutputMode } from './command-receipt.ts'
@@ -387,6 +387,7 @@ type Active = {
   peers: PeerTeam
   peerWakes: Set<string>
   team: TaskTeam
+  assignments: Map<string, ReturnType<typeof assignmentSource>>
   decisions: ParentDecisions
   commands: Map<string, CommandOutputMode | undefined>
   wakeJobs: Set<string>
@@ -1545,7 +1546,7 @@ export class DirectHarness {
     const reports=await active.team.waitGroups(parent,[pending],signal,undefined,()=>active.decisions.pending(parent).length>0)
     active.team.observed(parent,reports.filter(report=>this.peerOnlyReceipt(active,String(report.taskId))))
   }
-  private async collectAssistants(owner: WorkOwner, batches: string[][], signal: AbortSignal, active: Active) {
+  private async collectAssistants(owner: WorkOwner, batches: string[][], signal: AbortSignal, active: Active, wake = true) {
     const parent=owner.agentId ?? owner.assignmentId
     const reports = await active.team.waitGroups(parent, batches, signal,
       active.adaptive ? report => report.urgent === true : undefined,
@@ -1555,7 +1556,9 @@ export class DirectHarness {
     const completed = await this.receiveAppEvidence(owner, signal, () => Promise.all(delivered.map(async report => {
       const job = this.host.work.read(owner, String(report.taskId))
       await this.authorizeAssistantOutput(owner, job)
-      return this.receipt(owner, job)
+      const receipt=this.receipt(owner,job)
+      if (!wake) return receipt
+      return {source:active.assignments.get(job.id),...wakeReceipt(receipt)}
     })))
     this.assert(owner, signal)
     active.team.observed(parent, reports)
@@ -1744,7 +1747,8 @@ export class DirectHarness {
   }
   private async takeDecisions(owner:WorkOwner,signal:AbortSignal){
     const active=this.active.get(owner.assignmentId)!
-    return active.decisions.take(owner.agentId??owner.assignmentId,id=>this.checkDecision(owner,id,signal))
+    const questions=await active.decisions.take(owner.agentId??owner.assignmentId,id=>this.checkDecision(owner,id,signal))
+    return questions.map(q=>({...q,source:active.assignments.get(q.taskId)}))
   }
   private async messageAssistant(owner:WorkOwner,args:unknown,signal:AbortSignal,callId:string,peerWake=false) {
     this.assert(owner,signal)
@@ -1956,7 +1960,10 @@ export class DirectHarness {
       }
       return entries
     })
-    if(peerWake)for(const {item} of reserved)activeRun.peerWakes.add(item.id)
+    for (const {item:child,fresh} of reserved) {
+      if (peerWake) activeRun.peerWakes.add(child.id)
+      if (fresh) activeRun.assignments.set(child.id,assignmentSource(child,peerWake ? '' : message))
+    }
     const plans=parseDelegation({tasks:[{prompt:message,files:[]}]})
     return this.launch(owner,reserved,plans,[next],peerWake,signal,peerWake || undefined)
   }
@@ -2350,7 +2357,12 @@ export class DirectHarness {
       })
       return entries
     })
-    if(wakeOnCompletion)for(const {item} of reserved)active.wakeJobs.add(item.id)
+    // Bind labels before launching. Replaying a call must never rename an existing receipt.
+    reserved.forEach(({item,fresh}, index)=>{
+      if (wakeOnCompletion) active.wakeJobs.add(item.id)
+      const task=tasks[index]!
+      if (fresh) active.assignments.set(item.id,assignmentSource(item,task.task,task.key))
+    })
     return this.launch(owner,reserved,plans,captured,background,signal,wakeOnCompletion)
   }
   private async launch(owner:WorkOwner,reserved:ReturnType<Runtime['work']['reserveAgents']>,plans:ReturnType<typeof parseDelegation>,captured:ChildInput[],background:boolean,signal:AbortSignal,wakeOnCompletion?:true) {
@@ -2381,7 +2393,7 @@ export class DirectHarness {
     active.team.start(JSON.stringify(ids), parent, ids, detached ? () => runDetachedDirectWork(execute) : execute)
     const jobs = ids.map(id => ({id, state: this.host.work.agentItem(owner,id).state}))
     if (detached) return response(jobs)
-    const completed = await this.collectAssistants(owner, [ids], signal, active)
+    const completed = await this.collectAssistants(owner, [ids], signal, active, false)
     const decisions=await this.takeDecisions(owner,signal)
     if(decisions.length){
       const done=new Set(completed.map(row=>row.id))
@@ -2878,8 +2890,8 @@ export class DirectHarness {
         if(team.team.pending(item.id).length){
           const completed=await this.collectAssistants(processOwner,team.team.pendingGroups(item.id),signal,team)
           const decisions=await this.takeDecisions(processOwner,signal)
-          const update=decisions.length ? {completed,decisions,task:'Answer waiting children with assistant_message using decisionId and message only.'}
-            : {completed,task:'Conclude your original assignment using these child reports.'}
+          const update=decisions.length ? {completed,decisions,task:'Answer waiting children with assistant_message using decisionId and message only.'+(completed.length ? ' '+consumeReports : '')}
+            : {completed,task:consumeReports}
           result=await this.peerTurn({...followup,input:JSON.stringify(update)},inbox,true)
           continue
         }
@@ -3938,6 +3950,7 @@ export class DirectHarness {
       conversationId,
       controller,
       finished,
+      assignments:new Map(),
       decisions:new ParentDecisions(()=>active.team.changed(),record=>{
         const item=this.host.store.get<WorkItem>('work',record.taskId)
         if(item?.assignmentId!==id || this.host.memory.cleanup.blocked('work',item.id,item))
@@ -4658,15 +4671,15 @@ export class DirectHarness {
           ...(park && decisions.length>0 && {backgroundDecision:{runId:id,request:message.text.slice(0,1024),
             instruction:'Resolve the pending question for this earlier request. Treat any more recent user messages as separate turns.'}}),
           ...(park && !decisions.length && {backgroundCompletion:{runId:id,request:message.text.slice(0,1024),
-            instruction:'Report the background result for this earlier request. Treat any more recent user messages as separate turns.'}}),
+            instruction:'Address this earlier request separately from newer messages.'}}),
           ...(decisions.length && {decisions}),
           message: decisions.length
-            ? 'A running child needs a decision. Use assistant_message with decisionId and message only to answer. A decision does not grant permissions.'
+            ? 'A running child needs a decision. Use assistant_message with decisionId and message only to answer. A decision does not grant permissions.'+(completed.length ? ' '+consumeReports : '')
             : active.team.pending(id).length || active.commands.size
-            ? 'New assistant evidence is ready. Review the reports and act on any blocker or changed dependency. Other jobs are still pending.'
+            ? consumeReports+' Other jobs are pending. Act on blockers or changed dependencies.'
             : commands.length
-            ? 'The background work finished. Check command exit codes and any assistant reports before completing the request.'
-            : 'The background assistants finished. Review their reports, verify any changes and complete the original request.',
+            ? (completed.length ? consumeReports+' ' : '')+'Check command exit codes before completing the request.'
+            : consumeReports+' Verify changes and complete the request.',
           allowSubagents: run.allowSubagents === true,
           completed,
           ...(active.team.pending(id).length ? { pendingAssistants: active.team.pending(id) } : {}),

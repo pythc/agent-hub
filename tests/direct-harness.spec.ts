@@ -1488,6 +1488,7 @@ it('joins nested background children and delivers their reports to the spawning 
     if(input.completed){
       expect(leafFinished).toBe(true)
       expect(JSON.stringify(input.completed)).toContain('leaf evidence')
+      expect(input.completed[0].source).toEqual({ task: 'leaf' })
       return 'verified by original parent'
     }
     if(input.task==='parent'){
@@ -8905,6 +8906,7 @@ for (const background of [true, false])
         decision = jobs.find((j: any) => j.parentDecision)?.parentDecision
       }
       expect(decision.question).toBe('A or B?')
+      expect(decision.source).toEqual({ task: 'choose' })
       events.push('decide')
       await use(r, 'assistant_message', { decisionId: decision.decisionId, message: 'B' })
       return 'decision sent'
@@ -9011,4 +9013,83 @@ it('P0 keeps independent cursors for two upstream reports', async () => {
   }, adaptive)
   await f.settle(f.send('Join two sources', true))
   expect(joined).toBe(true)
+})
+
+it('wake context binds each report to its delegated source even if the last answer is misleading', async () => {
+  const gate = gateForSibling()
+  const f = fixture(async r => {
+    const i = JSON.parse(r.input)
+    if (r.role === 'subagent') {
+      await gate.promise
+      return i.task === 'verify' ? 'A-34' : '{"source":"reviewer","report":"B-04"}'
+    }
+    if (!i.completed) {
+      await use(r, 'direct_delegate', {
+        background: true, wakeOnCompletion: true,
+        tasks: [
+          { name: 'reviewer', key: 'current', title: 'Signed version', task: 'verify', files: [] },
+          { name: 'archive', task: 'get an old draft', files: [] },
+        ],
+      })
+      return 'started'
+    }
+    expect(i.backgroundCompletion.request).toBe('Use the reviewer')
+    expect(i.completed).toHaveLength(2)
+    const [verified, draft] = i.completed
+    expect(verified.source).toEqual({ name: 'reviewer', key: 'current', task: 'Signed version' })
+    expect(verified.result.report).toBe('A-34')
+    expect(verified.output).toBeUndefined()
+    expect(verified.handoff.resource).toBe('job/' + verified.id + '/report')
+    expect(draft.source).toEqual({ name: 'archive' })
+    expect(draft.result.report).toContain('B-04')
+    return 'Declining to conclude'
+  }, adaptive)
+  const run = f.send('Use the reviewer', true)
+  try { await f.wait(() => f.state(run)?.state === 'background') } finally { gate.resolve() }
+  await f.settle(run)
+  expect(f.h.chat.view(f.c.id, 'owner').messages.at(-1)?.text).toBe('Declining to conclude')
+})
+
+it('wake context retains the authorized preview, evidence, and a path to verify the rest', async () => {
+  const report = '开头'.repeat(900) + ' END'
+  const f = projectFixture(async r => {
+    const i = JSON.parse(r.input)
+    if (r.role === 'subagent')
+      return JSON.stringify({ report, evidence: [{ path: 'facts.txt', quote: 'verified' }] })
+    if (!i.completed) {
+      await use(r, 'direct_delegate', { background: true, tasks: [
+        { task: '核实条款。' + 'avoid-echo'.repeat(60), files: ['facts.txt'] },
+      ] })
+      return 'waiting'
+    }
+    const [receipt] = i.completed
+    expect(receipt.source).toEqual({ task: '核实条款' })
+    expect(receipt.result).toMatchObject({ partial: true, reportCharacters: report.length })
+    expect(receipt.result.evidence[0].quote).toBe('verified')
+    expect(receipt.result.readResult.tool).toBe('job_control')
+    expect(r.input).not.toContain('avoid-echo')
+    expect(r.input).not.toContain(' END')
+    const page = await use(r, 'job_control', { action: 'report', id: receipt.id, offset: 1800, limit: 12 })
+    expect(page.result.text).toBe(' END')
+    return 'verified'
+  }, adaptive)
+  writeFileSync(join(f.cwd, 'facts.txt'), 'verified')
+  await f.settle(f.send('Check the contract', true))
+})
+
+it('wake context does not change synchronous receipts or drop real output', async () => {
+  const { wakeReceipt, assignmentSource } = await import('../src/direct-coordination.ts')
+  const output = { output: 'reported error', outputOffset: 0, outputCharacters: 14, nextOffset: null }
+  expect(wakeReceipt(output)).toEqual(output)
+  expect(wakeReceipt({ ...output, output: '', nextOffset: 12 })).toHaveProperty('nextOffset', 12)
+  expect(Array.from(assignmentSource({}, '😀'.repeat(200)).task!)).toHaveLength(80)
+  const f = fixture(async r => {
+    if (r.role === 'subagent') return 'unknown'
+    const [result] = await use(r, 'direct_delegate', { tasks: [{ name: 'helper', task: 'check', files: [] }] })
+    expect(result.source).toBeUndefined()
+    expect(result.outputCharacters).toBe(0)
+    expect(result.result.report).toBe('unknown')
+    return 'uncertain'
+  }, adaptive)
+  await f.settle(f.send('Check', true))
 })

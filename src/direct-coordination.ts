@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { readReportText, type ReportCheckpoint } from '#roppo-harness'
 import type { WorkItem } from './work.ts'
+import { shortAssistantTitle } from './assistant-timeline.ts'
 
 export const dispatchGuidance =
   'Answer with the evidence you have, or read a single source yourself. Use assistants for independently verifiable parts or when the user requests them. Dispatch independent work in one batch with concrete outcomes and a workspace scope suited to each task. The host returns the batch together or wakes you early for a blocker, conflict or changed dependency. Use background only when you have other independent work.'
@@ -87,4 +88,33 @@ export function needsParent(item: Pick<WorkItem, 'state' | 'result'>) {
   const result = item.result
   return !!result && typeof result === 'object' && 'attention' in result &&
     (result.attention === 'blocked' || result.attention === 'conflict' || result.attention === 'dependency')
+}
+
+// Parent-provided metadata only. Never infer a source from a child's answer,
+// attachment, or position in a completion batch.
+export function assignmentSource(job: Pick<WorkItem, 'assistantName' | 'timelineTitle'>, task: string, key?: string) {
+  const name = job.assistantName
+  const title = job.timelineTitle
+  const label = title || (!name && !key ? shortAssistantTitle(task, 80) : undefined)
+  return {
+    ...(name && { name }),
+    ...(key && { key }),
+    ...(label && { task: label }),
+  }
+}
+
+export const consumeReports =
+  "Each result.report is that source's response. Assess it against the request. Check gaps, conflicts or partial results as needed."
+
+// Only compact the model's wake input. Other callers (job_control, delegate
+// receipts) keep the complete output paging contract.
+export function wakeReceipt<T extends {
+  output?: string
+  outputCharacters?: number
+  outputOffset?: number
+  nextOffset?: number | null
+}>(receipt: T) {
+  const { output, outputCharacters, outputOffset, nextOffset, ...rest } = receipt
+  if (output === '' && outputCharacters === 0 && outputOffset === 0 && nextOffset === null) return rest
+  return receipt
 }
