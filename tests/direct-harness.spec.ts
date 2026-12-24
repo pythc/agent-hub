@@ -9241,3 +9241,75 @@ it('restores only the authorized unissued report revision on an admitted read-on
     expect(saved.wakeDelivery?.publication?.kind).toBe('chat')
   }finally{await next.close()}
 })
+
+it('wake evidence encodes only adjacent equal lines and preserves exact original layout', async () => {
+  const { foldedReport } = await import('../src/direct-coordination.ts')
+  const decode = (v: NonNullable<ReturnType<typeof foldedReport>>) =>
+    v.report.split('\n').flatMap((line, i) =>
+      Array(v.repeatedLines.find(span => span.shownLine === i + 1)?.totalCopies ?? 1).fill(line)
+    ).join('\n')
+  for (const report of [
+    'A\nA\nB\nA\nA\n',
+    'a\r\na\r\nb\nb\n\n\n',
+    '🍊\n🍊\n🍊 \n🍊\n🍊',
+    'x\n'.repeat(15) + 'conflict\n' + 'x\n'.repeat(15),
+    '\n'.repeat(53)
+  ]) expect(decode(foldedReport(report)!)).toBe(report)
+  for (const report of [
+    'same\nother\nsame', 'a\nA\nA ', '🍊'.repeat(900),
+    'x\nx\n'+'z'.repeat(800), 'a\n'.repeat(130000),
+    Array.from({length:9}, (_,i)=>i+'\n'+i).join('\n')
+  ]) expect(foldedReport(report)).toBeUndefined()
+})
+
+it('wake evidence keeps short and compact complete reports distinct from pageable and failed results', async () => {
+  const repeated='ready\n'.repeat(230)+'hold\n'+'ready\n'.repeat(32)+'done'
+  const ordinary=Array.from({length:150}, (_,i)=>i+'-🍊 line').join('\n')
+  const reports:Record<string,string>={repeated, ordinary, short:'done',alert:JSON.stringify({report:repeated,attention:'conflict'})}
+  const seen:string[]=[]
+  const f=fixture(async request=>{
+    const i=JSON.parse(request.input)
+    if(request.role==='subagent')return reports[i.task]!
+    if(!i.completed){
+      await use(request,'direct_delegate',{background:true,tasks:Object.keys(reports).map(task=>({task,name:task,files:[]}))})
+      return 'started'
+    }
+    for(const item of i.completed){
+      const {result,id,source}=item
+      seen.push(source.name)
+      if(source.name==='ordinary'){
+        expect(result.partial).toBe(true)
+        expect(result.reportComplete).toBeUndefined()
+        expect(result.readReport).toBeUndefined()
+        expect(result.readResult.arguments).toMatchObject({action:'report',offset:400,id})
+        const next=await use(request,result.readResult.tool,result.readResult.arguments)
+        expect(result.report+next.result.text).toBe(ordinary)
+      }else if(source.name==='short'){
+        expect(result).toMatchObject({report:'done',reportComplete:true})
+      }else if(source.name==='alert'){
+        expect(result).toMatchObject({partial:true,attention:'conflict'})
+        expect(result.repeatedLines).toBeUndefined()
+        expect(result.readResult.arguments.action).toBe('read')
+      }else{
+        expect(result).toMatchObject({reportComplete:true,report:'ready\nhold\nready\ndone',
+          repeatedLines:[{shownLine:1,totalCopies:230},{shownLine:3,totalCopies:32}]})
+        const page=await use(request,'job_control',{id,action:'report',offset:0,limit:2048})
+        expect(page.result.text).toBe(repeated)
+        expect(f.h.store.get<import('../src/work.ts').WorkItem>('work',id)?.wakeDelivery?.form).toBe('full')
+      }
+    }
+    return 'I need a different source.'
+  },adaptive)
+  await f.settle(f.send('Assess reports',true))
+  expect(seen.sort()).toEqual(Object.keys(reports).sort())
+  expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('I need a different source.')
+})
+
+it('keeps the change verification reminder for workspace, proposed and paged edits in a batch', async () => {
+  const { completionGuidance, consumeReports } = await import('../src/direct-coordination.ts')
+  const plain = { result: { report:'done', proposedEdits:[] } }
+  expect(completionGuidance([plain,{result:{proposedEditCount:0}}])).toBe(consumeReports)
+  for (const result of [{workspace:{changeSetId:'x'}}, {proposedEdits:[{}]}, {proposedEditCount:1}]) {
+    expect(completionGuidance([plain,{result}])).toContain('Verify changes')
+  }
+})

@@ -285,7 +285,7 @@ export function withDirectToolSurface(
   })
   const guidance = [surface.guidance, surface.tools.some((t) => t.name === codeTool.name) && helps,
     !tools.some(t=>t.name==='team_review') && surface.tools.some(t => t.name === 'direct_delegate') &&
-      'Use sufficient report previews directly. Check missing or conflicting evidence by section offset with job_control(action="report") or the indicated resource_read. Full results remain available via readResult.',
+      'Use sufficient reports directly. For gaps follow readResult if present, or page by offset with job_control(action="report") or resource_read. job_control(action="read") retrieves result JSON.',
     surface.tools.some(t => t.name === 'todo_write') &&
       'Use one todo_write for all current changes, e.g. {"updates":[{"id":"a","status":"completed"},{"id":"b","status":"running"}]}. Pair it with independent tool calls in the same response when useful. Mark complete only after verification.',
   ]

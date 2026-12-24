@@ -49,6 +49,32 @@ function reportLocators(report:string, head:string, reader:'job_control'|'resour
   return {...(excerpt && {excerpt}),...(quote && line && {lastLine:line})}
 }
 
+// Lossless alternative to a partial wake preview. Line numbers refer to
+// the displayed text (1-based). Splitting on LF preserves CR and final LF.
+// Never fold non-adjacent entries or let a different line disappear.
+export function foldedReport(report: string) {
+  if (report.length > 256_000 || !report.includes('\n')) return
+  const lines: string[] = []
+  const repeatedLines: { shownLine: number; totalCopies: number }[] = []
+  let length = 0
+  for (const line of report.split('\n')) {
+    if (line === lines.at(-1)) {
+      const previous = repeatedLines.at(-1)
+      if (previous && previous.shownLine === lines.length) previous.totalCopies++
+      else {
+        if (repeatedLines.length === 8) return
+        repeatedLines.push({ shownLine: lines.length, totalCopies: 2 })
+      }
+    } else {
+      length += line.length + 1
+      if (length > 800) return
+      lines.push(line)
+    }
+  }
+  if (!repeatedLines.length) return
+  return { report: lines.join('\n'), repeatedLines, reportComplete: true as const }
+}
+
 /** Offsets refer to the same authorized text used by the corresponding reader.
  * job_control counts Unicode code points, resource_read counts UTF-16 units. */
 export function reportPreview(report: string, reader?: 'job_control' | 'resource_read', checkpoint?: ReportCheckpoint, wake?: {id:string;highlight?:string}) {
@@ -133,7 +159,18 @@ export function assignmentSource(job: Pick<WorkItem, 'assistantName' | 'timeline
 }
 
 export const consumeReports =
-  "Each result.report is that source's response. Assess it against the request. Check gaps, conflicts or partial results as needed."
+  "Use sufficient evidence directly. Paging the same child report adds missing text, not independent verification. Check material gaps or conflicts as needed."
+
+// Reading the same report is not verification of an actual change.
+export function completionGuidance(completed: readonly {result?: unknown}[]) {
+  if (!completed.length) return 'Complete the request.'
+  const edits = completed.some(({result}) => result && typeof result === 'object' && (
+    ('workspace' in result && result.workspace) ||
+    ('proposedEdits' in result && Array.isArray(result.proposedEdits) && result.proposedEdits.length) ||
+    ('proposedEditCount' in result && typeof result.proposedEditCount === 'number' && result.proposedEditCount > 0)
+  ))
+  return edits ? consumeReports + ' Verify changes and complete the request.' : consumeReports
+}
 
 // Only compact the model's wake input. Other callers (job_control, delegate
 // receipts) keep the complete output paging contract.

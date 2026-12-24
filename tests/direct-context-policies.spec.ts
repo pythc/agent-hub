@@ -138,3 +138,11 @@ it('Direct keeps the original default, opt-in passes medium results and retained
   }while(offset)
   expect(JSON.parse(raw)).toEqual(receipt(big))
 })
+
+it('distinguishes optional report cursors from the stored JSON reader', () => {
+  const req = withDirectToolSurface({cwd:'.',input:'test',instructions:'',schema:{},
+    tools:['direct_delegate','job_control'].map(name=>({type:'function',name,description:name,inputSchema:{type:'object'}})),
+    onTool:async()=>receipt('ok')})
+  expect(req.instructions).toContain('readResult if present')
+  expect(req.instructions).toContain('job_control(action="read") retrieves result JSON')
+})

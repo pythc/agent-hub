@@ -50,7 +50,7 @@ import type { SourceConfig } from './config.ts'
 import { AssistantPartialFailure, directHostCommandsAllowed, jobInput, type WorkItem, type WorkOwner } from './work.ts'
 import { pendingWake, publishWake, recordWake, runWake } from './direct-wake.ts'
 import { ParentDecisions } from './direct-parent-decisions.ts'
-import { assignmentSource, consumeReports, wakeReceipt, assistantReport, dispatchGuidance, needsParent, reportGuidance, reportPreview, savedReportsText, type AssistantReport } from './direct-coordination.ts'
+import { assignmentSource, consumeReports, completionGuidance, wakeReceipt, assistantReport, dispatchGuidance, needsParent, reportGuidance, reportPreview, foldedReport, savedReportsText, type AssistantReport } from './direct-coordination.ts'
 import { ApiFailure, ApiNetworkFailure } from './backends/api-failure.ts'
 import { assistantActivity, shortAssistantTitle, type AssistantPeerEvent, type AssistantStage } from './assistant-timeline.ts'
 import { ownedCommandReceipt, commandOutputMode, type CommandOutputMode } from './command-receipt.ts'
@@ -337,22 +337,35 @@ function assistantResultPage(result: unknown, id: string, full: boolean, offset:
   const projected=!full && workspace?.changeSetId===id ? {...result,workspace:{changeSetId:id,checkpoint:workspace.checkpoint,changes:workspace.changes}} : result
   const json = JSON.stringify(projected)
   // Short results keep their existing contract. Full pages reconstruct the exact stored result.
-  if (json.length <= 1200) return projected
+  if (json.length <= 1200) return wake && !result.partialRecovery ? {...projected, reportComplete:true} : projected
   if (full) return { format: 'json', ...textPage(json, offset, limit) }
   const readResult = reader === 'resource_read'
     ? { tool: reader, arguments: { resource: 'job/' + id + '/report' } }
     : reader === 'job_control'
       ? { tool: reader, arguments: { action: 'read', id, offset: 0, limit: 1200 } }
       : undefined
+  const preview = reportPreview(result.report, reader, checkpoints?.at(-1), wake ? {id, highlight:result.highlight} : undefined)
+  // Only the model's wake copy can use a different presentation. Keep full
+  // JSON, stored reports, stage/checkpoint receipts and raw offsets intact.
+  const plainWake = wake && reader && !result.partialRecovery && !checkpoints?.length &&
+    !result.proposedEdits.length && !workspace && !result.artifacts?.length && !result.evidence?.length && !result.attention
+  const folded = plainWake && preview.nextReportOffset !== null ? foldedReport(result.report) : undefined
+  if (folded && Buffer.byteLength(JSON.stringify(folded)) < Buffer.byteLength(JSON.stringify(preview))) {
+    return { ...folded, proposedEditCount: 0, readResult }
+  }
+  // For plain reports the directly usable text cursor is enough. Keep the
+  // JSON recipe for structured results and the original resource reader.
+  const {readReport, ...fields} = preview
+  const readerHint = plainWake && readReport ? {readResult:readReport} : {...(readReport && {readReport}),...(readResult && {readResult})}
   return {
-    ...reportPreview(result.report, reader, checkpoints?.at(-1),wake?{id,highlight:result.highlight}:undefined),
+    ...fields,
     proposedEditCount: result.proposedEdits.length,
     ...('workspace' in projected && {workspace:projected.workspace}),
     ...(result.attention && { attention: result.attention }),
     ...(result.partialRecovery && { partialRecovery: true }),
     ...(result.evidence?.length && { evidence: result.evidence }),
     ...(result.artifacts?.length ? { artifacts: result.artifacts } : {}),
-    ...(readResult && { readResult })
+    ...readerHint
   }
 }
 type Active = {
@@ -4717,7 +4730,7 @@ export class DirectHarness {
             ? consumeReports+' Other jobs are pending. Act on blockers or changed dependencies.'
             : commands.length
             ? (completed.length ? consumeReports+' ' : '')+'Check command exit codes before completing the request.'
-            : consumeReports+' Verify changes and complete the request.',
+            : completionGuidance(completed),
           allowSubagents: run.allowSubagents === true,
           completed,
           ...(active.team.pending(id).length ? { pendingAssistants: active.team.pending(id) } : {}),
