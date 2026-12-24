@@ -53,7 +53,8 @@ function showEvent({ detail: event }) {
   if (kind === "tool" && phase === "end" && status === "error") {
     log("personal_agent", "A call to " + event.tool + " failed. The report may be incomplete.");
   }
-  if (kind === "tool" && phase === "end" && status === "ok" && event.tool === "website_read_template") {
+  if (kind === "tool" && phase === "end" && status === "ok" &&
+      event.tool === "website_read_template" && event.resultPreview?.includes('"status":"succeeded"')) {
     log("personal_agent", "Read the team template from this page.");
   }
   if (kind === "agent_result" && agent !== "personal_agent") log(agent, event.text);
@@ -86,7 +87,12 @@ async function loadTeam() {
 $("#task").onsubmit = async event => {
   event.preventDefault();
   const task = brief.value.trim();
-  if (!task || $("#send").disabled) return brief.focus();
+  if ($("#send").disabled) return;
+  if (!task) {
+    brief.value = "";
+    brief.reportValidity();
+    return;
+  }
   const template = templates[menu.value];
   setBusy(true);
   $("#answer").textContent = "";
@@ -108,7 +114,8 @@ $("#task").onsubmit = async event => {
     $("#answer").textContent = answer;
     $("article").hidden = false;
     $("#status").textContent = "Report ready";
-    $("article").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    $("article").scrollIntoView({ block: "nearest", behavior: reduced ? "instant" : "smooth" });
   } catch {
     $("#status").textContent = "Stopped";
     $("#error").textContent = live
@@ -129,7 +136,7 @@ brief.onkeydown = event => {
 };
 
 $("#download").onclick = () => {
-  const lines = Array.from($("ol").children, item => item.innerText);
+  const lines = Array.from($("ol").children, item => item.firstChild.textContent + " — " + item.lastChild.textContent);
   const report = [$("#source").textContent, $("#request").textContent, ...lines, $("#answer").textContent].join("\n\n");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([report], { type: "text/plain" }));
