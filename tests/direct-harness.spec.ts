@@ -9093,3 +9093,151 @@ it('wake context does not change synchronous receipts or drop real output', asyn
   }, adaptive)
   await f.settle(f.send('Check', true))
 })
+
+it.each(['success', 'failure', 'cancel'] as const)('wake delivery records independent publication evidence for %s',async outcome=>{
+  const gate=gateForSibling()
+  let id='',entered=false
+  const answer='I decline to conclude.'
+  const f=fixture(async r=>{
+    const i=JSON.parse(r.input)
+    if(i.message==='next turn')return 'new answer'
+    if(r.role==='subagent'){await gate.promise;return 'evidence'}
+    if(!i.completed){
+      const [job]=await use(r,'direct_delegate',{tasks:[{task:'verify',files:[],name:'reader'}],background:true,wakeOnCompletion:true})
+      id=job.id
+      return 'started'
+    }
+    const current=f.h.store.get<import('../src/work.ts').WorkItem>('work',id)!
+    expect(current.notify).toBe('collected')
+    expect(current.wakeDelivery?.requested?.attempt).toBeTruthy()
+    expect(current.wakeDelivery?.publication).toBeUndefined()
+    expect(r.input).not.toContain('wakeDelivery')
+    r.onWakeInput!('attemptA',false)
+    if(outcome!=='cancel')r.onWakeInput!('attemptA',true)
+    entered=true
+    if(outcome==='failure') throw Error('injected termination')
+    if(outcome==='cancel'){
+      await new Promise<void>(resolve=>r.signal!.addEventListener('abort',()=>resolve(),{once:true}))
+      r.signal!.throwIfAborted()
+    }
+    return answer
+  },adaptive)
+  const run=f.send('Verify',true)
+  try{await f.wait(()=>f.state(run)?.state==='background')}finally{gate.resolve()}
+  await f.wait(()=>entered)
+  if(outcome==='cancel')await f.h.chat.cancel(f.c.id,'owner',run)
+  await f.wait(()=>!['running','pending','background'].includes(String(f.state(run)?.state)))
+  const item=f.h.store.get<import('../src/work.ts').WorkItem>('work',id)!
+  const d=item.wakeDelivery!
+  expect(d.projected?.step).toBe('attemptA')
+  expect(!!d.projected?.acceptedAt).toBe(outcome!=='cancel')
+  expect(!!d.returned).toBe(outcome==='success')
+  expect(!!d.publication).toBe(outcome==='success')
+  expect(item.result).toMatchObject({report:'evidence'})
+  expect(f.h.direct.assistants(run).find(a=>a.id===id)?.wakeDelivery).toEqual(d)
+  if(d.publication){
+    expect(d.publication.kind).toBe('chat')
+    expect(f.h.store.get('chat-message',d.publication.id)).toMatchObject({text:answer,status:'complete'})
+  }
+  const {pendingWake,publishWake}=await import('../src/direct-wake.ts')
+  expect(pendingWake(f.h.store,item,item)).toBe(outcome==='failure')
+  expect(pendingWake(f.h.store,item,{...item,agentId:'different'})).toBe(false)
+  expect(pendingWake(f.h.store,{...item,result:{report:'revised'}},item)).toBe(false)
+  publishWake(f.h.store,run,undefined,'second')
+  expect(f.h.store.get<import('../src/work.ts').WorkItem>('work',id)?.wakeDelivery).toEqual(d)
+  await f.settle(f.send('next turn',true))
+  const next=JSON.parse(f.calls.at(-1)!.input)
+  expect(next.completed).toBeUndefined()
+  expect(next.assistants?.[0]?.parentReply).toBe(outcome==='failure'?'unconfirmed':undefined)
+})
+
+it('wake delivery binds a grandchild to its actual parent output only',async()=>{
+  let parent='',leaf=''
+  const f=fixture(async r=>{
+    const i=JSON.parse(r.input)
+    if(r.role!=='subagent'){
+      const [job]=await use(r,'direct_delegate',{tasks:[{task:'supervise',files:[]}]})
+      parent=job.id
+      return 'done'
+    }
+    if(i.task==='supervise'){
+      await use(r,'direct_delegate',{background:true,tasks:[{task:'detail',files:[]}]})
+      return 'waiting'
+    }
+    if(i.task==='detail')return 'leaf answer'
+    leaf=i.completed[0].id
+    return 'parent answer'
+  },adaptive)
+  await f.settle(f.send('check',true))
+  expect(f.h.store.get<import('../src/work.ts').WorkItem>('work',leaf)?.wakeDelivery?.publication)
+    .toMatchObject({kind:'assistant',id:parent})
+  expect(f.h.store.get<import('../src/work.ts').WorkItem>('work',parent)?.wakeDelivery).toBeUndefined()
+})
+
+it('wake delivery keeps a contiguous preview, optional exact excerpts and correct reader units',async()=>{
+  const {reportPreview,assistantReport}=await import('../src/direct-coordination.ts')
+  const prefix='🍊'.repeat(404)+'\n', text=prefix+'middle\nend'
+  const valid=assistantReport(JSON.stringify({report:text,highlight:'middle'}),[])
+  expect(valid.highlight).toBe('middle')
+  for(const highlight of ['fabricated','🍊'.repeat(181)])
+    expect(assistantReport(JSON.stringify({report:text,highlight}),[]).highlight).toBeUndefined()
+  const wake={id:'job',highlight:valid.highlight}
+  const page=reportPreview(text,'job_control',undefined,wake)
+  expect(page).toMatchObject({excerpt:{text:'middle',offset:405,kind:'childQuote'},nextReportOffset:400,
+    readReport:{arguments:{id:'job',action:'report',offset:400}}})
+  expect(page.report).toBe('🍊'.repeat(400))
+  expect(page.lastLine).toEqual({kind:'lastLine',offset:412,text:'end'})
+  const longQuote='x'.repeat(179)
+  expect(reportPreview(prefix+longQuote+'\nend','job_control',undefined,{id:'j',highlight:longQuote}).lastLine).toBeUndefined()
+  const utf16=reportPreview(text,'resource_read',undefined,wake)
+  expect(utf16.excerpt?.offset).toBe(prefix.length)
+  expect(utf16.nextReportOffset).toBe(800)
+  expect(utf16.readReport).toBeUndefined()
+  expect(reportPreview(text,'job_control',undefined,{id:'job',highlight:'old'}).excerpt).toMatchObject({kind:'lastLine',text:'end'})
+  expect(reportPreview(text,undefined,undefined,wake).excerpt).toBeUndefined()
+  expect(reportPreview(text,'job_control').excerpt).toBeUndefined()
+})
+
+it('restores only the authorized unissued report revision on an admitted read-only restart',async()=>{
+  const {recordWake}=await import('../src/direct-wake.ts')
+  let waiting=false
+  const first=fixture(async r=>{
+    waiting=true
+    await new Promise<void>(resolve=>r.signal!.addEventListener('abort',()=>resolve(),{once:true}))
+    r.signal!.throwIfAborted()
+    return ''
+  },adaptive)
+  const run=first.send('check the reports',true)
+  await first.wait(()=>waiting)
+  const owner={ticketId:'direct:'+run,assignmentId:run,cwd:first.cwd,sandbox:'read-only' as const,network:false,depth:0}
+  // Inject durable receipt rows at the crash boundary. No work is re-executed.
+  const ids=['kept','revised','nested','published']
+  for(const label of ids){
+    const who=label==='nested'?{...owner,agentId:'other'}:owner
+    const id=randomUUID(),result={report:label,proposedEdits:[]}
+    const job={...who,id,kind:'agent',state:'completed',result,notify:'collected',collectedAt:1,
+      createdAt:1,endedAt:1,assistantName:'reader',prompt:JSON.stringify({task:'check'})}
+    first.h.store.put('work',id,job)
+    recordWake(first.h.store,who,[{id,result}])
+    const saved=first.h.store.get<import('../src/work.ts').WorkItem>('work',id)!
+    if(label==='revised')first.h.store.put('work',id,{...saved,result:{report:'changed'}})
+    if(label==='published')first.h.store.put('work',id,{...saved,wakeDelivery:{...saved.wakeDelivery,publication:{kind:'chat',id:'old',at:2}}})
+  }
+  await first.close()
+  const calls:ModelRequest[]=[]
+  const next=new Runtime(first.h.config,{model:{async run(request){
+    calls.push(request)
+    return {threadId:request.threadId??randomUUID(),turnId:randomUUID(),text:'checked'}
+  }}})
+  try{
+    await next.tick()
+    const state=()=>next.store.db.prepare('SELECT state FROM jobs WHERE id=?').get(owner.ticketId)?.state
+    for(let i=0;i<200 && state()==='running';i++)await new Promise(resolve=>setTimeout(resolve,10))
+    expect(state()).toBe('done')
+    expect(calls).toHaveLength(1)
+    const receipts=JSON.parse(calls[0]!.input).completed
+    expect(receipts.map((v:{result:{report:string}})=>v.result.report)).toEqual(['kept'])
+    const saved=next.store.get<import('../src/work.ts').WorkItem>('work',receipts[0].id)!
+    expect(saved.wakeDelivery?.publication?.kind).toBe('chat')
+  }finally{await next.close()}
+})

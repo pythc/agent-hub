@@ -718,6 +718,7 @@ export class ApiModel implements Model {
       let budgetError: ContextBudgetExceeded | undefined
       let presented = new Map<string, ToolResult>()
       let calls = new Map<string, Call>()
+      let wakeAccepted = false
       let step = 0
       let prefixCached = false
       let historyReads = 0
@@ -956,6 +957,7 @@ export class ApiModel implements Model {
             let started = false
             let newCollapse: string[] | undefined
             let compacted = false
+            let projected=false
             let sent: ReturnType<ApiModel['body']> | undefined
             const infer = async () => {
               // Only the admitted inference counts. Budget previews and candidate projections are not requests.
@@ -1023,6 +1025,13 @@ export class ApiModel implements Model {
               started = true
               r.onUsage?.({ id: usageId, ...(requestInputTokens !== undefined && { requestInputTokens }) })
               sent = admitted
+              if(!wakeAccepted && r.onWakeInput && this.definition.kind!=='gemini') {
+                const messages='input' in admitted ? admitted.input : admitted.messages
+                const present=Array.isArray(messages) && messages.some(m=>m.role==='user' &&
+                  (m.content===r.input || (Array.isArray(m.content) && m.content.some((part:{text?:string})=>part.text===r.input))))
+                projected=present
+                if(present) r.onWakeInput(usageId,false)
+              }
               const output = request.onOutput
               if (!output || !onText) return this.infer(t, request, admitted, activeSignal, usageId)
               return this.infer(t, { ...request, onOutput(event) {
@@ -1043,6 +1052,10 @@ export class ApiModel implements Model {
               return infer()
             })
             const seen = new Set<string>()
+            if(projected) {
+              wakeAccepted=true
+              r.onWakeInput?.(usageId,true)
+            }
             const usage = accepted.usage
             if (r.directTurn && !r.ephemeral) {
               // Like Codex TokenUsage::non_cached_input. Unknown cache usage is

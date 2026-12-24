@@ -2,6 +2,7 @@ import { checkCommand, type Restriction } from './direct-execution-policy.ts'
 import type { LatexJob } from './latex-command.ts'
 import type { GitIdentitySource } from './git-identity.ts'
 import { currentToolName } from './tool-names.ts'
+import { publishWake, type WakeDelivery } from './direct-wake.ts'
 import { stableDigest } from './sources.ts'
 import type {ConnectorAccess} from './direct-mcp.ts'
 import type {PinnedRead} from './connector-read-grants.ts'
@@ -69,6 +70,7 @@ export interface WorkItem extends WorkOwner {
   startedAt?: number
   endedAt?: number
   collectedAt?: number
+  wakeDelivery?: WakeDelivery
   dependencies?: string[]
   timelineTitle?: string
   assistantName?: string
@@ -399,7 +401,10 @@ export class WorkManager {
    }).then(result=>{
     const latest=this.store.get<WorkItem>('work',item.id)!
     if(terminal(latest)||this.stopping)return
-    this.put({...latest,state:'completed',endedAt:Date.now(),threadId:result.threadId,result:result.result,...(result.fileProposals?.length?{fileProposals:result.fileProposals}:{})})
+    this.store.atomic(()=>{
+      if(isDirectWork(latest.ticketId))publishWake(this.store,latest.assignmentId,latest.id,latest.id)
+      this.put({...latest,state:'completed',endedAt:Date.now(),threadId:result.threadId,result:result.result,...(result.fileProposals?.length?{fileProposals:result.fileProposals}:{})})
+    })
    }).catch(error=>{
     const latest=this.store.get<WorkItem>('work',item.id)!
     if(!terminal(latest))this.put({...latest,state:controller.signal.aborted?'cancelled':'failed',endedAt:Date.now(),error:String(error).slice(0,1000),
@@ -488,7 +493,7 @@ export class WorkManager {
    }finally{closeSync(fd)}
   }
   const output=textPage(window,0,limit).text,next=offset+output.length
-  const {objectiveId,objectiveScope,objectiveTodoScope,reserveForHandoff,objectiveBudget,handoffSources,reportCheckpoints,patchRoots,contendedRoots,reviewBasis,shellTool,fileProposals,executionPrompt,appEvidence,messageReceipts,toolDigest,assistantParentId,assistantName,userStopped,startedAt,collectedAt,dependencies,parentDecisions,timelineTitle,timelineStages,creationGroup,...publicItem}=item
+  const {objectiveId,objectiveScope,objectiveTodoScope,reserveForHandoff,objectiveBudget,handoffSources,reportCheckpoints,patchRoots,contendedRoots,reviewBasis,shellTool,fileProposals,executionPrompt,appEvidence,messageReceipts,toolDigest,assistantParentId,assistantName,userStopped,startedAt,collectedAt,wakeDelivery,dependencies,parentDecisions,timelineTitle,timelineStages,creationGroup,...publicItem}=item
   return {...publicItem,output,outputOffset:offset,nextOffset:next<characters?next:null,outputCharacters:characters,resource:'job/'+item.id}
  }
  read(owner:WorkOwner,id:string,offset=0,limit=resourcePage.defaultCharacters){return this.view(this.own(owner,id),offset,limit)}

@@ -129,6 +129,8 @@ export interface ModelRequest {
   workerCheckpointReady?:()=>boolean
   /** The provider accepted a real task inference containing these inputs. */
   workerInputAccepted?:()=>void
+  /** Direct wake only. Exact user input survived final API projection; separate response acknowledgement. */
+  onWakeInput?:(step:string,accepted:boolean)=>void
   /** A snapshot of the host attempt at an inference or tool boundary. */
   workerInputState?:()=>{attemptId:string;dataRevision:number|null;current:boolean}
   harnessCheckpointed?:()=>boolean

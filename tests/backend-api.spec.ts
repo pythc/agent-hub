@@ -1631,3 +1631,17 @@ it.each(['resume','changed','full','off','oversized'])('uses only eligible idle 
  expect(JSON.stringify(messages).includes('original task')).toBe(mode!=='resume')
  await api.backgroundCompactions.close()
 })
+
+it('confirms only exact wake input present in an admitted API request',async()=>{
+ const wire=await server(()=>output('openai-responses','done'))
+ const model=new ApiModel('test',definition('openai-responses',wire.url),memory(),15000)
+ const events:[string,boolean][]=[]
+ const input=JSON.stringify({completed:[{id:'receipt',result:{report:'witness'}}]})
+ const run=(extra:Partial<ModelRequest>)=>model.run(request({schema:{},directTurn:true,input,
+   onWakeInput:(id,ok)=>events.push([id,ok]),...extra}))
+ await run({promptMessages:[{role:'user',content:'no receipt'}]})
+ expect(events).toEqual([])
+ const result=await run({})
+ expect(events).toEqual([[result.turnId+':0',false],[result.turnId+':0',true]])
+ expect(wire.requests[1].body.input.some((m:any)=>m.content===input)).toBe(true)
+})

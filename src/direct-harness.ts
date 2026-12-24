@@ -48,6 +48,7 @@ import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
 import type { ModelRequest, ModelResult, ToolSpec } from './model.ts'
 import type { SourceConfig } from './config.ts'
 import { AssistantPartialFailure, directHostCommandsAllowed, jobInput, type WorkItem, type WorkOwner } from './work.ts'
+import { pendingWake, publishWake, recordWake, runWake } from './direct-wake.ts'
 import { ParentDecisions } from './direct-parent-decisions.ts'
 import { assignmentSource, consumeReports, wakeReceipt, assistantReport, dispatchGuidance, needsParent, reportGuidance, reportPreview, savedReportsText, type AssistantReport } from './direct-coordination.ts'
 import { ApiFailure, ApiNetworkFailure } from './backends/api-failure.ts'
@@ -330,7 +331,7 @@ function retainedAssistantReport(job: Pick<WorkItem,'state'|'result'>) {
 }
 
 function assistantResultPage(result: unknown, id: string, full: boolean, offset: number, limit: number,
-  reader?: 'job_control' | 'resource_read', checkpoints?: WorkItem['reportCheckpoints']) {
+  reader?: 'job_control' | 'resource_read', checkpoints?: WorkItem['reportCheckpoints'], wake=false) {
   if (!isAssistantResult(result)) return result
   const workspace='workspace' in result ? result.workspace as Partial<ReturnType<typeof delivery>>|undefined : undefined
   const projected=!full && workspace?.changeSetId===id ? {...result,workspace:{changeSetId:id,checkpoint:workspace.checkpoint,changes:workspace.changes}} : result
@@ -344,7 +345,7 @@ function assistantResultPage(result: unknown, id: string, full: boolean, offset:
       ? { tool: reader, arguments: { action: 'read', id, offset: 0, limit: 1200 } }
       : undefined
   return {
-    ...reportPreview(result.report, reader, checkpoints?.at(-1)),
+    ...reportPreview(result.report, reader, checkpoints?.at(-1),wake?{id,highlight:result.highlight}:undefined),
     proposedEditCount: result.proposedEdits.length,
     ...('workspace' in projected && {workspace:projected.workspace}),
     ...(result.attention && { attention: result.attention }),
@@ -415,6 +416,7 @@ export interface DirectAssistant {
   endedAt?: number
   collectedAt?: number
   collected?: true
+  wakeDelivery?: WorkItem['wakeDelivery']
   dependencies?: string[]
   waitingFor?: string[]
   peerEvents?: AssistantPeerEvent[]
@@ -905,7 +907,7 @@ export class DirectHarness {
         json_extract(body,'$.assistantParentId') AS parentIdentity, json_extract(body,'$.depth') AS ownerDepth,
         json_extract(body,'$.createdAt') AS createdAt, json_extract(body,'$.startedAt') AS startedAt,
         json_extract(body,'$.endedAt') AS endedAt, json_extract(body,'$.collectedAt') AS collectedAt,
-        json_extract(body,'$.notify') AS notify, json_extract(body,'$.dependencies') AS dependencies, json_extract(body,'$.creationGroup') AS creationGroup,
+        json_extract(body,'$.wakeDelivery') AS wakeDelivery, json_extract(body,'$.notify') AS notify, json_extract(body,'$.dependencies') AS dependencies, json_extract(body,'$.creationGroup') AS creationGroup,
         json_extract(body,'$.assistantName') AS name, json_extract(body,'$.timelineTitle') AS title, json_extract(body,'$.timelineStages') AS stages,
         json_extract(body,'$.prompt') ->> '$.task' AS task, json_extract(body,'$.prompt') ->> '$.template.id' AS template,
         json_extract(body,'$.stageReview') AS stageReview,
@@ -927,6 +929,7 @@ export class DirectHarness {
         endedAt: row.endedAt == null ? undefined : Number(row.endedAt),
         collectedAt: row.collectedAt == null ? undefined : Number(row.collectedAt),
         collected: row.notify === 'collected' ? true : undefined,
+        ...(typeof row.wakeDelivery==='string' && {wakeDelivery:JSON.parse(row.wakeDelivery)}),
         dependencies: typeof row.dependencies === 'string' ? JSON.parse(row.dependencies) as string[] : undefined,
         ...(typeof row.name === 'string' && {name:row.name}),
         title: typeof row.title === 'string' ? row.title : undefined,
@@ -1467,7 +1470,7 @@ export class DirectHarness {
     this.assert(owner,signal)
     return reports
   }
-  private receipt(owner: WorkOwner, job: ReturnType<Runtime['work']['read']>, mode?: CommandOutputMode, offset = 0, limit = 1200) {
+  private receipt(owner: WorkOwner, job: ReturnType<Runtime['work']['read']>, mode?: CommandOutputMode, offset = 0, limit = 1200, wake=false) {
     const stored=job.kind==='agent' ? this.host.store.get<WorkItem>('work',job.id) : undefined
     const identity=stored?.assistantId
     const view = job.kind === 'shell' ? ownedCommandReceipt(this.host.work, owner, job, mode) : job
@@ -1494,7 +1497,7 @@ export class DirectHarness {
       } else if (saved && !result && view.state==='failed' && reader) {
         result = {report:saved,partialRecovery:true,proposedEdits:[]}
       }
-      result = assistantResultPage(result, job.id, mode === 'full', offset, limit, reader, stored?.reportCheckpoints)
+      result = assistantResultPage(result, job.id, mode === 'full', offset, limit, reader, stored?.reportCheckpoints,wake)
       if (reader && stored?.objectiveId && ['completed','failed','interrupted'].includes(stored.state) && saved)
         handoff={resource:'job/'+stored.id+'/report',remainingSteps:this.objectives.state(stored)?.remaining}
     }
@@ -1556,12 +1559,15 @@ export class DirectHarness {
     const completed = await this.receiveAppEvidence(owner, signal, () => Promise.all(delivered.map(async report => {
       const job = this.host.work.read(owner, String(report.taskId))
       await this.authorizeAssistantOutput(owner, job)
-      const receipt=this.receipt(owner,job)
+      const receipt=this.receipt(owner,job,undefined,0,1200,wake)
       if (!wake) return receipt
       return {source:active.assignments.get(job.id),...wakeReceipt(receipt)}
     })))
     this.assert(owner, signal)
-    active.team.observed(parent, reports)
+    this.host.store.atomic(()=>{
+      active.team.observed(parent, reports)
+      if(wake) recordWake(this.host.store,owner,completed)
+    })
     return completed
   }
   private async joinWork(owner: WorkOwner, active: Active, jobs:ReadonlySet<string>, signal: AbortSignal) {
@@ -1593,7 +1599,16 @@ export class DirectHarness {
   }
   private retainedRoster(session:string) {
     const agents=this.sessions.recent(session)
-    return agents.length ? {assistants:agents} : undefined
+    // Only a status hint for already visible sessions, never transfer old report
+    // text or grant the new turn access to the previous owner's jobs.
+    return agents.length ? {assistants:agents.map(agent=>{
+      const item=this.sessions.latest(session,agent.id)
+      if(!item?.wakeDelivery || item.wakeDelivery.publication || item.agentId ||
+         !this.retainedAssistantId(session,item.id) ||
+         !pendingWake(this.host.store,item,item))return agent
+      const state=this.host.store.db.prepare('SELECT state FROM jobs WHERE id=?').get(item.ticketId)?.state
+      return state==='failed' || state==='uncertain' ? {...agent,parentReply:'unconfirmed'} : agent
+    })} : undefined
   }
   private async authorizePeer(owner:WorkOwner,room:PeerTeam,letter:Pick<PeerLetter,'from'|'to'|'sourceActivation'|'question'>,signal:AbortSignal) {
     this.assert(owner,signal)
@@ -2892,7 +2907,8 @@ export class DirectHarness {
           const decisions=await this.takeDecisions(processOwner,signal)
           const update=decisions.length ? {completed,decisions,task:'Answer waiting children with assistant_message using decisionId and message only.'+(completed.length ? ' '+consumeReports : '')}
             : {completed,task:consumeReports}
-          result=await this.peerTurn({...followup,input:JSON.stringify(update)},inbox,true)
+          result=await runWake(this.host.store,processOwner,completed,{...followup,input:JSON.stringify(update)},
+            next=>this.peerTurn(next,inbox,true))
           continue
         }
         if(room.pending(identity).length){
@@ -3883,8 +3899,13 @@ export class DirectHarness {
         settled.teamDelivery={id:reply.id,manifest:reply.manifest,reports:session.evidence().map(job=>[job.id,stableDigest(job.result)])}
       }
       store.put('chat-run', id, settled)
-      if(this.host.chat.personalGoals.shouldReply(settled))this.host.chat.reply(replyJob(id, settled.directReplyIndex), id, this.host.chat.personalGoals.replyText(settled,text))
       const replyId='reply:'+replyJob(id,settled.directReplyIndex)
+      if(this.host.chat.personalGoals.shouldReply(settled)){
+        const body=this.host.chat.personalGoals.replyText(settled,text)
+        this.host.chat.reply(replyJob(id, settled.directReplyIndex), id, body)
+        if(body.trim() && store.get<ChatMessage>('chat-message',replyId)?.status==='complete')
+          publishWake(store,id,undefined,replyId)
+      }
       const goals=this.host.chat.personalGoals.settle(settled,replyId)
       this.host.chat.roppos.memory.experience.settle(settled,replyId,goals??[])
       this.host.chat.roppos.complete(settled,text)
@@ -4213,6 +4234,8 @@ export class DirectHarness {
         outputJob=store.atomic(()=>{
           const current=store.get<ChatRun>('chat-run',id)!
           this.host.chat.reply(outputJob,id,text)
+          if(turnEnded && text.trim() && store.get<ChatMessage>('chat-message','reply:'+outputJob)?.status==='complete')
+            publishWake(store,id,undefined,'reply:'+outputJob)
           this.host.chat.endOutput(outputJob)
           const next=(current.directReplyIndex??0)+1
           store.put('chat-run',id,{...current,directReplyIndex:next,
@@ -4225,9 +4248,24 @@ export class DirectHarness {
       const suggestedRead=appSession?.size && this.toolAllowed(owner,'connector_tool_call')
         ? appSession.suggest(message.text) : undefined
       const pendingIntegration=this.workspaces.manager.get(conversation.id)?.publication?.target
+      // Recovery is admitted by the existing checkpoint/authority checks only.
+      // Reconstruct current authorized receipts. Never replay tools or another run's output.
+      const recovered=[]
+      if(run.directCheckpoint?.retried && run.allowSubagents && !roomTurn && !invalidated){
+        for(const item of this.host.work.list(owner.ticketId)){
+          if(!pendingWake(store,item,owner) || this.host.memory.cleanup.blocked('work',item.id,item))continue
+          await this.authorizeAssistantOutput(owner,item)
+          grant()
+          const current=this.host.work.agentItem(owner,item.id)
+          if(!pendingWake(store,current,owner))continue
+          const receipt=this.receipt(owner,this.host.work.read(owner,item.id),undefined,0,1200,true)
+          recovered.push({source:assignmentSource(current,''),...wakeReceipt(receipt)})
+        }
+      }
       const optionalMethods=canDevelop?memory.experience.methodHints(conversation):undefined
       const payload = {
         message: message.text,
+        ...(recovered.length && {completed:recovered,retainedReports:consumeReports}),
         optionalMethods,
         privateExperience:canStudy?memory.experience.begin(conversation,run,optionalMethods):undefined,
         personalGoals:goalEnabled?this.host.chat.personalGoals.context(conversation,run):undefined,
@@ -4599,7 +4637,7 @@ export class DirectHarness {
           this.host.chat.changed(conversationId)
         }
       }
-      let result = await inferLead(this.teamRequest(request))
+      let result = await runWake(store,owner,recovered,this.teamRequest(request),inferLead)
       let corrections = 0
       while (active.team.pending(id).length || active.commands.size || stages?.pending()) {
         if(!active.commands.size)await this.finishPeerWakes(owner,active,signal)
@@ -4686,7 +4724,8 @@ export class DirectHarness {
           ...(commands.length ? { commands, priorResponse:result.text.slice(-1000),
             continuation:'Check the completed jobs against the prior response. Reuse delivered work. Report new outcomes or corrections and avoid replaying unchanged work.' } : {})
         }
-        result = await inferLead({ ...this.teamRequest(request), contextId:binding.contextId, threadId: result.threadId, input: JSON.stringify(update) })
+        result = await runWake(store,owner,completed,
+          { ...this.teamRequest(request), contextId:binding.contextId, threadId: result.threadId, input: JSON.stringify(update) }, inferLead)
       }
       grant()
       const prepared=active.session && !ledger?.stopped && !stages?.pending()
