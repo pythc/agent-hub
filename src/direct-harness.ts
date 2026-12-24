@@ -48,6 +48,7 @@ import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
 import type { ModelRequest, ModelResult, ToolSpec } from './model.ts'
 import type { SourceConfig } from './config.ts'
 import { AssistantPartialFailure, directHostCommandsAllowed, jobInput, type WorkItem, type WorkOwner } from './work.ts'
+import { ParentDecisions } from './direct-parent-decisions.ts'
 import { assistantReport, dispatchGuidance, needsParent, reportGuidance, reportPreview, savedReportsText, type AssistantReport } from './direct-coordination.ts'
 import { ApiFailure, ApiNetworkFailure } from './backends/api-failure.ts'
 import { assistantActivity, shortAssistantTitle, type AssistantPeerEvent, type AssistantStage } from './assistant-timeline.ts'
@@ -301,7 +302,8 @@ type ChildInput = {
   connectorReads?: PinnedRead[]
   implicitWeb?: true
   browser?: true
-  upstream?: { taskId: string; report: string; delivery?:ReturnType<typeof delivery> }[]
+  afterReports?: 'paged'
+  upstream?: { taskId: string; report: string; revision?: string; reportCharacters?: number; delivery?:ReturnType<typeof delivery> }[]
   template?: AssistantRole
   toolLimit?: string[]
   model?: string
@@ -385,6 +387,7 @@ type Active = {
   peers: PeerTeam
   peerWakes: Set<string>
   team: TaskTeam
+  decisions: ParentDecisions
   commands: Map<string, CommandOutputMode | undefined>
   wakeJobs: Set<string>
   parked?: { resume?: () => void }
@@ -1252,12 +1255,63 @@ export class DirectHarness {
     } else {
       const recipient=owner.agentId && this.host.store.get<WorkItem>('work',owner.agentId)
       if (!recipient) throw Error('Assistant report is outside this assignment')
+      const input=this.actors.get(recipient.id)?.input
+      const edge=input?.afterReports==='paged' && recipient.dependencies?.includes(id)
+        ? input.upstream?.find(row=>row.taskId===id) : undefined
+      if(edge?.revision) {
+        this.dependencyReport(owner,recipient,job,edge.revision)
+        await this.authorizeAssistantOutput(owner,job)
+        this.assert(owner,signal)
+        const current=this.host.store.get<WorkItem>('work',recipient.id)
+        const source=this.host.store.get<WorkItem>('work',id)
+        if(!current || !source)throw Error('Dependency report is unavailable')
+        const text=this.dependencyReport(owner,current,source,edge.revision)
+        return response({resource,revision:edge.revision,...textPage(text,offset,limit)})
+      }
       await this.authorizeHandoff(owner,job,recipient,signal)
     }
     this.assert(owner, signal)
     const text=savedWorkReport(job)
     if (!text) throw Error('No saved assistant report is available for this job')
     return response({ resource, ...textPage(text, offset, limit) })
+  }
+  // The grant covers only the exact terminal report for this declared edge.
+  // Never use it to read checkpoints, original tool results or a later activation.
+  private dependencyReport(owner:WorkOwner, reader:WorkItem, source:WorkItem, revision:string) {
+    const run=this.context(owner.assignmentId).run
+    if (!owner.agentId || reader.id!==owner.agentId || reader.state!=='running' || reader.userStopped ||
+        !reader.dependencies?.includes(source.id) || !reader.creationGroup || reader.creationGroup!==source.creationGroup ||
+        reader.assignmentId!==run.id || source.assignmentId!==run.id || reader.agentId!==source.agentId ||
+        reader.ticketId!==source.ticketId || source.ticketId!==owner.ticketId || source.userStopped ||
+        source.state!=='completed' || !isAssistantResult(source.result) || stableDigest(source.result.report)!==revision ||
+        run.cancelled || run.cancelRequested || this.host.memory.cleanup.blocked('work',source.id,source) ||
+        this.host.memory.cleanup.blocked('work',reader.id,reader) || this.host.memory.cleanup.blocked('chat-run',run.id,run))
+      throw Error('Dependency report changed or is unavailable')
+    const input=JSON.parse(reader.executionPrompt!) as ChildInput
+    if(input.binding!==this.assistantBinding(owner) || input.afterReports!=='paged' ||
+        !input.upstream?.some(row=>row.taskId===source.id && row.revision===revision))
+      throw Error('Dependency report is outside this assignment')
+    assertPeerGrants(source,reader,'resource_read')
+    return source.result.report
+  }
+  private dependencyInputs(owner:WorkOwner, reader:WorkItem, input:ChildInput, tools:Set<string>) {
+    return input.upstream?.map(row=>{
+      if(!row.revision || row.reportCharacters===undefined) return {...row,partial:true}
+      let paged=false
+      if(input.afterReports==='paged' && tools.has('resource_read')){
+        const source=this.host.store.get<WorkItem>('work',row.taskId)
+        if(source)try{
+          this.dependencyReport(owner,reader,source,row.revision)
+          paged=true
+        }catch{ /* Keep only the original authorized excerpt. */ }
+      }
+      const report=paged ? textPage(row.report,0,400).text : row.report
+      const partial=report.length<row.reportCharacters
+      return {...row, report, partial, offsetUnit:'utf16', ...(partial && (paged ? {
+        nextReportOffset:report.length,
+        readResult:{tool:'resource_read', arguments:{resource:'job/'+row.taskId+'/report',offset:report.length}}
+      } : {notice:'Excerpt only. If missing details matter, ask the parent to verify or state the gap.'}))}
+    })
   }
   private async authorizeHandoff(owner:WorkOwner, source:WorkItem, recipient:WorkItem, signal:AbortSignal) {
     const verify=()=>{
@@ -1488,13 +1542,14 @@ export class DirectHarness {
     const parent=owner.agentId ?? owner.assignmentId, pending=active.team.pending(parent)
     if (!pending.length || !pending.every(id=>active.peerWakes.has(id))) return
     // Join retained jobs before closing the assignment. Only blockers and deliverables need the parent model.
-    const reports=await active.team.wait(parent,pending,false,signal)
+    const reports=await active.team.waitGroups(parent,[pending],signal,undefined,()=>active.decisions.pending(parent).length>0)
     active.team.observed(parent,reports.filter(report=>this.peerOnlyReceipt(active,String(report.taskId))))
   }
   private async collectAssistants(owner: WorkOwner, batches: string[][], signal: AbortSignal, active: Active) {
     const parent=owner.agentId ?? owner.assignmentId
     const reports = await active.team.waitGroups(parent, batches, signal,
-      active.adaptive ? report => report.urgent === true : undefined)
+      active.adaptive ? report => report.urgent === true : undefined,
+      ()=>active.decisions.pending(parent).length>0)
     this.assert(owner, signal)
     const delivered = reports.filter(report=>!this.peerOnlyReceipt(active,String(report.taskId)))
     const completed = await this.receiveAppEvidence(owner, signal, () => Promise.all(delivered.map(async report => {
@@ -1519,12 +1574,12 @@ export class DirectHarness {
       return commands
     }
     if (!active.adaptive) {
-      const [completed, commands] = await Promise.all([this.collectAssistants(owner, [ids], signal, active), collectCommands()])
-      return { completed, commands }
+      const completed=await this.collectAssistants(owner,[ids],signal,active)
+      return { completed, commands:active.decisions.pending(owner.assignmentId).length ? [] : await collectCommands() }
     }
     const batches=active.team.pendingGroups(owner.assignmentId).map(batch=>batch.filter(id=>jobs.has(id)))
     const completed = await this.collectAssistants(owner, batches, signal, active)
-    const actNow = completed.some(needsParent) || (completed.length > 0 && active.team.pending(owner.assignmentId).length > 0)
+    const actNow = active.decisions.pending(owner.assignmentId).length>0 || completed.some(needsParent) || (completed.length > 0 && active.team.pending(owner.assignmentId).length > 0)
     return { completed, commands: actNow ? [] : await collectCommands() }
   }
   retainedAssistantId(session:string,id:string) {
@@ -1667,12 +1722,50 @@ export class DirectHarness {
     }
   }
 
+  private async checkDecision(owner:WorkOwner,id:string,signal:AbortSignal) {
+    const verify=()=>{
+      this.assert(owner,signal)
+      const active=this.active.get(owner.assignmentId)!
+      const actor=this.actors.get(id)
+      const job=this.host.work.agentItem(owner,id)
+      const {run}=this.context(owner.assignmentId)
+      if (run.cancelled || run.cancelRequested || !run.allowSubagents ||
+          (owner.agentId && !this.actors.get(owner.agentId)?.tools.includes('assistant_message')) ||
+          !active.team.owns(owner.agentId??owner.assignmentId,id) || !actor ||
+          job.state!=='running' || job.userStopped || actor.input.binding!==this.assistantBinding(owner) ||
+          !actor.tools.includes('assistant_message') || !this.toolAllowed(owner,'assistant_message') ||
+          !this.toolAllowed(actor.owner,'assistant_message') ||
+          this.host.memory.cleanup.blocked('work',job.id,job))
+        throw Error('Decision is no longer available to this parent')
+      return job
+    }
+    await this.authorizeAssistantOutput(owner,verify())
+    verify()
+  }
+  private async takeDecisions(owner:WorkOwner,signal:AbortSignal){
+    const active=this.active.get(owner.assignmentId)!
+    return active.decisions.take(owner.agentId??owner.assignmentId,id=>this.checkDecision(owner,id,signal))
+  }
   private async messageAssistant(owner:WorkOwner,args:unknown,signal:AbortSignal,callId:string,peerWake=false) {
     this.assert(owner,signal)
     const input=messageInput.parse(args)
     const {run,conversation}=this.context(owner.assignmentId)
     if(!run.allowSubagents || !this.toolAllowed(owner,'assistant_message'))throw Error('Messaging is unavailable on this turn')
     const parent=owner.agentId && this.host.store.get<WorkItem>('work',owner.agentId)
+    const decisions=this.active.get(run.id)!.decisions
+    if(input.askParent){
+      if(!parent || !owner.agentId)throw Error('Only a child can ask its parent')
+      const supervisor=parent.agentId ? this.actors.get(parent.agentId)?.owner : this.active.get(run.id)?.owner
+      if(!supervisor)throw Error('No active parent')
+      await this.checkDecision(supervisor,owner.agentId,signal)
+      const outcome=await decisions.ask(parent.agentId??run.id,owner.agentId,callId,input.message,signal)
+      this.assert(owner,signal)
+      return response(outcome)
+    }
+    if(input.decisionId!==undefined){
+      await decisions.reply(owner.agentId??run.id,input.decisionId,input.message,id=>this.checkDecision(owner,id,signal))
+      return response({delivered:true,decisionId:input.decisionId})
+    }
     // Only infer a plain send to an exact sibling ID. Listing and child resumes stay explicit.
     const peers=this.active.get(run.id)!.peers
     const sender=parent ? peers.member(assistantIdentity(parent)) : undefined
@@ -2129,6 +2222,7 @@ export class DirectHarness {
         ...(task.restrictions && {restrictions:task.restrictions}),
         ...(task.browser && (!toolLimit || toolLimit.includes(directBrowserTool.name)) && {browser:true as const}),
         task: task.task, toolLimit, backendId, model, effort, reasoningControl,
+        ...(task.afterReports && task.after?.length && {afterReports:task.afterReports}),
         ...(task.continueFrom && {handoffFrom:task.continueFrom}),
         ...(childNode && parentPath && {teamPath:[...parentPath,childNode.id]}),
         binding:this.assistantBinding(owner),
@@ -2178,6 +2272,7 @@ export class DirectHarness {
           ...(child.profile ? [child.profile.version] : []),
           ...(child.localFileAccess ? ['local-file-access'] : []),
           child.template?.digest, child.backendId, child.forkThread, child.model, child.effort, ...(child.reasoningControl===undefined?[]:[child.reasoningControl]), child.toolLimit,
+          ...(child.afterReports ? ['after-reports',child.afterReports] : []),
           ...(child.browser?['ego-browser']:[]),
           ...(child.connectorReads ? [child.connectorReads] : []),
           ...(child.implicitWeb ? ['implicit-web'] : []),
@@ -2287,6 +2382,12 @@ export class DirectHarness {
     const jobs = ids.map(id => ({id, state: this.host.work.agentItem(owner,id).state}))
     if (detached) return response(jobs)
     const completed = await this.collectAssistants(owner, [ids], signal, active)
+    const decisions=await this.takeDecisions(owner,signal)
+    if(decisions.length){
+      const done=new Set(completed.map(row=>row.id))
+      return response([...completed,...jobs.filter(job=>!done.has(job.id)).map(job=>({...job,pending:true})),
+        ...decisions.map(decision=>({parentDecision:decision,reply:'Use assistant_message with decisionId and message only. The child is waiting.'}))])
+    }
     if (!active.adaptive) return response(completed)
     const byId = new Map(completed.map(job => [job.id, job]))
     const requested = new Set(ids)
@@ -2314,6 +2415,7 @@ export class DirectHarness {
       this.assert(owner, signal)
       const record=input.project && this.workspaces.manager.get(item.id)
       if (isAssistantResult(item.result)) upstream.push({taskId: item.id, report: textPage(item.result.report, 0, 2048).text,
+        revision:stableDigest(item.result.report), reportCharacters:item.result.report.length,
         ...(record && record.submitted && {delivery:delivery(record)})})
       if(input.project && this.workspaces.manager.get(item.id)?.submitted){
         projectChanges.push(item.id)
@@ -2617,7 +2719,7 @@ export class DirectHarness {
           ...(writable && {privateWritableWorkspace:true}),
           ...(shared && {sharedWord:shared.path}),
           roleGuidance: member ? undefined : input.template?.instructions,
-          ...(input.upstream && {upstream: input.upstream}),
+          ...(input.upstream && {upstream:this.dependencyInputs(processOwner,item,input,allowedTools)}),
           ...(readManifest.length && {assignedReads:readManifest}),
           files: assistantFileManifest(input.materials, input.proposeEdits || !!input.adaptive)
         }),
@@ -2775,7 +2877,10 @@ export class DirectHarness {
         await this.finishPeerWakes(processOwner,team,signal)
         if(team.team.pending(item.id).length){
           const completed=await this.collectAssistants(processOwner,team.team.pendingGroups(item.id),signal,team)
-          result=await this.peerTurn({...followup,input:JSON.stringify({completed,task:'Conclude your original assignment using these child reports.'})},inbox,true)
+          const decisions=await this.takeDecisions(processOwner,signal)
+          const update=decisions.length ? {completed,decisions,task:'Answer waiting children with assistant_message using decisionId and message only.'}
+            : {completed,task:'Conclude your original assignment using these child reports.'}
+          result=await this.peerTurn({...followup,input:JSON.stringify(update)},inbox,true)
           continue
         }
         if(room.pending(identity).length){
@@ -3833,6 +3938,12 @@ export class DirectHarness {
       conversationId,
       controller,
       finished,
+      decisions:new ParentDecisions(()=>active.team.changed(),record=>{
+        const item=this.host.store.get<WorkItem>('work',record.taskId)
+        if(item?.assignmentId!==id || this.host.memory.cleanup.blocked('work',item.id,item))
+          throw Error('Decision record is unavailable')
+        this.host.store.put('work',item.id,{...item,parentDecisions:{...item.parentDecisions,[record.decisionId]:record}})
+      }),
       team: new TaskTeam({
         report: taskId => {
           const item=this.host.store.get<WorkItem>('work',taskId)
@@ -4542,10 +4653,16 @@ export class DirectHarness {
           binding={...resuming}
         }
         grant()
+        const decisions=await this.takeDecisions(owner,signal)
         const update = {
-          ...(park && {backgroundCompletion:{runId:id,request:message.text.slice(0,1024),
+          ...(park && decisions.length>0 && {backgroundDecision:{runId:id,request:message.text.slice(0,1024),
+            instruction:'Resolve the pending question for this earlier request. Treat any more recent user messages as separate turns.'}}),
+          ...(park && !decisions.length && {backgroundCompletion:{runId:id,request:message.text.slice(0,1024),
             instruction:'Report the background result for this earlier request. Treat any more recent user messages as separate turns.'}}),
-          message: active.team.pending(id).length || active.commands.size
+          ...(decisions.length && {decisions}),
+          message: decisions.length
+            ? 'A running child needs a decision. Use assistant_message with decisionId and message only to answer. A decision does not grant permissions.'
+            : active.team.pending(id).length || active.commands.size
             ? 'New assistant evidence is ready. Review the reports and act on any blocker or changed dependency. Other jobs are still pending.'
             : commands.length
             ? 'The background work finished. Check command exit codes and any assistant reports before completing the request.'

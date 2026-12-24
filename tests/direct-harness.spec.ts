@@ -8833,3 +8833,182 @@ it.each([
       .runId,
   )
 })
+
+it('P0 exposes a versioned dependency page only on a granted edge and preserves the original report', async () => {
+  const text = 'x'.repeat(399) + '😀' + 'a'.repeat(2000) + 'FINAL'
+  const seen: string[] = []
+  const f = fixture(async (r) => {
+    const i = JSON.parse(r.input)
+    if (r.role !== 'subagent') {
+      await use(r, 'direct_delegate', {
+        tasks: [
+          { key: 'src', task: 'source', files: [] },
+          { task: 'paged', files: [], after: ['src'], afterReports: 'paged' },
+          { task: 'excerpt', files: [], after: ['src'] },
+          { task: 'no reader', files: [], after: ['src'], afterReports: 'paged', tools: ['assistant_progress'] },
+        ],
+      })
+      return 'done'
+    }
+    if (i.task === 'source') return text
+    const u = i.upstream[0]
+    expect(u).toMatchObject({ partial: true, reportCharacters: text.length, offsetUnit: 'utf16' })
+    if (i.task === 'paged') {
+      expect(u.report).toHaveLength(399)
+      const page = await use(r, 'resource_read', u.readResult.arguments)
+      expect(page.revision).toBe(u.revision)
+      expect(u.report + page.text).toBe(text)
+    } else {
+      expect(u.report).toHaveLength(2048)
+      expect(u.readResult).toBeUndefined()
+      if (i.task === 'excerpt') {
+        const read = await r.onTool!('resource_read', { resource: 'job/' + u.taskId + '/report' }, randomUUID())
+        expect(read.success).toBe(false)
+      }
+    }
+    seen.push(i.task)
+    return 'done'
+  }, adaptive)
+  await f.settle(f.send('Check the report', true))
+  expect(seen.sort()).toEqual(['excerpt', 'no reader', 'paged'])
+})
+
+for (const background of [true, false])
+  it('P0 answers a running direct child once, background=' + background, async () => {
+    const events: string[] = []
+    const f = fixture(async (r) => {
+      const i = JSON.parse(r.input)
+      if (r.role === 'subagent') {
+        events.push('ask')
+        const answer = await use(r, 'assistant_message', { scope: 'parent', message: 'A or B?' })
+        expect(answer).toMatchObject({ status: 'answered', answer: 'B' })
+        events.push('answered')
+        return 'report B'
+      }
+      if (i.completed?.length) {
+        expect(i.completed[0].result.report).toBe('report B')
+        events.push('completed')
+        return 'done'
+      }
+      if (i.decisions?.length) {
+        expect(i.backgroundCompletion).toBeUndefined()
+        expect(i.completed).toEqual([])
+      }
+      let decision = i.decisions?.[0]
+      if (!decision) {
+        const jobs = await use(r, 'direct_delegate', {
+          tasks: [{ task: 'choose', files: [] }],
+          background,
+          ...(background && { wakeOnCompletion: true }),
+        })
+        if (background) return 'started'
+        decision = jobs.find((j: any) => j.parentDecision)?.parentDecision
+      }
+      expect(decision.question).toBe('A or B?')
+      events.push('decide')
+      await use(r, 'assistant_message', { decisionId: decision.decisionId, message: 'B' })
+      return 'decision sent'
+    })
+    await f.settle(f.send('Choose', true))
+    expect(events).toEqual(['ask', 'decide', 'answered', 'completed'])
+  })
+
+it('P0 routes a grandchild question to its immediate supervisor only', async () => {
+  const steps: string[] = []
+  const f = fixture(async (r) => {
+    const i = JSON.parse(r.input)
+    if (r.role !== 'subagent') {
+      const [parent] = await use(r, 'direct_delegate', { tasks: [{ task: 'parent', files: [] }] })
+      expect(parent.result.report).toBe('verified')
+      return 'done'
+    }
+    if (i.task === 'parent') {
+      await use(r, 'direct_delegate', { background: true, tasks: [{ task: 'leaf', files: [] }] })
+      return 'waiting for leaf'
+    }
+    if (i.task === 'leaf') {
+      const answer = await use(r, 'assistant_message', { scope: 'parent', message: 'option?' })
+      expect(answer.answer).toBe('right')
+      steps.push('leaf')
+      return 'resolved'
+    }
+    if (i.decisions) {
+      steps.push('supervisor')
+      await use(r, 'assistant_message', { decisionId: i.decisions[0].decisionId, message: 'right' })
+      return 'answered'
+    }
+    expect(i.completed[0].result.report).toBe('resolved')
+    return 'verified'
+  })
+  await f.settle(f.send('Nested question', true))
+  expect(steps).toEqual(['supervisor', 'leaf'])
+})
+
+it('P0 refuses stale pages and never advertises a page without matching source grants', async () => {
+  let verified = 0
+  const f = projectFixture(async (r) => {
+    const i = JSON.parse(r.input)
+    if (r.role !== 'subagent') {
+      await use(r, 'direct_delegate', {
+        tasks: [
+          { key: 'report', task: 'writer', files: ['facts.txt'] },
+          { task: 'narrow', files: [], after: ['report'], afterReports: 'paged' },
+          { task: 'wide', files: ['facts.txt'], after: ['report'], afterReports: 'paged' },
+        ],
+      })
+      return 'done'
+    }
+    if (i.task === 'writer') return 'report '.repeat(400)
+    const row = i.upstream[0]
+    if (i.task === 'narrow') {
+      expect(row.readResult).toBeUndefined()
+      expect(row.partial).toBe(true)
+    } else {
+      const old = f.h.store.get<any>('work', row.taskId)
+      f.h.store.put('work', row.taskId, { ...old, result: { ...old.result, report: 'new content' } })
+      const page = await r.onTool!('resource_read', row.readResult.arguments, randomUUID())
+      expect(page.success).toBe(false)
+      expect(JSON.stringify(page.contentItems)).not.toContain('new content')
+    }
+    verified++
+    return 'checked'
+  })
+  writeFileSync(join(f.cwd, 'facts.txt'), 'text')
+  await f.settle(f.send('version check', true))
+  expect(verified).toBe(2)
+})
+
+it('P0 keeps independent cursors for two upstream reports', async () => {
+  const reports = new Map<string, string>()
+  let joined = false
+  const f = fixture(async (r) => {
+    const i = JSON.parse(r.input)
+    if (r.role !== 'subagent') {
+      await use(r, 'direct_delegate', {
+        tasks: [
+          { key: 'a', task: 'alpha', files: [] },
+          { key: 'b', task: 'beta', files: [] },
+          { task: 'verify', files: [], after: ['a', 'b'], afterReports: 'paged' },
+        ],
+      })
+      return 'done'
+    }
+    if (i.task !== 'verify') {
+      const report = '证据'.repeat(1350) + i.task
+      reports.set(i.task, report)
+      return report
+    }
+    expect(i.upstream).toHaveLength(2)
+    const bodies = []
+    for (const u of i.upstream) {
+      const page = await use(r, 'resource_read', u.readResult.arguments)
+      expect(page.revision).toBe(u.revision)
+      bodies.push(u.report + page.text)
+    }
+    expect(bodies.sort()).toEqual([...reports.values()].sort())
+    joined = true
+    return 'checked'
+  }, adaptive)
+  await f.settle(f.send('Join two sources', true))
+  expect(joined).toBe(true)
+})

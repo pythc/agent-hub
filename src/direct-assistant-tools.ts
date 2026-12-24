@@ -33,6 +33,7 @@ export const delegateInput = z
             todoId: z.string().trim().min(1).max(64).optional().describe('Optional checklist item ID.'),
             parentTodoId: z.string().trim().min(1).max(64).optional(),
             key: z.string().trim().min(1).max(64).optional(),
+            afterReports: z.literal('paged').optional().describe('For after dependencies, offer short previews and allow this task to page the original reports within matching grants. Omit for excerpts only.'),
             after: z.array(z.string().trim().min(1).max(64)).max(maxSubagents - 1).optional(),
             connectorReads:z.array(directDelegatedRead).max(8).optional(),
             requires: z.array(z.enum(webReadTools)).min(1).max(2).optional()
@@ -63,7 +64,8 @@ export const delegateInput = z
 const messageFields = z.strictObject({
   workspaceBase:z.enum(['parent','saved']).optional().describe('Resume an integrated project child on the latest parent checkpoint (default) or its saved files.'),
   history: z.enum(['focused','full']).optional().describe('Resuming a child: focus on indexed evidence or keep full web history for close reading.'),
-  scope: z.literal('peer').optional(),
+  scope: z.enum(['peer','parent']).optional(),
+  decisionId: z.string().regex(/^[a-f0-9]{64}$/).optional().describe('Reply to a pending child decision with decisionId and message only.'),
   question: z.literal(true).optional(),
   replyTo: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   id: z.union([z.string().uuid(),z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/)]).optional(),
@@ -73,6 +75,14 @@ const messageFields = z.strictObject({
   offset: z.number().int().nonnegative().optional(),
 })
 export const messageInput=messageFields.transform((args,ctx)=>{
+  if(args.scope==='parent' || args.decisionId){
+    if(args.message && !(args.scope && args.decisionId) &&
+       Object.keys(args).every(key=>['scope','message','decisionId'].includes(key)))
+      return args.scope==='parent' ? {askParent:true as const,message:args.message}
+        : {decisionId:args.decisionId!,message:args.message}
+    ctx.addIssue({code:'custom',message:'Use scope=parent and message, or decisionId and message, without other fields.'})
+    return z.NEVER
+  }
   if (args.list && !args.workspaceBase && !args.history && !args.parentTodoId && !args.id && !args.message && !args.question && !args.replyTo) return {list:true as const,scope:args.scope,offset:args.offset ?? 0}
   if (!args.list && (!(args.history || args.workspaceBase) || !args.scope) && args.id && args.message && args.offset===undefined && ((!args.question && !args.replyTo) || args.scope==='peer' && !(args.question && args.replyTo)))
     return {id:args.id,message:args.message,workspaceBase:args.workspaceBase,history:args.history,scope:args.scope,question:args.question,replyTo:args.replyTo,parentTodoId:args.parentTodoId}
@@ -80,8 +90,8 @@ export const messageInput=messageFields.transform((args,ctx)=>{
   return z.NEVER
 })
 const standardMessage=messageFields.omit({parentTodoId:true}).extend({id:z.string().uuid().optional()})
-const rootMessage='Continue a child by id and message (send just changes or corrections). Integrated project children reuse their thread and latest parent files, unpublished work stays private. Or list your children with list=true.'
-const peerMessage='Message a teammate with scope=peer, id and message. Add question=true for an answer or replyTo for the answer to a question. list=true with scope=peer lists teammates. Omit scope for your child. A plain message to an exact active sibling ID also routes to that peer.'
+const rootMessage='To answer a decision use decisionId and message only. Continue a child by id and message (send just changes or corrections). Integrated project children reuse their thread and latest parent files, unpublished work stays private. Or list your children with list=true.'
+const peerMessage='For a necessary parent decision send scope=parent and message only. Waits up to 90s, never grants permissions. To answer a child send decisionId and message only. Message a teammate with scope=peer, id and message. Add question=true for an answer or replyTo for the answer to a question. list=true with scope=peer lists teammates. Omit scope for your child. A plain message to an exact active sibling ID also routes to that peer.'
 const teamMessage=' A direct role ID wakes its standby member. Use an instance ID for a specific child.'
 const rootOnly={scope:true,replyTo:true,question:true} as const
 export const messageTool=spec('assistant_message',rootMessage,standardMessage.omit(rootOnly))

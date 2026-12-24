@@ -100,13 +100,15 @@ export class TaskTeam {
     return this.waitGroups(owner, any ? ids.map(id => [id]) : [ids], signal)
   }
   async waitGroups(owner: string, groups: readonly (readonly string[])[], signal: AbortSignal,
-    urgent?: (report: JsonObject) => boolean) {
+    urgent?: (report: JsonObject) => boolean, interrupt?: () => boolean) {
     const requested = groups.flat()
     if (!requested.length) return []
     const ids = [...new Set(urgent ? [...requested, ...this.pending(owner)] : requested)]
     for (;;) {
       signal.throwIfAborted()
       for (const group of this.groups.values()) if (group.owner === owner && group.error) throw group.error
+      // A running child needs its parent. Never mark an in-flight job observed.
+      if (interrupt?.()) return []
       const done = ids.map(id => this.result(owner, id)).filter(report =>
         ['completed', 'cancelled', 'failed', 'interrupted'].includes(String(report.status)))
       if (urgent && done.some(urgent)) return done

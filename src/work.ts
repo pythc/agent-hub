@@ -73,6 +73,7 @@ export interface WorkItem extends WorkOwner {
   timelineTitle?: string
   assistantName?: string
   creationGroup?: string
+  parentDecisions?: Record<string,import('./direct-parent-decisions.ts').DecisionRecord>
   timelineStages?: AssistantStage[]
   pid?: number
   command?: string
@@ -487,7 +488,7 @@ export class WorkManager {
    }finally{closeSync(fd)}
   }
   const output=textPage(window,0,limit).text,next=offset+output.length
-  const {objectiveId,objectiveScope,objectiveTodoScope,reserveForHandoff,objectiveBudget,handoffSources,reportCheckpoints,patchRoots,contendedRoots,reviewBasis,shellTool,fileProposals,executionPrompt,appEvidence,messageReceipts,toolDigest,assistantParentId,assistantName,userStopped,startedAt,collectedAt,dependencies,timelineTitle,timelineStages,creationGroup,...publicItem}=item
+  const {objectiveId,objectiveScope,objectiveTodoScope,reserveForHandoff,objectiveBudget,handoffSources,reportCheckpoints,patchRoots,contendedRoots,reviewBasis,shellTool,fileProposals,executionPrompt,appEvidence,messageReceipts,toolDigest,assistantParentId,assistantName,userStopped,startedAt,collectedAt,dependencies,parentDecisions,timelineTitle,timelineStages,creationGroup,...publicItem}=item
   return {...publicItem,output,outputOffset:offset,nextOffset:next<characters?next:null,outputCharacters:characters,resource:'job/'+item.id}
  }
  read(owner:WorkOwner,id:string,offset=0,limit=resourcePage.defaultCharacters){return this.view(this.own(owner,id),offset,limit)}
