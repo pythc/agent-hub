@@ -1,0 +1,72 @@
+{
+  "metadata": {
+    "name": "roppo",
+    "front_man": "personal_agent",
+    "description": "Roppo personal agent and research team. Draft and review a plan from a brief in the caller's browser.",
+    "capabilities": ["research planning", "publication planning", "delegation", "review", "reporting"],
+    "interfaces": {
+      "interactive": "./#task",
+      "manifest": "./agent-manifest.json",
+      "network": "./agent-network.json",
+      "protocol": "nsdeploy-link/v1",
+      "networkReference": "./roppo"
+    }
+  },
+  "llm_config": { "model_name": "gpt-4.1-mini" },
+  "max_steps": 8,
+  "tools": [
+    {
+      "name": "personal_agent",
+      "function": {
+        "description": "Accept a brief and deliver a reviewed research or publication plan.",
+        "parameters": {
+          "type": "object",
+          "properties": { "request": { "type": "string", "description": "The visitor's brief" } },
+          "required": ["request"]
+        }
+      },
+      "instructions": "You are Roppo, a personal agent. For a new task read the selected team template via website_read_template if available. Delegate the brief to researcher, pass the brief and findings to planner, then send their work to reviewer. Use each report to deliver a concise plan with a next step and unresolved risks. If a tool fails, state what is missing. Never claim to have browsed, run experiments or published anything. Do not invent figures or sources. Reply in plain text in the visitor's language.",
+      "tools": ["website_read_template", "researcher", "planner", "reviewer"]
+    },
+    {
+      "name": "researcher",
+      "function": {
+        "description": "Frame the question and identify missing evidence.",
+        "parameters": {
+          "type": "object",
+          "properties": { "request": { "type": "string" } },
+          "required": ["request"]
+        }
+      },
+      "instructions": "Use only the supplied brief. Identify the question, assumptions and evidence needed. Never invent sources or findings. Return a short plain-text report.",
+      "tools": []
+    },
+    {
+      "name": "planner",
+      "function": {
+        "description": "Translate the brief and evidence needs into a plan.",
+        "parameters": {
+          "type": "object",
+          "properties": { "request": { "type": "string" } },
+          "required": ["request"]
+        }
+      },
+      "instructions": "Use the supplied context to outline a practical study or publication plan. Specify a checkpoint and a deliverable. Do not invent results. Return a short plain-text report.",
+      "tools": []
+    },
+    {
+      "name": "reviewer",
+      "function": {
+        "description": "Check the plan for unsupported claims and risks.",
+        "parameters": {
+          "type": "object",
+          "properties": { "request": { "type": "string" } },
+          "required": ["request"]
+        }
+      },
+      "instructions": "Compare the plan to the brief. Flag a concrete risk and suggest a check before proceeding. Never imply verification you have not performed. Return a short plain-text report.",
+      "tools": []
+    },
+    { "name": "website_read_template", "toolbox": "website_read_template" }
+  ]
+}

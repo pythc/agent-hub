@@ -1,0 +1,35 @@
+{
+  "brand": "Roppo",
+  "networks": [{
+    "name": "roppo",
+    "front_man": "personal_agent",
+    "hocon": "./agent-network.json",
+    "description": "Turn a research question into a study plan or a publication outline with a team of specialists.",
+    "sample_queries": ["How could we test whether offline reading helps commuters finish articles?"]
+  }],
+  "llm_router": {
+    "base_url": "browser://mock",
+    "byok_router": "https://api.openai.com/v1",
+    "mock": true
+  },
+  "allowed_peers": [],
+  "peer_policy": { "mode": "closed" },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [{ "network": "roppo", "front_man": "personal_agent", "url": "roppo" }],
+    "imports": []
+  },
+  "actions": {
+    "version": 1,
+    "module": "./templates.js",
+    "bridge": "./action-bridge.html",
+    "agentTools": ["read_template"]
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": true,
+    "direct_byok": true,
+    "public_mcp_facade": false
+  }
+}

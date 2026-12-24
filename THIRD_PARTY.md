@@ -4,6 +4,13 @@ Original Roppo code is distributed under Apache-2.0; this does not relicense
 the following components. Package versions and integrity hashes are pinned in
 `package-lock.json`. Preserve their notices when redistributing.
 
+## Open Agentic Web demo
+
+The static site build copies the [Cognizant AI Lab browser runtime](https://github.com/cognizant-ai-labs/agentic-web/tree/287d599e180256b79786e30e5a435ef6de88050e/skills/agentify-website/runtime)
+unchanged, including its Apache-2.0 license and nsDeploy provenance in
+`runtime/LICENSE.txt` and `runtime/README.md`. The demo supplies its own interface,
+read-only page action and scripted inference adapter.
+
 ## Gemini CLI
 
 The optional loop detector adapts [LoopDetectionService](https://github.com/google-gemini/gemini-cli/blob/84cf74b131c2fce9c57d6f7aa7fff2602149b146/packages/core/src/services/loopDetectionService.ts)
