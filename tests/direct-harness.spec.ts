@@ -8710,3 +8710,126 @@ it('binds a live chat correction to the current lead turn and keeps the next mes
     await expect(steer({clientMessageId:randomUUID()})).rejects.toMatchObject({code:'turn_changed'})
   } finally { unblock() }
 })
+
+it('restricts Meko to the configured team and rechecks the grant on each dispatch', async () => {
+  const meko = {
+    enabled: true,
+    owner: 'owner',
+    teamId: 'research',
+    datapackId: 'test',
+    tokenEnv: 'MEKO_TEST_TOKEN',
+  }
+  const seen: string[] = []
+  const f = fixture(
+    async (req) => {
+      if (req.tools?.some((t) => t.name === 'team_memory')) {
+        seen.push(req.role!)
+        if (req.role !== 'subagent') {
+          await use(req, 'direct_delegate', { tasks: [{ template: 'researcher', task: 'Check', files: [] }] })
+          f.h.config.execution.direct!.meko!.enabled = false
+          const result = await req.onTool!('team_memory', { action: 'save', text: 'note' }, randomUUID())
+          expect(result.success).toBe(false)
+        }
+      }
+      return 'ok'
+    },
+    { execution: { direct: { meko }, workers: [] } },
+  )
+  await f.settle(
+    f.h.chat.send(f.c.id, 'owner', { teamTemplate: researchTeam, text: 'Check', clientMessageId: randomUUID() })
+      .runId,
+  )
+  await f.settle(f.send('Again'))
+  expect(seen).toEqual(['worker', 'subagent'])
+})
+
+it('asks before saving a Meko memory and honors denial without connecting', async () => {
+  const meko = {
+    enabled: true,
+    owner: 'owner',
+    teamId: 'research',
+    datapackId: 'test',
+    tokenEnv: 'MEKO_TEST_TOKEN',
+  }
+  const f = fixture(
+    async (req) => {
+      const reply = await req.onTool!('team_memory', { action: 'save', text: 'Shared fact' }, randomUUID())
+      expect(reply).toMatchObject({ permission: 'denied' })
+      return 'Not saved'
+    },
+    { execution: { direct: { meko }, workers: [] } },
+  )
+  f.h.chat.setApprovalMode('owner', 'ask')
+  const { runId } = f.h.chat.send(f.c.id, 'owner', {
+    teamTemplate: researchTeam,
+    text: 'Save',
+    clientMessageId: randomUUID(),
+  })
+  const pending = () =>
+    f.h.permissions.forChat(f.c.id).find((a) => a.tool === 'team_memory' && a.phase === 'pending')
+  await f.wait(() => !!pending())
+  expect(pending()!.facts).toMatchObject({ datapack: 'test', text: 'Shared fact' })
+  f.h.chat.answerApproval(f.c.id, 'owner', pending()!.id, 'decline')
+  await f.settle(runId)
+})
+
+// Opt-in only. Writes a synthetic note to an explicitly selected scratch pack.
+it.runIf(process.env.ROPPO_MEKO_SMOKE_PACK)(
+  'shares a Meko fact from the team lead to a named member over MCP',
+  async () => {
+    const meko = {
+      enabled: true,
+      owner: 'owner',
+      teamId: 'research',
+      datapackId: process.env.ROPPO_MEKO_SMOKE_PACK,
+      endpoint: process.env.ROPPO_MEKO_SMOKE_ENDPOINT,
+    }
+    const note = 'The quartz archive opened in May. Bulletin ' + randomUUID()
+    let saved: string | undefined,
+      found = false
+    const f = fixture(
+      async (req) => {
+        if (req.role === 'subagent') {
+          const { matches } = await use(req, 'team_memory', { action: 'search', text: note })
+          found = matches.some((row: { id: string; text: string }) => row.id === saved && row.text === note)
+        } else {
+          saved = (await use(req, 'team_memory', { action: 'save', text: note })).id
+          await use(req, 'direct_delegate', {
+            tasks: [{ template: 'researcher', task: 'Find the bulletin', files: [] }],
+          })
+        }
+        return 'Checked'
+      },
+      { execution: { direct: { meko }, workers: [] } },
+    )
+    f.h.chat.setApprovalMode('owner', 'full')
+    const { runId } = f.h.chat.send(f.c.id, 'owner', {
+      teamTemplate: researchTeam,
+      text: 'Share',
+      clientMessageId: randomUUID(),
+    })
+    await f.settle(runId, 45000)
+    expect(saved).toBeTruthy()
+    expect(found).toBe(true)
+  },
+  50000,
+)
+
+it.each([
+  { owner: 'other', teamId: 'research' },
+  { owner: 'owner', teamId: 'other' },
+  { owner: 'owner', teamId: 'research', enabled: false },
+])('withholds Meko outside the enabled owner and template binding %j', async (binding) => {
+  const meko = { enabled: true, datapackId: 'test', ...binding }
+  const f = fixture(
+    async (req) => {
+      expect(req.tools?.map((t) => t.name)).not.toContain('team_memory')
+      return 'ok'
+    },
+    { execution: { direct: { meko }, workers: [] } },
+  )
+  await f.settle(
+    f.h.chat.send(f.c.id, 'owner', { teamTemplate: researchTeam, text: 'Check', clientMessageId: randomUUID() })
+      .runId,
+  )
+})

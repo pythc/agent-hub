@@ -42,6 +42,7 @@ const inline = [
   'roppo_method',
   'direct_delegate',
   'team_review',
+  'team_memory',
   'report_checkpoint',
   'todo_write',
   'todo_read',

@@ -33,7 +33,7 @@ export function restrictedTool(name:string,limits?:readonly Restriction[]) {
   if (name==='desktop_control') return true
   if (limits.includes('offline') || limits.includes('no_external_delivery')) {
     return ['browser_control','web_search','web_read','connector_tool_call','connector_tool_search',
-      'github__issue_get','direct_connector_read','roppo_manage'].includes(name)
+      'team_memory','github__issue_get','direct_connector_read','roppo_manage'].includes(name)
   }
   return false
 }

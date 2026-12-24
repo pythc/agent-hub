@@ -56,6 +56,31 @@ If a network interruption skips the optional typesetting download, you can still
 
 **Follow the evidence.** Teammates can message one another directly. The coordinating agent gets summaries and can open a full report when it needs the details. Follow progress in the collaboration timeline while background work continues.
 
+## Open Agentic Web demo
+
+The [static site](site/) adapts Roppo’s multi-agent native workflow for the [Open Agentic Web Challenge](https://cognizant-agenticweb.devpost.com/). Choose a team template and select **Run team**. Your personal agent reads the template, delegates research, planning and review, then returns a downloadable report. The default simulation uses scripted replies. Edited briefs get a generic outline. **Model settings** enables live calls with your own key for OpenAI, OpenRouter or a trusted OpenAI-compatible HTTPS endpoint. Enter a base URL such as `https://provider.example/v1`. The provider must allow browser requests. Use a model with streaming and tool calling. The provider receives the task and team messages and may charge you. Reloading clears the key.
+
+Each run lives in one browser tab. For long-running tasks, the [local workspace](docs/guides/agents.md) retains task records and checks interrupted work before resuming it.
+
+| [MVP profile](https://github.com/cognizant-ai-labs/agentic-web/blob/e4a8727d5c6807233b8976f28494bbdac7bc1c6e/docs/worldwide_agentic_web_mvp_spec.md) | Published interface |
+| --- | --- |
+| Discovery and portability (§2, §3.3) | [agent-manifest.json](site/agent-manifest.json) points to [agent-network.json](site/agent-network.json), a resolved Neuro SAN graph with instructions, capabilities and input schemas. |
+| Browser execution (§3, §4) | The build copies the pinned reference runtime. Both modes run the graph in JavaScript. The read-only [site action](site/templates.js) provides the selected template. |
+| Peer access (§3.2, §5) | A caller resolves `<site-base>/roppo` through the manifest and runs `personal_agent` locally. This is a network reference, not a POST endpoint. [links.json](site/links.json) is empty. Outbound peers are disabled and the page action stays local. [NANDA Index](https://github.com/projnanda/nanda-index-v2) registration is optional and separate. |
+
+**Deploy with GitHub Pages**
+
+1. Once the PR is merged, choose **Settings → Pages → Source → GitHub Actions**. Publishing replaces this repository’s Pages site.
+2. Under **Actions → Publish Roppo agentic site**, select **Run workflow** on `main`. The [manual workflow](.github/workflows/agentic-web.yml) uploads only the assembled static directory. Rerun it after updates.
+3. Open the URL from the deployment in a signed-out browser. For this repository the default is `https://pythc.github.io/agent-hub/`. Run the example and check that the manifest, network and links return JSON over HTTPS with cross-origin access. Submit the exact page URL that serves the manifest. The organizers use the [Stage 1 checker](https://github.com/cognizant-ai-labs/agentic-web/tree/main/conformance) against that URL. A local scripted pass does not verify public hosting or real model access.
+
+To preview locally, run these commands from the repository root. The first build needs GitHub access. To run the [browser test](tests/acceptance/agentic-web.py), use Python with Playwright and Chromium and run `python3 tests/acceptance/agentic-web.py` after building.
+
+```sh
+bash tools/build-agentic-web.sh
+python3 -m http.server 4173 --bind 127.0.0.1 --directory .local/agentic-web
+```
+
 ## Explore Roppo
 
 | I want to… | Start here |

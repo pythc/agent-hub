@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https:; frame-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Roppo · Agent studio</title>
+  <link rel="icon" href="./agents/router.webp">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="alternate" type="application/json" href="./agent-manifest.json">
+  <script type="module" src="./studio.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <a class="brand" href="./"><img src="./agents/router.webp" alt="">Roppo</a>
+      <nav>
+        <a href="https://github.com/pythc/agent-hub">Source code</a>
+        <button id="settings" popovertarget="config">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/></svg>
+          Model settings
+        </button>
+        <section popover id="config" aria-labelledby="title">
+          <form id="provider">
+            <div class="map-head">
+              <h2 id="title">Model settings</h2>
+              <button type="button" id="close" popovertarget="config" popovertargetaction="hide" aria-label="Close settings">×</button>
+            </div>
+            <p>Live runs send your brief and team messages to the selected provider. Calls may cost money. Your key stays in memory until you switch to simulation or reload.</p>
+            <label for="router">Provider</label>
+            <select id="router">
+              <option data-model="gpt-4.1-mini" value="https://api.openai.com/v1">OpenAI · https://api.openai.com/v1</option>
+              <option data-model="openai/gpt-4.1-mini" value="https://openrouter.ai/api/v1">OpenRouter · https://openrouter.ai/api/v1</option>
+              <option value="custom">Other OpenAI-compatible provider</option>
+            </select>
+            <div id="custom" hidden>
+              <label for="endpoint">Trusted HTTPS base URL</label>
+              <input type="url" id="endpoint" placeholder="https://provider.example/v1" autocomplete="off" disabled required>
+            </div>
+            <label for="model">Model</label>
+            <input id="model" required value="gpt-4.1-mini" pattern=".*\S.*">
+            <label for="key">API key</label>
+            <input id="key" type="password" data-agent-check="key" required autocomplete="off" pattern=".*\S.*">
+            <button class="primary" data-agent-check="key-save">Use live model</button>
+            <button type="button" id="demo">Clear key and use simulation</button>
+          </form>
+        </section>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1>Your personal agent, <span>backed by a team.</span></h1>
+    <p class="intro">Give Roppo a brief. Watch it delegate, review the work and bring you a report.</p>
+    <div class="studio">
+      <form id="task">
+        <label for="template">Team template</label>
+        <select id="template">
+          <option value="study">Research planning</option>
+          <option value="paper">Publication planning</option>
+        </select>
+        <label for="brief">Your task</label>
+        <textarea id="brief" data-agent-check="input" rows="4" maxlength="2000" placeholder="Ask your team a question…" required></textarea>
+        <button class="primary" id="send" data-agent-check="send" disabled>
+          <span>Run team</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+        </button>
+        <p id="mode">Simulation · Scripted replies, no API calls</p>
+      </form>
+      <section class="map" aria-label="Agent network">
+        <div class="map-head"><h2>Team network</h2><span id="status" role="status">Loading</span></div>
+        <div class="nodes">
+          <svg viewBox="0 0 600 300" preserveAspectRatio="none" aria-hidden="true">
+            <path id="to-researcher" d="M300 90 V125 Q300 150 275 150 H125 Q100 150 100 175 V210"/>
+            <path id="to-planner" d="M300 90 V210"/>
+            <path id="to-reviewer" d="M300 90 V125 Q300 150 325 150 H475 Q500 150 500 175 V210"/>
+          </svg>
+          <div id="personal_agent"><img src="./agents/router.webp" alt=""><strong>Personal agent</strong></div>
+          <div id="researcher"><img src="./agents/worker-blue.webp" alt=""><strong>Researcher</strong></div>
+          <div id="planner"><img src="./agents/worker-sage.webp" alt=""><strong>Planner</strong></div>
+          <div id="reviewer"><img src="./agents/worker-clay.webp" alt=""><strong>Reviewer</strong></div>
+        </div>
+      </section>
+    </div>
+    <section id="activity" hidden>
+      <div class="map-head"><h2>Team activity</h2><span id="source"></span></div>
+      <p id="request"></p>
+      <ol aria-live="polite"></ol>
+      <article hidden>
+        <h2>Team report</h2>
+        <p id="answer" aria-live="polite"></p>
+        <button id="download">Download report</button>
+      </article>
+    </section>
+    <p id="error" role="alert" hidden></p>
+    <details>
+      <summary>How does Roppo handle long-running tasks?</summary>
+      <p>In the <a href="https://github.com/pythc/agent-hub/blob/main/docs/guides/agents.md">local workspace</a>, Roppo keeps task records and checks saved results after a restart. If an interrupted action may have changed something, it waits for review before continuing.</p>
+      <p>This browser demo runs only while the tab is open. Download a report to keep your work.</p>
+    </details>
+    <footer>
+      <span>Roppo · Multi-agent native</span>
+      <nav><a href="./agent-network.json">Network JSON</a><a href="./agent-manifest.json">Manifest</a></nav>
+    </footer>
+  </main>
+</body>
+</html>
