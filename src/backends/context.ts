@@ -1,3 +1,4 @@
+import { reportHistory } from './report-history.ts'
 import { projectEvidence } from './working-evidence.ts'
 import { toolMessageId, webHistory, type EvidenceEffect, type WebHistoryMode } from './web-history.ts'
 import { responsesWorkingWindow, workingBytes } from './responses-window.ts'
@@ -13,7 +14,10 @@ export const inlineToolBytes=(historyBytes:number)=>Math.max(1024,Math.floor(his
 export function contextProjection(history:History,budgetBytes:number,query?:string,mode?:WebHistoryMode,boundResponsesTurn=false){
  const indexes = webHistory(history, mode, budgetBytes)
  const inlineBytes=inlineToolBytes(budgetBytes)
+ const reports = mode && mode !== 'full' ? reportHistory(history,inlineBytes) : undefined
  const clipped=(value:string,callId:string)=>{
+  const report = reports?.get(callId)
+  if(report && report.raw === value)return report.text
   value = indexes.get(callId) ?? value
   if(Buffer.byteLength(value)<=inlineBytes)return value
   const notice='Full tool result is available through backend_recall callId='+callId+'.'

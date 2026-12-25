@@ -3,7 +3,13 @@ import { protocolBytes } from '../context-budget.ts'
 import { webIndex } from '../direct-web-results.ts'
 
 export type WebHistoryMode = 'auto' | 'focused' | 'full'
-export type EvidenceEffect = { webEvidence?: 'search' | 'read'; webPrefixCached?: boolean; result?: ToolResult }
+export type EvidenceEffect = {
+  call?: {id:string; name:string; arguments:string}
+  prefixCached?: boolean
+  webEvidence?: 'search' | 'read'
+  webPrefixCached?: boolean
+  result?: ToolResult
+}
 
 /** OpenAI Chat and the Gemini adapter use different keys for a tool message. */
 export function toolMessageId(message: { tool_call_id?: string; callId?: string }) {

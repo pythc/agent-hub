@@ -730,6 +730,7 @@ export class ApiModel implements Model {
           call,
           digest: hash(call.name + '\n' + call.arguments),
           state: 'completed',
+          ...(r.directTurn && prefixCached && {prefixCached:true}),
           ...(webEvidence && { webEvidence, ...(prefixCached && { webPrefixCached: true }) }),
           result,
         }

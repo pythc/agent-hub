@@ -1645,3 +1645,35 @@ it('confirms only exact wake input present in an admitted API request',async()=>
  expect(events).toEqual([[result.turnId+':0',false],[result.turnId+':0',true]])
  expect(wire.requests[1].body.input.some((m:any)=>m.content===input)).toBe(true)
 })
+
+it.each(['auto','warm','full'] as const)('replays a child report without suppressing explicit reads or changing backend_recall (%s)',async mode=>{
+  const text='unchanged line\n'.repeat(96)+'exception'
+  const raw=JSON.stringify({id:'job',state:'completed',result:{text,offset:0,characters:text.length,nextOffset:null}})
+  const calls:string[]=[]
+  const fixture=await server(()=>{
+    const round=calls.length
+    calls.push('step')
+    const value=output('openai-chat', '',round<2
+      ? [{id:'page'+round,name:'job_control',args:{id:'job',action:'report'}}]
+      : [{id:'retrieve',name:'backend_recall',args:{callId:'page0',limit:8000}}])
+    if(round===1 && mode==='warm')
+      value.usage={prompt_tokens:2000,completion_tokens:20,prompt_tokens_details:{cached_tokens:1500}}
+    return round===3 ? output('openai-chat','done') : value
+  })
+  const model=new ApiModel('test',definition('openai-chat',fixture.url),memory(),10000)
+  let reads=0
+  const result=await model.run(request({
+    directTurn:true,role:'worker',schema:{},directHistory:mode==='full'?'full':undefined,
+    tools:[{name:'job_control',description:'reports',type:'function',inputSchema:{type:'object',properties:{
+      id:{type:'string'},action:{type:'string'}},required:['id','action']}}],
+    onTool:async()=>{reads++;return {success:true,contentItems:[{type:'inputText',text:raw}]}}
+  }))
+  expect(result.text).toBe('done')
+  expect(reads).toBe(2)
+  const at=(index:number,id:string)=>fixture.requests[index]!.body.messages.find((m:any)=>m.tool_call_id===id).content
+  expect(at(1,'page0')).toBe(raw)
+  expect(at(2,'page1')).toBe(raw)
+  if(mode==='auto') expect(JSON.parse(at(2,'page0'))).toMatchObject({sameResultAs:'page1',historical:{callId:'page0'}})
+  else expect(at(2,'page0')).toBe(raw)
+  expect(JSON.parse(JSON.parse(at(3,'retrieve')).text).contentItems[0].text).toBe(raw)
+})
