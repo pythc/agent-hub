@@ -46,14 +46,25 @@ def check(page, base):
         request = route.request
         if request.url.startswith(base):
             return route.continue_()
-        if request.url == "https://provider.example/agent-manifest.json":
+        if request.url in {"https://provider.example/agent-manifest.json", "https://openrouter.ai/agent-manifest.json"}:
             assert "authorization" not in request.headers
             return route.fulfill(status=404, body="")
-        target = "provider.example" if len(calls) == 3 else "api.openai.com"
+        target = "provider.example" if len(calls) == 3 else "openrouter.ai/api" if len(calls) == 4 else "api.openai.com"
         assert request.url == f"https://{target}/v1/chat/completions"
         assert request.headers["authorization"] == "Bearer fixture"
         body = request.post_data_json
-        assert body["model"] == "fixture-model" and body["stream"]
+        assert body["stream"]
+        if target == "api.openai.com":
+            assert body["model"] == "gpt-6-luna" and body["reasoning_effort"] == "none"
+            assert "provider" not in body and "reasoning" not in body
+        elif target == "openrouter.ai/api":
+            assert body["model"] == "openai/gpt-6-luna"
+            assert body["reasoning"] == {"effort": "none"}
+            assert body["provider"] == {"only": ["openai"], "allow_fallbacks": False, "require_parameters": True}
+            assert "reasoning_effort" not in body
+        else:
+            assert body["model"] == "fixture-model"
+            assert not {"reasoning_effort", "reasoning", "provider"} & body.keys()
         calls.append(body)
         # Exercise a real tool round trip through the browser engine with synthetic SSE.
         if len(calls) == 1:
@@ -66,8 +77,10 @@ def check(page, base):
             delta = {"content": "Fixture response"}
         elif len(calls) == 3:
             return route.fulfill(status=401, body="Invalid key")
-        else:
+        elif len(calls) == 4:
             delta = {"content": "Custom provider response"}
+        else:
+            delta = {"content": "OpenRouter fixture response"}
         chunk = {"model": body["model"], "choices": [{"delta": delta}]}
         route.fulfill(content_type="text/event-stream", body=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
 
@@ -99,11 +112,11 @@ def check(page, base):
     page.select_option("#template", "paper")
     page.locator("#settings").click()
     page.fill("#key", "fixture")
-    page.fill("#model", "fixture-model")
+    expect(page.locator("#model")).to_have_value("gpt-6-luna")
     # Re-selecting the current provider should keep the model and key.
     page.select_option("#router", "https://api.openai.com/v1")
     expect(page.locator("#key")).to_have_value("fixture")
-    expect(page.locator("#model")).to_have_value("fixture-model")
+    expect(page.locator("#model")).to_have_value("gpt-6-luna")
     page.locator('[data-agent-check="key-save"]').click()
     page.locator("#send").click()
     expect(page.locator("#answer")).to_have_text("Fixture response")
@@ -125,10 +138,17 @@ def check(page, base):
     page.locator("#send").click()
     expect(page.locator("#answer")).to_have_text("Custom provider response")
     page.locator("#settings").click()
+    page.select_option("#router", "https://openrouter.ai/api/v1")
+    expect(page.locator("#model")).to_have_value("openai/gpt-6-luna")
+    page.fill("#key", "fixture")
+    page.locator('[data-agent-check="key-save"]').click()
+    page.locator("#send").click()
+    expect(page.locator("#answer")).to_have_text("OpenRouter fixture response")
+    page.locator("#settings").click()
     page.locator("#demo").click()
     page.locator("#send").click()
     expect(page.locator("#answer")).to_contain_text("qualitative paper", timeout=15000)
-    assert len(calls) == 4
+    assert len(calls) == 5
     page.route("**/agent-network.json", lambda route: route.fulfill(json={"tools": []}))
     page.reload()
     expect(status).to_have_text("Unavailable")
