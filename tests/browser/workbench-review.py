@@ -10,6 +10,7 @@ import re
 import subprocess
 import time
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode, urlparse
@@ -208,6 +209,123 @@ def smoke(browser: Browser):
         frame(page, 'unusual-diffs')
 
 
+def verify_snapshots(page: Page):
+    point = api(page, 'direct', '/checkpoints').json()['records'][-1]['id']
+    suffix = '?' + urlencode({'point': point})
+    preview = api(page, 'direct', '/checkpoints/preview' + suffix).json()
+    assert preview['snapshot']['point'] == point and preview['snapshot']['kind'] == 'reply'
+    versions = api(page, 'direct', '/checkpoints/versions' + suffix).json()['snapshots']
+    initial = next(v for v in versions if v['kind'] == 'initial')
+    saved = preview['snapshot']
+    comparison = '/checkpoints/comparison?' + urlencode({
+        'from': initial['point'], 'fromVersion': initial['version'],
+        'to': saved['point'], 'toVersion': saved['version'],
+    })
+    assert api(page, 'direct', comparison).json()['files'] == [{'path': 'notes.md', 'status': 'M'}]
+    patch = api(page, 'direct', comparison + '&path=notes.md').json()['text']
+    assert re.findall(r'^\+REVISION-.', patch, re.M) == ['+REVISION-A', '+REVISION-B', '+REVISION-C']
+    return point
+
+
+def records(browser: Browser):
+    """Link timings, aggregate overlap and two same-name deliveries to actual host IDs."""
+    with workspace(browser) as page:
+        verify_snapshots(page)
+        data = api(page, 'direct').json()
+        query = '?' + urlencode({'run': fixture['run']})
+        calls = api(page, 'direct', '/calls' + query).json()['calls']
+        tools = [c for c in data['calls'] if c['kind'] == 'tool']
+        assert [c['id'] for c in calls] == [c['id'] for c in tools]
+        stats = api(page, 'direct', '/insights' + query).json()
+        assert stats['runId'] == fixture['run'] and not stats['partial']
+        metrics = stats['tools']
+        assert (metrics['count'], metrics['completed'], metrics['failed'], metrics['measured']) == (7, 6, 1, 7)
+        # Count each occupied interval only once even when three spans overlap.
+        ticks = sorted({t for c in calls for t in (c['startedAt'], c['endedAt'])})
+        intervals = [(b - a, sum(c['startedAt'] <= a < c['endedAt'] for c in calls))
+                     for a, b in zip(ticks, ticks[1:])]
+        assert metrics['activeMs'] == sum(ms for ms, n in intervals if n)
+        assert metrics['parallelMs'] == sum(ms for ms, n in intervals if n > 1) > 0
+        assert metrics['spanMs'] == ticks[-1] - ticks[0]
+        usage = stats['usage']
+        assert (usage['steps'], usage['cachedInputTokens'], usage['totalTokens']) == (6, 9000, 17019)
+        by_call = {}
+        for item in calls:
+            detail = api(page, 'direct', '/calls?' + urlencode({'call': item['id']})).json()
+            assert detail['call'] == item and detail['parent']['id'] == item['parentId']
+            assert not re.search(r'"(?:read-(?:first|missing|again)|edit-(?:a|bc)|deliver-(?:a|bc))"', json.dumps(detail))
+            timing = detail['timing']
+            times = [timing[k + 'AtMs'] for k in ('queued', 'admitted', 'invoked', 'hostStart',
+                                                   'returned', 'receipt', 'handoff', 'nextInference')]
+            assert times == sorted(times)
+            if item['name'] == 'direct_deliver':
+                assert len(detail['deliveries']) == 1
+                by_call[detail['deliveries'][0]['id']] = item['id']
+
+        files = [f['id'] for m in data['messages'] for f in m.get('deliveries', [])]
+        assert files == list(by_call) and len(files) == 2
+        for file in files:
+            url = '/deliveries/' + file
+            evidence = api(page, 'direct', url + '/evidence').json()
+            version = evidence['version']
+            assert (version['id'], version['integrity']) == (file, 'checked')
+            assert version['sha256'] == sha256(api(page, 'direct', url).body()).hexdigest()
+            assert evidence['origin']['call'] == {'id': by_call[file], 'name': 'direct_deliver'}
+            assert {v['id']: v['relation'] for v in evidence['history']} == {
+                k: 'selected' if k == file else 'path' for k in files}
+        compare = api(page, 'direct', '/deliveries/' + files[1] + '/evidence?compare=' + files[0]).json()
+        assert compare['kind'] == 'text' and [compare['from']['id'], compare['to']['id']] == files
+        assert re.findall(r'^\+REVISION-.', compare['patch'], re.M) == ['+REVISION-B', '+REVISION-C']
+
+
+def keyboard(browser: Browser):
+    """Search by a tool alias, move focus without loading content, then open a real file."""
+    with workspace(browser, lang='en') as page:
+        panel = page.locator('#workspace-right-inspector')
+        tabs = panel.get_by_role('tablist', name='Workbench tools')
+        search = panel.get_by_label('Search tools or workspace files')
+        search.fill('diff')
+        expect(button(panel, 'Changes')).to_be_visible()
+        search.press('Enter')
+        changes = tabs.get_by_role('tab', name='Changes', exact=True)
+        expect(changes).to_have_attribute('aria-selected', 'true')
+        expect(panel.get_by_role('tabpanel')).to_contain_text('REVISION-B')
+        add = panel.get_by_title('Open new tab')
+        press(add)
+        search.fill('checkpoints')
+        search.press('Enter')
+        points = tabs.get_by_role('tab', name='Checkpoints', exact=True)
+        expect(points).to_have_attribute('aria-selected', 'true')
+        points.press('ArrowLeft')
+        expect(changes).to_be_focused()
+        expect(points).to_have_attribute('aria-selected', 'true')
+        page.keyboard.press('Space')
+        expect(changes).to_have_attribute('aria-selected', 'true')
+        changes.press('End')
+        expect(points).to_be_focused()
+        points.press('Delete')
+        expect(points).to_have_count(0)
+        expect(changes).to_be_focused()
+        handle = panel.get_by_role('separator')
+        original = int(handle.get_attribute('aria-valuenow'))
+        handle.press('ArrowRight')
+        expect(handle).to_have_attribute('aria-valuenow', str(original - 20))
+        handle.press('Enter')
+        expect(handle).to_have_attribute('aria-valuenow', str(original))
+        press(add)
+        search.fill('notes.md')
+        expect(panel.get_by_role('button', name=re.compile('notes.md'))).to_have_count(1)
+        search.press('Escape')
+        expect(search).to_have_value('')
+        search.fill('notes.md')
+        expect(panel.get_by_role('button', name=re.compile('notes.md'))).to_have_count(1)
+        frame(page, 'tools-file-search')
+        search.press('Enter')
+        expect(tabs.get_by_role('tab', name='Files')).to_have_attribute('aria-selected', 'true')
+        expect(panel.get_by_role('tabpanel')).to_contain_text('REVISION-B')
+        frame(page, 'tools-file')
+
+
 def approval(browser: Browser):
     # This is the sole pending write in this disposable fixture. Never allow it.
     with workspace(browser, 'approval') as page:
@@ -245,7 +363,7 @@ def approval(browser: Browser):
         frame(page, 'permission-denied')
 
 
-SUITES = {'smoke': smoke, 'approval': approval}
+SUITES = {'smoke': smoke, 'records': records, 'keyboard': keyboard, 'approval': approval}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('directory', type=Path, nargs='?', help='use an already running local workbench fixture')
 parser.add_argument('--only', action='append', choices=SUITES, help='run just this scenario, repeatable')
