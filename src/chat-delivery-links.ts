@@ -43,15 +43,30 @@ export function deliveryProvenance(host: Runtime, item: ChatDelivery, sha256: st
   return { sha256, pathKey, assignmentId, callId: linked ? call.id : undefined }
 }
 
+/** A delivery can outlive a worker's grant. Re-check access before disclosing the
+ * task's inputs, verification and project receipts, independently of card access. */
+export function taskSource(host: Runtime, conversationId: string, ticketId: string, runId?: string) {
+  try {
+    return host.scopes.readOnly(() => host.memory.readOnly(() => {
+      const ticket = host.store.tickets.get(ticketId)
+      const run = host.store.get<Run>('run', ticketId)
+      if (!ticket || host.memory.cleanup.blocked('ticket',ticketId,ticket) ||
+          (run && host.memory.cleanup.blocked('run',ticketId,run))) return
+      // Use the original publication gate, including delegated Chat turns,
+      // task result grants and memory scope validation.
+      const origin = host.chat.deliverySource(ticketId)
+      if (origin?.conversationId !== conversationId || (runId && origin.runId !== runId)) return
+      return origin
+    }))
+  } catch { return }
+}
+
 export function deliveryCall(host: Runtime, file: DeliveryRow) {
   const id = file.provenance?.callId
   if (!id || !file.runId) return
   const call = visibleCall(host, file.conversationId, file.runId, id)
   if (!call || (call.ticketId !== file.ticketId && !file.retained)) return
-  if (call.ticketId) {
-    const source = host.scopes.readOnly(() => host.memory.readOnly(() => host.chat.deliverySource(call.ticketId!)))
-    if (source?.conversationId !== file.conversationId || source.runId !== file.runId) return
-  }
+  if (call.ticketId && !taskSource(host, file.conversationId, call.ticketId, file.runId)) return
   return call
 }
 

@@ -1,50 +1,33 @@
 import type { ChatConversation } from './chat.ts'
 import type { CommitEvidence } from '../web/shared/delivery-evidence.ts'
 import type { ChatCommit } from './chat-commit-trail.ts'
-import { deliveryRun, visibleCall } from './chat-delivery-links.ts'
+import { deliveryRun, taskSource, visibleCall } from './chat-delivery-links.ts'
 import { permissionActionId, type PermissionAction } from './chat-permissions.ts'
 import type { GoalDelivery } from './goal-verification.ts'
 import type { Runtime } from './runtime.ts'
 import type { CodeReceipt } from './project-code.ts'
-import type { Run } from './store.ts'
 
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 export type {CommitEvidence}
 
-/** A delivery can outlive a worker's grant. Re-check access before disclosing the
- * task's inputs, verification and project receipts, independently of card access. */
-export function taskSource(host: Runtime, conversationId: string, ticketId: string, runId: string) {
-  try {
-    return host.scopes.readOnly(() => host.memory.readOnly(() => {
-      const ticket = host.store.tickets.get(ticketId)
-      const run = host.store.get<Run>('run', ticketId)
-      if (!ticket || host.memory.cleanup.blocked('ticket',ticketId,ticket) ||
-          (run && host.memory.cleanup.blocked('run',ticketId,run))) return
-      // Use the original publication gate, including delegated Chat turns,
-      // task result grants and memory scope validation.
-      const origin = host.chat.deliverySource(ticketId)
-      if (origin?.conversationId !== conversationId || origin.runId !== runId) return
-      return origin
-    }))
-  } catch { return }
-}
-
 export function projectEvidence(host: Runtime, chat: ChatConversation, delivery: GoalDelivery): CommitEvidence | undefined {
   const { ticketId, triggerId, goalId } = delivery
   const ticket = host.store.tickets.get(ticketId)
-  if (!deliveryRun(host, chat.id, triggerId) || !taskSource(host, chat.id, ticketId, triggerId) ||
+  const origin = taskSource(host, chat.id, ticketId)
+  if (!origin || !deliveryRun(host,chat.id,origin.runId) || host.taskAuthority(ticketId)?.parentTrigger !== triggerId ||
       host.memory.cleanup.blocked('goal-delivery', ticketId, delivery) ||
       ticket?.assignments.at(-1)?.id !== delivery.assignmentId ||
       delivery.inputRevision !== (host.scopes.ownership(ticketId)?.dataRevision ?? 1)) return
-  const goal = host.goals.get(goalId)
-  if (goal?.project?.sourceId !== chat.sourceId || goal.scopeId !== delivery.scopeId ||
+  const saved = host.goals.get(goalId)
+  const goal = saved && host.goals.visibleGoal(saved)
+  if (goal?.id !== goalId || goal.project?.sourceId !== chat.sourceId || goal.scopeId !== delivery.scopeId ||
       !goal.taskIds.includes(ticketId) || host.memory.cleanup.blocked('router-goal', goalId, goal)) return
   const record = host.store.get<CodeReceipt>('project-commit', delivery.id)
   if (!record || record.id !== delivery.id || record.ticketId !== ticketId || record.goalId !== goalId ||
       !record.head || !commitId.test(record.head) || host.memory.cleanup.blocked('project-commit', record.id, record)) return
   const exit = record.test?.exit
   const check = exit === 0 && !record.error ? 'passed' : Number.isInteger(exit) && exit !== 0 ? 'failed' : undefined
-  return {kind: 'project', sha: record.head, runId: triggerId, check}
+  return {kind: 'project', sha: record.head, runId: origin.runId, check}
 }
 
 function sourceCall(host: Runtime, action: PermissionAction) {
@@ -111,16 +94,18 @@ function collect(host: Runtime, chat: ChatConversation, target: { runId: string 
     const item = confirmedPush(host, chat, action, remote)
     if (item) evidence.push(item)
   }
-  if (!remote) {
+  if (!remote && host.store.db.prepare("SELECT 1 FROM records WHERE kind='project-commit' LIMIT 1").get()) {
+    // Delegated goals use an internal follow-up trigger. Match the same
+    // operator-visible goal and run as Chat instead of treating it as a new run.
+    const goals = host.chat.projectGoalIds(chat, byRun ? target.runId : undefined)
     const proposals = host.store.db.prepare(`SELECT d.body FROM records d
       JOIN records c ON c.kind='project-commit' AND c.id=json_extract(d.body,'$.id')
-      JOIN records r ON r.kind='chat-run' AND r.id=json_extract(d.body,'$.triggerId')
-      WHERE d.kind='goal-delivery' AND json_extract(r.body,'$.conversationId')=?
-      AND ${byRun ? "r.id=?" : "json_extract(c.body,'$.head') IN (SELECT value FROM json_each(?))"}
-      ORDER BY d.rowid DESC LIMIT 128`).all(chat.id, values)
+      WHERE d.kind='goal-delivery' AND json_extract(d.body,'$.goalId') IN (SELECT value FROM json_each(?))
+      AND (? IS NULL OR json_extract(c.body,'$.head') IN (SELECT value FROM json_each(?)))
+      ORDER BY d.rowid DESC LIMIT 128`).all(JSON.stringify(goals), byRun ? null : values, byRun ? null : values)
     for (const row of proposals) {
       const item = projectEvidence(host, chat, JSON.parse(String(row.body)))
-      if (item) evidence.push(item)
+      if (item && (!byRun || item.runId === target.runId)) evidence.push(item)
     }
   }
   return [...new Map(evidence.map(item => [[item.kind,item.runId,item.sha,item.check,item.callId].join('|'),item])).values()]

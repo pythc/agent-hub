@@ -2260,6 +2260,9 @@ export class ChatSessions {
       !this.host.memory.cleanup.blocked('router-goal',g.id,g))
     return [...own,...children.map(g=>this.host.goals.visibleGoal(g))]
   }
+  projectGoalIds(c:Conversation,runId?:string){
+    return this.conversationGoals(c).filter(goal=>goal.project&&(!runId||this.goalRunId(goal)===runId)).map(goal=>goal.id)
+  }
   private schedules(c:Conversation){
     const scopeId='@chat:'+stableDigest(c.owner)
     return this.host.proactive.chatSchedules(scopeId,c.id,c.nativeId??'chat:'+c.id,c.sourceId,c.actor)
