@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, ShieldCheck } from 'lucide-react';
+import { visibleProposal } from '../live/edit-approval';
 import { useUiText } from '../live/interfaceText';
 import { approvalMessage } from '../live/request-cards';
 import { useOpenCall, useOpenTasks } from '../live/review-navigation';
@@ -91,7 +92,7 @@ export function TaskCenterRequest({ item, entry, disabled, submit }: ActionProps
     {item.kind === 'file' && <>
       {item.review.notice && <p className="task-text">{item.review.notice}</p>}
       {historical ? <p>{t(workLabel(item.review.state))} · {workTime(item.review.resolvedAt)}</p> : <>
-        <pre className="task-proposal">{item.text || t('空文件')}</pre>
+        <pre className="task-proposal">{visibleProposal(item.text ?? '') || t('空文件')}</pre>
         <div className="task-actions">
           <RoppoButton size="sm" disabled={busy || item.text === undefined || item.review.state !== 'pending'}
             onClick={() => submit('/file-reviews', { messageId: entry.id, state: 'approved' }, '已同意文件审阅。')}>
@@ -108,7 +109,7 @@ export function TaskCenterRequest({ item, entry, disabled, submit }: ActionProps
       <div className="task-verdict"><ShieldCheck size={16} aria-hidden />{t(card.title)}
         {!historical && <small>{t('仅允许本次操作')}</small>}</div>
       {card.edit && <EditApprovalPreview edit={card.edit} hideNotice />}
-      {proposal && <pre className="task-proposal">{proposal}</pre>}
+      {proposal && <pre className="task-proposal">{visibleProposal(proposal)}</pre>}
       {historical ? <dl className="task-facts">
         <dt>{t('审批结果')}</dt><dd>{t(workLabel(entry.state))}</dd>
         {execution && !['denied', 'cancelled'].includes(execution) &&

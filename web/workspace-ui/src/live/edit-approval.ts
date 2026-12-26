@@ -36,3 +36,7 @@ export function matchesEdit(original: EditApproval, loaded?: EditApproval) {
   return !!loaded?.blocks && loaded.id === original.id && loaded.path === original.path &&
     loaded.revision === original.revision && loaded.change.startsWith(original.change);
 }
+
+// Preserve line breaks and tabs. Make directional controls and CR visible.
+export const visibleProposal = (text: string) => text.replace(/[\u0000-\u0008\u000B-\u001F\u007F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g,
+  c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));

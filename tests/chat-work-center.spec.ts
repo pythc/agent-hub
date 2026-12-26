@@ -177,7 +177,7 @@ it('reveals complete, validated file edits only on scoped review, without changi
   const chat = h.chat.create(owner,undefined,'direct'), foreign = h.chat.create(owner)
   const {runId} = h.chat.send(chat.id,owner,{clientMessageId:randomUUID(),text:'Review the edit'})
   const actor = h.chat.permissionActor(runId)!
-  const args = {path:'project.txt',revision:'new',edits:[{oldText:'',newText:'x'.repeat(1800)+' end of file'}]}
+  const args = {path:'folder/project.txt',revision:'new',edits:[{oldText:'',newText:'x'.repeat(1800)+' end of file'}]}
   const facts = editFacts(args), id = permissionActionId(actor,'file_patch',args,facts)
   const action = {id,actor,createdAt:1,automatic:false,phase:'pending',tool:'file_patch',args,facts}
   h.store.put('chat-permission',id,action)
@@ -189,6 +189,11 @@ it('reveals complete, validated file edits only on scoped review, without changi
   expect(h.store.get('chat-permission',id)).toEqual(action)
   expect(h.chat.view(chat.id,owner).approvals.find(a=>a.id===id)?.facts.change).toHaveLength(1000)
   h.store.put('chat-permission',id,{...action,phase:'complete'})
+  const listed = (q:string) => h.chat.workCenter(owner,{view:'approvals',q}).items
+  expect(listed('PROJECT.TXT')).toMatchObject([{id,title:'project.txt'}])
+  expect(listed('file_patch')).toEqual(listed('project.txt'))
+  expect(JSON.stringify(listed(''))).not.toMatch(/folder|end of file/)
+  expect(listed('end of file')).toEqual([])
   expect(h.chat.workDetail(chat.id,owner,'decision',id)).toMatchObject(complete)
   expect(()=>h.chat.workDetail(chat.id,owner,'request',id)).toThrow()
   h.store.put('chat-permission',id,{...action,phase:'complete',args:{...args,path:'elsewhere.txt'}})

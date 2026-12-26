@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { command, threadPath, WorkspaceRequestError } from '../live/api';
+import { visibleProposal } from '../live/edit-approval';
 import { useUiText } from '../live/interfaceText';
 import { useReviewActive } from '../live/review-navigation';
 import { useWorkspaceData } from '../live/WorkspaceData';
@@ -167,7 +168,7 @@ export function TaskCenterDetail({ entry, revision, source, onComplete, onRefres
     {error ? <div className="task-empty">
       <span role="alert">{t(error)}</span><button type="button" onClick={refresh}>{t('刷新')}</button>
     </div> : !data ? <p role="status">{t('正在加载…')}</p> : <>
-      <h3>{title || t(kindLabels[entry.kind])}</h3>
+      <h3>{visibleProposal(title) || t(kindLabels[entry.kind])}</h3>
       <div className="task-detail-meta">
         <span>{t(workLabel(state))}</span>{!!at && <time>{workTime(at)}</time>}
       </div>

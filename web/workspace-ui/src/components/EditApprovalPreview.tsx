@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { request, threadPath } from '../live/api';
-import { matchesEdit, type EditApproval } from '../live/edit-approval';
+import { visibleProposal as visible, matchesEdit, type EditApproval } from '../live/edit-approval';
 import { useUiText } from '../live/interfaceText';
 import { approvalMessage, type Approval } from '../live/request-cards';
 import './edit-approval.css';
@@ -44,16 +44,12 @@ export function useFullEdit(edit?: EditApproval, conversationId?: string) {
   return { resolved, busy, failed, load };
 }
 
-// Preserve line breaks and tabs. Make directional controls and CR visible.
-const visible = (text: string) => text.replace(/[\u0000-\u0008\u000B-\u001F\u007F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g,
-  c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
-
 export function EditApprovalPreview({ edit, onLoad, busy, failed, hideNotice }: {
   edit: EditApproval; onLoad?: () => void; busy?: boolean; failed?: boolean; hideNotice?: boolean;
 }) {
   const t = useUiText();
   return <div className="edit-approval">
-    {!hideNotice && edit.notice && <p>{edit.notice}</p>}
+    {!hideNotice && edit.notice && <p>{visible(edit.notice)}</p>}
     <dl>
       <dt>{t('文件')}</dt><dd>{visible(edit.path)}</dd>
       {edit.details.map(({ label, value }) => <Fragment key={label}><dt>{t(label)}</dt><dd>{visible(value)}</dd></Fragment>)}

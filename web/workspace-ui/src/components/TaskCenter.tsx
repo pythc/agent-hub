@@ -3,6 +3,7 @@ import { CalendarClock, CheckCheck, ChevronRight, ClipboardList, FileClock, Inbo
   RefreshCw, Search, Target } from 'lucide-react';
 import { workViews, type WorkView } from '../../../shared/task-center';
 import { useInterfacePreferences } from '../live/interfacePreferences';
+import { visibleProposal } from '../live/edit-approval';
 import { useUiText } from '../live/interfaceText';
 import { useReviewBack, type TaskTarget } from '../live/review-navigation';
 import { groupLabels, initialEntry, kindLabels, useWorkList, workKey, workLabel, workTime } from '../live/task-center';
@@ -168,7 +169,7 @@ export function TaskCenter({ target, onSelectConversation, onOpenChanges }: Task
                 {item.kind !== 'request' && <span className="task-row-state">{label}</span>}
                 <time title={workTime(item.at)}>{workTime(item.at, true)}</time>
               </span>
-              <span className="task-row-title">{item.title || t(kindLabels[item.kind])}</span>
+              <span className="task-row-title">{visibleProposal(item.title) || t(kindLabels[item.kind])}</span>
               {name && name !== item.title && <span className="task-row-source">{name}</span>}
               {narrow && <ChevronRight size={15} aria-hidden />}
             </button>;

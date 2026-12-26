@@ -116,20 +116,25 @@ export function approvalHistoryPage(store:Store, conversation:string|string[], c
   const scope=single?archiveScope:archiveFor(match)
   const source=single?'NULL':`CASE kind WHEN 'approval' THEN ${nativeSource} WHEN 'chat-permission' THEN ${managedSource}
     WHEN 'chat-message' THEN json_extract(body,'$.conversationId') ELSE (${decisionSource(match)} LIMIT 1) END`
+  // Only the host-projected path of a reviewed operation is searchable. Keep
+  // the directory, raw arguments and change text out of the overview.
+  const reviewedPath=single?'NULL':`CASE WHEN kind='chat-permission'
+    AND json_extract(body,'$.tool') IN ('direct_edit','file_patch','file_change')
+    AND json_type(body,'$.facts.path')='text' THEN json_extract(body,'$.facts.path') END`
   const args=single?[conversation,conversation,conversation,conversation]:[JSON.stringify(conversation)]
   const rows=store.db.prepare(`WITH ${context} archive AS (
-    SELECT kind,id,${source} AS conversation,${created} AS at,${label} AS label,${state} AS state,
+    SELECT kind,id,${source} AS conversation,${created} AS at,${label} AS label,${state} AS state,${reviewedPath} AS subject,
       CASE WHEN json_extract(body,'$.fileReview.state') IS NOT NULL THEN json_extract(body,'$.text') END AS name,
       coalesce(json_extract(body,'$.tool'),json_extract(body,'$.native.method'),'') AS tool
     FROM records WHERE ${scope} AND (${created},id)<(?,?)
   ) SELECT *,${result} AS result FROM archive
     WHERE (? IS NULL OR ${result}=?)
-      AND instr(lower(label||' '||coalesce(name,'')||' '||tool),lower(?))>0
+      AND instr(lower(label||' '||coalesce(name,subject,'')||' '||tool),lower(?))>0
     ORDER BY at DESC,id DESC LIMIT ?`).all(
       ...args,cursor?.at??Number.MAX_SAFE_INTEGER,cursor?.id??'',filter.result??null,filter.result??null,filter.query??'',pageSize+1)
   const items=rows.slice(0,pageSize).map(row=>({
     conversationId:String(row.conversation??conversation),id:String(row.id),createdAt:Number(row.at),kind:String(row.kind),state:String(row.state),result:row.result as HistoryResult,
-    label:String(row.name||row.label||'').slice(0,360),tool:String(row.tool||''),
+    label:String(row.name||row.label||String(row.subject??'').split('/').at(-1)||'').slice(0,360),tool:String(row.tool||''),
   }))
   const last=items.at(-1)
   return {items,next:rows.length>pageSize && last ? {at:last.createdAt,id:last.id} : null}

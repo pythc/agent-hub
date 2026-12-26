@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { editPreview, matchesEdit } from '../web/workspace-ui/src/live/edit-approval.ts'
+import { editPreview, matchesEdit, visibleProposal } from '../web/workspace-ui/src/live/edit-approval.ts'
 import { approvalMessage } from '../web/workspace-ui/src/live/request-cards.ts'
 import { resultLinks, mergeWorkPage, type ResultSnapshot } from '../web/workspace-ui/src/live/task-summary.ts'
 import type { WorkEntry } from '../web/shared/task-center.ts'
@@ -48,4 +48,10 @@ it('requires a lossless, matching edit preview before an otherwise truncated cha
   expect(editPreview('[{"oldText":"a","newText":"b","options":true}]')).toBeUndefined()
   expect(editPreview('[{"oldText":"a"}]')).toBeUndefined()
   expect(editPreview('[]')).toBeUndefined()
+})
+
+it('keeps multilingual file names readable while exposing directional controls in proposals', () => {
+  const original = '检查/\u202Etxt.exe\u2069\n\tA\rB'
+  expect(visibleProposal(original)).toBe('检查/\\u202etxt.exe\\u2069\n\tA\\u000dB')
+  expect(visibleProposal('مستند.txt')).toBe('مستند.txt')
 })
