@@ -16,6 +16,12 @@ describe('workspace permission and question cards', () => {
     }))
     return result.approvalCard!
   }
+  it('shows the durable MCP scope, tool subset and blocks incomplete grants',()=>{
+    const facts={action:'share',server:'archive',scope:'project',tools:'lookup'}
+    expect(permission('mcp_manage',facts)).toMatchObject({title:'共享 MCP 服务',scope:'当前项目',blocked:false})
+    expect(permission('mcp_manage',facts).command).toContain('lookup')
+    expect(permission('mcp_manage',{...facts,scope:''}).blocked).toBe(true)
+  })
   it('distinguishes file creation, move and delete using the host facts', () => {
     const create = permission('direct_edit', editFacts({ path: 'one.txt', revision: 'new', oldText: '', newText: 'example' }))
     expect(create).toMatchObject({ title: '新建文件', blocked: false })

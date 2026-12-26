@@ -72,6 +72,8 @@ const methodTitles: Record<string, string> = {
 const factLabels: Record<string, string> = {
   tool: '工具', action: '操作', path: '文件', to: '移动至', change: '变更预览', target: '目标',
   command: '命令', cwd: '工作目录', connection: '连接', permissions: '权限', access: '访问权限',
+  server: '服务', scope: '作用范围', tools: '授权工具', transport: '连接方式', readOnly: '全部只读',
+  delegable: '可委派的只读工具', origin: '服务来源', team: '团队', project: '项目', label: '名称', version: '版本',
   reason: '原因', revision: '文件版本', oldLines: '原文行数', newLines: '新内容行数',
 };
 
@@ -85,7 +87,23 @@ export function approvalMessage(approval: Approval) {
   const facts = approval.facts ?? {};
   const { tool, action, path, change, to, revision } = facts;
   let title = methodTitles[method ?? ''] || tool || '审批请求';
+  let scope = '仅允许本次操作';
   let incomplete = false;
+  if (tool === 'mcp_manage') {
+    const titles: Record<string,string> = {
+      install: '接入 MCP 服务', share: '共享 MCP 服务', disable: '停用 MCP 服务', enable: '启用 MCP 服务', remove: '移除 MCP 授权',
+    };
+    const scopes: Record<string,string> = {
+      agent: '指定助理', session: '当前会话及获准的子助理', project: '当前项目', team: '当前团队',
+    };
+    const grantScope = facts.scope ?? '';
+    const operation = action ?? '';
+    const knownAction = Object.hasOwn(titles, operation);
+    const knownScope = Object.hasOwn(scopes, grantScope);
+    title = knownAction ? titles[operation]! : '管理 MCP 服务';
+    scope = knownScope ? scopes[grantScope]! : '未知范围';
+    incomplete = !facts.server?.trim() || !facts.tools?.trim() || !knownScope || !knownAction;
+  }
   if (tool === 'direct_edit' || tool === 'file_patch') {
     title = revision === 'new' ? '新建文件' : '编辑文件';
     incomplete = !path?.trim() || !change?.trim();
@@ -97,7 +115,7 @@ export function approvalMessage(approval: Approval) {
     .map(([key, value]) => (factLabels[key] ?? key) + '  ' + value);
   const command = [notice, ...details].filter(Boolean).join('\n');
   return { id: 'approval:' + id, role: 'bot' as const, approvalCard: {
-    id, title, scope: '仅允许本次操作', status: 'pending' as const, command,
+    id, title, scope, status: 'pending' as const, command,
     blocked: incomplete || !command.trim(),
   } };
 }

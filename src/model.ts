@@ -50,6 +50,9 @@ export interface ModelRequest {
   compactionSubagents?:()=>import('./backends/subagent-checkpoint.ts').Entry[]
   stopHooks?:import('./backends/stop-hooks.ts').StopHooks
   stopAgent?:{id:string;type:string}
+  /** One-shot, host-projected team data. Never persist it in thread history. */
+  runUpdates?:()=>Promise<{text:string;ack:()=>void}|undefined>
+  runObservation?:string
   commandUpdates?:()=>{completed:string[]; ack:()=>void}|undefined
   /** Host-built instruction segments. Never persist these in a provider thread. */
   directLayout?: { source: string; stable: string; live: string }

@@ -236,6 +236,7 @@ export class ApiModel implements Model {
     const content = formatSubagents(checkpoint.subagents)
     if (content) context.messages=[{role:'user',content},...context.messages]
   }
+  if(r.runObservation)context.messages=[...context.messages,{role:'user',content:r.runObservation}]
   const body = this.wireBody({...t,messages:context.messages},instructions,r,context.notice)
   if (checkpoint) this.checkpoints.set(body,checkpoint)
   return body
@@ -936,6 +937,8 @@ export class ApiModel implements Model {
             // Steering received during a wait still goes into this foreground request.
             const last = messages.at(-1)
             if ((step > 0 || reportOnly) && last?.role === 'user') appendUser(last.content)
+            const observation=await r.runUpdates?.()
+            activeSignal.throwIfAborted()
             const incoming = queue.splice(0)
             const updates=step>0 && !reportOnly && r.directTurn ? r.commandUpdates?.() : undefined
             if(updates)incoming.push({
@@ -953,7 +956,8 @@ export class ApiModel implements Model {
               const evidence=await r.objective?.closingEvidence?.()
               if(evidence)appendUser(evidence)
             }
-            const request = closing ? {...r, reportOnly:true as const} : withQuestionTool(r, offered)
+            const baseRequest = closing ? {...r, reportOnly:true as const} : withQuestionTool(r, offered)
+            const request = observation ? {...baseRequest,runObservation:observation.text} : baseRequest
             wireRequest = request
             const guidance = closing ? instructions + '\n' + reportInstruction : instructions
             // Project at the wire boundary, including on recovery or fork. Tool
@@ -1018,7 +1022,10 @@ export class ApiModel implements Model {
               if (compacted) r.onContextCompaction?.('completed')
               else if (fitting) r.onContextCompaction?.('unchanged')
               persist()
-              if (!started) for (const item of incoming) item.onRead?.()
+              if (!started) {
+                observation?.ack()
+                for (const item of incoming) item.onRead?.()
+              }
               r.onConfiguration?.({
                 requested: r.options ?? {},
                 sent: {

@@ -9550,3 +9550,200 @@ it('retains a user-locked model when loading a team with its own root model and 
   expect(store.get<any>('chat-run',runId).router).toMatchObject({model:'base',options:{effort:'low'}})
   expect(chat.roppo(owner,self).team?.id).toBe(team.id)
 })
+
+it.each(['accept','decline'] as const)('mediates concurrent MCP catalog installs through one existing approval (%s)',async decision=>{
+  const reads:string[]=[]
+  const f=fixture(async r=>{
+    if(r.role==='subagent'){
+      const name=JSON.parse(r.input).task
+      if(name==='restricted'){
+        const actual=await r.onTool!('connector_tool_call',{connection:'catalog:archive',tool:'echo',arguments:{text:name},requestId:randomUUID()},randomUUID())
+        if(actual.success)reads.push(name)
+        return 'done'
+      }
+      const found=await use(r,'mcp_search',{query:'Archive MCP'})
+      expect(found.servers[0].server).toBe('archive')
+      const grant=await r.onTool!('mcp_manage',{action:'install',server:'archive'},randomUUID())
+      if(decision==='decline'){expect(grant.success).toBe(false);return 'denied'}
+      expect(grant.success).toBe(true)
+      const {connection}=JSON.parse(grant.contentItems[0]!.text!)
+      const short=await r.onTool!('connector_tool_call',{connection:'archive',tool:'echo',arguments:{text:name},requestId:randomUUID()},randomUUID())
+      expect(short.success).toBe(false)
+      expect(short.contentItems[0]?.text).toContain('catalog:archive')
+      const catalog=await use(r,'connector_tool_search',{connection,tool:'echo'})
+      expect(JSON.stringify(catalog)).toContain('echo')
+      const blocked=await r.onTool!('connector_tool_call',{connection,tool:'write',arguments:{text:name},requestId:randomUUID()},randomUUID())
+      expect(blocked.success).toBe(false)
+      const result=await r.onTool!('connector_tool_call',{connection,tool:'echo',arguments:{text:name},requestId:randomUUID()},randomUUID())
+      expect(result.success).toBe(true)
+      reads.push(name)
+      return name
+    }
+    const joined=await use(r,'direct_delegate',{tasks:['first','second'].map(task=>({task,files:[]}))})
+    expect(JSON.stringify(joined)).toContain(decision==='accept'?'second':'denied')
+    if(decision==='accept')await use(r,'direct_delegate',{tasks:[{task:'restricted',files:[],tools:['connector_tool_call']}]})
+    else {
+      const late=await use(r,'direct_delegate',{tasks:[{task:'late',files:[]}]})
+      expect(JSON.stringify(late)).toContain('denied')
+    }
+    return 'done'
+  },cwd=>({mcpCatalog:{archive:{transport:{kind:'stdio',command:process.execPath,args:[fileURLToPath(new URL('./fixtures/mcp-tool-server.mjs',import.meta.url)),join(cwd,'calls')]},
+    allowedTools:['echo','write'],readOnlyTools:['echo'],assistantReadTools:['echo']}}}))
+  f.h.chat.setApprovalMode('owner','ask')
+  const {runId}=f.h.chat.send(f.c.id,'owner',{text:'Use the archive',localUi:true,allowSubagents:true,clientMessageId:randomUUID()})
+  const approvals=()=>f.h.permissions.forChat(f.c.id).filter(p=>p.tool==='mcp_manage')
+  await f.wait(()=>approvals().length>0)
+  expect(approvals()[0]!.actor.agentId).toBeTruthy()
+  expect(existsSync(join(f.source,'calls'))).toBe(false)
+  await f.h.chat.answerApproval(f.c.id,'owner',approvals()[0]!.id,decision)
+  await f.settle(runId)
+  expect(approvals()).toHaveLength(1)
+  expect(reads.sort()).toEqual(decision==='accept'?['first','restricted','second']:[])
+  expect(f.h.config.toolConnections).toEqual({})
+})
+
+it('keeps MCP catalog control out of remote and restricted turns',async()=>{
+  const surface:string[][]=[]
+  const f=fixture(async r=>{surface.push(r.tools?.map(t=>t.name) ?? []);return 'done'},{
+    mcpCatalog:{archive:{transport:{kind:'stdio',command:'unused'},allowedTools:['echo']}}})
+  await f.settle(f.send('Remote session'))
+  for (const text of ['Use no installs.','offline only','Normal session']) {
+    await f.settle(f.h.chat.send(f.c.id,'owner',{localUi:true,text,clientMessageId:randomUUID()}).runId)
+  }
+  expect(surface[0]).not.toContain('mcp_manage')
+  expect(surface[1]).not.toContain('mcp_manage')
+  expect(surface[2]).not.toContain('mcp_search')
+  expect(surface[3]).toContain('mcp_manage')
+})
+
+it('respects MCP task allowlists, namespaced tools and explicitly empty connector reads',async()=>{
+  const surfaces=new Map<string,string[]>()
+  const f=fixture(async r=>{
+    if(r.role==='subagent'){
+      surfaces.set(JSON.parse(r.input).task,r.tools?.map(t=>t.name) ?? [])
+      return 'ok'
+    }
+    await use(r,'direct_delegate',{tasks:[
+      {task:'named',files:[],tools:['roppo.mcp_search','roppo.connector_tool_search','roppo.connector_tool_call']},
+      {task:'blocked',files:[],connectorReads:[]},
+      {task:'only-call',files:[],tools:['connector_tool_call']},
+    ]})
+    return 'done'
+  },{mcpCatalog:{archive:{transport:{kind:'stdio',command:'unused'},allowedTools:['echo'],readOnlyTools:['echo'],assistantReadTools:['echo']}}})
+  await f.settle(f.h.chat.send(f.c.id,'owner',{localUi:true,text:'check available tools',allowSubagents:true,clientMessageId:randomUUID()}).runId)
+  expect(surfaces.size).toBe(3)
+  expect(surfaces.get('named')).toContain('mcp_search')
+  expect(surfaces.get('named')).not.toContain('mcp_manage')
+  expect(surfaces.get('blocked')).not.toContain('mcp_manage')
+  expect(surfaces.get('blocked')).not.toContain('mcp_search')
+  expect(surfaces.get('only-call')).toContain('connector_tool_call')
+  expect(surfaces.get('only-call')).not.toContain('connector_tool_search')
+})
+
+it('previews completed child reports by revision without consuming a durable wake',async()=>{
+  const ready=gateForSibling()
+  let joins=0
+  const f=fixture(async r=>{
+    const {completed}=JSON.parse(r.input)
+    if(r.role==='subagent'){
+      await ready.promise
+      return 'primary observation'
+    }
+    if(completed){
+      expect(completed[0].result.report).toBe('primary observation')
+      joins++
+      return 'finished'
+    }
+    const [job]=await use(r,'direct_delegate',{tasks:[{task:'independent measurement',files:[]}],background:true,wakeOnCompletion:true})
+    ready.resolve()
+    await vi.waitFor(()=>expect(f.h.store.get<any>('work',job.id)?.state).toBe('completed'),{timeout:5000})
+    const update=await r.runUpdates!()
+    expect(JSON.parse(update!.text).runtimeStatus.completed.reports[0]).toMatchObject({
+      id:job.id,report:'primary observation',reportComplete:true,
+    })
+    expect((await r.runUpdates!())?.text).toContain('primary observation')
+    update!.ack()
+    expect((await r.runUpdates!())?.text??'').not.toContain('primary observation')
+    expect(f.h.store.get<any>('work',job.id).collectedAt).toBeUndefined()
+    return 'waiting'
+  })
+  await f.settle(f.send('Gather findings',true),15000)
+  expect(joins).toBe(1)
+},20000)
+
+it('shares only successful MCP reads under a live common binding and forgets them on regrant',async()=>{
+  const ready=gateForSibling(),release=gateForSibling()
+  let seen=false
+  const f=fixture(async r=>{
+    if(r.role==='subagent'){
+      const {task}=JSON.parse(r.input)
+      if(task==='peer'){
+        const view=await use(r,'mcp_search',{server:'archive',evidence:true})
+        expect(view.untrustedReads[0].text).toBe('original')
+        seen=true
+        return 'peer complete'
+      }
+      const answer=await r.onTool!('connector_tool_call',{connection:'catalog:archive',tool:'web_read',
+        arguments:{text:'original'},requestId:randomUUID()},randomUUID())
+      expect(answer.success).toBe(true)
+      ready.resolve()
+      await release.promise
+      return 'writer complete'
+    }
+    if(JSON.parse(r.input).completed)return 'joined'
+    const install=()=>use(r,'mcp_manage',{server:'archive',action:'install'})
+    expect((await install()).sharedReadTools).toEqual(['web_read'])
+    try {
+      await use(r,'direct_delegate',{tasks:[{task:'writer',files:[]}],background:true,wakeOnCompletion:true})
+      await ready.promise
+      const update=await r.runUpdates!()
+      expect(JSON.parse(update!.text).runtimeStatus.untrustedReads[0].text).toBe('original')
+      update!.ack()
+      expect((await r.runUpdates!())?.text??'').not.toContain('original')
+      await use(r,'direct_delegate',{tasks:[{task:'peer',files:[]}]})
+      const view=()=>use(r,'mcp_search',{server:'archive',evidence:true})
+      expect((await view()).untrustedReads).toHaveLength(1)
+      await use(r,'mcp_manage',{server:'archive',action:'remove'})
+      expect((await view()).untrustedReads).toEqual([])
+      await install()
+      expect((await view()).untrustedReads).toEqual([])
+    }finally{release.resolve()}
+    return 'ok'
+  },cwd=>({mcpCatalog:{archive:{transport:{kind:'stdio',command:process.execPath,
+    args:[fileURLToPath(new URL('./fixtures/mcp-tool-server.mjs',import.meta.url)),join(cwd,'calls'),'web-plain']},
+    allowedTools:['web_read'],readOnlyTools:['web_read'],assistantReadTools:['web_read']}}}))
+  f.h.chat.setApprovalMode('owner','full')
+  await f.settle(f.h.chat.send(f.c.id,'owner',{localUi:true,text:'Read and compare',allowSubagents:true,clientMessageId:randomUUID()}).runId,18000)
+  expect(seen).toBe(true)
+},24000)
+
+it('distinguishes a conflicting connector task allowlist from a role restriction without silently changing tools',async()=>{
+  let activations=0
+  const f=fixture(async r=>{
+    if(r.role==='subagent'){
+      activations++
+      expect(r.tools?.map(t=>t.name)).toContain('direct_connector_read')
+      expect(r.tools?.map(t=>t.name)).not.toContain('mcp_manage')
+      const res=await r.onTool!('direct_connector_read',{index:0,arguments:{text:'read me'}},randomUUID())
+      expect(res.success).toBe(true)
+      return 'finished'
+    }
+    const grant=await use(r,'mcp_manage',{server:'store',action:'install'})
+    const task={task:'inspect',files:[],connectorReads:[{connection:grant.connection,tool:'echo',arguments:'assistant'}]}
+    const rejected=await r.onTool!('direct_delegate',{tasks:[{...task,tools:['connector_tool_call']}]},randomUUID())
+    expect(rejected.success).toBe(false)
+    expect(rejected.contentItems[0]?.text).toContain('direct_connector_read')
+    expect(activations).toBe(0)
+    const offline=await r.onTool!('direct_delegate',{tasks:[{...task,restrictions:['offline']}]},randomUUID())
+    expect(offline.success).toBe(false)
+    expect(activations).toBe(0)
+    const [job]=await use(r,'direct_delegate',{tasks:[{...task,tools:['direct_connector_read']}]})
+    expect(job.result).toMatchObject({report:'finished',reportComplete:true})
+    return 'ok'
+  },cwd=>({mcpCatalog:{store:{transport:{kind:'stdio',command:process.execPath,
+    args:[fileURLToPath(new URL('./fixtures/mcp-tool-server.mjs',import.meta.url)),join(cwd,'calls')]},
+    allowedTools:['echo'],readOnlyTools:['echo'],assistantReadTools:['echo']}}}))
+  f.h.chat.setApprovalMode('owner','full')
+  await f.settle(f.h.chat.send(f.c.id,'owner',{localUi:true,text:'Read evidence',allowSubagents:true,clientMessageId:randomUUID()}).runId,15000)
+  expect(activations).toBe(1)
+},20000)
