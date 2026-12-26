@@ -1,0 +1,66 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { JobOutputProgress, jobCheckpointProgress, jobProgressPosition } from '../dist/index.js'
+
+test('coalesces checkpoints, pins a revision, rejects another job, condition or truncated history', () => {
+  const first = jobCheckpointProgress('child', 3)
+  assert.equal(first.reason, 'checkpoint')
+  assert.equal(first.first, 1)
+  assert.equal(first.count, 3)
+  assert.equal(jobProgressPosition('child', 'checkpoint', first.after), 3)
+  assert.equal(jobCheckpointProgress('child', 3, first.after).reason, undefined)
+  const second = jobCheckpointProgress('child', 5, first.after)
+  assert.equal(second.first, 4)
+  assert.equal(second.count, 2)
+  assert.throws(() => jobCheckpointProgress('sibling', 4, first.after))
+  assert.throws(() => new JobOutputProgress('child', 'failure', first.after))
+  assert.throws(() => jobCheckpointProgress('child', 1, first.after))
+  assert.throws(() => jobCheckpointProgress('child', 3, first.after + 'x'))
+})
+
+test('literal matches cross chunk and timeout boundaries without replaying an earlier hit', () => {
+  const prefix = '👋中文'
+  const text = prefix + '[x] and [x] again ['
+  const scan = new JobOutputProgress('job', 'text:[x]')
+  for (const c of text) scan.append(c)
+  const first = scan.snapshot()
+  assert.equal(first.count, 2)
+  assert.equal(first.offset, prefix.length)
+  assert.equal(first.reason, 'text')
+  const resumed = new JobOutputProgress('job', 'text:[x]', first.after)
+  resumed.append(text)
+  assert.equal(resumed.snapshot().reason, undefined)
+  resumed.append('x]')
+  assert.equal(resumed.snapshot().offset, text.length - 1)
+  assert.equal(resumed.snapshot().count, 1)
+  assert.throws(() => new JobOutputProgress('job', 'text:x', first.after))
+  assert.throws(() => new JobOutputProgress('job', 'text:'))
+  assert.throws(() => new JobOutputProgress('job', 'text:' + 'a'.repeat(161)))
+  assert.throws(() => new JobOutputProgress('job', 'checkpoint'))
+  assert.throws(() => new JobOutputProgress('job', 'text:[x]', first.after).snapshot())
+})
+
+test('requires whole bounded failed JSON rows, suppresses incomplete, malformed and oversized rows', () => {
+  const sample = JSON.stringify({id:'sensitive sample id',status:'failed'})
+  const prefix = 'failed\n{"status":"ok"}\n' + ' '.repeat(9000)
+  const scan = new JobOutputProgress('job', 'failure')
+  scan.append(prefix)
+  scan.append(sample)
+  assert.equal(scan.snapshot().reason, undefined)
+  const resumed = new JobOutputProgress('job', 'failure', scan.snapshot().after)
+  const prior = prefix + sample + '\n'
+  resumed.append(prior)
+  resumed.append(sample)
+  assert.equal(resumed.snapshot().reason, undefined)
+  resumed.append('\r\n' + sample + '\n')
+  const first = resumed.snapshot()
+  assert.equal(first.count, 2)
+  assert.equal(first.offset, prior.length)
+  assert.equal(first.reason, 'failure')
+  assert.doesNotMatch(JSON.stringify(first), /sensitive/)
+  const next = new JobOutputProgress('job', 'failure', first.after)
+  next.append(prior + sample + '\r\n' + sample + '\n')
+  assert.equal(next.snapshot().reason, undefined)
+  next.append(sample, true)
+  assert.equal(next.snapshot().count, 1)
+})

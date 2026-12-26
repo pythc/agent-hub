@@ -28,6 +28,8 @@ export function confined(limits?:readonly Restriction[]) {
 
 export function restrictedTool(name:string,limits?:readonly Restriction[]) {
   if (!limits?.length) return false
+  // Project tools can publish directly to other conversations.
+  if (name==='project_team' && (limits.includes('workspace_writes') || limits.includes('no_external_delivery'))) return true
   // An interactive terminal can have an existing shell with different grants.
   if (name==='workspace_terminal') return true
   if (name==='desktop_control') return true

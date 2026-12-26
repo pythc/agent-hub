@@ -9,6 +9,8 @@ import type {PinnedRead} from './connector-read-grants.ts'
 import {hasSystemTerminal,type InputMode} from '#roppo-harness/terminal'
 import type { DirectFileProposal } from './direct-proposals.ts'
 import {StringDecoder} from 'node:string_decoder'
+import {setTimeout as delay} from 'node:timers/promises'
+import {JobOutputProgress,jobCheckpointProgress} from '#roppo-harness'
 import {EventEmitter,once} from 'node:events'
 import {z} from 'zod'
 import {textPage} from './context-budget.ts'
@@ -461,6 +463,66 @@ export class WorkManager {
   }
   signal.throwIfAborted()
   return this.view(item.notify==='auto'?this.put({...item,notify:'collected'}):item)
+ }
+ async waitProgress(owner:WorkOwner,id:string,until:string,after:string|undefined,yieldMs:number,
+  signal:AbortSignal,authorize:(item:WorkItem)=>Promise<void>){
+  signal.throwIfAborted()
+  const shell=this.own(owner,id).kind==='shell'
+  if(shell===(until==='checkpoint'))throw Error('Use checkpoint for a child or failure/text:<literal> for a command')
+  const output=shell?new JobOutputProgress(id,until,after):undefined
+  const path=join(this.directory,id+'.output')
+  const decoder=new StringDecoder('utf8'),buffer=Buffer.allocUnsafe(64*1024)
+  let bytes=0
+  const scan=(done:boolean)=>{
+   // Only decode newly retained bytes during this wait. Do not call view()
+   // on every poll or expose the command, receipt or raw log in a wake.
+   if(existsSync(path)){
+    const fd=openSync(path,'r')
+    try{
+     const size=fstatSync(fd).size
+     if(size<bytes)throw Error('Job output was truncated')
+     while(bytes<size){
+      signal.throwIfAborted()
+      const n=readSync(fd,buffer,0,Math.min(size-bytes,buffer.length),bytes)
+      if(!n)throw Error('Job output became unavailable')
+      bytes+=n
+      output!.append(decoder.write(buffer.subarray(0,n)))
+     }
+    }finally{closeSync(fd)}
+   }else if(bytes)throw Error('Job output became unavailable')
+   if(done)output!.append(decoder.end(),true)
+   return output!.snapshot()
+  }
+  const deadline=Date.now()+Math.min(maxJobWaitMs,Math.max(0,yieldMs))
+  this.waits.set(id,(this.waits.get(id)??0)+1)
+  try{
+   while(true){
+    signal.throwIfAborted()
+    if(shell&&existsSync(join(this.directory,id+'.result.json')))await this.tick()
+    const item=this.own(owner,id),done=terminal(item)
+    const progress=output?scan(done):jobCheckpointProgress(id,item.reportCheckpoints?.length??0,after)
+    const remaining=deadline-Date.now()
+    if(progress.reason||done||remaining<=0){
+     await authorize(item)
+     signal.throwIfAborted()
+     const current=this.own(owner,id)
+     // If the command ended during authorization, drain its last bytes first.
+     if(!done && terminal(current))continue
+     // Only consume a shell's terminal notification. A checkpoint doesn't
+     // mean that the parent has observed its child's final deliverable.
+     if(shell&&done&&current.notify==='auto')this.put({...current,notify:'collected'})
+     const dropped=(item.result as {droppedBytes?:number}|undefined)?.droppedBytes
+     return {id,state:item.state,...progress,reason:item.state==='cancelled'||item.state==='interrupted'?item.state:
+       progress.reason??(done?item.state:'timeout'),resource:'job/'+id+(shell?'':'/report'),
+       ...(item.exitCode!=null&&{exitCode:item.exitCode}),...(dropped&&{droppedBytes:dropped})}
+    }
+    await delay(Math.min(remaining,100),undefined,{signal})
+   }
+  }finally{
+   const n=(this.waits.get(id)??1)-1
+   if(n)this.waits.set(id,n)
+   else this.waits.delete(id)
+  }
  }
  async wait(owner:WorkOwner,id:string,yieldMs=0){
   this.own(owner,id)

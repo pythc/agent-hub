@@ -25,6 +25,7 @@ import { spec, pathInput, delegateInput, delegateTool, noInputsHint, delegateFil
 import { currentToolName } from './tool-names.ts'
 import { mkdirSync, realpathSync, rmSync, lstatSync, existsSync } from 'node:fs'
 import { directConnectionEnabled, type ToolConnection } from './connector-config.ts'
+import { projectTeamForTurn, projectTeamGrant, projectTeamTool, useProjectTeam, type ProjectGrant } from './project-team.ts'
 import { sshWorkspaceConnection, sshWorkspaceTarget } from './ssh-workspaces.ts'
 import { deviceFacts } from './device-settings.ts'
 import { environmentRevision } from './connector-transport.ts'
@@ -57,7 +58,7 @@ import { ownedCommandReceipt, commandOutputMode, type CommandOutputMode } from '
 import { DirectAssistantSessions, assistantIdentity, intersectTools, teamNode, type AssistantRole } from './direct-assistant-sessions.ts'
 import { DirectObjectives, savedWorkReport, runNativeObjective } from './direct-objectives.ts'
 import { reportCheckpointInput, reportCheckpointTool } from './direct-assistant-tools.ts'
-import { ObjectiveBudgetExhausted, checkpointReport, verificationSummary, type VerificationAttempt, type WorkspaceRecord } from '#roppo-harness'
+import { ObjectiveBudgetExhausted, checkpointReport, jobProgressPosition, verificationSummary, type VerificationAttempt, type WorkspaceRecord } from '#roppo-harness'
 import { isOpenRouter } from './agent-options.ts'
 import { isApiBackend } from './backend-config.ts'
 import { preferredTeamEffort } from './model-capabilities.ts'
@@ -116,6 +117,7 @@ import { isOfficeConnection, officeExtensions, officeKinds } from './connected-a
 
 
 const directJobInput = jobInput.extend({ action: z.enum([...jobInput.shape.action.options, 'input']),
+  until: z.string().min(1).max(165).optional(), after: z.string().max(64).optional(),
   text: z.string().max(8192).optional(), eof: z.boolean().optional(), outputMode: commandOutputMode.optional() })
 const assistantJobInput = directJobInput.extend({
   action: z.enum([...directJobInput.shape.action.options, 'report', 'workspace','recover','integrate']),
@@ -202,11 +204,11 @@ const receiptTool = spec(
 )
 const jobTool = spec(
   'job_control',
-  'Read, wait, stop or send input to a job from this turn or an interactive or background command started in this chat. For action=input send text (include a newline) or eof=true. Use offset and limit to page through command output.',
+  'This turn’s jobs or chat interactive/background commands. input text (include newline) or eof. read offset/limit. wait until text:literal or failure (JSONL status=failed). Resume via after.',
   directJobInput
 )
 const assistantJobTool = spec('job_control',
-  'Read, wait, stop or send input with text/eof to an interactive command. Use action=report to read up to 2048 Unicode characters of assistant text. Negative offset reads from the end. Use action=read for command output or the full result with proposed edits. For a completed private workspace use action=workspace and id to list files, or add path to read one. For a project changeSetId use integrate with id and testCommand to test and merge into this session, or recover with id to reopen interrupted work. For recovery_required, recover with keepCurrent=true preserves the current files and reopens the changeset.',
+  'Read, stop, input text/eof, wait. Optional wait until checkpoint, failure (JSONL status=failed) or text:literal. Resume via after. report pages child text (negative offset from end, after pins checkpoint). workspace lists/reads path. integrate a changeSetId using id and testCommand. recover interrupted change, keepCurrent preserves files.',
   assistantJobInput)
 const latexInput = z.object({entry:pathInput.refine(path=>/\.tex$/i.test(path),'Choose a workspace .tex entry file')}).strict()
 const latexTool = spec('latex_build',
@@ -390,6 +392,7 @@ type Active = {
   runtimes: Map<string,NonNullable<ReturnType<typeof interpreterHint>>>
   searches: InFlight<ToolResult>
   connectors?: DirectConnectors
+  projectTeam?: ProjectGrant
   readDefaults?: DirectAssignedRead[]
   conversationId: string
   controller: AbortController
@@ -796,6 +799,7 @@ export class DirectHarness {
       huggingFace: this.host.officeMcp.access('huggingface', conversation.owner)?.id,
       kaggle: this.host.officeMcp.access('kaggle', conversation.owner)?.id,
       ...(devices.length && { devices: devices.map(device => device.generation) }),
+      ...(source.projectTeam && {projectTeam:projectTeamGrant(source,conversation)}),
       ...(direct?.meko?.enabled && conversation.team?.id===direct.meko.teamId && direct.meko.owner===conversation.owner &&
         {meko:mekoRevision(direct.meko)}),
       ...(direct?.githubIssues && {githubIssues:direct.githubIssues, revision:this.host.github.issueBinding(direct.githubIssues.account)}),
@@ -3374,6 +3378,14 @@ export class DirectHarness {
           this.assert(owner, signal)
           return response(result)
         }
+        case 'project_team': {
+          const {conversation,source}=this.context(owner.assignmentId)
+          const grant=this.active.get(owner.assignmentId)?.projectTeam
+          if(!grant || owner.agentId || owner.depth || !this.toolAllowed(owner,name) ||
+             projectTeamGrant(source,conversation)?.binding!==grant.binding)
+            throw new ToolNotExecutedError('Project team unavailable')
+          return response(useProjectTeam(this.host.store,grant,args))
+        }
         case 'connector_tool_search': {
           if(!this.toolAllowed(owner,name))throw new ToolNotExecutedError('Tool discovery access ended')
           const selection = directConnectionCatalogInput.parse(args)
@@ -3495,6 +3507,9 @@ export class DirectHarness {
         case 'resource_read':
           return await this.readResource(owner, args, signal)
         case 'job_control': {
+          if(args && typeof args==='object' && ('until' in args || 'after' in args) &&
+            !('action' in args && ((args.action==='wait' && 'until' in args) || (args.action==='report' && !('until' in args)))))
+            throw new ToolNotExecutedError('Use until with wait. Use after to resume a condition or read its checkpoint report.')
           if(args && typeof args==='object' && 'action' in args && (args.action==='integrate'||args.action==='recover'))
             return await this.workspaceAction(owner,args,signal,callId)
           if(args && typeof args==='object' && 'action' in args && args.action==='workspace'){
@@ -3506,10 +3521,13 @@ export class DirectHarness {
           }
           if (args && typeof args === 'object' && 'action' in args && args.action === 'report') {
             if (!this.context(owner.assignmentId).run.allowSubagents) throw Error('Temporary assistants are disabled on this turn')
-            const { id, offset, limit } = assistantJobInput.parse(args)
-            const job = this.host.work.read(owner, id)
-            const stored=job.kind==='agent' && this.host.store.get<WorkItem>('work',id)
-            const saved=stored && !this.host.memory.cleanup.blocked('work',id,stored) && savedWorkReport(stored)
+            const { id, offset, limit, after } = assistantJobInput.parse(args)
+            const job = this.host.work.agentItem(owner, id)
+            const revision=after===undefined?undefined:jobProgressPosition(id,'checkpoint',after)
+            const checkpoints=job.reportCheckpoints??[]
+            if(revision!==undefined && (!revision || revision>checkpoints.length))throw Error('Checkpoint unavailable')
+            const saved=!this.host.memory.cleanup.blocked('work',id,job) &&
+              (revision===undefined?savedWorkReport(job):checkpointReport(checkpoints.slice(0,revision)))
             if (!saved) throw Error('No saved assistant report is available for this job')
             const page = await this.receiveAppEvidence(owner, signal, async () => {
               await this.authorizeAssistantOutput(owner, job)
@@ -3533,6 +3551,24 @@ export class DirectHarness {
               })
           }
           if (input.text !== undefined || input.eof !== undefined) throw Error('Use action=input to send stdin.')
+          if(input.action==='wait' && input.until!==undefined){
+            if(input.outputMode || Object.hasOwn(args as object,'offset') || Object.hasOwn(args as object,'limit'))
+              throw new ToolNotExecutedError('Use read or report to page output after a progress wait')
+            const notice=await this.host.work.waitProgress(jobOwner,input.id,input.until,input.after,input.yieldMs,signal,
+              item=>this.receiveAppEvidence(owner,signal,async()=>{
+                await this.authorizeAssistantOutput(owner,item)
+                this.assert(owner,signal)
+                const live=this.host.store.get<WorkItem>('work',item.id)
+                if(!live || !this.toolAllowed(owner,'job_control') ||
+                  this.commandOwner(owner,item.id).assignmentId!==jobOwner.assignmentId ||
+                  this.host.memory.cleanup.blocked('work',item.id,live) ||
+                  (item.kind==='agent' && !this.context(owner.assignmentId).run.allowSubagents))
+                  throw Error('Job progress access ended')
+              }))
+            const active=this.active.get(owner.assignmentId)!
+            if(input.until!=='checkpoint' && !['starting','running'].includes(notice.state))active.commands.delete(input.id)
+            return response(notice)
+          }
           const view = await this.host.work.inspectJob(jobOwner, { ...input, action: input.action })
           const active = this.active.get(owner.assignmentId)!
           const explicitPage = Object.hasOwn(args as object, 'offset') || Object.hasOwn(args as object, 'limit')
@@ -4143,6 +4179,11 @@ export class DirectHarness {
         scoped = roomTurn ? undefined : this.host.scopes.context(trigger, conversation.discussion)
       let tools = [listTool, searchTool, readTool, deliverTool, attachmentTool, receiptTool, run.allowSubagents ? assistantJobTool : jobTool]
       if(active.mekoRevision && this.toolAllowed(owner,teamMemoryTool.name))tools.push(teamMemoryTool)
+      if(source.projectTeam && !roomTurn && !run.startPlan && !run.feedback &&
+         run.delegationGrant?.scope!=='files' && this.toolAllowed(owner,projectTeamTool.name)){
+        active.projectTeam=projectTeamGrant(source,conversation)
+        if(active.projectTeam)tools.push(projectTeamForTurn(store,active.projectTeam))
+      }
       if(this.toolAllowed(owner,roppoTool.name))tools.push(roppoTurnTool(roomTurn))
       if(this.toolAllowed(owner,viewImageTool.name))tools.push(viewImageTool)
       const goalEnabled=!roomTurn&&!run.feedback&&!run.resumeAssistantId&&this.toolAllowed(owner,goalTool.name)

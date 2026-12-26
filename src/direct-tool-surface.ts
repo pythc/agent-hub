@@ -43,6 +43,7 @@ const inline = [
   'direct_delegate',
   'team_review',
   'team_memory',
+  'project_team',
   'report_checkpoint',
   'todo_write',
   'todo_read',
@@ -200,7 +201,7 @@ export function withDirectToolSurface(
     modelSchemas,
     lazySchemas: request.role === 'subagent' ? ['todo_read'] : undefined,
     // Preserve the existing workspace catalog when these controls are added.
-    threshold: 20 + definitions.filter(tool => ['todo_write', 'todo_read', 'chat_send_images', 'view_image', 'roppo_manage', 'roppo_goal', 'roppo_experience', 'roppo_method', 'desktop_control', 'chat_request_decision'].includes(tool.name)).length,
+    threshold: 20 + definitions.filter(tool => ['todo_write', 'todo_read', 'chat_send_images', 'view_image', 'roppo_manage', 'roppo_goal', 'roppo_experience', 'roppo_method', 'project_team', 'desktop_control', 'chat_request_decision'].includes(tool.name)).length,
     maxCalls,
     programTools,
     aliases: Object.fromEntries(programTools.map((name) => ['roppo_' + name, name])),

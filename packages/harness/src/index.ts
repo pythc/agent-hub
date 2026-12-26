@@ -1,6 +1,7 @@
 export type * from './contracts/index.js'
 export { ToolNotExecutedError, ToolArgumentError, ToolOutcomeUnknownError } from './contracts/errors.js'
 export { EvidenceIndex, evidenceTerms, passages, type EvidencePassage, type SessionEvidence } from './context/evidence.js'
+export * from './runtime/shared-tasks.js'
 export { PeerInbox } from './runtime/peer-inbox.js'
 export { PeerTeam, peerBoard, peerInput, peerInstructions, type PeerLetter, type PeerMember, type PeerState } from './runtime/peer-team.js'
 export { writeTodos, readTodos, todoTools, todoReceipt, todoGuidance, type TodoBoard, type TodoItem } from './runtime/todos.js'
@@ -115,3 +116,4 @@ export { verificationSummary, type VerificationAttempt } from './environments/ve
 
 export * from './team/state.js'
 export { bindWorkflowTools, createWorkflowTools, invokeWorkflowTool, workflowHandlers, type WorkflowCaller, workflowDefinitions, type WorkflowHandlers, type WorkflowName, type FlowBuildRequest } from './tools/workflows.js'
+export * from './runtime/job-progress.js'

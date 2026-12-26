@@ -30,7 +30,16 @@ const projectPolicy=z.object({
 }).strict()
 export type ProjectPolicy=z.infer<typeof projectPolicy>
 
+const teamIds=z.array(z.uuid()).max(128).refine(ids=>new Set(ids).size===ids.length,'Repeated team member')
+const projectTeamSchema=z.strictObject({
+  id:z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/),
+  owner:z.string().min(1),
+  members:teamIds.min(1),
+  reviewers:teamIds.default([]),
+}).refine(t=>t.reviewers.every(id=>t.members.includes(id)),'Reviewers must be project members')
+
 const sourceSchema = z.object({
+  projectTeam:projectTeamSchema.optional(),
   id: z.string().regex(/^[a-z][a-z0-9_-]*$/),
   label:z.string().min(1).max(100).optional(),
   kind: z.string().regex(/^[a-z][a-z0-9_-]*$/),
@@ -70,6 +79,8 @@ const sourceSchema = z.object({
   tokenEnv: z.string().optional(),
 }).strict().superRefine((s,ctx)=>{
   if(s.workspace?.project&&(s.workspace.mode!=='directory'||s.sandbox!=='workspace-write'))ctx.addIssue({code:'custom',message:'Code projects require a writable directory workspace'})
+  if(s.projectTeam && (s.kind!=='local' || !isAbsolute(s.cwd)))
+    ctx.addIssue({code:'custom',message:'A project team requires a local source and absolute root'})
   if(s.kind==='local'&&!s.allowedActors.length)ctx.addIssue({code:'custom',message:'Local source requires an operator identity'})
   if(s.replyModel && s.kind!=='qq' && s.kind!=='wechat')ctx.addIssue({code:'custom',message:'Reply model requires a QQ or WeChat connector'})
   if(s.kind==='github'&&!s.repository)ctx.addIssue({code:'custom',message:'GitHub source requires repository'})
