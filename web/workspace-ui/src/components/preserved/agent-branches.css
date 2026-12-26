@@ -858,8 +858,10 @@
   .rp-branch :is(.rp-branch__track, .rp-branch__ctx-bar > i) { transition: none; }
 }
 
-:root[data-appearance-motion=on] .rp-branch :is([data-enter],.rp-branch__block[data-live],.rp-branch__dock-sprite) { animation:none; }
-:root[data-appearance-motion=on] .rp-branch__ctx-bar > i { transition:none; }
+:root:is([data-appearance-motion="on"], [data-settings-reduced-motion]) .rp-branch
+  :is([data-enter],[data-exit],.rp-branch__block[data-live],.rp-branch__dock-sprite) { animation:none; }
+:root:is([data-appearance-motion="on"], [data-settings-reduced-motion]) .rp-branch
+  :is(.rp-branch__track, .rp-branch__ctx-bar > i, .rp-branch__child-toggle > svg) { transition:none; }
 
 .rp-branch button.rp-branch__block {
   cursor: pointer;
@@ -920,10 +922,10 @@
 .rp-branch__exited li > span:first-child { color: var(--workspace-danger, #b4383d); }
 .rp-branch__exited li > span:nth-child(2) { flex: 1 1 120px; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-appearance-motion="on"]) .rp-branch__call-link > svg {
+  :root:not([data-appearance-motion="on"], [data-settings-reduced-motion]) .rp-branch__call-link > svg {
     transition: transform 160ms var(--rpb-ease);
   }
-  :root:not([data-appearance-motion="on"]) :is(.rp-branch__exited, .rp-branch__groups):not([hidden]) {
+  :root:not([data-appearance-motion="on"], [data-settings-reduced-motion]) :is(.rp-branch__exited, .rp-branch__groups):not([hidden]) {
     animation: rp-branch-enter 160ms var(--rpb-ease) backwards;
   }
 }

@@ -131,6 +131,9 @@
   .rp-call-facts > div { grid-template-columns: minmax(4em, 25%) minmax(0, 1fr); }
   .rp-call-phases li { column-gap: 8px; }
 }
+@media (max-height: 540px) {
+  .rp-calls :is(.rp-call-filters, .rp-call-list) { max-height: none; overflow: visible; }
+}
 @media (prefers-reduced-motion: reduce) {
   .rp-calls *, .rp-calls *::before, .rp-calls *::after { animation: none !important; transition: none !important; }
 }

@@ -140,6 +140,7 @@ export function useTimelineViewport({
 export function useTimelineMotion() {
   const read = () =>
     !matchMedia('(prefers-reduced-motion: reduce)').matches &&
+    !document.documentElement.hasAttribute('data-settings-reduced-motion') &&
     document.documentElement.dataset.appearanceMotion !== 'on';
   const [enabled, setEnabled] = useState(read);
   useEffect(() => {
@@ -149,8 +150,9 @@ export function useTimelineMotion() {
     query.addEventListener('change', update);
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-appearance-motion'],
+      attributeFilter: ['data-settings-reduced-motion', 'data-appearance-motion'],
     });
+    update();
     return () => {
       query.removeEventListener('change', update);
       observer.disconnect();
