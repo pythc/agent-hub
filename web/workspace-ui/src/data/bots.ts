@@ -24,6 +24,7 @@ export interface TurnProcessBlock {
 }
 
 export interface ChatMessageAttachment {
+  delivery?: { conversationId: string; deliveryId: string };
   id?: string;
   name: string;
   sizeLabel: string;

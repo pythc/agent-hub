@@ -78,3 +78,35 @@ a.chat-attachment-file:hover {
 .user-message-attachments .chat-attachments {
   justify-content: flex-end;
 }
+
+.chat-delivery {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.chat-delivery:has(.chat-attachment-image) { flex-direction: column; align-items: start; }
+.chat-delivery .chat-attachment-file { min-inline-size: 0; }
+.chat-delivery-origin {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  min-height: 26px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  transition: background-color 150ms ease, color 150ms ease, transform 150ms ease;
+}
+.chat-delivery-origin:hover, .chat-delivery-origin:focus-visible {
+  color: var(--text-primary);
+  background: var(--bg-sidebar-hover);
+}
+.chat-delivery-origin:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
+.chat-delivery-origin:active { transform: scale(.97); }
+@media (pointer: coarse) { .chat-delivery-origin { min-height: 36px; padding-inline: 10px; } }
+[data-settings-reduced-motion] .chat-delivery-origin { transition: none; transform: none; }
+@media (prefers-reduced-motion: reduce) { .chat-delivery-origin { transition: none; transform: none; } }

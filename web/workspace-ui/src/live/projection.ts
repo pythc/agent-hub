@@ -67,9 +67,14 @@ function projectAttachment(file: Attachment) {
 function messageAttachments(value: Message, id: string) {
   const files: ChatMessageAttachment[] = (value.attachments ?? []).map(projectAttachment);
   for (const file of value.deliveries ?? []) {
-    if (files.some(item => item.id === file.id)) continue;
+    const delivery = { conversationId: id, deliveryId: file.id };
+    const attachment = files.find(item => item.id === file.id);
+    if (attachment) {
+      attachment.delivery = delivery;
+      continue;
+    }
     const url = threadPath(id, '/deliveries/' + encodeURIComponent(file.id));
-    files.push({ id: file.id, name: file.name, sizeLabel: sizeLabel(file.size), url,
+    files.push({ id: file.id, name: file.name, sizeLabel: sizeLabel(file.size), url, delivery,
       previewUrl: file.preview === 'image' ? url + '?preview=1' : undefined, isImage: file.preview === 'image' });
   }
   return files;

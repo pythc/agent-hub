@@ -188,6 +188,8 @@ export function ConversationStage({
                 const imageOnly = msg.imageShares?.[0]?.id === msg.id;
                 const text = imageOnly ? '' : messageText(msg);
                 const sender = peerMessageLabel(text, isUser && msg.remotePeer);
+                const deliveryLabel = !!msg.attachments?.length && msg.attachments.every(file => file.delivery)
+                  && text === msg.attachments.map(file => file.name).join(', ');
 
                 return (
                   <motion.div
@@ -294,7 +296,7 @@ export function ConversationStage({
                                 <MessageAttachments key={share.id} files={share.files} openImage={setImagePreview} />
                               ))}
                               {msg.methodReceipt && msg.methodReceipt.status !== 'saved' && <MethodSaveStatus receipt={msg.methodReceipt} />}
-                              {text && <ChatMarkdown text={text} files={msg.attachments} openReference={actions ? setPreviewRef : undefined} />}
+                              {text && !deliveryLabel && <ChatMarkdown text={text} files={msg.attachments} openReference={actions ? setPreviewRef : undefined} />}
                               {msg.methodReceipt?.status === 'saved' && <MethodSaveStatus receipt={msg.methodReceipt} />}
                               {msg.workflowResults && <WorkflowRunResult results={msg.workflowResults} trial={!!msg.workflowPreviews?.length} />}
                               {actions && msg.workflowPreviews?.map(flow => (

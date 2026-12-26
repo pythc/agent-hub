@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { FileText } from 'lucide-react';
+import { FileClock, FileText } from 'lucide-react';
+import { useOpenEvidence } from '../../live/evidence-navigation';
+import { useUiText } from '../../live/interfaceText';
 import type { ChatMessageAttachment } from '../../data/bots';
 import './message-attachments.css';
 
@@ -40,10 +42,21 @@ export function MessageAttachments({ files, openImage }: {
   files?: readonly ChatMessageAttachment[];
   openImage: OpenImage;
 }) {
+  const t = useUiText();
+  const open = useOpenEvidence();
   if (!files?.length) return null;
   return (
     <div className="chat-attachments" data-multiple={files.length > 1}>
-      {files.map((file, index) => <MessageAttachment key={file.id ?? index} file={file} openImage={openImage} />)}
+      {files.map((file, index) => {
+        const delivery = file.delivery;
+        if (!delivery) return <MessageAttachment key={file.id ?? index} file={file} openImage={openImage} />;
+        const label = t('查看来源 {name}').replace('{name}', () => file.name);
+        return <div className="chat-delivery" key={delivery.deliveryId}>
+          <MessageAttachment file={file} openImage={openImage} />
+          <button type="button" className="chat-delivery-origin" aria-label={label} title={label}
+            onClick={() => open(delivery)}><FileClock size={13} aria-hidden />{t('来源')}</button>
+        </div>;
+      })}
     </div>
   );
 }

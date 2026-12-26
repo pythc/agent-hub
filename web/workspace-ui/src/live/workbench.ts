@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FileDiffSummary, WorkspaceFileEntry } from '../data/harness';
-import { chat, request, threadPath } from './api';
+import { chat, request, threadPath, WorkspaceRequestError } from './api';
 import type { Snapshot } from './contracts';
+import type { CommitEvidence } from '../../../shared/delivery-evidence';
 
 type FileIndex = { files: { path: string }[] };
 type FileReading = { text?: string; truncated?: boolean; binary?: boolean };
@@ -83,6 +84,7 @@ export interface HistoryEntry {
   at: number;
   body?: string;
   commits?: HistoryEntry[];
+  evidence?: CommitEvidence[];
 }
 interface History {
   repositories: Array<{ id: string; label: string }>;
@@ -90,29 +92,56 @@ interface History {
   branch?: string;
   branches?: string[];
   commits?: HistoryEntry[];
+  hasMore?: boolean;
+  limited?: boolean;
 }
+type Selection = { repository?: string; branch?: string; offset?: number; cursor?: string };
 export function useCommitTrail(conversation?: string) {
-  const [selection, setSelection] = useState<{ repository?: string; branch?: string }>({});
-  const [attempt, setAttempt] = useState(0);
-  const [trail, setTrail] = useState<History>();
-  const [loading, setLoading] = useState(false);
-  const [problem, setProblem] = useState('');
+  const [selection, setSelection] = useState<Selection>({});
+  const [response, setResponse] = useState<{ conversation: string; value: History }>();
+  const [loading, setLoading] = useState(true);
+  const [problem, setProblem] = useState<'changed' | 'missing' | 'unavailable'>();
+  const trail = response && response.conversation === conversation ? response.value : undefined;
   useEffect(() => {
-    if (conversation === undefined) return;
+    if (conversation === undefined) { setLoading(false); return; }
     const controller = new AbortController();
     const query = new URLSearchParams();
     if (conversation) query.set('conversation', conversation);
-    if (selection.repository) query.set('repository', selection.repository);
-    if (selection.branch) query.set('branch', selection.branch);
+    for (const [key, value] of Object.entries(selection)) if (value) query.set(key, String(value));
     setLoading(true);
-    setProblem('');
-    request<History>(chat + '/commit-trail?' + query, { signal: controller.signal })
-      .then(setTrail)
-      .catch(error => { if (!controller.signal.aborted) setProblem(error.message); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    setProblem(undefined);
+    request<History>(chat + '/commit-trail?' + query, { signal: controller.signal }).then(value => {
+      if (controller.signal.aborted) return;
+      setResponse(previous => {
+        const prior = previous?.conversation === conversation ? previous.value : undefined;
+        if (selection.offset && prior?.commits?.length === selection.offset &&
+          prior.commits.at(-1)?.id === selection.cursor && value.repository === prior.repository && value.branch === prior.branch)
+          return { conversation, value: { ...value, commits: [...prior.commits, ...(value.commits ?? [])] } };
+        return { conversation, value };
+      });
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      const status = error instanceof WorkspaceRequestError ? error.status : 0;
+      const problem = status === 409 ? 'changed' : status === 403 || status === 404 ? 'missing' : 'unavailable';
+      setProblem(problem);
+      if (problem !== 'unavailable' || !selection.offset) setResponse(undefined);
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [conversation, selection, attempt]);
-  const selectRepository = useCallback((repository: string) => setSelection({ repository }), []);
-  const selectBranch = useCallback((branch: string) => setSelection({ repository: trail?.repository, branch }), [trail?.repository]);
-  return { trail, loading, problem, selectRepository, selectBranch, refresh: () => setAttempt(value => value + 1) };
+  }, [conversation, selection]);
+  const restart = (scope: Selection) => {
+    setProblem(undefined);
+    setLoading(true);
+    setResponse(undefined);
+    setSelection(scope);
+  };
+  const refresh = () => restart(problem === 'missing' ? {} : { repository: selection.repository, branch: selection.branch });
+  const older = () => {
+    if (!trail?.commits?.length || !trail.hasMore || trail.limited || loading) return;
+    setSelection({ repository: trail.repository, branch: trail.branch,
+      cursor: trail.commits.at(-1)!.id, offset: trail.commits.length });
+  };
+  return { trail, loading, problem, refresh, older,
+    selectRepository: (repository: string) => restart({ repository }),
+    selectBranch: (branch: string) => restart({ repository: trail?.repository, branch }),
+  };
 }
