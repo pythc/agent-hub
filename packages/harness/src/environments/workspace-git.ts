@@ -22,6 +22,25 @@ export interface WorkspaceVersion { id:string; head:string|null; index:string; t
 export type WorkspaceCopy=(source:string, emptyDestination:string, signal:AbortSignal)=>Promise<void>
 const versionRef='refs/harness/visible'
 const isId=(id:string)=>/^[a-f0-9]{64}$/.test(id)
+const diffOptions=['--no-renames','--no-ext-diff','--no-textconv','--no-color']
+const objectId=(value:string)=>/^([a-f0-9]{40}|[a-f0-9]{64})$/.test(value)
+function versionId({git,head,index,tree,emptyDirs,intent}:Omit<WorkspaceVersion,'id'|'commit'>){
+  return workspaceKey(JSON.stringify([git,head,index,tree,emptyDirs,...(intent?[intent]:[])]))
+}
+function rawEntries(raw:string){
+  const fields=raw.split('\0'),dirs=new Set<string>()
+  const entries=[]
+  for(let i=0;i+1<fields.length;i+=2){
+    const line=fields[i]!,path=fields[i+1]!
+    const match=/^:(\d{6}) (\d{6}) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])$/.exec(line)
+    if(!match || !path)throw Error('Unexpected workspace comparison')
+    for(let j=path.indexOf('/');j>=0;j=path.indexOf('/',j+1))dirs.add(path.slice(0,j))
+    entries.push({path,raw:line,status:match[5]!,oldId:match[3]!,newId:match[4]!,
+      regular:!path.includes('\uFFFD') && [match[1]!,match[2]!].every(mode=>/^(000000|100644|100755)$/.test(mode))})
+  }
+  for(const file of entries)if(dirs.has(file.path))file.regular=false
+  return entries
+}
 const clone=(from:string,to:string)=>cp(from,to,{recursive:true,mode:constants.COPYFILE_FICLONE,errorOnExist:true,force:false,verbatimSymlinks:true})
 async function emptyDirs(root:string,relative='',result:string[]=[]):Promise<string[]> {
   const entries=(await readdir(join(root,relative),{withFileTypes:true})).filter(e=>e.name!=='.git')
@@ -64,6 +83,85 @@ export class WorkspaceGit {
     const files:{path:string;status:string}[]=[]
     for(let i=0;i+1<fields.length;i+=2)files.push({path:fields[i+1]!,status:fields[i]!})
     return files
+  }
+  /** Verify the content-addressed manifest before using its trees, even after
+   * an interrupted restore. Never accept a client-supplied ref or loose object. */
+  async sealed(id:string){
+    if(!isId(id))throw Error('Invalid workspace checkpoint')
+    const dir=join(this.versions,id),repo=join(dir,'repo')
+    if(realpathSync(repo)!==repo || realpathSync(join(dir,'version.json'))!==join(dir,'version.json'))
+      throw Error('Workspace snapshot is unavailable')
+    const value=await this.version(id)
+    if(value.id!==id || versionId(value)!==id || !objectId(value.tree) || !objectId(value.index) ||
+      !objectId(value.commit) || value.head!==null&&!objectId(value.head))
+      throw Error('Workspace snapshot is unavailable')
+    return value
+  }
+  private async comparison(before:string,after:string,signal:AbortSignal) {
+    const [base,target]=await Promise.all([this.sealed(before),this.sealed(after)])
+    const repo=this.repo(target)
+    const options={GIT_ALTERNATE_OBJECT_DIRECTORIES:join(this.repo(base),'objects')}
+    const diff=(args:string[],paths:string[]=[])=>git(this.state,
+      ['--literal-pathspecs','--git-dir='+repo,'diff',...diffOptions,...args,base.tree,target.tree,'--',...paths],signal,options)
+    const entries=rawEntries(await diff(['--raw','--no-abbrev','-z']))
+    return {base,target,diff,entries}
+  }
+  /** Only regular files are eligible for review or restoration. A pathspec that
+   * changed from file to directory could otherwise address its descendants. */
+  async review(before:string,after:string,signal:AbortSignal){
+    const {entries}=await this.comparison(before,after,signal)
+    return entries.map(({path,status,regular})=>({path,status,regular}))
+  }
+  async reviewFile(before:string,after:string,path:string,signal:AbortSignal){
+    const {entries,diff,base,target}=await this.comparison(before,after,signal)
+    const file=entries.find(entry=>entry.path===path && entry.regular)
+    if(!file)throw Error('Workspace change is unavailable')
+    for(const [version,id] of [[base,file.oldId],[target,file.newId]] as const){
+      if(!/^0+$/.test(id) && Number(await git(this.state,['--git-dir='+this.repo(version),'cat-file','-s',id],signal))>512*1024)
+        return {reason:'large' as const}
+    }
+    const text=await diff(['--unified=3'],[path])
+    if(/^Binary files /m.test(text)||text.includes('\uFFFD')||text.includes('\0'))return {reason:'binary' as const}
+    return text.length>1024*1024 || text.split('\n',10_001).length>10_000 ? {reason:'large' as const} : {text}
+  }
+  /** Build a third, independent snapshot from two sealed trees. The binary delta
+   * is applied solely to a scratch index in a private clone. Neither workspace,
+   * the user's index nor either input version is ever checked out or rewritten. */
+  async inheritSelection(from:WorkspaceGit,onto:string,source:string,paths:string[],signal:AbortSignal){
+    if(paths.length<1 || paths.length>100 || new Set(paths).size!==paths.length)
+      throw Error('Choose distinct files to restore')
+    const {base,diff,entries}=await from.comparison(onto,source,signal)
+    const wanted=new Set(paths)
+    const chosen=entries.filter(e=>wanted.has(e.path) && e.regular)
+    if(chosen.length!==wanted.size)throw Error('Workspace selection is unavailable')
+    if(base.intent){
+      const intent=await readFile(join(from.repo(base),'info','workspace-intent'),'utf8')
+      const staged=new Set(intent.split('\0'))
+      if(chosen.some(e=>e.status==='D' && staged.has(e.path)))throw Error('Cannot remove an intent-to-add path')
+    }
+    await mkdir(this.versions,{recursive:true,mode:0o700})
+    const area=await mkdtemp(join(this.versions,'.selection-'))
+    try{
+      const repo=join(area,'repo'),patch=join(area,'selection.patch')
+      const run=(args:string[])=>git(area,['--git-dir='+repo,...args],signal)
+      await diff(['--binary','--full-index','--output='+patch],paths)
+      await clone(from.repo(base),repo)
+      await run(['read-tree',base.tree])
+      await run(['apply','--binary','--cached','--whitespace=nowarn',patch])
+      const tree=(await run(['write-tree'])).trim()
+      const actual=rawEntries(await run(['diff',...diffOptions,'--raw','--no-abbrev','-z',base.tree,tree,'--']))
+      if(actual.length!==chosen.length || chosen.some((e,i)=>e.path!==actual[i]?.path || e.raw!==actual[i]?.raw))
+        throw Error('File selection does not match the preview')
+      const commit=(await run(['commit-tree',tree,'-m','Visible workspace'])).trim()
+      await run(['update-ref',versionRef,commit])
+      await rm(patch)
+      await rm(join(repo,'index'),{force:true})
+      const emptyDirs=base.emptyDirs.filter(dir=>!paths.some(path=>path===dir || path.startsWith(dir+'/') || dir.startsWith(path+'/')))
+      const merged={...base,tree,commit,emptyDirs}
+      merged.id=versionId(merged)
+      await this.storeVersion(area,merged)
+      return this.sealed(merged.id)
+    }finally{await rm(area,{recursive:true,force:true})}
   }
   private async shareObjects(repo:string){
     // Only sealed versions hardlink objects. Editable checkouts always get independent
@@ -115,7 +213,7 @@ export class WorkspaceGit {
       const dirs=hasGit?[]:(await emptyDirs(files)).sort()
       const intentFile=join(files,'.git','info','workspace-intent')
       const intent=existsSync(intentFile)?createHash('sha256').update(await readFile(intentFile)).digest('hex'):undefined
-      const id=workspaceKey(JSON.stringify([hasGit,head,index,tree,dirs,...(intent?[intent]:[])]))
+      const id=versionId({git:hasGit,head,index,tree,emptyDirs:dirs,intent})
       if(existsSync(join(this.versions,id,'version.json')))return this.version(id)
       const record:WorkspaceVersion={id,head,index,tree,commit,intent,git:hasGit,emptyDirs:dirs}
       const repo=join(temp,'repo')
@@ -123,11 +221,15 @@ export class WorkspaceGit {
       await rm(files,{recursive:true,force:true})
       await rm(join(repo,'index'),{force:true})
       await git(temp,['--git-dir='+repo,'config','core.bare','true'],signal)
-      await this.shareObjects(repo)
-      await writeFile(join(temp,'version.json'),JSON.stringify(record),{mode:0o600})
-      try {await rename(temp,join(this.versions,id))} catch(error){if(!existsSync(join(this.versions,id,'version.json')))throw error}
+      await this.storeVersion(temp,record)
       return record
     } finally {await rm(temp,{recursive:true,force:true})}
+  }
+  private async storeVersion(temp:string,record:WorkspaceVersion){
+    await this.shareObjects(join(temp,'repo'))
+    await writeFile(join(temp,'version.json'),JSON.stringify(record),{mode:0o600})
+    const target=join(this.versions,record.id)
+    try{await rename(temp,target)}catch(error){if(!existsSync(join(target,'version.json')))throw error}
   }
   async checkout(version:WorkspaceVersion,cwd:string,signal:AbortSignal){
     signal.throwIfAborted()

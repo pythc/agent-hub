@@ -6,6 +6,7 @@ import { restoreWebActivities } from './web-activity.ts'
 import { siteHostname } from './tool-sites.ts'
 import type {WordPreview} from './connected-apps/word-preview.ts'
 import { sharedWordBusy } from './connected-apps/shared-word.ts'
+import {CheckpointWorkspaces,checkpointWorkspace,type CheckpointWorkspace} from './checkpoint-workspaces.ts'
 import {checkpointNow,displayCheckpoint,ensureCheckpointIndex,checkpointPage,checkpointForkHistory,inheritedCheckpoints,checkpointModelContext,transcriptText,type CheckpointFork} from './chat-checkpoints.ts'
 import type {ChatInterjection} from './chat-tool-turn.ts'
 import {chatReviewStatus,type ChatResultReview} from './chat-result-review.ts'
@@ -98,6 +99,7 @@ interface Conversation {
   fork?: CheckpointFork
   directWorkspaceOrigin?: 'session'
   directSeed?: string
+  fileSelection?: Omit<CheckpointWorkspace,'paths'> & {digest:string;count?:number}
   directWorkspaceId?: string
   directPrepared?: {cwd:string;sourceRoot:string}
   executionMode?:ChatExecutionMode
@@ -212,6 +214,7 @@ export function chatToolDetails(name:string,args:unknown,callId?:string):Pick<Ex
 /** Authenticated conversation state shared by the web, desktop and terminal clients. */
 export class ChatSessions {
   readonly uploads:ChatAttachments
+  readonly checkpointWorkspaces:CheckpointWorkspaces
   readonly toolImages:ChatToolImages
   readonly roppos:ChatRoppos
   readonly personalGoals:RoppoGoals
@@ -225,6 +228,7 @@ export class ChatSessions {
   private unsubscribe:()=>void
   constructor(private host:Runtime){
     ensureCheckpointIndex(host)
+    this.checkpointWorkspaces=new CheckpointWorkspaces(host,(id,owner)=>this.get(id,owner))
     this.roppos=new ChatRoppos(host,this)
     this.personalGoals=new RoppoGoals(host,this)
     this.deliveries=new ChatDeliveries(host)
@@ -1151,18 +1155,29 @@ export class ChatSessions {
     const c=this.get(id,owner)
     if(!c.fork)return null
     const source=this.get(c.fork.parent,owner,true)
-    return {conversation:source.id,mode:source.executionMode??'team',title:source.title,sourceDeleted:source.deletedAt!==undefined,
+    const selected=c.fileSelection
+    return {...(selected && {fileSelection:{point:selected.point,version:selected.version,onto:selected.onto,count:selected.count}}),
+      conversation:source.id,mode:source.executionMode??'team',title:source.title,sourceDeleted:source.deletedAt!==undefined,
       truncated:!!c.fork.truncated,records:inheritedCheckpoints(this.host,c).map(displayCheckpoint)}
   }
-  async forkCheckpoint(id:string,owner:string,point:string,operation:string){
+  async forkCheckpoint(id:string,owner:string,point:string,operation:string,workspace?:CheckpointWorkspace,
+    authorize:()=>void=()=>{},signal:AbortSignal=new AbortController().signal){
     const {store}=this.host
+    const input=workspace && checkpointWorkspace.parse(workspace)
+    const selection=input && stableDigest({...input,paths:input.paths?.toSorted()})
+    const conflict=()=>new ChatError('checkpoint_conflict','Operation already used for another checkpoint.')
+    const validate=()=>{
+      signal.throwIfAborted()
+      authorize()
+      return this.get(id,owner)
+    }
     const findFork=()=>{
-      this.get(id,owner)
-      const previous=store.db.prepare(`SELECT id FROM records WHERE kind='chat-conversation'
-        AND json_extract(body,'$.owner')=? AND json_extract(body,'$.fork.operation')=? LIMIT 1`).get(owner,operation)
+      validate()
+      const previous=store.db.prepare("SELECT id FROM records WHERE kind='chat-conversation' AND json_extract(body,'$.owner')=? AND json_extract(body,'$.fork.operation')=? LIMIT 1").get(owner,operation)
       if(previous){
         const child=this.get(String(previous.id),owner)
-        if(child.fork?.parent!==id||child.fork.point!==point)throw new ChatError('checkpoint_conflict','Operation already used for another checkpoint.')
+        if(child.fork?.parent!==id||child.fork.point!==point||child.fileSelection?.digest!==selection)throw conflict()
+        if(input)this.checkpointWorkspaces.validateSelection(id,owner,input)
         return this.publicConversation(child)
       }
     }
@@ -1170,22 +1185,33 @@ export class ChatSessions {
     if(existing)return existing
     const initial=this.get(id,owner)
     checkpointForkHistory(this.host,initial,point)
-    let forkId:string=randomUUID()
+    const receipt=stableDigest([owner,operation])
+    const saved=store.get<{conversationId:string;point:string;forkId:string;selection?:string}>('chat-workspace-fork',receipt)
+    if(saved && (saved.conversationId!==id||saved.point!==point||saved.selection!==selection))throw conflict()
+    const forkId=saved?.forkId??randomUUID()
     const manager=this.host.direct.workspaces.manager
     let seed:string|undefined
     if(initial.executionMode==='direct' && this.host.direct.workspaces.needsProject(initial)){
-      await this.prepareWorkbench(id,owner)
-      seed=(await manager.checkpoint(id,new AbortController().signal,'chat-fork/'+operation)).id
-      const receipt=stableDigest([owner,operation])
-      const saved=store.get<{conversationId:string;point:string;forkId:string}>('chat-workspace-fork',receipt)
-      if(saved && (saved.conversationId!==id||saved.point!==point))throw new ChatError('checkpoint_conflict','Operation already used for another checkpoint.')
-      forkId=saved?.forkId??forkId
-      if(!saved)store.put('chat-workspace-fork',receipt,{conversationId:id,point,forkId})
-      await manager.gitFor(forkId).inherit(manager.gitFor(id),seed)
+      if(input)this.checkpointWorkspaces.validateSelection(id,owner,input)
+      // Persist the operation binding before the first await. A retry can never
+      // silently reuse a different file selection, even after a host restart.
+      if(!saved)store.put('chat-workspace-fork',receipt,{conversationId:id,point,forkId,selection})
+      if(input){
+        seed=await this.checkpointWorkspaces.inherit(id,owner,forkId,input,authorize,signal)
+      }else{
+        await this.prepareWorkbench(id,owner)
+        validate()
+        seed=(await manager.checkpoint(id,signal,'chat-fork/'+operation)).id
+        validate()
+        await manager.gitFor(forkId).inherit(manager.gitFor(id),seed)
+      }
+    }else if(input || saved){
+      throw new ChatError('snapshot_unavailable','The saved workspace version is unavailable.',404)
     }
     return store.atomic(()=>{
       const duplicate=findFork()
       if(duplicate)return duplicate
+      if(input)this.checkpointWorkspaces.validateSelection(id,owner,input)
       const parent=this.get(id,owner)
       const {selected,...inherited}=checkpointForkHistory(this.host,parent,point)
       const mode=parent.executionMode??'team'
@@ -1204,6 +1230,8 @@ export class ChatSessions {
       child.title=number===1 ? base : base+' ('+number+')'
       while(titles.has(child.title))child.title=base+' ('+(++number)+')'
       if(seed)child.directSeed=seed
+      if(input && selection)child.fileSelection={point:input.point,version:input.version,
+        onto:input.onto,count:input.paths?.length,digest:selection}
       store.put('chat-conversation',child.id,child)
       this.changed(parent.id)
       return this.publicConversation(child)

@@ -106,6 +106,18 @@ export class WorkspaceManager {
     this.checkedPath(record.id,!!record.parent)
     return this.get(record.id)!
   }
+  /** An explicit user's snapshot never moves the runtime recovery pointer. */
+  async saveSnapshot(id:string,guard:()=>void,signal:AbortSignal){
+    return this.locked(id,async()=>{
+      guard()
+      const record=this.get(id)
+      if(!record || record.session!==id || record.status!=='active' || record.publication)
+        throw Error('Workspace is busy or unavailable')
+      const snapshot=await this.gitFor(id).capture(this.checkedPath(id),signal)
+      guard()
+      return snapshot
+    })
+  }
   async checkpoint(id:string,signal:AbortSignal,operation?:string){
     return this.locked(id,async()=>{
       const record=this.get(id)

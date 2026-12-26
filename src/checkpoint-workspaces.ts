@@ -1,0 +1,253 @@
+import { join } from 'node:path'
+import { z } from 'zod'
+import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
+import { checkpointForkHistory } from './chat-checkpoints.ts'
+import { ChatError } from './chat-errors.ts'
+import { visibleWorkbenchPath } from './chat-workbench-files.ts'
+import { hostPrivateFiles } from './private-files.ts'
+import type { Runtime } from './runtime.ts'
+import { stableDigest } from './sources.ts'
+
+const point = z.string().min(3).max(640)
+const version = z.string().regex(/^[a-f0-9]{64}$/)
+const path = z.string().refine(visibleWorkbenchPath)
+const pin = z.object({point,version}).strict()
+const paths = z.array(path).min(1).max(100).refine(list => new Set(list).size === list.length)
+export const checkpointWorkspace = pin.extend({onto:pin.optional(),paths:paths.optional()})
+  .strict().refine(input => !!input.onto === !!input.paths)
+export type CheckpointWorkspace = z.infer<typeof checkpointWorkspace>
+type Pin = z.infer<typeof pin>
+type Snapshot = Pin & {at:number;kind:'initial'|'reply'|'manual'}
+type Stored = Snapshot & {
+  conversationId:string; binding:string
+  messageId?:string; runId?:string; digest?:string
+}
+const recordKind = 'chat-workspace-snapshot'
+const key = (id:string,point:string) => stableDigest([recordKind,id,point])
+const unavailable = () => new ChatError('snapshot_unavailable','The saved workspace version is unavailable.',404)
+const busy = () => new ChatError('snapshot_busy','Wait until the workspace is idle and all terminal sessions have exited.')
+const changed = () => new ChatError('snapshot_changed','The selected workspace version changed. Refresh and choose it again.')
+const binding = (c:ChatConversation) => stableDigest([c.id,c.owner,c.createdAt,c.sourceId,c.actor,c.project,c.directPrepared?.sourceRoot,c.directPrepared?.cwd])
+const messageDigest = (m:ChatMessage) => stableDigest([m.id,m.runId,m.conversationId,m.createdAt,m.sequence,m.text,m.status])
+const label = (id:string,s:Snapshot) => ({point:s.point,version:stableDigest([id,s.version]),kind:s.kind,at:s.at})
+const manualId = (operation:string) => 's:'+operation
+const initial = 'base'
+
+/** The version is copied from an already completed runtime checkpoint at settle.
+ * Never infer an earlier file state from the newest checkpoint or from activity timestamps.
+ * The small association lives outside chat messages, fork fingerprints and replay inputs. */
+export class CheckpointWorkspaces {
+  constructor(private host:Runtime,private conversation:(id:string,owner:string)=>ChatConversation) {
+    host.store.db.exec("CREATE INDEX IF NOT EXISTS chat_workspace_snapshots ON records(json_extract(body,'$.conversationId')) WHERE kind='chat-workspace-snapshot'")
+  }
+  remember(run:ChatRun,messageId:string,saved:{version:string;at:number}){
+    const {store}=this.host
+    const c=store.get<ChatConversation>('chat-conversation',run.conversationId)
+    const message=store.get<ChatMessage>('chat-message',messageId)
+    if(!c?.directPrepared || c.executionMode!=='direct' || c.archived || c.deletedAt!==undefined ||
+      !message || message.conversationId!==c.id || message.runId!==run.id || message.status!=='complete')return
+    const point='m:'+messageId,id=key(c.id,point)
+    if(!store.get(recordKind,id)){
+      const snapshot:Stored={...saved,kind:'reply',conversationId:c.id,binding:binding(c),point,
+        runId:run.id,messageId,digest:messageDigest(message)}
+      store.put(recordKind,id,snapshot)
+    }
+  }
+  private grant(id:string,owner:string) {
+    const c=this.conversation(id,owner)
+    const source=this.host.sources.get(c.sourceId)?.config
+    if(c.archived || !source?.enabled || !source.capabilities.events || !source.allowedActors.includes(c.actor) ||
+      !this.host.chat.acceptsProjectSource(c.sourceId,c.executionMode,c.directModel?.backendId,c.actor))
+      throw new ChatError('project_source_unavailable','The source of this conversation is unavailable.')
+    return c
+  }
+  private managed(id:string,owner:string){
+    const c=this.grant(id,owner)
+    if(c.executionMode!=='direct' || !c.directPrepared)throw unavailable()
+    const manager=this.host.direct.workspaces.manager
+    const record=manager.get(id)
+    if(!record || record.session!==id || record.parent || record.status!=='active' ||
+      record.source!==c.directPrepared.sourceRoot || record.cwd!==c.directPrepared.cwd ||
+      record.cwd!==this.host.chat.workbenchRoot(id,owner))throw unavailable()
+    return {c,record,git:manager.gitFor(id)}
+  }
+  private usable(c:ChatConversation,s:Stored) {
+    if(s.conversationId!==c.id || s.binding!==binding(c) || this.host.memory.cleanup.blocked(recordKind,key(c.id,s.point),s))return false
+    if(s.kind==='manual')return true
+    if(s.kind!=='reply' || !s.messageId || !s.runId || s.point!=='m:'+s.messageId)return false
+    const m=this.host.store.get<ChatMessage>('chat-message',s.messageId)
+    const r=this.host.store.get<ChatRun>('chat-run',s.runId)
+    return !!m && m.conversationId===c.id && m.runId===s.runId && m.status==='complete' && m.role==='assistant' &&
+      !!r && r.conversationId===c.id && !this.host.memory.cleanup.blocked('chat-run',s.runId,r) &&
+      !this.host.memory.cleanup.blocked('chat-message',m.id,m) && s.digest===messageDigest(m)
+  }
+  private saved(c:ChatConversation,point:string){
+    const entry=this.host.store.get<Stored>(recordKind,key(c.id,point))
+    return entry && entry.point===point && this.usable(c,entry) ? entry : undefined
+  }
+  private resolve(c:ChatConversation,base:string,p:Pin){
+    const s:Snapshot|undefined=p.point===initial?{kind:'initial',point:initial,version:base,at:0}:this.saved(c,p.point)
+    if(!s)throw unavailable()
+    if(label(c.id,s).version!==p.version)throw changed()
+    return s.version
+  }
+  private branches(c:ChatConversation,point:string){
+    const rows=this.host.store.db.prepare("SELECT body FROM records WHERE kind='chat-conversation' AND json_extract(body,'$.fork.parent')=? AND json_extract(body,'$.fork.point')=? AND json_extract(body,'$.owner')=? ORDER BY rowid DESC").all(c.id,point,c.owner)
+    return rows.flatMap(row=>{
+      const child=JSON.parse(String(row.body)) as ChatConversation
+      if(child.archived || child.deletedAt!==undefined || this.host.memory.cleanup.blocked('chat-conversation',child.id,child))return []
+      return [{id:child.id,title:child.title,at:child.createdAt,seed:child.directSeed && stableDigest([c.id,child.directSeed])}]
+    })
+  }
+  preview(id:string,owner:string,point:string){
+    const c=this.grant(id,owner)
+    const history=checkpointForkHistory(this.host,c,point)
+    const managed=c.executionMode==='direct' && !!c.directPrepared
+    const saved=managed && this.saved(c,point)
+    const branchCount=this.branches(c,point).length
+    return {count:history.history.length,truncated:!!history.truncated,
+      files:c.executionMode==='direct'?this.host.direct.workspaces.needsProject(c)?'current':'none':'shared',
+      ...(saved && {snapshot:label(id,saved)}),comparisons:managed || branchCount>0,canSave:managed,branchCount}
+  }
+  options(id:string,owner:string,point:string,before?:string){
+    const c=this.grant(id,owner)
+    checkpointForkHistory(this.host,c,point)
+    const branches=this.branches(c,point)
+    if(c.executionMode!=='direct'||!c.directPrepared)return {branches,snapshots:[],canSave:false}
+    const {record}=this.managed(id,owner)
+    const db=this.host.store.db
+    const cursor=before?db.prepare("SELECT rowid FROM records WHERE kind='chat-workspace-snapshot' AND id=?")
+      .get(key(c.id,before))?.rowid:Number.MAX_SAFE_INTEGER
+    if(typeof cursor!=='number')throw unavailable()
+    const rows=db.prepare("SELECT body FROM records WHERE kind='chat-workspace-snapshot' AND json_extract(body,'$.conversationId')=? AND rowid<? ORDER BY rowid DESC LIMIT 41").all(id,cursor)
+    const page=rows.slice(0,40).map(row=>JSON.parse(String(row.body)) as Stored)
+    const snapshots=page.filter(item=>this.usable(c,item)).map(item=>label(id,item))
+    if(!before)snapshots.push(label(id,{point:initial,at:0,kind:'initial',version:record.base}))
+    return {branches,snapshots,canSave:true,...(rows.length>40 && {before:page.at(-1)?.point})}
+  }
+  private idle(id:string,owner:string){
+    const {c,record}=this.managed(id,owner)
+    if(record.publication || this.host.direct.workspaceInUse(id) || this.host.work.workspaceBusy(record.cwd) ||
+        this.host.terminals.list(this.host.chat.terminalScope(id,owner)).sessions.some(session=>!session.exited))throw busy()
+    return c
+  }
+  async save(id:string,owner:string,operation:string,authorize:()=>void,signal:AbortSignal){
+    authorize()
+    const point=manualId(operation),request=key(id,point)
+    const {c,record}=this.managed(id,owner)
+    const saved=this.saved(c,point)
+    if(saved)return label(id,saved)
+    const guard=()=>{
+      signal.throwIfAborted()
+      authorize()
+      const current=this.idle(id,owner)
+      if(binding(current)!==binding(c) || current.sequence!==c.sequence ||
+        this.host.direct.workspaces.manager.get(id)?.generation!==record.generation)throw busy()
+    }
+    guard()
+    const savedVersion=await this.host.direct.workspaces.manager.saveSnapshot(id,guard,signal).catch(error=>{
+      if(error instanceof ChatError)throw error
+      guard()
+      throw new ChatError('snapshot_failed','The workspace changed or could not be saved. Try again.')
+    })
+    guard()
+    const previous=this.saved(c,point)
+    if(previous)return label(id,previous)
+    if(this.host.store.get(recordKind,request))throw unavailable()
+    const snapshot:Stored={conversationId:id,point,kind:'manual',binding:binding(c),version:savedVersion.id,at:Date.now()}
+    this.host.store.put(recordKind,request,snapshot)
+    return label(id,snapshot)
+  }
+  private files(c:ChatConversation){
+    const blocked=new Set(hostPrivateFiles())
+    return (name:string)=>visibleWorkbenchPath(name) && !blocked.has(join(c.directPrepared!.cwd,name)) &&
+      !blocked.has(join(c.directPrepared!.sourceRoot,name))
+  }
+  private versions(id:string,owner:string,from:Pin,to?:Pin){
+    const {git,record,c}=this.managed(id,owner)
+    const before=this.resolve(c,record.base,from)
+    const after=to && this.resolve(c,record.base,to)
+    return {git,before,after,visible:this.files(c)}
+  }
+  async compare(id:string,owner:string,query:z.infer<typeof compareQuery>,authorize:()=>void,signal:AbortSignal){
+    const {from,fromVersion,to,toVersion,path,offset,q}=query
+    const check=()=>{
+      authorize()
+      signal.throwIfAborted()
+      return this.versions(id,owner,{point:from,version:fromVersion},{point:to,version:toVersion})
+    }
+    const {git,before,after,visible}=check()
+    if(path){
+      if(!visible(path))throw unavailable()
+      const result=await git.reviewFile(before,after!,path,signal).catch(()=>{throw unavailable()})
+      if(!check().visible(path))throw unavailable()
+      return result
+    }
+    const entries=await git.review(before,after!,signal).catch(()=>{throw unavailable()})
+    const current=check()
+    const files=entries.filter(file=>file.regular && current.visible(file.path) && visible(file.path))
+    const matching=q?files.filter(file=>file.path.toLowerCase().includes(q.toLowerCase())):files
+    const page=matching.slice(offset,offset+100)
+    return {files:page.map(({path,status})=>({path,status})),total:files.length,matched:matching.length,
+      more:matching.length>offset+page.length,omitted:files.length!==entries.length,identical:before===after}
+  }
+  validateSelection(id:string,owner:string,w:CheckpointWorkspace){
+    const versions=this.versions(id,owner,w,w.onto)
+    if(w.paths?.some(name=>!versions.visible(name)))throw unavailable()
+    return versions
+  }
+  async inherit(id:string,owner:string,child:string,w:CheckpointWorkspace,authorize:()=>void,signal:AbortSignal) {
+    const check=()=>{
+      authorize()
+      signal.throwIfAborted()
+      return this.validateSelection(id,owner,w)
+    }
+    const {git,before,after}=check()
+    const target=this.host.direct.workspaces.manager.gitFor(child)
+    try {
+      if(w.paths && after) {
+        const result=await target.inheritSelection(git,after,before,w.paths,signal)
+        check()
+        return result.id
+      }
+      await git.sealed(before)
+      check()
+      await target.inherit(git,before)
+      await target.sealed(before)
+    } catch(error) {
+      if(error instanceof ChatError)throw error
+      check()
+      if(w.paths)throw new ChatError('snapshot_conflict','Could not restore this selection in a new copy. Refresh or choose a full version.')
+      throw unavailable()
+    }
+    check()
+    return before
+  }
+}
+
+const compareQuery = z.object({
+  from:point,fromVersion:version,to:point,toVersion:version,path:path.optional(),
+  q:z.string().max(500).optional(),offset:z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
+}).strict()
+
+export const snapshotRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/checkpoints\/(preview|versions|comparison)$/
+export async function snapshotRequest(
+  snapshots:CheckpointWorkspaces,id:string,owner:string,route:string,method:string,
+  query:URLSearchParams,body:()=>Promise<unknown>,authorize:()=>void,signal:AbortSignal,
+) {
+  authorize()
+  const input=Object.fromEntries(query)
+  if(method==='GET'){
+    if(route==='preview')return snapshots.preview(id,owner,z.object({point}).strict().parse(input).point)
+    if(route==='versions'){
+      const params=z.object({point,before:point.optional()}).strict().parse(input)
+      return snapshots.options(id,owner,params.point,params.before)
+    }
+    if(route==='comparison')return snapshots.compare(id,owner,compareQuery.parse(input),authorize,signal)
+  }
+  if(method==='POST' && route==='versions'){
+    const {operationId}=z.object({operationId:z.string().uuid()}).strict().parse(await body())
+    return snapshots.save(id,owner,operationId,authorize,signal)
+  }
+  throw new ChatError('method_not_allowed','Unsupported workspace operation.',405)
+}

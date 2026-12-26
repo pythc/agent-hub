@@ -131,6 +131,10 @@ function expandPlan(store:Store,stateDir:string,plan:HistoryPlan):HistoryPlan {
    if(directory && selected.has('chat-conversation\0'+r.body.conversationId))files.add(directory)
   }
   if(r.kind==='chat-conversation' && r.body.executionMode==='direct')for(const path of workspaceHistoryPaths(stateDir,r.id,false))files.add(path)
+  // A fork can be interrupted after cloning a version, before the child exists.
+  if(r.kind==='chat-workspace-fork' && selected.has('chat-conversation\0'+r.body.conversationId) &&
+     typeof r.body.forkId==='string' && /^[a-f0-9-]{36}$/.test(r.body.forkId) && !store.get('chat-conversation',r.body.forkId))
+    for(const path of workspaceHistoryPaths(stateDir,r.body.forkId,false))files.add(path)
   if(r.kind==='chat-conversation')for(const session of [r.body.directSession,...(r.body.previousDirectSessions??[])]){
     if(!isHistoryId(session?.threadId))continue
     const {threadId}=session

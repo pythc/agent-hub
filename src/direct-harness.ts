@@ -400,6 +400,7 @@ type Active = {
   verificationCwd?:string
   verificationAgent?:string
   dirtyWorkspace?:boolean
+  completedWorkspace?:{version:string;at:number}
   bindWorkspace?:(cwd:string)=>void
   owner?: WorkOwner
   peers: PeerTeam
@@ -623,6 +624,10 @@ export class DirectHarness {
     }
     return ['direct_list','direct_read','direct_search','view_image','direct_edit','file_patch','file_change','workspace_shell',
       'workspace_terminal','latex_build','direct_deliver','apply_artifact'].includes(name) || name==='job_control' && !!args && typeof args==='object' && 'action' in args && ['integrate','recover','workspace'].includes(String(args.action))
+  }
+  workspaceInUse(session:string){
+    return this.workspaceFenced(session) || this.preparing.has(session) ||
+      [...this.active.values()].some(turn=>turn.conversationId===session)
   }
   workspaceFenced(session:string){return this.publishing.has(session) || !!this.workspaces.manager.get(session)?.publication}
   valid(owner: OwnerKey | WorkOwner) {
@@ -3965,8 +3970,11 @@ export class DirectHarness {
       if(this.host.chat.personalGoals.shouldReply(settled)){
         const body=this.host.chat.personalGoals.replyText(settled,text)
         this.host.chat.reply(replyJob(id, settled.directReplyIndex), id, body)
-        if(body.trim() && store.get<ChatMessage>('chat-message',replyId)?.status==='complete')
+        if(body.trim() && store.get<ChatMessage>('chat-message',replyId)?.status==='complete'){
           publishWake(store,id,undefined,replyId)
+          const saved=this.active.get(id)?.completedWorkspace
+          if(saved)this.host.chat.checkpointWorkspaces.remember(settled,replyId,saved)
+        }
       }
       const goals=this.host.chat.personalGoals.settle(settled,replyId)
       this.host.chat.roppos.memory.experience.settle(settled,replyId,goals??[])
@@ -4816,8 +4824,9 @@ export class DirectHarness {
         ? active.session.prepare(result.text,store.get<ChatRun>('chat-run',id)?.directReplyIndex??0) : undefined
       if(active.dirtyWorkspace && !this.workspaceFenced(conversationId) &&
           !this.host.work.workspaceBusy(owner.cwd) && !this.host.terminals.list(this.host.chat.terminalScope(conversationId,conversation.owner)).sessions.some(t=>!t.exited)){
-        await this.workspaces.manager.checkpoint(conversationId,signal)
+        const checkpoint=await this.workspaces.manager.checkpoint(conversationId,signal)
         grant()
+        active.completedWorkspace={version:checkpoint.id,at:Date.now()}
       }
       if(prepared && active.session){
         grant()

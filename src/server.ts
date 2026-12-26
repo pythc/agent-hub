@@ -1,5 +1,6 @@
 import {flowHttp,FlowCompileError} from './flow-triggers.ts'
 import {siteIcon} from './chat-site-icons.ts'
+import {checkpointWorkspace,snapshotRoute,snapshotRequest} from './checkpoint-workspaces.ts'
 import { renderWordPreview } from './connected-apps/word-preview.ts'
 import {isApiBackend} from './backend-config.ts'
 import {directModelChoice,checkReasoningChoice} from './direct-model-choice.ts'
@@ -1091,6 +1092,17 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         if(req.method==='GET'){send(res,200,{conversations:runtime.chat.list(owner,query.get('archived')==='true')});return}
         if(req.method==='POST'){const mode=z.enum(['direct','team']).optional().parse(query.get('mode')??undefined);const from=query.get('from');send(res,201,from?runtime.chat.createRelated(owner,z.string().uuid().parse(from),mode??'team'):runtime.chat.create(owner,undefined,mode));return}
       }
+      const snapshot=snapshotRoute.exec(path)
+      if(snapshot){
+        res.setHeader('cache-control','private, no-store')
+        const stop=new AbortController()
+        res.once('close',()=>stop.abort())
+        const result=await snapshotRequest(runtime.chat.checkpointWorkspaces,snapshot[1]!,owner,snapshot[2]!,req.method??'',
+          query,()=>operatorBody(req),()=>requireCurrentOperator(req),AbortSignal.any([stop.signal,AbortSignal.timeout(120_000)]))
+        requireCurrentOperator(req)
+        if(!res.destroyed)send(res,200,result)
+        return
+      }
       const icon=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/calls\/([a-f0-9-]{36})\/icons\/([0-7]|web-\d{1,3})$/)
       if(icon && req.method==='GET'){
         const source=icon[3]!
@@ -1278,8 +1290,9 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
             send(res,200,runtime.chat.checkpoints(id,owner,before,through));return
           }
           if(req.method==='POST'){
-            const input=z.object({point,operationId:z.string().uuid()}).strict().parse(await operatorBody(req))
-            send(res,201,await runtime.chat.forkCheckpoint(id,owner,input.point,input.operationId));return
+            const input=z.object({point,operationId:z.string().uuid(),workspace:checkpointWorkspace.optional()}).strict().parse(await operatorBody(req))
+            const fork=await runtime.chat.forkCheckpoint(id,owner,input.point,input.operationId,input.workspace,()=>requireCurrentOperator(req))
+            send(res,201,fork);return
           }
         }
         if(action==='checkpoint-origin'&&req.method==='GET'){send(res,200,runtime.chat.checkpointOrigin(id,owner));return}
