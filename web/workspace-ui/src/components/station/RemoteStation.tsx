@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { useIsPresent } from 'framer-motion';
 import { ChevronRight, Laptop, MessageCircle, Search } from 'lucide-react';
 import type { SendShortcut } from '../../../../shared/send-shortcut';
 import { useUiText } from '../../live/interfaceText';
@@ -16,7 +17,10 @@ type Props = {
 };
 
 // Only local metadata is loaded before a user explicitly opens a peer.
-export function RemoteStation({ active, target, navigate, sendShortcut, manage, drafts }: Props) {
+export function RemoteStation({ active: visible, target, navigate, sendShortcut, manage, drafts }: Props) {
+  // AnimatePresence can keep the outgoing inspector mounted with its last props while collapsed.
+  const present = useIsPresent();
+  const active = visible && present;
   const t = useUiText();
   const panel = useRef<HTMLElement>(null);
   const { value, reload, loading, problem } = usePeerRead(active ? 'devices' : undefined, readPeers);

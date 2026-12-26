@@ -229,6 +229,13 @@ def exercise(target, operator):
     a.locator('.station .station-item').filter(has_text=target.fixture['direct'][:6]).click()
     expect(composer).to_have_value(text)
     expect(send).to_be_disabled()
+    # The inspector's exit animation may retain a hidden DOM subtree. Drop the thread and its polling immediately.
+    toggle = a.locator('button.sidebar-edge-toggle[data-side=right]')
+    toggle.click()
+    a.locator('.station').wait_for(state='detached')
+    toggle.click()
+    expect(composer).to_have_value(text)
+    expect(send).to_be_disabled()
     button(a, '核对操作结果').click()
     expect(composer).to_have_value('')
     expect(a.locator('.station-transcript')).to_contain_text('已收到本地演示消息。', timeout=22000)
