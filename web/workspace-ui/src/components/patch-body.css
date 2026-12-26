@@ -1,0 +1,116 @@
+/* The same renderer is used for immutable edits and snapshot comparisons. */
+.rp-patch, .rp-patch__plain {
+  --patch-ink: var(--text-primary);
+  --patch-muted: var(--text-secondary);
+  --patch-mono: var(--roppo-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  --patch-size: calc(11.5px + var(--workspace-font-delta, 0px));
+  min-width: 0;
+  max-width: 100%;
+  color: var(--patch-ink);
+  font-size: var(--patch-size);
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+}
+.rp-patch__plain {
+  font: var(--patch-size)/1.65 var(--patch-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 7px 8px;
+  color: var(--patch-muted);
+}
+.rp-patch__hint {
+  color: var(--patch-muted);
+  padding: 9px 8px;
+}
+.rp-patch__group { outline: none; scroll-margin-top: 10px; }
+.rp-patch__group:focus-visible .rp-patch__header { box-shadow: inset 2px 0 var(--accent-blue); }
+.rp-patch__header, .rp-patch__pager {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 1px 4px 1px 8px;
+  gap: 2px;
+  color: var(--patch-muted);
+  background: var(--workspace-control-hover, var(--bg-sidebar));
+}
+.rp-patch__header > code {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: var(--patch-size)/1.5 var(--patch-mono);
+}
+.rp-patch__pager { justify-content: center; gap: 8px; background: transparent; }
+.rp-patch__counter { margin-inline: 6px; font-size: 11px; }
+.rp-patch__header button, .rp-patch__pager button {
+  color: inherit;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-grid;
+  place-items: center;
+  transition: background-color 140ms, color 140ms, transform 140ms;
+}
+.rp-patch button:disabled { opacity: .38; cursor: default; }
+.rp-patch button:enabled:is(:hover, :focus-visible) {
+  color: var(--patch-ink);
+  background: color-mix(in srgb, var(--patch-ink) 8%, transparent);
+}
+.rp-patch button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
+.rp-patch button:enabled:active { transform: scale(.92); }
+.rp-patch__more { color: inherit; font-size: 11px; text-decoration: underline; }
+.rp-patch__lines {
+  --cols: var(--gutter) var(--gutter) 2.3ch minmax(0, 1fr);
+  font: var(--patch-size)/1.72 var(--patch-mono);
+  tab-size: 4;
+}
+.rp-patch__row { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.rp-patch__lines[data-split] { --cols: var(--gutter) 2ch minmax(0, 1fr); }
+.rp-patch__lines[data-split] .rp-patch__row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rp-patch__lines[data-split] .rp-patch__row > :last-child { border-left: 1px solid var(--border-hairline); }
+.rp-patch__cell {
+  display: grid;
+  grid-template-columns: var(--cols);
+  min-width: 0;
+  align-content: start;
+  padding-inline: 4px 8px;
+  min-height: 1.72em;
+}
+.rp-patch__blank { background: color-mix(in srgb, var(--bg-sidebar-hover) 45%, transparent); }
+.rp-patch__cell[data-change='add'] {
+  background: var(--workspace-success-bg, #e6f7f1);
+  color: var(--workspace-success, #00664a);
+}
+.rp-patch__cell[data-change='remove'] {
+  background: var(--workspace-danger-bg, #fff0ef);
+  color: var(--workspace-danger, #a32822);
+}
+.rp-patch__sign, .rp-patch__number { user-select: none; text-align: right; }
+.rp-patch__sign { font-weight: 600; text-align: center; }
+.rp-patch__number { color: var(--patch-muted); }
+button.rp-patch__number {
+  font: inherit;
+  align-self: start;
+  min-height: 1.72em;
+  border-radius: 3px;
+  transition: background-color 140ms, color 140ms;
+}
+.rp-patch button.rp-patch__number:is(:hover,:focus-visible) {
+  color: var(--accent-blue);
+  background: color-mix(in srgb, var(--accent-blue) 11%, transparent);
+}
+.rp-patch__cell code { min-width: 0; font: inherit; overflow-wrap: anywhere; white-space: pre-wrap; }
+.rp-patch__cell small { display: block; font-size: 11px; color: var(--patch-muted); }
+@media (pointer: coarse) {
+  .rp-patch__cell:has(button.rp-patch__number) { line-height: 24px; }
+  button.rp-patch__number { min-height: 24px; }
+  .rp-patch__header button, .rp-patch__pager button { width: 34px; height: 34px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp-patch button { transition: none; }
+  .rp-patch button:enabled:active { transform: none; }
+}
+[data-settings-reduced-motion] .rp-patch button { transition: none; }
+[data-settings-reduced-motion] .rp-patch button:enabled:active { transform: none; }

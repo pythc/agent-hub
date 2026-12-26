@@ -45,6 +45,7 @@ export function useWorkspaceFile(conversation?: string, path?: string | null) {
   return reading?.key === key ? reading.value : undefined;
 }
 
+/** Launcher thumbnails only. The reviewer reads the entire paginated patch history. */
 export function snapshotDiffs(snapshot?: Snapshot) {
   const byPath = new Map<string, FileDiffSummary>();
   for (const message of snapshot?.messages ?? []) {
@@ -63,8 +64,9 @@ export function snapshotDiffs(snapshot?: Snapshot) {
           return [];
         });
       });
-      byPath.delete(patch.path);
-      byPath.set(patch.path, { file: patch.path, patchId: patch.id, lines,
+      const key = JSON.stringify([message.ticketId ?? message.speaker?.id, patch.path]);
+      byPath.delete(key);
+      byPath.set(key, { file: patch.path, patchId: patch.id, lines,
         added: patch.added ?? lines.filter(line => line.kind === 'add').length,
         removed: patch.removed ?? lines.filter(line => line.kind === 'del').length,
         binary: patch.binary,

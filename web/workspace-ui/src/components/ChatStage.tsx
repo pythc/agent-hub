@@ -1,3 +1,4 @@
+import { useOpenDiff } from '../live/diff-navigation';
 import { useUiText } from '../live/interfaceText';
 import { useInterfacePreferences } from '../live/interfacePreferences';
 import React, { useMemo } from 'react';
@@ -156,6 +157,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onConfirmPlan,
 }) => {
   const live = useWorkspaceData();
+  const openDiff = useOpenDiff();
 
   const t = useUiText();
   const {language} = useInterfacePreferences();
@@ -194,7 +196,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       onOpenContextDetails={() => onOpenInspectorTab('context')}
       onOpenCommits={() => onOpenInspectorTab('commits')}
       onOpenCheckpoints={() => onOpenInspectorTab('checkpoints')}
-      onOpenDiff={() => onOpenInspectorTab('diff')}
+      onOpenDiff={() => openDiff()}
       activeSkill={activeSkill}
       onChangeSkill={onChangeSkill}
       planMode={planMode}

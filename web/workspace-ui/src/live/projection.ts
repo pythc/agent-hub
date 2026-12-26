@@ -80,6 +80,8 @@ function message(value: Message, id: string): ChatMessageItem {
     text: value.text, createdAt: value.createdAt,
     ...(value.methodReceipt && { methodReceipt: value.methodReceipt }),
     ...(value.role === 'user' && value.remotePeer && { remotePeer: true as const }),
+    ...(value.fileChanges?.length && { diffCard: { runId: value.runId,
+      scope: value.ticketId ?? value.speaker?.id ?? 'direct', changes: [...value.fileChanges] } }),
     senderName: value.speaker?.kind === 'worker' ? value.speaker.label : undefined,
     quote: value.quote && {
       speaker: value.quote.speakerId === 'direct' ? agentDisplayName : value.quote.label || value.quote.speaker
@@ -155,7 +157,15 @@ export function transcript(snapshot: Snapshot) {
   for (const { key, message: value, shares } of imageReplyGroups(messages)) {
     if (value.role !== 'user') appendActivity(value.runId);
     const item = message(value, snapshot.conversation.id);
-    if (value.role === 'assistant' && value.speaker?.kind !== 'worker' && !value.recipient) {
+    // Keep adjacent patch receipts compact. Preserve the exact versions, actor
+    // and message order instead of collapsing the same path into its last edit.
+    const previous = result.at(-1);
+    if (item.diffCard && previous?.diffCard && !item.text && !item.attachments && !previous.text && !previous.attachments &&
+        item.diffCard.runId === previous.diffCard.runId && item.diffCard.scope === previous.diffCard.scope) {
+      previous.diffCard.changes.push(...item.diffCard.changes);
+      continue;
+    }
+    if (value.role === 'assistant' && value.speaker?.kind !== 'worker' && !value.recipient && !item.diffCard) {
       item.workflowPreviews = snapshot.workflowPreviews?.[value.runId];
       item.workflowResults = snapshot.workflowResults?.[value.id]?.map(result => ({
         ...result,

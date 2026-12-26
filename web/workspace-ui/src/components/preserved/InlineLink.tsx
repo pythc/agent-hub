@@ -1,5 +1,7 @@
 import React, { type MouseEvent, type ReactNode } from 'react';
-import { Atom, FileText, Globe, LayoutDashboard, Plug } from 'lucide-react';
+import { useOpenDiff } from '../../live/diff-navigation';
+import { patchLink, type PatchLink } from '../../live/patch-view';
+import { Atom, FileDiff, FileText, Globe, LayoutDashboard, Plug } from 'lucide-react';
 import feishu from '../../assets/brands/feishu.ico';
 import wecom from '../../assets/brands/wecom.ico';
 import slack from '../../assets/brands/slack.png';
@@ -206,6 +208,13 @@ function LinkContents({
   );
 }
 
+function ReviewLink({ target, children }: { target: PatchLink; children: ReactNode }) {
+  const open = useOpenDiff();
+  return <button type="button" className="chat-inline-link" title={target.patchId} onClick={() => open(target)}>
+    <LinkContents icon={<FileDiff size={14} />}>{children}</LinkContents>
+  </button>;
+}
+
 /**
  * Preserved InlineLink from Roppo:
  * Renders workspace file references (with extension mark & line range) and website references (with brand icon).
@@ -214,12 +223,18 @@ export function InlineLink({
   href,
   children,
   openReference,
+  reviewLinks,
 }: {
   href?: string;
   children: ReactNode;
   openReference?: OpenWorkspaceReference;
+  reviewLinks?: boolean;
 }) {
   if (!href) return <span>{children}</span>;
+  if (href.startsWith('#patch/')) {
+    const link = reviewLinks && openReference && patchLink(href);
+    return link ? <ReviewLink target={link}>{children}</ReviewLink> : <span>{children}</span>;
+  }
   const reference = workspaceReference(href);
   if (reference) {
     if (!openReference) return <span>{children}</span>;

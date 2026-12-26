@@ -141,8 +141,7 @@ export interface Message extends PlanMessage {
   attachments?: Attachment[];
   deliveries?: Delivery[];
   assistants?: Assistant[];
-  fileChanges?: Array<{ id?: string; path: string; added?: number; removed?: number; binary?: boolean;
-    hunks: Array<{ oldStart: number; newStart: number; lines: string[] }> }>;
+  fileChanges?: import('../../../../src/worker-patch.ts').WorkerFilePatch[];
 }
 export interface Run {
   id: string;

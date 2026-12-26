@@ -60,10 +60,9 @@ export interface ChatMessageItem {
   systemPermission?: import('../live/contracts').SystemPermissionCard & { conversationId: string };
   /** Roppo-styled inline code diff or approval card */
   diffCard?: {
-    file: string;
-    added: number;
-    removed: number;
-    lines: Array<{ num: number; kind: 'ctx' | 'add' | 'del'; code: string }>;
+    runId: string;
+    scope: string;
+    changes: import('../../../../src/worker-patch.ts').WorkerFilePatch[];
   };
   approvalCard?: {
     id: string;

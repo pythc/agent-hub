@@ -1,4 +1,3 @@
-import { threadPath } from '../live/api';
 import { useBrowserWorkbench } from '../live/browser';
 import { useTerminal } from '../live/terminal';
 import { type HistoryEntry, useCommitTrail, useFileIndex, useWorkspaceFile } from '../live/workbench';
@@ -7,7 +6,6 @@ import { useWorkspaceData } from '../live/WorkspaceData';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
-  AlignJustify,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -16,13 +14,11 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Columns2,
   Copy,
   FileCode2,
   FileText,
   Folder,
   FolderOpen,
-  GitCompareArrows,
   Globe,
   Hand,
   History,
@@ -40,7 +36,6 @@ import {
   type CommitRecord,
   ContextUsageSnapshot,
   contextWindowLabel,
-  FileDiffSummary,
 } from '../data/harness';
 
 // ============================================================================
@@ -878,332 +873,9 @@ export const RoppoTerminalView: React.FC<{
 };
 
 // ============================================================================
-// 3. FILE DIFFS (WorkerFileDiffCard.tsx — Unified & Split 2-Col + Versions + Copy Patch)
+// 3. File changes and shared patch renderer
 // ============================================================================
-export const RoppoFileDiffView: React.FC<{
-  diffs?: FileDiffSummary[];
-  onInsertReference: (text: string) => void;
-}> = ({ diffs = [], onInsertReference }) => {
-  const live = useWorkspaceData();
-  const [splitMap, setSplitMap] = useState<Record<string, boolean>>({});
-  const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
-  const [copiedFile, setCopiedFile] = useState<string | null>(null);
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div
-        style={{
-          padding: '8px 12px',
-          borderRadius: 13,
-          background: 'var(--workspace-control, #F6F6F8)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          fontSize: 12,
-          color: 'var(--workspace-control-ink, #3F3F46)',
-        }}
-      >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 550 }}>
-          <GitCompareArrows size={14} color="var(--workspace-control-ink, #18181B)" />
-          改动了 {diffs.length} 个文件
-        </span>
-        <span style={{ fontSize: 11.2, color: 'var(--workspace-subtle, #8E8E95)' }}>
-          {diffs.length} 个版本
-        </span>
-      </div>
-
-      {diffs.map((d) => {
-        const isSplit = Boolean(splitMap[d.file]);
-        const isCollapsed = Boolean(collapsedMap[d.file]);
-        const oldCount = d.lines.filter((ln) => ln.kind !== 'add').length;
-        const newCount = d.lines.filter((ln) => ln.kind !== 'del').length;
-
-        // Build side-by-side pairs for Split mode
-        const pairs: Array<{
-          left?: (typeof d.lines)[number];
-          right?: (typeof d.lines)[number];
-        }> = [];
-        if (isSplit) {
-          let dels: typeof d.lines = [];
-          let adds: typeof d.lines = [];
-          const flush = () => {
-            const n = Math.max(dels.length, adds.length);
-            for (let i = 0; i < n; i++) pairs.push({ left: dels[i], right: adds[i] });
-            dels = [];
-            adds = [];
-          };
-          for (const ln of d.lines) {
-            if (ln.kind === 'del') dels.push(ln);
-            else if (ln.kind === 'add') adds.push(ln);
-            else {
-              flush();
-              pairs.push({ left: ln, right: ln });
-            }
-          }
-          flush();
-        }
-
-        return (
-          <div
-            key={d.file}
-            style={{
-              border: '1px solid var(--workspace-border, #EFEFF2)',
-              borderRadius: 15,
-              background: 'var(--workspace-control, #FFFFFF)',
-              overflow: 'hidden',
-            }}
-          >
-            <div
-              style={{
-                padding: '8px 10px',
-                background: 'var(--workspace-control-hover, #FAFAFB)',
-                borderBottom: isCollapsed ? 'none' : '1px solid var(--workspace-border, #EFEFF2)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 6,
-                flexWrap: 'wrap',
-              }}
-            >
-              <button
-                type="button"
-                onClick={() =>
-                  setCollapsedMap((p) => ({ ...p, [d.file]: !p[d.file] }))
-                }
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  minWidth: 0,
-                  flex: 1,
-                  textAlign: 'left',
-                }}
-              >
-                <ChevronDown
-                  size={13}
-                  color="var(--workspace-subtle, #71717A)"
-                  style={{
-                    transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
-                    transition: 'transform 140ms ease',
-                  }}
-                />
-                <FileCode2 size={13.5} color="var(--workspace-subtle, #52525B)" />
-                <span
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    color: 'var(--workspace-control-ink, #18181B)',
-                    fontFamily: 'SF Mono, ui-monospace, monospace',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {d.file}
-                </span>
-                <span style={{ fontSize: 11, color: 'var(--workspace-success, #059669)' }}>+{d.added}</span>
-                <span style={{ fontSize: 11, color: 'var(--workspace-danger, #DC2626)' }}>-{d.removed}</span>
-              </button>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <button
-                  type="button"
-                  title={isSplit ? '切换统一视图' : '切换分栏对比视图'}
-                  onClick={() =>
-                    setSplitMap((p) => ({ ...p, [d.file]: !p[d.file] }))
-                  }
-                  style={{
-                    width: 25,
-                    height: 25,
-                    borderRadius: 8,
-                    border: '1px solid var(--workspace-border, #E6E6EC)',
-                    background: isSplit ? 'var(--roppo-active, #18181B)' : 'var(--workspace-control, #FFFFFF)',
-                    color: isSplit ? 'var(--roppo-on-active, #FFFFFF)' : 'var(--workspace-subtle, #52525B)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  {isSplit ? <AlignJustify size={12} /> : <Columns2 size={12} />}
-                </button>
-                <button
-                  type="button"
-                  title="复制 Unified Patch"
-                  onClick={() => {
-                    if (live?.selected && d.patchId) {
-                      void fetch(threadPath(live.selected, '/patches/' + encodeURIComponent(d.patchId)))
-                        .then(response => {
-                          if (!response.ok) throw new Error('无法读取文件改动。');
-                          return response.text();
-                        })
-                        .then(patch => navigator.clipboard.writeText(patch))
-                        .then(() => {
-                          setCopiedFile(d.file);
-                          window.setTimeout(() => setCopiedFile(null), 1400);
-                        }).catch(error => live.report(error.message));
-                      return;
-                    }
-                    const patch = d.lines
-                      .map(
-                        (l) =>
-                          `${l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}${l.code}`
-                      )
-                      .join('\n');
-                    navigator.clipboard?.writeText(patch).catch(() => {});
-                    setCopiedFile(d.file);
-                    window.setTimeout(() => setCopiedFile(null), 1400);
-                  }}
-                  style={{
-                    width: 25,
-                    height: 25,
-                    borderRadius: 8,
-                    border: '1px solid var(--workspace-border, #E6E6EC)',
-                    background: 'var(--workspace-control, #FFFFFF)',
-                    color: 'var(--workspace-subtle, #52525B)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  {copiedFile === d.file ? <Check size={12} /> : <Copy size={12} />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onInsertReference(`请审查改动 [${d.file}](${d.file})`)
-                  }
-                  style={{
-                    height: 25,
-                    padding: '0 9px',
-                    borderRadius: 999,
-                    background: 'var(--roppo-active, #18181B)',
-                    color: 'var(--roppo-on-active, #FFFFFF)',
-                    fontSize: 11,
-                    fontWeight: 500,
-                  }}
-                >
-                  引用
-                </button>
-              </div>
-            </div>
-
-            {!isCollapsed && (
-              <div
-                style={{
-                  fontFamily: 'SF Mono, ui-monospace, monospace',
-                  fontSize: 11,
-                  lineHeight: 1.6,
-                  overflowX: 'auto',
-                }}
-              >
-                <div
-                  style={{
-                    padding: '3px 10px',
-                    background: 'var(--workspace-control-hover, #F5F5F7)',
-                    color: 'var(--workspace-subtle, #8E8E95)',
-                    fontSize: 10.5,
-                  }}
-                >
-                  @@ -{d.lines[0]?.num ?? 1},{oldCount} +{d.lines[0]?.num ?? 1},
-                  {newCount} @@
-                </div>
-
-                {isSplit ? (
-                  <div>
-                    {pairs.map((pair, idx) => (
-                      <div
-                        key={idx}
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: '1fr 1fr',
-                          borderBottom: '1px solid var(--workspace-control-hover, #F6F6F8)',
-                        }}
-                      >
-                        <div
-                          style={{
-                            padding: '1px 8px',
-                            borderRight: '1px solid var(--workspace-border, #EFEFF2)',
-                            background:
-                              pair.left?.kind === 'del'
-                                ? 'rgba(239,68,68,0.08)'
-                                : 'transparent',
-                            color:
-                              pair.left?.kind === 'del' ? 'var(--workspace-danger, #991B1B)' : 'var(--workspace-control-ink, #3F3F46)',
-                            whiteSpace: 'pre-wrap',
-                            wordBreak: 'break-word',
-                          }}
-                        >
-                          <span style={{ opacity: 0.45, marginRight: 6 }}>
-                            {pair.left?.num ?? ''}
-                          </span>
-                          {pair.left?.code ?? ''}
-                        </div>
-                        <div
-                          style={{
-                            padding: '1px 8px',
-                            background:
-                              pair.right?.kind === 'add'
-                                ? 'rgba(16,185,129,0.09)'
-                                : 'transparent',
-                            color:
-                              pair.right?.kind === 'add' ? 'var(--workspace-success, #065F46)' : 'var(--workspace-control-ink, #3F3F46)',
-                            whiteSpace: 'pre-wrap',
-                            wordBreak: 'break-word',
-                          }}
-                        >
-                          <span style={{ opacity: 0.45, marginRight: 6 }}>
-                            {pair.right?.num ?? ''}
-                          </span>
-                          {pair.right?.code ?? ''}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div style={{ padding: '4px 0' }}>
-                    {d.lines.map((ln) => (
-                      <div
-                        key={`${d.file}-${ln.num}-${ln.kind}`}
-                        style={{
-                          display: 'flex',
-                          padding: '0 10px',
-                          background:
-                            ln.kind === 'add'
-                              ? 'rgba(16,185,129,0.09)'
-                              : ln.kind === 'del'
-                                ? 'rgba(239,68,68,0.08)'
-                                : 'transparent',
-                          color:
-                            ln.kind === 'add'
-                              ? 'var(--workspace-success, #065F46)'
-                              : ln.kind === 'del'
-                                ? 'var(--workspace-danger, #991B1B)'
-                                : 'var(--workspace-control-ink, #3F3F46)',
-                          whiteSpace: 'pre',
-                        }}
-                      >
-                        <span style={{ width: 22, opacity: 0.45, textAlign: 'right', marginRight: 6 }}>
-                          {ln.kind !== 'add' ? ln.num : ''}
-                        </span>
-                        <span style={{ width: 22, opacity: 0.45, textAlign: 'right', marginRight: 8 }}>
-                          {ln.kind !== 'del' ? ln.num : ''}
-                        </span>
-                        <span style={{ width: 12, fontWeight: 700 }}>
-                          {ln.kind === 'add' ? '+' : ln.kind === 'del' ? '-' : ' '}
-                        </span>
-                        <span>{ln.code}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-};
+export { RoppoFileDiffView } from './FileChanges';
 
 // ============================================================================
 // 4. EMBEDDED BROWSER (browser.tsx — Multi-Tab + Nav Controls + Take Control)

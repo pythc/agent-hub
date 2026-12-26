@@ -1,3 +1,4 @@
+import { useOpenDiff } from '../live/diff-navigation';
 import { useUiText } from '../live/interfaceText';
 import type { CheckpointTarget } from '../live/contracts';
 import type { ForkFromCheckpoint } from '../live/checkpoint-history';
@@ -146,6 +147,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onInsertReference,
 }) => {
   const t = useUiText();
+  const openDiff = useOpenDiff();
   const [launcherQuery, setLauncherQuery] = useState('');
   const live = useWorkspaceData();
   const round = live?.timelineRound;
@@ -153,7 +155,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     [round?.assistants, live?.timeline]);
   const liveCalls = useMemo(() => timelineCalls(round?.calls), [round?.calls]);
   const leadWindow = live?.timeline?.windows.find(reading => reading.role === 'direct');
-  const diffs = useMemo(() => suppliedDiffs ?? (live ? snapshotDiffs(live.current) : []), [suppliedDiffs, live?.current, !!live]);
+  const diffs = useMemo(() => suppliedDiffs ?? (live?.current && live.current.conversation.id === live.selected
+    ? snapshotDiffs(live.current) : []), [suppliedDiffs, live?.current, live?.selected]);
   const [initialFile, setInitialFile] = useState<{ conversation?: string; path: string }>();
   useEffect(() => { setInitialFile(undefined); setLauncherQuery(''); }, [live?.selected]);
   const index = useFileIndex(live?.selected, open && activeTab === 'home' && !!launcherQuery.trim());
@@ -172,6 +175,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   }) : [];
   const launch = (id: InspectorTabId) => {
     setLauncherQuery('');
+    if (id === 'diff') { openDiff(); return; }
     onOpenTab(id === 'workflow' ? 'workflowLibrary' : id);
   };
   const selectFile = (path: string) => {
@@ -495,11 +499,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                           {diffs.map((d) => (
                             <motion.button
-                              key={d.file}
+                              key={d.patchId ?? d.file}
                               type="button"
                               whileHover={{ y: -0.5, borderColor: 'var(--workspace-border, #E0E0E8)' }}
                               whileTap={{ scale: 0.99 }}
-                              onClick={() => onOpenTab('diff')}
+                              onClick={() => openDiff(d.patchId ? { patchId: d.patchId } : { path: d.file })}
                               style={{
                                 padding: '9px 11px',
                                 borderRadius: 13,

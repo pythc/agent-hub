@@ -27,6 +27,7 @@ import { workspaceLayout } from './workspace-layout';
 import { WorkspaceData } from './live/WorkspaceData';
 import type { CheckpointTarget } from './live/contracts';
 import type { ForkFromCheckpoint } from './live/checkpoint-history';
+import { DiffNavigationProvider } from './live/diff-navigation';
 
 const SettingsDialog = lazy(async () => ({
   default: (await import('./components/settings/SettingsDialog')).SettingsDialog,
@@ -166,6 +167,17 @@ export const App: React.FC = () => {
   const selected = workspace.selected;
   useEffect(() => { setDrawer(null); }, [selected, separateRoom]);
   const privateOrigin = useRef<{ trigger: HTMLButtonElement; scroll: HTMLElement | null; top: number }>();
+  const pendingReference = useRef<{ conversation?: string }>();
+  useEffect(() => {
+    const pending = pendingReference.current;
+    if (!pending) return;
+    if (pending.conversation !== selected) { pendingReference.current = undefined; return; }
+    if (drawer || chatHidden || rooms.roomId) return;
+    pendingReference.current = undefined;
+    const input = center.current?.querySelector<HTMLTextAreaElement>('textarea.chat-composer-input');
+    input?.focus({ preventScroll: true });
+    input?.setSelectionRange(input.value.length, input.value.length);
+  }, [draft, drawer, chatHidden, selected, rooms.roomId]);
   const chatReady = workspace.current?.conversation.id === activeBot.id;
   const personalWork = !rooms.roomId && chatReady && workspace.current?.conversation.executionMode === 'direct'
     && !workspace.current.conversation.archived ? workspace.current : undefined;
@@ -329,6 +341,7 @@ export const App: React.FC = () => {
 
   return (
     <WorkspaceData.Provider value={{ ...workspace, openSettings, openCheckpoint }}>
+    <DiffNavigationProvider conversation={selected} openTab={openInspectorTab}>
     <MotionConfig reducedMotion={appearance.motion === 'on' ? 'always' : 'user'}>
       <div
         className="workspace-shell"
@@ -503,7 +516,10 @@ export const App: React.FC = () => {
           onForkFromCheckpoint={handleForkFromCheckpoint}
           onSelectAssistant={selectCheckpointBranch}
           onInsertReference={(text) => {
-            setDraft((prev) => (prev ? `${prev} ${text}` : text));
+            workspace.discardRetry();
+            pendingReference.current = { conversation: selected };
+            if (privateRoom) { privateOrigin.current = undefined; closePrivateChat(); }
+            setDraft(prev => (prev && !prev.endsWith('\n') ? prev + '\n' : prev) + text);
             setRightMaximized(false);
             setDrawer(null);
             showToast('已插入引用到输入框');
@@ -620,6 +636,7 @@ export const App: React.FC = () => {
         </ReviewLinks>
       </div>
     </MotionConfig>
+    </DiffNavigationProvider>
     </WorkspaceData.Provider>
   );
 };

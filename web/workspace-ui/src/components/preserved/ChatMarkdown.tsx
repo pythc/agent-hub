@@ -60,10 +60,12 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   text,
   files,
   openReference,
+  reviewLinks,
 }: {
   text: string;
   files?: Attachments;
   openReference?: OpenWorkspaceReference;
+  reviewLinks?: boolean;
 }) {
   return (
     <div className="roppo-markdown">
@@ -73,7 +75,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
         urlTransform={(url, key) => markdownUrl(url, key, files)}
         components={{
           a: ({ href, children }) => (
-            <InlineLink href={href} openReference={openReference}>{children}</InlineLink>
+            <InlineLink href={href} openReference={openReference} reviewLinks={reviewLinks}>{children}</InlineLink>
           ),
           img: ({ src, alt, title }) => src
             ? <img className="roppo-markdown__image" src={src} alt={alt ?? ''} title={title} loading="lazy" />

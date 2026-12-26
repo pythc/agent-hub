@@ -1,0 +1,229 @@
+/* Tool and transcript share one quiet hierarchy. No extra background panel. */
+.rp-changes, .rp-inline-changes {
+  --changes-fg: var(--text-primary);
+  --changes-subtle: var(--text-secondary);
+  --changes-hover: var(--workspace-control-hover, var(--bg-sidebar));
+  --changes-line: var(--border-hairline);
+  --changes-mono: var(--roppo-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  --changes-size: calc(12px + var(--workspace-font-delta, 0px));
+  container-type: inline-size;
+  min-width: 0;
+  width: 100%;
+  color: var(--changes-fg);
+  font-size: var(--changes-size);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.rp-changes :is(button, a, select):focus-visible, .rp-inline-changes button:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: -2px;
+}
+:is(.rp-changes, .rp-inline-changes) svg { flex: none; }
+.rp-changes__path {
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  font: 550 var(--changes-size)/1.5 var(--changes-mono);
+  letter-spacing: -.02em;
+  text-align: left;
+  user-select: text;
+}
+.rp-changes__counts { font-size: calc(var(--changes-size) - .5px); display: inline-flex; gap: .35em; font-weight: 500; }
+.rp-changes__counts > :first-child { color: var(--workspace-success, #047355); }
+.rp-changes__counts > :last-child { color: var(--workspace-danger, #b7332a); }
+.rp-changes__muted { color: var(--changes-subtle); font-size: calc(var(--changes-size) - .5px); font-weight: 400; }
+.rp-changes__arrow { color: var(--changes-subtle); transition: transform 180ms cubic-bezier(.22,.72,.25,1); }
+[aria-expanded="true"] > .rp-changes__arrow { transform: rotate(90deg); }
+
+.rp-changes__toolbar, .rp-change-file__tools, .rp-change-file__actions, .rp-changes__scope,
+.rp-changes__versions, .rp-changes__summary, .rp-inline-changes__header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.rp-changes__toolbar { gap: 2px; margin-bottom: 4px; }
+.rp-changes__modes { margin-right: auto; }
+.rp-changes__search {
+  display: flex;
+  align-items: center;
+  color: var(--changes-subtle);
+  border-bottom: 1px solid var(--changes-line);
+  gap: 7px;
+  padding: 2px 4px;
+  margin-block: 2px;
+}
+.rp-changes__search:focus-within { border-bottom-color: var(--changes-subtle); }
+.rp-changes__search input { font: inherit; min-width: 0; flex: 1; padding-block: 6px; color: var(--changes-fg); }
+.rp-changes__overview { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px; padding-bottom: 6px; }
+.rp-changes__overview > div { flex: 1 1 auto; }
+.rp-changes__scope { color: var(--changes-subtle); padding: 1px 0; gap: 6px; }
+.rp-changes__scope .rp-changes__link:last-child { margin-left: auto; }
+.rp-changes__scope .rp-changes__link:has(bdi) { min-width: 0; flex-shrink: 1; }
+.rp-changes__scope bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rp-changes__summary {
+  padding: 1px 0;
+  white-space: nowrap;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: var(--changes-subtle);
+  font-size: calc(var(--changes-size) - .5px);
+}
+.rp-changes__summary > button { margin-left: auto; }
+.rp-changes__summary button[aria-pressed="true"] { color: var(--changes-fg); background: var(--changes-hover); }
+.rp-changes__line-hint { margin: 0 0 6px 5px; color: var(--changes-subtle); font-size: calc(var(--changes-size) - 1px); }
+.rp-changes__explain { margin: 4px 0 6px; }
+.rp-changes__picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 5px;
+  min-height: 26px;
+  border-radius: 7px;
+  min-width: 0;
+  max-width: 100%;
+  transition: background-color 140ms;
+}
+.rp-changes__picker:is(:hover,:focus-within) { color: var(--changes-fg); background: var(--changes-hover); }
+.rp-changes__picker:focus-within { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
+.rp-changes__picker > span, .rp-changes__time { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rp-changes__picker > select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.rp-changes__toolbar > button, .rp-changes__versions > button, .rp-change-file__actions > :is(button, a),
+.rp-inline-changes__header button, .rp-changes__link, .rp-changes__earlier {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  color: var(--changes-subtle);
+  border-radius: 7px;
+  font: inherit;
+  flex: none;
+  text-decoration: none;
+  min-height: 27px;
+  min-width: 26px;
+  transition: background-color 140ms, color 140ms, transform 140ms;
+}
+.rp-changes__toolbar > button { min-height: 30px; min-width: 30px; }
+.rp-changes__versions > button { min-width: 23px; }
+:is(.rp-changes__toolbar,.rp-changes__versions,.rp-change-file__actions,.rp-inline-changes__header) > :is(button:enabled,a):is(:hover,:focus-visible),
+.rp-changes__link:is(:hover,:focus-visible), .rp-changes__earlier:is(:hover,:focus-visible) {
+  color: var(--changes-fg);
+  background: var(--changes-hover);
+}
+.rp-changes__toolbar > button[aria-pressed="true"] { color: var(--changes-fg); background: var(--changes-hover); }
+.rp-changes .rp-change-file__actions > button[aria-pressed="true"],
+.rp-changes .rp-changes__copy[data-state="copied"] { color: var(--workspace-success, #047355); }
+.rp-changes .rp-changes__copy[data-state="failed"] { color: var(--workspace-danger, #b7332a); }
+.rp-changes__copy[data-state]:not([data-state="idle"]) { animation: rp-changes-appear 180ms ease-out; }
+.rp-changes :is(button,a):not(:disabled):active { transform: scale(.97); }
+.rp-changes button:disabled { opacity: .36; cursor: default; }
+.rp-changes__link { padding-inline: 5px; font-weight: 500; }
+.rp-changes__earlier { display: flex; margin: 10px auto; padding: 4px 10px; }
+.rp-changes__status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 18px 7px;
+  color: var(--changes-subtle);
+  font-size: var(--changes-size);
+  flex-wrap: wrap;
+  text-align: center;
+}
+.rp-changes__status .rp-changes__link { color: var(--changes-fg); text-decoration: underline; text-underline-offset: 3px; }
+.rp-change-file { border-top: 1px solid var(--changes-line); }
+.rp-change-file__title {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  text-align: left;
+  gap: 7px;
+  padding: 10px 4px;
+  white-space: nowrap;
+  color: var(--changes-fg);
+  font: inherit;
+  transition: background-color 140ms;
+}
+.rp-change-file__title:hover { background: var(--changes-hover); }
+.rp-change-file__title > .rp-changes__path { flex: 1; }
+.rp-change-file__title > svg:not(:last-child), .rp-inline-changes__header svg { color: var(--changes-subtle); }
+.rp-change-file__title > svg:last-child { color: var(--workspace-success, #047355); }
+.rp-change-file__body { padding-bottom: 10px; }
+.rp-change-file__tools {
+  justify-content: space-between;
+  gap: 3px;
+  font-size: calc(var(--changes-size) - .5px);
+  color: var(--changes-subtle);
+  padding-bottom: 7px;
+}
+.rp-changes__versions { gap: 0; }
+.rp-changes__versions .rp-changes__picker { color: var(--changes-fg); }
+.rp-change-file__actions { gap: 1px; flex: none; }
+.rp-change-file__actions .rp-change-file__quote {
+  color: var(--roppo-on-active, #fff);
+  background: var(--roppo-active, #19191b);
+  border-radius: 999px;
+  padding-inline: 10px;
+  margin-left: 3px;
+  font-weight: 500;
+}
+.rp-change-file__actions .rp-change-file__quote:enabled:is(:hover,:focus-visible) {
+  color: var(--roppo-on-active, #fff);
+  background: color-mix(in srgb,var(--roppo-active,#19191b),var(--bg-canvas) 18%);
+}
+.rp-inline-changes { max-width: 648px; margin: 0 0 12px; }
+.rp-inline-changes__header { width: 100%; min-height: 32px; gap: 4px; }
+.rp-inline-changes__header button { padding: 4px 6px; min-width: 0; }
+.rp-inline-changes__header button:first-child { color: var(--changes-fg); justify-content: start; gap: 7px; flex: 1; }
+.rp-inline-changes__version {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-top: 1px solid var(--changes-line);
+  color: var(--changes-subtle);
+  font-size: calc(var(--changes-size) - .5px);
+}
+.rp-inline-changes__version:hover { color: var(--changes-fg); background: var(--changes-hover); }
+.rp-inline-changes__version > span:last-child { margin-left: auto; white-space: nowrap; }
+.rp-inline-changes__body > div + div { margin-top: 5px; }
+.rp-inline-changes__body .rp-patch__lines { line-height: 1.6; }
+.rp-inline-changes__body .rp-patch:first-child { padding-top: 4px; border-top: 1px solid var(--changes-line); }
+.rp-inline-changes__body > .rp-changes__link { margin-top: 6px; }
+@keyframes rp-changes-appear {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: none; }
+}
+.rp-change-file__body, .rp-changes__search, .rp-inline-changes__body {
+  animation: rp-changes-appear 180ms cubic-bezier(.22,.72,.25,1);
+}
+@container (max-width: 400px) {
+  .rp-change-file__tools { flex-wrap: wrap; }
+  .rp-change-file__actions { margin-left: auto; }
+  .rp-changes__versions { flex: 1 1 136px; }
+  .rp-change-file__title { gap: 5px; }
+}
+@container (max-width: 325px) {
+  .rp-changes__versions { flex-basis: 100%; }
+  .rp-change-file__tools > .rp-changes__time { flex-basis: 100%; }
+  .rp-changes__modes button { font-size: 12px !important; }
+}
+@media (pointer: coarse) {
+  .rp-change-file__actions > :is(a,button), .rp-changes__toolbar > button, .rp-changes__versions > button {
+    min-width: 32px;
+    min-height: 34px;
+  }
+  .rp-changes__picker { min-height: 32px; }
+  .rp-changes__picker > select { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.rp-changes, .rp-inline-changes) * { transition-duration: 0s !important; animation: none !important; }
+  .rp-changes :is(button,a):not(:disabled):active { transform: none; }
+}
+[data-settings-reduced-motion] :is(.rp-changes,.rp-inline-changes) * { transition-duration: 0s !important; animation: none !important; }
+[data-settings-reduced-motion] .rp-changes :is(button,a):not(:disabled):active { transform: none; }

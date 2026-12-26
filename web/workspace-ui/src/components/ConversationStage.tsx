@@ -1,9 +1,10 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { BookCheck, ChevronRight, Workflow, CircleAlert, ClipboardList, FileDiff, Quote, X } from 'lucide-react';
+import { BookCheck, ChevronRight, Workflow, CircleAlert, ClipboardList, Quote, X } from 'lucide-react';
 import { peerMessageLabel } from '../live/peer-label';
 import { useUiText } from '../live/interfaceText';
 import type { MethodReceipt } from '../live/contracts';
+import { InlineChanges } from './FileChanges';
 import { WorkflowRunResult } from './WorkflowRunResult';
 import type { ChatMessageAttachment, ChatMessageItem, ChoiceOption } from '../data/bots';
 import type { QuotedMessageRef } from '../data/harness';
@@ -377,7 +378,7 @@ export function ConversationStage({
                         )}
 
                         <ChatMarkdown text={sender?.body ?? text} files={msg.attachments}
-                          inertReferences={msg.remotePeer} openReference={actions && !msg.remotePeer ? setPreviewRef : undefined} />
+                          reviewLinks={!msg.remotePeer} inertReferences={msg.remotePeer} openReference={actions && !msg.remotePeer ? setPreviewRef : undefined} />
 
                         {/* Hover Micro-Toolbar: Copy + Quote */}
                         <AnimatePresence>
@@ -572,124 +573,8 @@ export function ConversationStage({
                       </div>
                     )}
 
-                    {/* 6. Monochrome Inline File Diff Card */}
-                    {actions && msg.diffCard && (
-                      <div
-                        style={{
-                          width: '100%',
-                          maxWidth: 620,
-                          marginBottom: 12,
-                          borderRadius: 14,
-                          border: '1px solid var(--workspace-border, #EAEAEF)',
-                          background: 'var(--workspace-control, #FFFFFF)',
-                          overflow: 'hidden',
-                        }}
-                      >
-                        <div
-                          style={{
-                            padding: '8px 12px',
-                            background: 'var(--workspace-control-hover, #F7F7F9)',
-                            borderBottom: '1px solid var(--workspace-border, #ECECF1)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                          }}
-                        >
-                          <span
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              fontSize: 12,
-                              fontWeight: 600,
-                              color: 'var(--workspace-control-ink, #18181B)',
-                              fontFamily:
-                                'ui-monospace, SFMono-Regular, Menlo, monospace',
-                            }}
-                          >
-                            <FileDiff size={13.5} color="var(--workspace-subtle, #52525B)" />
-                            {msg.diffCard.file}
-                          </span>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{ fontSize: 11.5, color: 'var(--workspace-success, #059669)' }}>
-                              +{msg.diffCard.added}
-                            </span>
-                            <span style={{ fontSize: 11.5, color: 'var(--workspace-danger, #DC2626)' }}>
-                              -{msg.diffCard.removed}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => actions.onOpenInspectorTab('diff')}
-                              style={{
-                                fontSize: 11,
-                                color: 'var(--workspace-control-ink, #18181B)',
-                                background: 'var(--workspace-control, #FFFFFF)',
-                                border: '1px solid var(--workspace-border, #E4E4EA)',
-                                padding: '1.5px 8px',
-                                borderRadius: 999,
-                                fontWeight: 500,
-                              }}
-                            >
-                              查看明细
-                            </button>
-                          </div>
-                        </div>
-
-                        {actions.autoExpandDiff && (
-                          <div
-                            style={{
-                              fontFamily:
-                                'ui-monospace, SFMono-Regular, Menlo, monospace',
-                              fontSize: 11.5,
-                              lineHeight: 1.6,
-                              padding: '6px 0',
-                              overflowX: 'auto',
-                            }}
-                          >
-                            {msg.diffCard.lines.map((ln) => (
-                              <div
-                                key={`${msg.id}-${ln.num}-${ln.kind}`}
-                                style={{
-                                  padding: '0 12px',
-                                  background:
-                                    ln.kind === 'add'
-                                      ? 'rgba(16,185,129,0.1)'
-                                      : ln.kind === 'del'
-                                        ? 'rgba(239,68,68,0.09)'
-                                        : 'transparent',
-                                  color:
-                                    ln.kind === 'add'
-                                      ? 'var(--workspace-success, #065F46)'
-                                      : ln.kind === 'del'
-                                        ? 'var(--workspace-danger, #991B1B)'
-                                        : 'var(--workspace-control-ink, #3F3F46)',
-                                  whiteSpace: 'pre',
-                                }}
-                              >
-                                <span
-                                  style={{
-                                    display: 'inline-block',
-                                    width: 24,
-                                    color: 'var(--workspace-subtle, #A1A1AA)',
-                                    userSelect: 'none',
-                                  }}
-                                >
-                                  {ln.num}
-                                </span>
-                                <span style={{ marginRight: 6 }}>
-                                  {ln.kind === 'add'
-                                    ? '+'
-                                    : ln.kind === 'del'
-                                      ? '-'
-                                      : ' '}
-                                </span>
-                                {ln.code}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    {actions && msg.diffCard && <InlineChanges key={String(actions.autoExpandDiff)}
+                      changes={msg.diffCard.changes} runId={msg.diffCard.runId} expanded={actions.autoExpandDiff} />}
                   </motion.div>
                 );
               })}
