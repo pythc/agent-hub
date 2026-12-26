@@ -203,3 +203,47 @@ it('requires a local account, both network switches, a one-time ticket and an ex
   await a.command({ action: 'forget', id })
   expect(await a.command(input, 409)).toEqual({ code: 'peer_already_paired' })
 }, 30_000)
+
+it('offers a paired assistant only in foreground local runs, requires per-send consent and never relays a relay', async () => {
+  const a = await fixture(), b = await fixture()
+  const target = b.create(), local = a.create()
+  a.runtime.chat.setApprovalMode(a.owner, 'full')
+  const { id } = await pair(a, b, [target], { agent: true, send: true, stop: true }, true)
+  const tool = 'roppo_remote'
+  const available = (request: ModelRequest) => request.tools?.some(item => item.name === tool) ?? false
+  const remote = { action: 'send', peerId: id, conversation: target, text: '整理这次实验的步骤' }
+  const results: { success: boolean }[] = []
+  const nonLocal = a.send(local, '非桌面请求', false)
+  await a.settle(nonLocal)
+  expect(available(a.calls.at(-1)!)).toBe(false)
+  a.model(async request => {
+    if (!available(request)) return 'Unavailable'
+    const list = await request.onTool!(tool, { action: 'list' }, 'paired-local')
+    results.push(list)
+    if (!list.contentItems[0]?.text?.includes(id)) return 'Missing grant'
+    const snapshot = await request.onTool!(tool, { action: 'refresh', peerId: id }, 'shared')
+    results.push(snapshot)
+    if (!snapshot.contentItems[0]?.text?.includes(target)) return 'Missing conversation'
+    results.push(await request.onTool!(tool, remote, 'one-send'))
+    return '已取得操作回执。'
+  })
+  const run = a.send(local, '让另一台设备上的 Roppo 整理这次实验的步骤')
+  const permission = () => a.runtime.permissions.forChat(local).find(item => item.tool === tool && item.actor.runId === run)
+  await a.wait(() => !!permission() || a.state(run)?.state === 'done')
+  expect(available(a.calls.at(-1)!)).toBe(true)
+  expect(results.map(result => result.success)).toEqual([true, true])
+  const pending = permission()!
+  expect(pending).toMatchObject({ automatic: false, phase: 'pending', args: { text: remote.text, conversation: target } })
+  expect((await b.inventory()).received).toEqual([])
+  const approved = await a.request('/api/chat/conversations/' + local + '/approvals', { id: pending.id, value: 'accept' })
+  expect(approved.status).toBe(200)
+  await a.settle(run)
+  expect(results.at(-1)?.success).toBe(true)
+  const receipts = (await b.inventory()).received
+  expect(receipts).toHaveLength(1)
+  expect(receipts[0]).toMatchObject({ operationId: pending.args.operationId, action: 'send', agent: true, state: 'accepted' })
+  await b.settle(receipts[0]!.runId!)
+  expect(available(b.calls.at(-1)!)).toBe(false)
+  expect(b.calls.at(-1)?.input).toContain(remote.text)
+  expect(permission()).toMatchObject({ phase:'complete', receipt:{ success:true } })
+}, 60_000)
