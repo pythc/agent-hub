@@ -75,6 +75,7 @@ import {CommunicationAccounts} from './connected-apps/communications-auth.ts'
 import {visibleWork} from './connected-apps/visibility.ts'
 import {ConnectedApps} from './connected-apps/settings.ts'
 import {DeviceSettings} from './device-settings.ts'
+import {RoppoPeers} from './roppo-peers/manager.ts'
 import {OfficeMcp} from './office-mcp.ts'
 import {pairedOfficeBot} from './office-groups.ts'
 import {GithubConnector} from './github-connector.ts'
@@ -226,6 +227,7 @@ export class Runtime {
   get toolConnections(){return this.workerConnections ??= new ToolConnections(this,this.officeMcp,this.connectorMcp)}
   readonly connectedApps=new ConnectedApps(this)
   readonly devices=new DeviceSettings(this)
+  readonly peers=new RoppoPeers(this)
   readonly communicationAccounts:CommunicationAccounts
   readonly officeMcp:OfficeMcp
   readonly github:GithubConnector
@@ -3250,7 +3252,7 @@ export class Runtime {
       }
       return saved
     })
-    if(!this.config.work.network){this.connectedApps.close();this.devices.close()}
+    if(!this.config.work.network){this.connectedApps.close();this.devices.close();this.peers.close()}
     for(const source of this.sources.values()){
       const current=this.config.sources.find(s=>s.id===source.config.id)
       if(!current)continue
@@ -3374,6 +3376,7 @@ export class Runtime {
   async close(): Promise<void> {
     this.closing = true
     this.chatSteering.revalidatePending()
+    this.peers.close()
     this.direct.close()
     if(this.model instanceof BackendRegistry)await this.model.close()
     this.terminals.close()

@@ -116,6 +116,11 @@ export class PersonalAccount {
   get configured() {
     return this.data.owner !== null
   }
+  /** Password changes and account recovery rotate this authority without exposing any login token. */
+  get peerPrincipal() {
+    const owner = this.data.owner
+    return owner && { id: owner.id, epoch: digest('roppo-peer:' + owner.id + ':' + owner.password.salt) }
+  }
   private save(next: AccountData) {
     atomicPrivateFile(this.file, JSON.stringify(dataSchema.parse(next), null, 2) + '\n')
     this.data = next

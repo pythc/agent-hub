@@ -28,7 +28,8 @@ export const ROPPO_CHAT_DB_SCHEMA=27
 export const ROPPO_MEMORY_DB_SCHEMA=28
 export const ROPPO_EXPERIENCE_DB_SCHEMA=29
 export const TEAM_RECOVERY_DB_SCHEMA=30
-export const MAX_DB_SCHEMA=TEAM_RECOVERY_DB_SCHEMA
+export const REMOTE_CHAT_DB_SCHEMA=31
+export const MAX_DB_SCHEMA=REMOTE_CHAT_DB_SCHEMA
 
 export interface Job { id: string; kind: string; payload: unknown; state: string; attempts: number; nextAt: number }
 export interface Delivery extends OutboundMessage { inquiryId?:string; inquiryReadback?:boolean; taskResult?:number; status: string; attempts: number; nextAt: number; error?: string }
@@ -155,6 +156,8 @@ export class Store implements Repositories {
     if(version>current)this.db.exec('PRAGMA user_version='+version)
   }
   requireExperienceSchema(){this.raiseSchema(ROPPO_EXPERIENCE_DB_SCHEMA)}
+  /** A pre-peer host would replay the incoming turn with ordinary Direct permissions. */
+  requireRemoteChatSchema(){this.raiseSchema(REMOTE_CHAT_DB_SCHEMA)}
   requireTeamRecoverySchema(){this.raiseSchema(TEAM_RECOVERY_DB_SCHEMA)}
   /** Older hosts would expose private delivery sessions as ordinary chats and replay them with wider grants. */
   requireRoppoChatSchema(){retainWebhookProtocol(this.db);this.db.exec('PRAGMA user_version='+Math.max(ROPPO_CHAT_DB_SCHEMA,Number(this.db.prepare('PRAGMA user_version').get()!.user_version)))}

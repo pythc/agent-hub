@@ -78,7 +78,7 @@ export { InFlight } from './environments/in-flight.js'
 export { createWorkingTreeSnapshot } from './environments/working-tree.js'
 
 export { ConnectorManager, type ConnectorConnection, type ConnectorGrant, type ConnectorScope } from './connectors/manager.js'
-export { checkSshAccess, createSshConnection, sshTargetAddress } from './connectors/ssh.js'
+export { checkSshAccess, createSshConnection, openSshLoopback, sshTargetAddress } from './connectors/ssh.js'
 export { SshCredentialError } from './connectors/ssh-password.js'
 export { remoteWorkspaceOptions, remoteWorkspaceTools, sshWorkspaceLaunch } from './remote/workspace-profile.js'
 export { provisionSshWorkspace } from './remote/portable-workspace.js'

@@ -78,7 +78,7 @@ export class RoppoMemory {
     }
     if(!ref.id.startsWith('user:'))return
     const msg=store.get<ChatMessage>('chat-message',ref.id)
-    if(!msg||msg.conversationId!==bot.id||msg.role!=='user'||msg.quote||msg.skill||
+    if(!msg||msg.conversationId!==bot.id||msg.role!=='user'||msg.remotePeer||msg.quote||msg.skill||
       memory.cleanup.blocked('chat-message',ref.id,msg))return
     return msg
   }

@@ -118,6 +118,7 @@ interface Conversation {
 interface Speaker {id:string;label:string;kind:'router'|'worker'}
 export interface FileReview {fileId:string;resolvedAt?:number;notice?:string;state:'pending'|'approved'|'denied'|'superseded'|'cancelled'}
 interface Message {
+  remotePeer?:true
   steeringTurnId?:string
   methodReceipt?:{status:'saved';count:number}|{status:'not_saved'|'withdrawn'}
   checkpointAt?: number
@@ -160,6 +161,7 @@ type PendingCard =
   | {kind:'question';id:string;messageId:string;createdAt:number;question:ReturnType<ChatSessions['businessDecisions']>[number]}
 type ChatRouterBinding=Pick<ModelRequest,'backendId'|'model'|'options'|'useConnectionDefault'>
 interface ChatRun {
+  remotePeer?:{id:string;agent:boolean}
   methodsStaged?:true
   goalWake?:GoalWake
   roppoDelivery?:RoppoDelivery
@@ -181,7 +183,7 @@ interface ChatRun {
   localUi?:true
   executionMode?:ChatExecutionMode;allowSubagents?:true;workerTargets?:import('./chat-worker-steering.ts').ChatWorkerTarget[];workerReceipt?:import('./chat-worker-steering.ts').ChatWorkerReceipt;beforeWork?:true;resumedAt?:number;namedParticipants?:import('./chat-supplied-evidence.ts').EvidenceGroup;suppliedEvidence?:import('./chat-supplied-evidence.ts').EvidenceGroup;interjection?:ChatInterjection;inquiryIds?:string[];textReplyAttempt?:{jobId:string;threadId:string;turnId:string};openingLocale?:'zh-CN'|'en';permissionEpoch?:number;directApprovalMode?:ApprovalMode;decisionTicketId?:string;id:string; conversationId:string; triggerId:string; clientMessageId:string; locale?:string; timeZone?:string; createdAt:number; cancelRequested?:boolean; cancelled?:boolean;feedback?:ReactionChange[];skill?:SelectedChatSkill;router?:ChatRouterBinding;recovery?:import('./chat-status.ts').ChatRecovery;planningId?:string;startPlan?:true;planApproval?:PlanApproval}
 interface PlanApproval {messageId:string;turns:string[]}
-interface ChatSendInput {teamTemplate?:string;resumeAssistantId?:string;allowSubagents?:true;clientMessageId:string;text:string;locale?:string;timeZone?:string;openingLocale?:'zh-CN'|'en';attachments?:string[];quote?:ChatQuote;skillId?:string;startPlan?:true;planningId?:string;localUi?:true}
+interface ChatSendInput {remotePeer?:ChatRun['remotePeer'];teamTemplate?:string;resumeAssistantId?:string;allowSubagents?:true;clientMessageId:string;text:string;locale?:string;timeZone?:string;openingLocale?:'zh-CN'|'en';attachments?:string[];quote?:ChatQuote;skillId?:string;startPlan?:true;planningId?:string;localUi?:true}
 type ResolveChatSkill = (skillId:string,project:string|undefined)=>SelectedChatSkill|undefined
 interface ReactionChange {messageId:string;before:string[];after:string[]}
 interface PendingReactions {timeZone?:string;id:string;conversationId:string;changes:ReactionChange[];createdAt:number;dueAt:number}
@@ -2585,9 +2587,16 @@ export class ChatSessions {
   }
   send(id:string,owner:string,input:ChatSendInput,resolveSkill?:ResolveChatSkill,approval?:PlanApproval,roppoDelivery?:RoppoDelivery,goalWake?:GoalWake){
     return this.host.store.atomic(()=>{
-      const command=!approval&&!roppoDelivery&&/^\/plan(?:\s+([\s\S]*))?$/iu.exec(input.text.trim())
+      const command=!input.remotePeer&&!approval&&!roppoDelivery&&/^\/plan(?:\s+([\s\S]*))?$/iu.exec(input.text.trim())
       if(command)input={...input,text:command[1]?.trim()??'',startPlan:true}
       const c=this.get(id,owner),text=input.text.trim()
+      if(input.remotePeer){
+        if(c.executionMode!=='direct'||roppoDelivery||goalWake||approval||this.directApprovalMode(owner)!=='ask'||
+           Object.keys(input).some(key=>!['clientMessageId','text','remotePeer'].includes(key)))
+          throw new ChatError('remote_turn_unavailable','Remote input requires an ordinary Direct turn with local approvals.')
+        this.host.peers.admit(c,input.remotePeer)
+        this.host.store.requireRemoteChatSchema()
+      }
       if(c.roppoDelivery?.roomId!==roppoDelivery?.roomId||c.roppoDelivery?.recipientId!==roppoDelivery?.recipientId)
         throw new ChatError('conversation_missing','Conversation not found.',404)
       if(this.host.store.get('chat-send-cancelled',id+':'+input.clientMessageId))
@@ -2669,19 +2678,19 @@ export class ChatSessions {
       const hostCommand=this.host.store.get('project-review-input',received.triggerId)||
         this.host.store.db.prepare("SELECT 1 FROM jobs WHERE id=? AND kind='workflow-decision'").get('workflow-decision:'+received.triggerId)
       const ordinary=c.executionMode!=='direct'&&!approval&&!fileRequest&&!hostCommand
-      const direct=c.executionMode==='direct'?{executionMode:c.executionMode,...(roppoDelivery?{roppoDelivery}:{allowSubagents:true as const}),startPlan:input.startPlan,...(input.resumeAssistantId && {resumeAssistantId:input.resumeAssistantId})}:{}
+      const direct=c.executionMode==='direct'?{executionMode:c.executionMode,...(input.remotePeer?{remotePeer:input.remotePeer}:roppoDelivery?{roppoDelivery}:{allowSubagents:true as const}),startPlan:input.startPlan,...(input.resumeAssistantId && {resumeAssistantId:input.resumeAssistantId})}:{}
       const permission=this.permissionSetting(owner)
       const run:ChatRun={...direct,...(goalWake&&{goalWake}),...(teamTemplateDigest && {teamTemplateDigest}),...(ordinary?{beforeWork:true as const}:{}),permissionEpoch:permission.epoch,
         ...(c.executionMode==='direct' && {directApprovalMode:permission.mode,...(input.localUi&&!roppoDelivery&&{localUi:true as const})}),id:received.triggerId,triggerId:received.triggerId,conversationId:id,clientMessageId:input.clientMessageId,locale:input.locale,timeZone:input.timeZone,openingLocale:input.openingLocale,createdAt:Date.now(),router:c.executionMode==='direct'?{backendId:ready.backend,model:ready.model,options:this.directOptions(c.directModel)}:this.routerBinding(ready),...(skill?{skill}:{}),...(approval?{planApproval:approval}:{})}
       this.host.store.put('chat-run',run.id,run)
       this.uploads.bind(attachments.map(a=>a.id),run.id)
       const visibleText=approval?(input.openingLocale==='zh-CN'||input.locale?.startsWith('zh')?'确认并执行方案':'Confirm and run the plan'):text
-      if(!goalWake?.quiet)this.message(c,{id:'user:'+run.id,runId:run.id,role:goalWake?'assistant':'user',text:visibleText,clientMessageId:input.clientMessageId,
+      if(!goalWake?.quiet)this.message(c,{id:'user:'+run.id,runId:run.id,role:goalWake?'assistant':'user',text:visibleText,clientMessageId:input.clientMessageId,...(input.remotePeer&&{remotePeer:true as const}),
         quote:approval?{messageId:approval.messageId}:input.quote,
         ...(attachments.length?{attachments}:{}),...(skill?{skill:{id:skill.id,name:skill.name}}:{})})
       if(c.executionMode==='direct'){
-        if(!goalWake&&!roppoDelivery&&!input.quote&&!approval&&!skill&&!input.resumeAssistantId)this.roppos.memory.observe(c,{id:'user:'+run.id},text)
-        if(!goalWake&&!c.sequence&&!c.fork&&!c.roppoDelivery)this.host.store.put('settings','chat-first-direct-model:'+owner,
+        if(!input.remotePeer&&!goalWake&&!roppoDelivery&&!input.quote&&!approval&&!skill&&!input.resumeAssistantId)this.roppos.memory.observe(c,{id:'user:'+run.id},text)
+        if(!input.remotePeer&&!goalWake&&!c.sequence&&!c.fork&&!c.roppoDelivery)this.host.store.put('settings','chat-first-direct-model:'+owner,
           {backendId:ready.backend,model:ready.model,...(c.directModel?.options?.effort!==undefined && {options:{effort:c.directModel.options.effort,reasoningControl:c.directModel.options.reasoningControl}})})
         if(!goalWake&&sourceMessage?.decision&&!sourceMessage.decision.replyRunId)
           this.host.store.put('chat-message',sourceMessage.id,{...sourceMessage,decision:{...sourceMessage.decision,answer:text,replyRunId:run.id}})

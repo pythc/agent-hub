@@ -84,6 +84,8 @@ import {clientStatus} from './client-status.ts'
 import {operatorWorkspace,operatorTask} from './operator-workspace.ts'
 import {OperatorAttention} from './operator-attention.ts'
 import {PersonalAccount,AccountError,setupAccountSchema,loginAccountSchema,recoverAccountSchema,passwordSchema} from './personal-account.ts'
+import {PeerError} from './roppo-peers/contract.ts'
+import {peerPath} from './roppo-peers/protocol.ts'
 import {accountPage} from './ui/account.ts'
 import {workspaceAssetsPath,workspaceUiAsset,workspaceUiPage} from './ui/workspace-ui-page.ts'
 import {clearSidebarPreviews} from './chat-sidebar.ts'
@@ -128,6 +130,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
   runtime.direct.skillCatalog=library
   const modelCapabilities=new ModelCapabilityCatalog()
   const account=new PersonalAccount(runtime.config.stateDir,Date.now,runtime.config.http?.publicOrigin)
+  runtime.peers.bindAccount(()=>account.peerPrincipal)
   const terminalPairs=new TerminalPairing()
   let changing=false,unavailable=false,runtimeClosed=false,endpoint='',stopping=false,closingRuntime:Promise<void>|undefined
   let delegationServer:Awaited<ReturnType<typeof serveDelegation>>|undefined
@@ -151,7 +154,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     await stopRuntime()
     if(stopping)throw Error('Host is stopping')
     const next=await (options.createRuntime?options.createRuntime(configSchema.parse(config),activationId,startupSourceIds):Runtime.create(configSchema.parse(config),{pluginActivation:activationId,startupSourceIds}))
-    runtime=next;runtime.direct.skillCatalog=library;runtimeClosed=false;closingRuntime=undefined;runtime.endpoint=endpoint;delegationServer=runtime.delegation.enabled?await serveDelegation(runtime.delegation,runtime.delegation.preferredPort):undefined;runtime.start()
+    runtime=next;runtime.peers.bindAccount(()=>account.peerPrincipal);runtime.direct.skillCatalog=library;runtimeClosed=false;closingRuntime=undefined;runtime.endpoint=endpoint;delegationServer=runtime.delegation.enabled?await serveDelegation(runtime.delegation,runtime.delegation.preferredPort):undefined;runtime.start()
   }
   let token: string
   try { token = readFileSync(tokenPath, 'utf8').trim() }
@@ -316,14 +319,22 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         sessions.revokeAll();send(res,201,result);return
       }
       if(path==='/account/login'){send(res,200,await account.login(loginAccountSchema.parse(await body(req)),res));return}
-      if(path==='/account/recover'){send(res,200,await account.recover(recoverAccountSchema.parse(await body(req)),res));return}
+      if(path==='/account/recover'){
+        const result=await account.recover(recoverAccountSchema.parse(await body(req)),res)
+        runtime.peers.accountChanged();send(res,200,result);return
+      }
       if(!account.authorized(req))throw new AccountError('account_login_required','Sign in to your account.',401)
-      if(path==='/account/logout'||path==='/account/logout-all'){send(res,200,account.logout(req,res,path==='/account/logout-all'));clearSidebarPreviews(runtime);return}
+      if(path==='/account/logout'||path==='/account/logout-all'){
+        const result=account.logout(req,res,path==='/account/logout-all')
+        if(path==='/account/logout-all')runtime.peers.accountChanged(true)
+        send(res,200,result);clearSidebarPreviews(runtime);return
+      }
       if(path==='/account/profile'){
         const input=z.object({displayName:z.string().trim().min(1).max(60)}).strict().parse(await body(req));send(res,200,account.updateProfile(req,input.displayName));return
       }
       if(path==='/account/password'){
-        const input=z.object({currentPassword:z.string().min(1).max(128),password:passwordSchema}).strict().parse(await body(req));send(res,200,await account.changePassword(req,res,input.currentPassword,input.password));return
+        const input=z.object({currentPassword:z.string().min(1).max(128),password:passwordSchema}).strict().parse(await body(req));const result=await account.changePassword(req,res,input.currentPassword,input.password)
+        runtime.peers.accountChanged();send(res,200,result);return
       }
       if(path==='/account/recovery-code'){
         const input=z.object({currentPassword:z.string().min(1).max(128)}).strict().parse(await body(req));send(res,200,await account.replaceRecovery(req,input.currentPassword));return
@@ -397,7 +408,48 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       }
       send(res,405,{error:'Method not allowed'});return
     }
+    // This endpoint accepts only the signed, single-use peer protocol. Never
+    // accept an operator cookie, bearer token or browser origin on its behalf.
+    if(path===peerPath){
+      if(!localDesktop||req.method!=='POST'||req.url!==path||req.headers.cookie||req.headers.authorization||
+        req.headers.origin||req.headers['x-roppo-peer-protocol']!=='1'||req.headers['content-type']!=='application/json'){
+        send(res,403,{code:'peer_unverified'});return
+      }
+      const active=runtime
+      try{
+        const payload=await body(req,96/1024)
+        if(active!==runtime||stopping||changing||unavailable||runtimeClosed)throw new PeerError('peer_unavailable')
+        send(res,200,await active.peers.receive(req.socket,payload))
+      }catch{send(res,403,{code:'peer_unverified'})}
+      return
+    }
     if (!operator) { send(res, 401, { error: 'Operator access required',code:'token_required' }); return }
+    if(path==='/api/settings/roppo-peers'){
+      const owner=account.status(req).user?.id,active=runtime
+      if(!localDesktop||!browserOperator||!owner||req.headers.authorization||req.url!==path){
+        send(res,403,{code:'peer_account_required'});return
+      }
+      const controller=new AbortController()
+      const abort=()=>controller.abort()
+      res.once('close',abort)
+      const current=()=>{
+        if(active!==runtime||stopping||changing||unavailable||runtimeClosed)throw new PeerError('peer_unavailable')
+        if(controller.signal.aborted||account.status(req).user?.id!==owner)throw new PeerError('peer_account_required',403)
+      }
+      try{
+        current()
+        if(req.method==='GET'){send(res,200,active.peers.inventory(owner));return}
+        if(req.method!=='POST'||req.headers.origin!==requestOrigin)throw new PeerError('peer_invalid',400)
+        const payload=await body(req,96/1024).catch(()=>{throw new PeerError('peer_invalid',400)})
+        const result=await active.peers.command(owner,payload,{signal:controller.signal,current})
+        current()
+        send(res,200,result)
+      }catch(error){
+        if(error instanceof PeerError)send(res,error.status,{code:error.code})
+        else send(res,503,{code:'peer_unavailable'})
+      }finally{res.removeListener('close',abort)}
+      return
+    }
     if(req.method==='POST'&&path.startsWith('/api/terminal/')){
       const owner=account.status(req).user?.id
       if(!owner){send(res,401,{code:'account_login_required'});return}
