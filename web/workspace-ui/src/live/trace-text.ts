@@ -1,5 +1,6 @@
 // Static action labels only. Tool names, targets and commands are user data.
 export const traceText: Record<string, string> = {
+  本次推送: 'Pushed commit', 项目提交: 'Project commit', '复制提交 SHA': 'Copy commit SHA',
   进行中: 'In progress', 已复制: 'Copied', 复制失败: 'Copy failed',
   '所选调用不在当前列表中。': 'The selected call is outside this list.',
   '仅显示有起止记录的阶段。': 'Only measured phases are shown.',

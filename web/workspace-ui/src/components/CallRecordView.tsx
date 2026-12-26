@@ -91,7 +91,7 @@ export function CallRecordView({ data, actor, conversationId, related }: {
   const { language } = useInterfacePreferences();
   const openCall = useOpenCall();
   const openEvidence = useOpenEvidence();
-  const { call, parent, timing, deliveries } = data;
+  const { call, parent, timing, deliveries, commits } = data;
   const action = t(toolActionTitle(call));
   const label = callSubject(call);
   const elapsed = callDuration(call);
@@ -122,6 +122,10 @@ export function CallRecordView({ data, actor, conversationId, related }: {
           {parent.name}<ChevronRight size={14} aria-hidden />
         </button> : t(parentLabels[parent.kind])}</dd></div>}
       {!!call.trace?.sites?.length && <div><dt>{t('站点')}</dt><dd>{call.trace.sites.join(' · ')}</dd></div>}
+      {commits?.map(({ kind, sha }) => <div key={kind + ':' + sha}>
+        <dt>{t(kind === 'push' ? '本次推送' : '项目提交')}</dt>
+        <dd><code>{sha}</code><CopyButton value={sha} label={t('复制提交 SHA')} className="rp-call-copy" /></dd>
+      </div>)}
     </dl>
     {call.shellCommand && <section className="rp-call-command">
       <h3>{t('命令')}<CopyButton value={call.shellCommand} label={t('复制命令')} className="rp-call-copy" /></h3>
