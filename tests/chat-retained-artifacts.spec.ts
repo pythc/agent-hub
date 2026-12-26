@@ -7,6 +7,7 @@ import {Runtime} from '../src/runtime.ts'
 import {configSchema} from '../src/config.ts'
 import {serve} from '../src/server.ts'
 import {ChatDeliveries} from '../src/chat-deliveries.ts'
+import {commitsForCall} from '../src/chat-commit-evidence.ts'
 import {legacyExecutionQuestion} from '../src/business-decisions.ts'
 import {managedWorkspacePath} from '../src/workspace.ts'
 import {stableDigest} from '../src/sources.ts'
@@ -526,4 +527,30 @@ it('shows only the exact input a Worker obtained while the original upload remai
   sha256:createHash('sha256').update(content).digest('hex')}])
  h.store.put('router-cancelled',source.runId,true)
  expect(evidence().inputs).toEqual([])
+})
+
+it('requires the host draft receipt and the same publication grant before linking its push',async()=>{
+ const {h,send,assign,chat}=fixture(async()=>({reply:''}))
+ const {runId}=send('Prepare release')
+ const {ticketId}=await assign(runId,'build','Prepare')
+ const actor=h.chat.permissionActor(runId,ticketId)!
+ const repository='fixture/project',branch='approved-work',sha='c'.repeat(40)
+ const args={title:'Release',body:'Work'},facts={target:repository,branch,sha}
+ const published={phase:'draft',sourceId:'local',ticketId,repository,branch,sha,number:3,confirmedAt:Date.now()}
+ const key=ticketId+':'+branch
+ let callId=''
+ await h.activity.tool('draft_pr_publish',{triggerId:runId,ticketId,workerId:'build'},()=>{
+  callId=h.activity.currentToolId()!
+  return h.permissions.run(actor,'draft_pr_publish',args,facts,async()=>({
+   success:true,contentItems:[{type:'inputText',text:JSON.stringify(published)}],
+  }))
+ })
+ const links=()=>commitsForCall(h,chat.id,runId,callId)
+ expect(links()).toEqual([])
+ h.store.put('pr-delivery',key,published)
+ expect(links()).toEqual([{kind:'push',sha}])
+ for(const stale of [{phase:'uncertain'},{number:4},{sourceId:'unrelated'},{sha:'d'.repeat(40)}]){
+  h.store.put('pr-delivery',key,{...published,...stale})
+  expect(links()).toEqual([])
+ }
 })

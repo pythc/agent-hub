@@ -4,6 +4,7 @@ export type CommitEvidence = {
   kind: 'push' | 'project'
   sha: string
   runId: string
+  callId?: string
   check?: 'passed' | 'failed'
 }
 

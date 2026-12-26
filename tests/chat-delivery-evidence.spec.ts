@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { ChatDeliveries } from '../src/chat-deliveries.ts'
-import { commitEvidenceForRun, linkCommitHistory } from '../src/chat-commit-evidence.ts'
+import { commitEvidenceForRun, commitsForCall, linkCommitHistory } from '../src/chat-commit-evidence.ts'
 import type { ChatCommit } from '../src/chat-commit-trail.ts'
+import { inspectChatCalls } from '../src/chat-calls.ts'
+import { permissionActionId } from '../src/chat-permissions.ts'
 import { deliveriesForCall, type DeliveryRow } from '../src/chat-delivery-links.ts'
 import type { ChatConversation } from '../src/chat.ts'
 import { configSchema } from '../src/config.ts'
@@ -148,7 +150,7 @@ it('links only same-conversation confirmed push receipts at this exact SHA and n
   const {runId}=send(), sha='a'.repeat(40), other='b'.repeat(40)
   const repo='public/repo'
   const receipt={status:'complete',repository:repo,branch:'topic',sha,private:'should not appear'}
-  const action={id:'push',actor:{runId,conversationId:chat.id},tool:'github_git',args:{action:'push',repository:repo},
+  const action={id:'push',actor:host.chat.permissionActor(runId)!,approved:true,tool:'github_git',args:{action:'push',repository:repo},
     facts:{sha,target:repo,branch:'topic'},phase:'complete',receipt:{success:true,contentItems:[{type:'inputText',text:JSON.stringify(receipt)}]}}
   host.store.put('chat-permission',action.id,action)
   const trail=(repository:string)=>{
@@ -162,7 +164,7 @@ it('links only same-conversation confirmed push receipts at this exact SHA and n
   expect(trail('local').evidence).toBeUndefined()
   expect(trail('github:'+repo).commits?.[0]?.evidence).toEqual(record)
   expect(trail('github:other/repo').commits?.[0]?.evidence).toBeUndefined()
-  for (const invalid of [{phase:'uncertain'},{facts:{...action.facts,sha:other}},{actor:{runId,conversationId:randomUUID()}},
+  for (const invalid of [{phase:'uncertain'},{approved:false},{actor:{...action.actor,workerId:'another'}},{facts:{...action.facts,sha:other}},{actor:{runId,conversationId:randomUUID()}},
     {actor:{runId:'orphan',conversationId:chat.id}},{receipt:{...action.receipt,success:false}}]){
     host.store.put('chat-permission',action.id,{...action,...invalid})
     expect(commitEvidenceForRun(host,chat.id,runId)).toEqual([])
@@ -212,4 +214,52 @@ it('attributes a file review to the approved revision only',()=>{
   expect(evidence(two.fileId)).toMatchObject({version:{sha256:digest('finished')},reviews:{approvedAt:expect.any(Number)}})
   expect(evidence(two.fileId).history).toHaveLength(1)
   expect(()=>evidence(one.fileId)).toThrow('unavailable')
+})
+
+it('links the approved execution, never its pending request, replay, another actor or a mismatched receipt',async()=>{
+  const {host,chat,send}=setup()
+  const {runId}=send()
+  const principal={...host.chat.permissionActor(runId)!,mode:'ask' as const}
+  const conversation=host.store.get<ChatConversation>('chat-conversation',chat.id)!
+  const sha='d'.repeat(40),repository='demo/repository',branch='topic'
+  const args={repository,action:'push',branch},facts={target:repository,branch,sha}
+  const actionId=permissionActionId(principal,'github_git',args,facts)
+  let effects=0
+  const perform=async()=>{
+    effects++
+    return {success:true,contentItems:[{type:'inputText' as const,text:JSON.stringify({status:'complete',repository,branch,sha})}]}
+  }
+  let current=''
+  const invoke=()=>host.activity.tool('github_git',{triggerId:runId},()=>{
+    current=host.activity.currentToolId()!
+    return host.permissions.run(principal,'github_git',args,facts,perform)
+  })
+  const links=(id:string)=>commitsForCall(host,chat.id,runId,id)
+  expect((await invoke()).permission).toBe('pending')
+  const pending=current
+  expect(host.permissions.get(actionId)?.publicationCallId).toBeUndefined()
+  expect(links(pending)).toEqual([])
+  host.permissions.decide(actionId,true,()=>{})
+  expect((await invoke()).success).toBe(true)
+  const source=current
+  expect((await invoke()).success).toBe(true)
+  const replay=current
+  expect(effects).toBe(1)
+  const action=host.permissions.get(actionId)!
+  expect(action.publicationCallId).toBe(source)
+  expect(links(pending)).toEqual([])
+  expect(links(replay)).toEqual([])
+  expect(links(source)).toEqual([{kind:'push',sha}])
+  expect(commitEvidenceForRun(host,chat.id,runId)).toEqual([{kind:'push',runId,sha,callId:source}])
+  expect(inspectChatCalls(host,conversation,{call:source},()=>undefined)).toMatchObject({
+    commits:[{kind:'push',sha}],
+  })
+  for(const invalid of [{publicationCallId:randomUUID()}, {publicationCallId:pending},
+    {actor:{...principal,workerId:'missing'}}, {actor:{...principal,ticketId:'missing'}},
+    {facts:{...facts,target:'other/repository'}}, {args:{...args,branch:'elsewhere'}},
+    {receipt:{...action.receipt,permission:'uncertain'}}]){
+    host.store.put('chat-permission',actionId,{...action,...invalid})
+    expect(links(source)).toEqual([])
+    expect(links(pending)).toEqual([])
+  }
 })

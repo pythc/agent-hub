@@ -44,6 +44,8 @@ export interface PermissionAction {
   effectId?:string
   effectTarget?:string
   connectorReceiptId?:string
+  /** Optional host tool invocation. Never used for decisions, retries or effect identity. */
+  publicationCallId?:string
 }
 export const permissionInstructions =
   'The host enforces the permission mode. A pending approval defers only that operation. Continue independent steps within your role while the action awaits a decision. Return waiting only when the remaining work depends on a decision. Never poll or resubmit a pending operation. After denial do not perform the operation another way. For Chat tools with pendingNotice, author the notice with the operation before requesting it; the host displays it only if a decision is needed. For native requests give a concise user-facing reason or question in their language and use the appropriate word for approval or answer in that sentence. Do not repeat the notice in a second message. On your next user-facing reply after an approval decision, mention its observed outcome once, in one natural sentence in the user’s language. Approval alone does not establish execution success. If denied, failed, pending or unconfirmed, accurately state that result. Use the actual execution receipt. Explicit requests to review a file or make a user choice still apply.'
@@ -123,7 +125,7 @@ export function chatShellCallKey(actor: PermissionActor, callId: string) {
 
 /** A decision authorizes one immutable operation at a particular task origin. No effect runs on the HTTP response path. */
 export class ChatPermissions {
-  constructor(private store: Store) {
+  constructor(private store: Store, private currentToolId?: () => string | undefined) {
     for (const action of store.list<PermissionAction>(kind))
       if (action.phase === 'executing') this.save({ ...action, phase: 'uncertain' })
   }
@@ -373,7 +375,11 @@ export class ChatPermissions {
           }
           return { reply: action.receipt ?? result(action.phase, id), pendingId: action.phase === 'pending' ? id : undefined }
         }
-        return { action: this.save({ ...action, phase: 'executing' }) }
+        // Only the invocation that actually claimed an approved publication
+        // can be its source. Pending and replayed calls never replace this ID.
+        const publicationCallId = (tool === 'github_git' && args.action === 'push' || tool === 'draft_pr_publish')
+          ? this.currentToolId?.() : undefined
+        return { action: this.save({ ...action, phase: 'executing', ...(publicationCallId && { publicationCallId }) }) }
       })
       if (claim.reply) return claim.pendingId
         ? { state: 'pending' as const, id: claim.pendingId, result: claim.reply }

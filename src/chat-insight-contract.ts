@@ -35,7 +35,13 @@ export interface CallTiming {
   handoffAtMs?: number
   nextInferenceAtMs?: number
 }
-export interface CallRecord {call: CallDetail; parent?: CallDetail; timing?: CallTiming; deliveries?: {id: string; name: string}[]}
+export interface CallRecord {
+  call: CallDetail
+  parent?: CallDetail
+  timing?: CallTiming
+  deliveries?: {id: string; name: string}[]
+  commits?: {kind: 'push' | 'project'; sha: string}[]
+}
 export interface CallPage {calls: CallDetail[]; before?: string}
 
 export type ToolOutcome = 'mixed' | 'completed' | 'failed' | 'running' | 'pending' | 'denied' | 'cancelled' | 'unknown'

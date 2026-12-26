@@ -302,7 +302,7 @@ export class Runtime {
     this.activity = new ExecutionActivity(this.store,(id,name,args,items)=>this.chat.toolImages.record(id,name,args,items))
     this.usage = new UsageLedger(this.store,join(this.config.stateDir,'watchdog','state.sqlite'))
     this.approvals = new Approvals(this.store)
-    this.permissions=new ChatPermissions(this.store)
+    this.permissions=new ChatPermissions(this.store,()=>this.activity.currentToolId())
     this.github=new GithubConnector(this)
     try{
       const initial=this.store.atomic(()=>{

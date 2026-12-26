@@ -25,7 +25,7 @@ export function publicDelivery({ provenance, reference, originalPath, ...file }:
 }
 
 type ToolCall = ExecutionCall & { conversationId: string; runId: string }
-function visibleCall(host: Runtime, conversationId: string, runId: string, id: string) {
+export function visibleCall(host: Runtime, conversationId: string, runId: string, id: string) {
   const call = host.store.get<ToolCall>('chat-call', id)
   if (call?.id === id && call.kind === 'tool' && call.conversationId === conversationId && call.runId === runId &&
       !internalChatTools.has(call.name) && !host.memory.cleanup.blocked('chat-call', id, call)) return call
@@ -49,7 +49,7 @@ export function deliveryCall(host: Runtime, file: DeliveryRow) {
   const call = visibleCall(host, file.conversationId, file.runId, id)
   if (!call || (call.ticketId !== file.ticketId && !file.retained)) return
   if (call.ticketId) {
-    const source = host.chat.deliverySource(call.ticketId)
+    const source = host.scopes.readOnly(() => host.memory.readOnly(() => host.chat.deliverySource(call.ticketId!)))
     if (source?.conversationId !== file.conversationId || source.runId !== file.runId) return
   }
   return call
@@ -92,7 +92,8 @@ export function deliveriesForCall(host: Runtime, conversationId: string, runId: 
   return rows.flatMap(row => {
     const file = visibleDelivery(host, conversationId, String(row.id))
     if (!file || !deliveryCall(host, file) || !deliveryMessage(host, file)) return []
-    if (file.retained && (!file.reference || !host.chat.retained.canDescribe(runId,file.reference))) return []
+    if (file.retained && (!file.reference || !host.scopes.readOnly(() => host.memory.readOnly(() =>
+      host.chat.retained.canDescribe(runId,file.reference!))))) return []
     return [{ id: file.id, name: file.name }]
   })
 }

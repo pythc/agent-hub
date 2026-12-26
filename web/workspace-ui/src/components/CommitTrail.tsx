@@ -24,7 +24,7 @@ function CommitLinks({ links, conversation }: { links?: CommitEvidence[]; conver
       <span>{t(link.kind === 'push' ? '会话中的推送' : '项目提交')}
         {link.check && ' · ' + t(link.check === 'passed' ? '项目测试通过' : '项目测试失败')}
       </span>
-      <button type="button" onClick={() => calls(target)}><ListTree size={13} />{t('本轮调用')}</button>
+      <button type="button" onClick={() => calls({ ...target, callId: link.callId })}><ListTree size={13} />{t(link.callId ? '来源调用' : '本轮调用')}</button>
       <button type="button" onClick={() => tasks(target)}><ClipboardList size={13} />{t('本轮任务')}</button>
     </div>;
   })}</>;

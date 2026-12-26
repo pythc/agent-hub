@@ -4,6 +4,7 @@ import type { ChatConversation, ChatRun } from './chat.ts'
 import { ChatError } from './chat-errors.ts'
 import type { CallDetail, CallPage, CallRecord, CallTiming } from './chat-insight-contract.ts'
 import { deliveriesForCall } from './chat-delivery-links.ts'
+import { commitsForCall } from './chat-commit-evidence.ts'
 import { internalChatTools } from './chat-visible-tools.ts'
 import type { ExecutionCall } from './execution-activity.ts'
 import type { Runtime } from './runtime.ts'
@@ -139,8 +140,9 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
     const detail = project(call, parent?.id)
     if (input.toolCommands && conversation.executionMode === 'direct') detail.shellCommand = shellCommand(call)
     const deliveries = deliveriesForCall(host, conversation.id, call.runId, call.id)
+    const commits = commitsForCall(host, conversation.id, call.runId, call.id)
     return {call: detail, parent: parent && project(parent), timing: callTiming(call.toolTiming),
-      ...(deliveries.length && {deliveries})}
+      ...(deliveries.length && {deliveries}), ...(commits.length && {commits})}
   }
 
   // The cursor is the oldest visible host id from the previous page. Do not trust
