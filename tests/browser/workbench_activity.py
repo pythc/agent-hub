@@ -1,0 +1,220 @@
+"""Cross-surface call inspection, evidence and task center cases."""
+import re
+from urllib.parse import parse_qs, urlparse
+
+from playwright.sync_api import Locator, Page, expect
+from workbench_host import Workbench, button, open_pane, press, settled
+
+
+def review(page: Page, kind: str):
+    dialog = page.locator('dialog.review-window[open]')
+    expect(dialog).to_have_count(1)
+    expect(dialog).to_have_attribute('data-reduced', 'true' if page.viewport_size['width'] < 600 else 'false')
+    current = dialog.locator('.review-page:not([hidden])')
+    expect(current).to_have_count(1)
+    expect(current).to_have_attribute('data-view', kind)
+    expect(dialog.locator('.work-surface')).to_be_in_viewport(ratio=0.99)
+    return current
+
+
+def dismiss(page: Page, opener: Locator):
+    page.keyboard.press('Escape')
+    expect(page.locator('dialog.review-window')).to_have_count(0)
+    expect(opener).to_be_focused()
+
+
+def timeline(app: Workbench):
+    for width in [1470, 390]:
+        with app.workspace(width=width) as page:
+            panel = open_pane(page, '协作时间线')
+            group = panel.locator('button.rp-branch__block[data-partial]')
+            expect(group).to_have_accessible_name(re.compile(r'并行调用 3 次.*1 失败'))
+            group.scroll_into_view_if_needed()
+            settled(page)
+            # A regular locator click may find a fallback point even if an adjacent bar covers the center.
+            assert group.evaluate("""b => {
+                const r = b.getBoundingClientRect();
+                return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+            }"""), 'The following file edit covers the concurrent reads'
+            if width < 600:
+                group.tap()
+            else:
+                group.click()
+            calls = review(page, 'calls')
+            rows = calls.locator('.rp-call-list .work-entry')
+            expect(rows).to_have_count(3)
+            expect(rows.filter(has_text='missing.md')).to_contain_text('失败')
+            app.frame(page, 'parallel-calls')
+            search = calls.get_by_label('搜索调用')
+            search.fill('missing.md')
+            expect(rows).to_have_count(1)
+            if width < 600:
+                rows.first.tap()
+            else:
+                press(rows.first)
+            detail = calls.locator('.rp-call-detail')
+            expect(detail).to_be_visible()
+            expect(detail).to_contain_text('missing.md')
+            app.frame(page, 'failed-call')
+            if width < 600:
+                page.locator('.review-header').get_by_title('返回').tap()
+                expect(rows).to_have_count(1)
+                expect(search).to_have_value('missing.md')
+                page.locator('.review-header').get_by_title('关闭').tap()
+                expect(page.locator('dialog.review-window')).to_have_count(0)
+            else:
+                dismiss(page, group)
+                toggle = page.locator('button.process-heading').first
+                if toggle.get_attribute('aria-expanded') != 'true':
+                    press(toggle)
+                opener = page.get_by_role('button', name=re.compile('查看调用详情.*missing.md'))
+                press(opener)
+                expect(review(page, 'calls').locator('.rp-call-detail')).to_contain_text('missing.md')
+                dismiss(page, opener)
+
+
+def evidence(app: Workbench):
+    for width in [1470, 390]:
+        with app.workspace(width=width) as page:
+            files = [f['id'] for m in app.api(page, 'direct').json()['messages'] for f in m.get('deliveries', [])]
+            links = page.locator('.conversation-stage__messages .chat-delivery-origin')
+            expect(links).to_have_count(2)
+            if width < 600:
+                links.last.tap()
+            else:
+                press(links.last)
+            view = review(page, 'evidence').locator('.evidence-view')
+            download = view.locator('.evidence-download')
+            expect(download).to_have_attribute('href', re.compile('/deliveries/' + files[1]))
+            expect(view.locator('.evidence-version')).to_have_count(2)
+            app.frame(page, 'delivery-current')
+            view.locator('.evidence-compare').click()
+            patch = view.locator('.rp-patch')
+            expect(patch).to_contain_text('REVISION-B')
+            expect(patch).to_contain_text('REVISION-C')
+            expect(patch).not_to_contain_text('REVISION-A')
+            app.frame(page, 'delivery-compare')
+            page.keyboard.press('Escape')
+            expect(patch).to_have_count(0)
+            view.locator('.evidence-version:not(:disabled)').click()
+            expect(download).to_have_attribute('href', re.compile('/deliveries/' + files[0]))
+            press(button(view, '预览此版本'))
+            preview = view.locator('.evidence-preview pre')
+            expect(preview).to_contain_text('REVISION-A')
+            expect(preview).not_to_contain_text('REVISION-C')
+            page.keyboard.press('Escape')
+            expect(preview).to_have_count(0)
+            with page.expect_download() as saved:
+                download.click()
+            assert saved.value.suggested_filename == 'notes.md'
+            assert saved.value.path().read_bytes() == app.api(page, 'direct', '/deliveries/' + files[0]).body()
+            source = button(view.locator('.evidence-actions'), '来源调用')
+            press(source)
+            detail = review(page, 'calls').locator('.rp-call-detail')
+            expect(detail).to_contain_text('notes.md')
+            app.frame(page, 'delivery-source-call')
+            back = page.locator('.review-header').get_by_title('返回')
+            if width < 600:
+                back.tap()
+                expect(review(page, 'calls').locator('.rp-call-list')).to_be_visible()
+            back.click()
+            expect(download).to_have_attribute('href', re.compile('/deliveries/' + files[0]))
+            expect(source).to_be_focused()
+            page.locator('.review-header').get_by_title('关闭').click()
+            expect(page.locator('dialog.review-window')).to_have_count(0)
+
+
+def insights(app: Workbench):
+    with app.workspace() as page:
+        pane = open_pane(page, '上下文用量')
+        window = pane.locator('.rpi-window')
+        turn = pane.locator('.rpi-run[aria-label="回合分析"]')
+        # The latest input window and the whole six-request turn use different denominators.
+        expect(window).to_contain_text('3,090')
+        expect(window).to_contain_text('48.5%')
+        press(window.locator('summary').filter(has_text='发送前的输入'))
+        expect(window.get_by_text('系统提示词', exact=True)).to_be_visible()
+        for value in ['17,019', '9,000', '53.5%']:
+            expect(turn.locator('.rpi-tokens')).to_contain_text(value)
+        slider = turn.get_by_role('slider', name='每次推理的输入')
+        expect(slider).to_have_value('5')
+        slider.press('Home')
+        expect(turn.locator('.rpi-chart-label')).to_contain_text('2,515')
+        slider.press('End')
+        expect(turn.locator('.rpi-chart-label')).to_contain_text('3,090')
+        press(turn.locator('summary').filter(has_text='各阶段最长耗时'))
+        expect(turn.locator('.rpi-phase-row').nth(6)).to_be_visible()
+        app.frame(page, 'context-timings')
+        opener = button(turn, '查看调用')
+        press(opener)
+        expect(review(page, 'calls').locator('.rp-call-list .work-entry')).to_have_count(7)
+        dismiss(page, opener)
+        press(button(pane, '刷新上下文用量'))
+        expect(turn.locator('.rpi-tokens')).to_contain_text('17,019')
+
+
+def tasks(app: Workbench):
+    """Navigation and filtering never respond to another conversation's approval."""
+    with app.workspace() as page:
+        requests = []
+        page.on('request', lambda req: requests.append(req.url) if req.method == 'POST'
+                and urlparse(req.url).path.endswith('/approvals') else None)
+        opener = page.locator('.sidebar-search__tasks')
+        press(opener)
+        center = review(page, 'tasks').locator('.task-center')
+        rows = center.locator('button.task-row[data-kind="request"]')
+        expect(rows).to_have_count(1)
+        expect(button(center, '允许一次')).to_have_count(0)
+        press(rows.first)
+        detail = center.locator('.task-detail')
+        expect(detail).to_contain_text('notes.md')
+        expect(button(detail, '允许一次')).to_be_enabled()
+        expect(button(detail, '拒绝请求')).to_be_enabled()
+        expect(detail.locator('.edit-approval-change [data-edit=add]')).to_contain_text('REVIEW-PENDING')
+        app.frame(page, 'task-permission')
+        press(center.locator('.task-toolbar button').filter(has_text='审批记录'))
+        past = center.locator('button.task-row[data-kind="decision"]')
+        expect(past).to_have_count(2)
+        press(past.first)
+        expect(detail).to_contain_text('已同意')
+        expect(detail.locator('.task-facts dd')).to_have_text(['已同意', '已完成'])
+        expect(button(detail, '允许一次')).to_have_count(0)
+        app.frame(page, 'task-history')
+        dismiss(page, opener)
+        assert not requests
+        assert [a['state'] for a in app.api(page, 'approval').json()['approvals']] == ['pending']
+
+
+def original(app: Workbench):
+    """Opening a 240-message-old request must keep the unloaded range explicit."""
+    with app.workspace() as page:
+        queries = []
+        path = '/api/chat/conversations/' + app.fixture['archive']
+        page.on('request', lambda req: queries.append(parse_qs(urlparse(req.url).query))
+                if req.method == 'GET' and urlparse(req.url).path == path else None)
+        press(page.locator('.sidebar-search__tasks'))
+        center = review(page, 'tasks')
+        press(center.locator('.task-views button[aria-label="执行历史"]'))
+        center.locator('.task-find input[type="search"]').fill('交付最早的记录')
+        rows = center.locator('button.task-row[data-kind="run"]')
+        expect(rows).to_have_count(1)
+        press(rows.first)
+        press(center.locator('.task-detail-top .task-text-action').filter(has_text='原会话'))
+        messages = page.locator('.conversation-stage__messages')
+        original = messages.locator('[data-workspace-anchor]').filter(has_text='交付最早的记录')
+        expect(original).to_be_focused()
+        expect(original).to_be_in_viewport(ratio=0.9)
+        gap = messages.locator('.conversation-gap')
+        expect(gap).to_contain_text('中间还有消息')
+        assert sum('around' in query for query in queries) == 1
+        assert not any('before' in query for query in queries)
+        app.frame(page, 'original-message')
+        press(button(gap, '继续加载'))
+        expect(messages.get_by_text('后续消息 041', exact=True)).to_be_visible()
+        press(button(gap, '继续加载'))
+        expect(gap).to_have_count(0)
+        assert sum('before' in query for query in queries) == 2
+        loaded = messages.get_by_text(re.compile(r'^后续消息 [0-9]{3}$'))
+        expect(loaded).to_have_count(240)
+        assert loaded.all_text_contents() == [f'后续消息 {i:03}' for i in range(1, 241)]
+        expect(original).to_have_count(1)
