@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useUiText } from '../../live/interfaceText';
 import { AlertCircle, Check, Copy } from 'lucide-react';
-import { useUiText } from '../../live/interfaceText';
 
 export function CopyButton({
   value,
