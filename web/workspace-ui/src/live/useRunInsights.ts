@@ -32,7 +32,11 @@ export function useRunInsights(conversationId: string, runId: string, revision: 
       setReading(old => ({key, loading: true, value: old?.key === key ? old.value : undefined}));
       try {
         const value = await request<RunInsights>(key, {signal: active.signal});
-        if (value.runId !== runId || !value.tools || !value.usage) throw Error('Unexpected turn');
+        // Reject a mismatched or incomplete host response before rendering its rows.
+        if (value?.runId !== runId || !Array.isArray(value.tools?.groups) || !Array.isArray(value.tools?.phases) ||
+            !Array.isArray(value.usage?.models) || !value.usage.models.every(model => Array.isArray(model?.samples))) {
+          throw Error('Unexpected turn');
+        }
         if (!closed) setReading({key, value});
       } catch (error) {
         const missing = error instanceof WorkspaceRequestError && error.code === 'run_missing';

@@ -8,6 +8,7 @@ const english: Record<string, string> = {
   '主助理': 'Lead',
   '子智能体': 'Assistant',
   '协作成员': 'Worker',
+  '上下文数据未能更新，请刷新重试。': 'Context data could not be updated. Refresh to retry.',
   '刷新上下文用量': 'Refresh context usage',
   '暂未上报输入量': 'No input count yet',
   '窗口上限未知': 'Window limit unknown',

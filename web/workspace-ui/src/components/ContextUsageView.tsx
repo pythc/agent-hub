@@ -55,7 +55,7 @@ function InputBreakdown({composition, budget}: Pick<ContextUsageSnapshot, 'compo
   );
 }
 
-function WindowUsage({usage, onCompactContext, disabled}: ContextProps & {disabled: boolean}) {
+function WindowUsage({usage, onCompactContext, disabled, problem}: ContextProps & {disabled: boolean; problem?: boolean}) {
   const t = useInsightText();
   const [actorId, select] = useState('');
   const actors = usage.teamActors ?? [];
@@ -65,7 +65,8 @@ function WindowUsage({usage, onCompactContext, disabled}: ContextProps & {disabl
   const percent = used !== null && capacity > 0 ? 100 * used / capacity : null;
   const cache = cached !== null && used !== null && cached <= used ? cached : null;
   const source = !actor && contextWindowLabel(usage.capacitySource);
-  const caption = !actor && usage.previous ? t('最近一次测量') : t('当前窗口');
+  const oldReading = (!actor && usage.previous) || (problem && used !== null);
+  const caption = t(oldReading ? '最近一次测量' : '当前窗口');
   const refresh = t('刷新上下文用量');
   const actorOptions = [
     {value:'', label:[t('主助理'), usage.model].filter(Boolean).join(' · ')},
@@ -89,6 +90,7 @@ function WindowUsage({usage, onCompactContext, disabled}: ContextProps & {disabl
           <RefreshCw size={15} />
         </button>
       </header>
+      {problem && <p className="rpi-note" role="status">{t('上下文数据未能更新，请刷新重试。')}</p>}
       <div className="rpi-between">
         <span className="rpi-amount">
           <strong>{amount(used)}</strong>
@@ -125,7 +127,7 @@ export function RoppoContextUsageView({usage, onCompactContext}: ContextProps) {
   const reload = () => setRefresh(count => count + 1);
   return (
     <div className="rp-insights" key={live?.selected ?? 'initial'}>
-      <WindowUsage usage={usage} disabled={!live?.selected}
+      <WindowUsage usage={usage} disabled={!live?.selected} problem={live?.contextProblem}
         onCompactContext={() => { reload(); onCompactContext(); }} />
       {live?.selected && <RunInsightsView refresh={refresh} retry={reload} />}
     </div>

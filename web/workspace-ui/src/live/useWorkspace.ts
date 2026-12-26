@@ -102,7 +102,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const rootCall = current?.contextActivity ?? current?.calls.filter(call => call.kind === 'direct' || call.kind === 'router').at(-1);
   const initialModel = !selected ? startup?.models.find(entry => entry.selected) : undefined;
   const contextPath = selected && current ? threadPath(selected, '/context') : initialModel ? chat + '/context' : undefined;
-  const { value: usage, refresh: refreshUsage } = useContextReading<Usage>(contextPath,
+  const { value: usage, failed: windowFailed, refresh: refreshUsage } = useContextReading<Usage>(contextPath,
     [rootCall?.id, rootCall?.usageRevision, current?.run?.state].join(':'),
     selectedRow?.backend ?? initialModel?.backend, selectedRow?.model ?? initialModel?.selected?.model);
   const chatCalls = useMemo(() => current && earlierCalls.length
@@ -117,7 +117,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     call.kind === 'worker' || call.kind === 'subagent' || call.kind === 'router' || (teamRun && call.kind === 'direct'))
     .map(call => [call.id, call.usageRevision, call.state].join(':')).join('|') : '',
     [current?.calls, teamPath, teamRun, timelineRound]);
-  const { value: readings, refresh: refreshTeam } = useContextReading<TeamUsage[] | TimelineUsage>(teamPath, revision);
+  const { value: readings, failed: actorsFailed, refresh: refreshTeam } = useContextReading<TeamUsage[] | TimelineUsage>(teamPath, revision);
   const team = Array.isArray(readings) ? readings : undefined;
   const timeline = Array.isArray(readings) ? undefined : readings;
   selection.current = selected;
@@ -672,6 +672,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     create, ensureThread, rename, remove, chooseModel, setModelLock, changeApproval, send, discardRetry, stop, answerApproval, answerQuestion, answerChoice, confirmPlan, cancelPlan, refresh,
     applyVariant, usage: contextUsage(usage, team, current, initialModel?.selected?.contextWindow ?? undefined), loadInspector, fork, loadOlder,
     timeline, timelineRound, chooseTimeline, contextHistory: earlier,
+    contextProblem: windowFailed || (teamView === 'context' && actorsFailed),
     canLoadOlder, loadingEarlier, locateMessage, gapAfter, loadGap,
     schedules: schedulesFor(current), changeSchedule, report,
   };
