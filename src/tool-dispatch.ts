@@ -27,6 +27,8 @@ export function isParallelRead(name: string): boolean {
 // A failed observation has no external write to replay. Stateful readers still
 // use the exclusive queue so a snapshot cannot overtake browser input.
 export function isReadOnlyOperation(name:string,args?:unknown){
+  if(name==='roppo_remote' && typeof args==='object' && args!==null && 'action' in args)
+    return args.action==='list' || args.action==='refresh' || args.action==='view' || args.action==='receipt'
   if(name==='workspace_terminal' && typeof args==='object' && args!==null && 'action' in args)
     return args.action==='list'||args.action==='read'
   return isParallelRead(name)||(name==='browser_control'&&typeof args==='object'&&args!==null&&

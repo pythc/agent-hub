@@ -72,6 +72,7 @@ import { experienceGuidance } from './roppo-experience-window.ts'
 import { methodTool } from './roppo-methods.ts'
 import { experienceTool } from './roppo-experience.ts'
 import { goalTool } from './roppo-goals.ts'
+import { canUseRemote, DirectRemote, remoteReadOnly, remoteTool } from './direct-remote.ts'
 import { roppoReadOnly, roppoTool, roppoTurnTool } from './chat-roppos.ts'
 import { terminalFacts, terminalInput, terminalRead, workspaceTerminalTool as terminalDefinition } from './terminal-contract.ts'
 import { abortable } from './abortable.ts'
@@ -3251,6 +3252,13 @@ export class DirectHarness {
           const {conversation,run}=this.context(owner.assignmentId)
           return response(await this.host.chat.personalGoals.call(conversation,run,args,owner.cwd,name=>this.toolAllowed(owner,name)))
         }
+        case 'roppo_remote': {
+          const remote = this.active.get(owner.assignmentId)?.connectors?.remote
+          if (owner.agentId || owner.depth || !remote?.enabled || !this.toolAllowed(owner,name))
+            throw new ToolNotExecutedError('Remote control is not available to this actor')
+          return await remote.call(args, signal, (input, facts, perform) =>
+            this.effect(owner, name, input, facts, signal, perform))
+        }
         case 'roppo_manage': {
           if(owner.agentId || owner.depth || !this.toolAllowed(owner,name))throw Error('Roppo management is available to main Roppos.')
           const {conversation,run}=this.context(owner.assignmentId)
@@ -4148,6 +4156,12 @@ export class DirectHarness {
         this.connectorReceipts, signal,
       )
       const appSession=active.connectors?.apps
+      if (this.host.peers && active.connectors && appSession && canUseRemote(run) && this.host.config.work.network && owner.network !== false &&
+          this.toolAllowed(owner,remoteTool.name)) {
+        active.connectors.remote=new DirectRemote(this.host.peers,this.host.permissions,conversation.owner,conversation.id,id,
+          () => this.host.config.work.network && owner.network !== false && this.toolAllowed(owner,remoteTool.name) &&
+            canUseRemote(this.context(id).run), proof => appSession.thread.observe(proof))
+      }
       if (appSession && !await appSession.thread.resume(conversationId,binding.threadId??binding.handoffFrom,proof=>active.connectors!.assertAccess(proof,false),
         this.host.config.execution.direct?.githubIssues?.owner===conversation.owner)) {
         binding = {...binding,threadId:undefined,contextId:undefined,handoffFrom:undefined}
@@ -4185,6 +4199,7 @@ export class DirectHarness {
         if(active.projectTeam)tools.push(projectTeamForTurn(store,active.projectTeam))
       }
       if(this.toolAllowed(owner,roppoTool.name))tools.push(roppoTurnTool(roomTurn))
+      if(active.connectors?.remote?.enabled)tools.push(remoteTool)
       if(this.toolAllowed(owner,viewImageTool.name))tools.push(viewImageTool)
       const goalEnabled=!roomTurn&&!run.feedback&&!run.resumeAssistantId&&this.toolAllowed(owner,goalTool.name)
       if(run.goalWake&&!goalEnabled)throw Error('This Roppo can no longer access its personal commitments.')
@@ -4617,6 +4632,7 @@ export class DirectHarness {
         isReadOnlyTool: (name, args) => {
           if(name===goalTool.name)return this.toolAllowed(owner,name)&&['list','inspect'].includes(String((args as {action?:string})?.action))
           if(name===roppoTool.name)return this.toolAllowed(owner,name)&&roppoReadOnly(args)
+          if(name===remoteTool.name)return !!active.connectors?.remote?.enabled && this.toolAllowed(owner,name) && remoteReadOnly(args)
           if(name==='custom_tool_call')return typeof args==='object'&&args!==null&&!('inputs' in args)
           if (name !== 'connector_tool_call' || !this.toolAllowed(owner,name)) return false
           const input = connectionCallInput.safeParse(args)

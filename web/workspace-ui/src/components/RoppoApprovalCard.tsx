@@ -1,3 +1,4 @@
+import { useUiText } from '../live/interfaceText';
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ChevronDown, RotateCcw, ShieldAlert, X } from 'lucide-react';
@@ -18,6 +19,7 @@ export const RoppoApprovalCard: React.FC<{
   onceOnly = false,
   blocked = false,
 }) => {
+  const t = useUiText();
   const [decision, setDecision] = useState<'pending' | 'allow' | 'always' | 'deny'>(
     'pending'
   );
@@ -85,10 +87,10 @@ export const RoppoApprovalCard: React.FC<{
                 <span
                   style={{ fontSize: 13.2, fontWeight: 600, color: 'var(--workspace-control-ink, #161618)' }}
                 >
-                  {title}
+                  {t(title)}
                 </span>
               </div>
-              <RoppoBadge tone="amber">需授权</RoppoBadge>
+              <RoppoBadge tone="amber">{t('需授权')}</RoppoBadge>
             </div>
 
             <div
@@ -108,7 +110,7 @@ export const RoppoApprovalCard: React.FC<{
             >
               {onceOnly ? command : '$ ' + command}
             </div>
-            {blocked && <span role="alert">操作详情不完整，暂时无法允许。</span>}
+            {blocked && <span role="alert">{t('操作详情不完整，暂时无法允许。')}</span>}
 
             <button
               type="button"
@@ -122,7 +124,7 @@ export const RoppoApprovalCard: React.FC<{
                 alignSelf: 'flex-start',
               }}
             >
-              <span>权限边界说明</span>
+              <span>{t('权限边界说明')}</span>
               <motion.span
                 animate={{ rotate: showDetail ? 180 : 0 }}
                 style={{ display: 'inline-flex' }}
@@ -144,7 +146,7 @@ export const RoppoApprovalCard: React.FC<{
                     overflow: 'hidden',
                   }}
                 >
-                  {scope}
+                  {t(scope)}
                 </motion.p>
               )}
             </AnimatePresence>
@@ -156,23 +158,23 @@ export const RoppoApprovalCard: React.FC<{
                 disabled={saving || blocked}
                 onClick={() => void choose('allow')}
               >
-                允许一次
+                {t('允许一次')}
               </RoppoButton>
-              <RoppoButton
+              {!onceOnly && <RoppoButton
                 size="sm"
                 variant="secondary"
-                disabled={saving || blocked || onceOnly}
+                disabled={saving || blocked}
                 onClick={() => void choose('always')}
               >
-                本会话始终允许
-              </RoppoButton>
+                {t('本会话始终允许')}
+              </RoppoButton>}
               <RoppoButton
                 size="sm"
                 variant="ghost"
                 disabled={saving}
                 onClick={() => void choose('deny')}
               >
-                拒绝
+                {t('拒绝')}
               </RoppoButton>
             </div>
           </motion.div>
@@ -210,9 +212,9 @@ export const RoppoApprovalCard: React.FC<{
                 )}
               </span>
               <span style={{ fontSize: 12.6, fontWeight: 500, color: 'var(--workspace-control-ink, #18181B)' }}>
-                {decision === 'allow' && '已授权执行一次'}
-                {decision === 'always' && '已授权（本会话免确认）'}
-                {decision === 'deny' && '已拒绝该指令执行'}
+                {decision === 'allow' && t('已授权执行一次')}
+                {decision === 'always' && t('已授权（本会话免确认）')}
+                {decision === 'deny' && t('已拒绝该指令执行')}
               </span>
               <span
                 style={{
@@ -220,7 +222,7 @@ export const RoppoApprovalCard: React.FC<{
                   color: 'var(--workspace-subtle, #8E8E96)',
                 }}
               >
-                · {title}
+                · {t(title)}
               </span>
             </div>
 

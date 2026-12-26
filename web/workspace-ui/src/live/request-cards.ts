@@ -93,9 +93,18 @@ export function approvalMessage(approval: Approval) {
     title = action === 'move' ? '移动文件' : action === 'delete' ? '删除文件' : '变更文件';
     incomplete = !path?.trim() || (action === 'move' ? !to?.trim() : action !== 'delete');
   }
+  if (tool === 'roppo_remote') {
+    const sending = action === 'send';
+    title = sending ? '发送到远程 Roppo' : action === 'stop' ? '停止远程任务' : '远程操作';
+    incomplete = !(sending || action === 'stop') || !facts.peer?.trim() || !facts.target?.trim() ||
+      !facts.conversation?.trim() || !facts.fingerprint?.trim() || !(sending ? change : facts.runId)?.trim();
+  }
   const details = Object.entries(facts).filter(([, value]) => value)
     .map(([key, value]) => (factLabels[key] ?? key) + '  ' + value);
-  const command = [notice, ...details].filter(Boolean).join('\n');
+  const command = tool === 'roppo_remote'
+    ? [facts.peer + '  ·  ' + (facts.fingerprint || '—'), (facts.target || '—') + '  ·  ' + (facts.conversation || '—'),
+        '', action === 'send' ? change : facts.runId].join('\n')
+    : [notice, ...details].filter(Boolean).join('\n');
   return { id: 'approval:' + id, role: 'bot' as const, approvalCard: {
     id, title, scope: '仅允许本次操作', status: 'pending' as const, command,
     blocked: incomplete || !command.trim(),

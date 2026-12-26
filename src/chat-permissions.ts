@@ -3,6 +3,7 @@ import { HostedApprovalGate, type HostedApproval } from '#roppo-harness'
 import { stableDigest } from './sources.ts'
 import { terminalFacts, terminalInput } from './terminal-contract.ts'
 import type { ToolConnection } from './connector-config.ts'
+import type { PeerReceipt } from './roppo-peers/contract.ts'
 import type { Store } from './store.ts'
 import type { ToolContent } from './model.ts'
 import type { ApprovalOrigin } from './approvals.ts'
@@ -195,6 +196,29 @@ export class ChatPermissions {
       return true
     })
   }
+  /** Called only for a verified outgoing receipt. A refusal is also a final outcome. */
+  confirmRemoteEffect(owner: string, revision: string, receipt: PeerReceipt): boolean {
+    if (!receipt.agent || receipt.state === 'unknown') return false
+    return this.store.atomic(() => {
+      const rows = this.store.db.prepare(`SELECT body FROM records WHERE kind='chat-permission'
+        AND json_extract(body,'$.tool')='roppo_remote' AND json_extract(body,'$.phase')='uncertain'
+        AND json_extract(body,'$.args.operationId')=?`).all(receipt.operationId)
+      if (rows.length !== 1) return false
+      const action = JSON.parse(String(rows[0]!.body)) as PermissionAction
+      const { actor, args } = action
+      if (!action.approved || action.automatic || args.revision !== revision || args.peerId !== receipt.id ||
+          args.action !== receipt.action || args.conversation !== receipt.conversation ||
+          this.store.get<{ owner: string }>('chat-conversation', actor.conversationId)?.owner !== owner ||
+          (receipt.action === 'stop'
+            ? !receipt.runId || args.runId !== receipt.runId || receipt.state === 'accepted'
+            : receipt.state === 'stopped' || (receipt.state === 'accepted' && !receipt.runId))) return false
+      this.save({ ...action, phase: 'complete', receipt: {
+        success: receipt.state !== 'rejected', contentItems: [{ type: 'inputText', text: JSON.stringify(receipt) }],
+      } })
+      this.store.audit({type:'permission.reconciled',id:action.id,tool:action.tool})
+      return true
+    })
+  }
   decide(id: string, accept: boolean, wake: (action: PermissionAction) => void) {
     return this.store.atomic(() => {
       const action = this.get(id)
@@ -290,7 +314,8 @@ export class ChatPermissions {
           this.cancel(expectedId)
           return { reply: result('cancelled', expectedId, 'The target or revision changed; request a new decision.') }
         }
-        const automatic=actor.mode==='full'
+        // A local full-access preference never authorizes another Roppo's operations.
+        const automatic=actor.mode==='full' && tool!=='roppo_remote'
         // Permission is still actor-bound. This separate key only fences an outstanding
         // effect. Never hand another assistant the previous actor's private receipt.
         let identity:Pick<PermissionAction,'effectId'|'effectTarget'>|undefined

@@ -31,7 +31,7 @@ export function restrictedTool(name:string,limits?:readonly Restriction[]) {
   // Project tools can publish directly to other conversations.
   if (name==='project_team' && (limits.includes('workspace_writes') || limits.includes('no_external_delivery'))) return true
   // An interactive terminal can have an existing shell with different grants.
-  if (name==='workspace_terminal') return true
+  if (name==='workspace_terminal' || name==='roppo_remote') return true
   if (name==='desktop_control') return true
   if (limits.includes('offline') || limits.includes('no_external_delivery')) {
     return ['browser_control','web_search','web_read','connector_tool_call','connector_tool_search',
