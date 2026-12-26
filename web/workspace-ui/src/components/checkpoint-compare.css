@@ -1,0 +1,116 @@
+.cpv-options, .cpv-heading, .cpv-actions, .cpv-filter, .cpv-pair, .cpv-row, .cpv-row button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cpv-options {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--cp-line);
+  padding: 4px 0;
+  flex-wrap: wrap;
+}
+.cpv-options span, .cpv-heading, .cpv-actions, .cpv-filter, .cpv-note, .cpv-empty {
+  color: var(--cp-muted);
+}
+.cpv-options span, .cpv-note, .cpv-hint { font-size: .93em; }
+.rp-checkpoints .cpv-pane, .cpv-list {
+  min-height: 0;
+  flex: 1 1 auto;
+  animation: cp-enter .17s var(--cp-ease);
+}
+.cpv-pane { display: flex; flex-direction: column; }
+.cpv-list { overflow: auto; overscroll-behavior: contain; }
+.cpv-heading, .cpv-actions, .cpv-filter { justify-content: space-between; }
+.cpv-heading {
+  padding-bottom: 6px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid var(--cp-line);
+}
+.cpv-heading strong { color: var(--text-primary); font-weight: 550; margin-inline-end: auto; }
+.cpv-heading > button:last-child { min-width: 32px; }
+.cpv-actions, .cpv-filter, .cpv-note { padding: 4px 6px; }
+.cpv-actions .cp-action { color: var(--text-primary); }
+.cpv-pair { justify-content: space-evenly; margin: 4px 0; }
+.cpv-pair .cpv-select { flex: 1; }
+.cpv-pair > .cp-action { min-width: 36px; }
+.cpv-more { align-self: flex-start; }
+.cpv-filter { min-height: 32px; flex-wrap: wrap; padding-inline-end: 7px; }
+.cpv-filter [aria-pressed="true"] { color: var(--text-primary); }
+.cpv-spacer { flex: 1; }
+.cpv-select {
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 5px;
+}
+.cpv-select span {
+  color: var(--text-primary);
+  white-space: normal;
+  text-align: start;
+  overflow: hidden;
+}
+.cpv-select small { display: block; color: var(--cp-muted); font-size: .91em; margin-bottom: 3px; }
+.cpv-empty { margin: 32px auto; max-width: 30em; text-align: center; }
+.cpv-change, .cpv-fork { border-top: 1px solid var(--cp-line); }
+.cpv-row { gap: 0; transition: background-color .14s var(--cp-ease); }
+.cpv-row:has([aria-expanded="true"]), .cpv-row:hover { background: var(--cp-hover); }
+.cpv-row button { flex: 1; text-align: start; min-width: 0; padding-inline-end: 7px; }
+.cpv-row label {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--cp-height);
+  cursor: pointer;
+}
+.cpv-row label, .cpv-row button { min-height: var(--cp-height); }
+.cpv-row input { appearance: auto; width: 14px; height: 14px; accent-color: var(--roppo-active); }
+.cpv-row bdi { flex: 1; font-size: .97em; font-family: var(--roppo-font-mono, ui-monospace, monospace); }
+.cpv-row [data-change] { font-size: .91em; color: var(--cp-muted); }
+.cpv-row [data-change="D"] { color: var(--workspace-danger, var(--text-secondary)); }
+.cpv-row [data-change="A"] { color: var(--workspace-success, var(--text-secondary)); }
+.cpv-row svg { color: var(--cp-muted); transition: transform .16s var(--cp-ease); }
+.cpv-row button[aria-expanded="true"] svg { transform: rotate(180deg); }
+.cpv-change .rp-patch { animation: cp-enter .15s var(--cp-ease); }
+.cpv-fork { flex: none; }
+.cpv-results {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+.cpv-results :is(th, td, caption) {
+  text-align: start;
+  font-weight: 400;
+  padding: 7px;
+  vertical-align: top;
+}
+.cpv-results :is(th, caption), .cpv-results .cpv-hint { color: var(--cp-muted); }
+.cpv-results th:first-child { width: 21%; }
+.cpv-results thead th { vertical-align: middle; padding: 2px 5px; }
+.cpv-results thead .cpv-select { width: 100%; }
+.cpv-results .cpv-select span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.cpv-results :is(tbody, tfoot) tr { border-top: 1px solid var(--cp-line); }
+.cpv-excerpt { white-space: pre-wrap; }
+.cpv-results tfoot .cp-action { white-space: normal; }
+
+@container (max-width: 480px) {
+  .cpv-pair { gap: 1px; }
+  .cpv-pair .cpv-select { gap: 2px; padding-inline: 4px; }
+  .cpv-actions, .cpv-filter { font-size: .96em; }
+  .cpv-results :is(th, td, caption), .cpv-results .cpv-select { padding-inline: 3px; }
+  .cpv-results th:first-child { width: 23%; }
+}
+@container (max-width: 350px) {
+  .cpv-actions { flex-wrap: wrap; gap: 0; }
+  .cpv-filter .cp-search { flex-basis: 100%; }
+  .cpv-results .cpv-select { gap: 2px; }
+}
+@media (max-height: 600px) {
+  .cpv-pane { overflow-y: auto; }
+  .cpv-pane > * { flex: none; }
+  .cpv-pane .cpv-list { overflow: visible; }
+}
