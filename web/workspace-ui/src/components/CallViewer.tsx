@@ -54,7 +54,10 @@ function FilterFields({ filters, update, calls, actor }: {
     <label>{t('工具')}
       <select value={filters.tool} onChange={e => update({ tool: e.target.value })}>
         <option value="">{t('全部工具')}</option>
-        {tools.map(name => <option key={name}>{name}</option>)}
+        {tools.map(name => {
+          const title = toolActionTitle({ name });
+          return <option key={name} value={name}>{title === '调用工具' ? name : t(title) + ' · ' + name}</option>;
+        })}
       </select>
     </label>
     <label>{t('从')}

@@ -33,6 +33,19 @@ export function useCallRecord(conversationId: string, id: string | undefined, ac
   const [attempt, setAttempt] = useState(0);
   const refresh = useCallback(() => setAttempt(n => n + 1), []);
   useRefresh(active && !!path && value?.status !== 'loading', value?.data?.call.state === 'running', refresh);
+  // The sheet stays mounted on Back and while reviewing a linked delivery.
+  // A command needs a fresh owner check before the detail is shown again.
+  const command = !!value?.data?.call.shellCommand;
+  useEffect(() => {
+    if (!command) return;
+    const conceal = () => {
+      if (!active || document.hidden) setLoaded(prev => prev?.key === path ? undefined : prev);
+    };
+    conceal();
+    if (!active) return;
+    document.addEventListener('visibilitychange', conceal);
+    return () => document.removeEventListener('visibilitychange', conceal);
+  }, [active, command, path]);
   useEffect(() => {
     if (!active || !path) return;
     const controller = new AbortController();
