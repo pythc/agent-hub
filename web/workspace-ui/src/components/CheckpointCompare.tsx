@@ -14,6 +14,7 @@ export function CheckpointCompare(props: CheckpointCompareProps) {
   const { conversation, point, preview, disabled, onExpandedChange } = props;
   const t = useUiText();
   const [mode, setMode] = useState<Mode>();
+  const [pair, setPair] = useState<[string, string]>();
   const back = useRef<HTMLButtonElement>(null);
   const files = useRef<HTMLButtonElement>(null);
   const branches = useRef<HTMLButtonElement>(null);
@@ -49,8 +50,8 @@ export function CheckpointCompare(props: CheckpointCompareProps) {
   const title = t(mode === 'files' ? '文件版本' : '分支对比');
   return <div className="cpv-pane" aria-label={title} role="region">
     <div className="cpv-heading">
-      <button type="button" className="cp-action" disabled={disabled} ref={back} onClick={() => change()}>
-        <ChevronLeft size={15} />{t('检查点')}
+      <button type="button" className="cp-action" disabled={disabled} ref={back} onClick={() => change()} aria-label={t('检查点')}>
+        <ChevronLeft size={15} /><span>{t('检查点')}</span>
       </button>
       <strong>{title}</strong>
       <button type="button" className="cp-action" disabled={disabled || (!data && !problem)}
@@ -60,6 +61,6 @@ export function CheckpointCompare(props: CheckpointCompareProps) {
       <button type="button" className="cp-action" onClick={retry}>{t('重试')}</button>
     </p> : !data ? <p role="status" className="cp-feedback">{t('正在载入…')}</p>
       : mode === 'files' ? <WorkspaceVersions {...props} page={data} path={path} />
-      : <BranchCompare {...props} branches={data.branches} />}
+      : <BranchCompare {...props} branches={data.branches} selected={pair} onPair={setPair} />}
   </div>;
 }

@@ -68,6 +68,7 @@ it('pins the post-write version to the actual final reply, never to an earlier e
   const first=page.records.at(-1)!.id
   const saved=h.chat.checkpointWorkspaces.preview(id,owner,first).snapshot!
   expect(saved).toMatchObject({point:first,kind:'reply'})
+  expect(h.chat.checkpointWorkspaces.options(id,owner,first).snapshot).toEqual(saved)
   expect(page.records.some(p=>p.kind==='edit')).toBe(true)
   for(const p of page.records.slice(0,-1))expect(h.chat.checkpointWorkspaces.preview(id,owner,p.id).snapshot).toBeUndefined()
   const dir=h.chat.workbenchRoot(id,owner)
@@ -84,7 +85,10 @@ it('pins the post-write version to the actual final reply, never to an earlier e
   expect(readFileSync(join(f.source,'notes.md'),'utf8')).toBe('original\n')
   expect(forks.checkpointOrigin(selected.id,owner)!.records.at(-1)?.id).toBe(last)
   const reply=f.h.store.get<ChatMessage>('chat-message',first.slice(2))!
+  f.h.store.put('chat-message',reply.id,{...reply,commentary:true})
+  await expect(forks.forkCheckpoint(id,owner,last,randomUUID(),pin(saved))).rejects.toMatchObject({code:'snapshot_unavailable'})
   f.h.store.put('chat-message',reply.id,{...reply,text:'replacement'})
+  expect(forks.checkpointWorkspaces.options(id,owner,first).snapshot).toBeNull()
   await expect(forks.forkCheckpoint(id,owner,last,randomUUID(),pin(saved))).rejects.toMatchObject({code:'snapshot_unavailable'})
 },40000)
 

@@ -30,7 +30,7 @@ export function PriceAssumptions({ onChange }: { onChange: (rates: UnitRates | u
       <Calculator size={14} />{t('估算费用')}
       <span>{t(ready ? '已设定单价' : '自填单价')}</span><ChevronDown size={13} />
     </summary>
-    <p>{t('每百万 Token 的美元单价。统一估算，实际费用以账单为准。')}</p>
+    <p>{t('每百万 Token 的美元单价。所有模型按同一组单价估算，实际费用以账单为准。')}</p>
     <div className="rp-price-inputs">
       {fields.map(field => <label key={field}>{t(labels[field])}
         <input inputMode="decimal" maxLength={18} autoComplete="off" spellCheck={false}

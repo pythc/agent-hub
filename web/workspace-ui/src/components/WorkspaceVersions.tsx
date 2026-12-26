@@ -17,8 +17,9 @@ export function WorkspaceVersions(props: Props) {
   if (!page.canSave || !page.snapshots.length) return <p role="status" className="cp-feedback">
     {t('此工作区暂时无法使用文件快照。')}
   </p>;
-  const versions = combineVersions(page.snapshots, preview.snapshot ? [preview.snapshot] : []);
-  return <VersionPicker {...props} initial={versions} />;
+  const here = page.snapshot === undefined ? preview.snapshot : page.snapshot ?? undefined;
+  const versions = combineVersions(page.snapshots, here ? [here] : []);
+  return <VersionPicker {...props} preview={{ ...preview, snapshot: here }} initial={versions} />;
 }
 
 function VersionPicker({ initial, preview, conversation, path, page, disabled, onFork }: Props & { initial: WorkspaceSnapshot[] }) {
@@ -66,23 +67,23 @@ function VersionPicker({ initial, preview, conversation, path, page, disabled, o
       if (!signal.aborted) setPending(undefined);
     }
   };
-  const label = (version: WorkspaceSnapshot) => {
-    if (version.kind === 'initial') return t('初始副本');
-    const kind = version.point === preview.snapshot?.point ? t('此处回复')
-      : t(version.kind === 'manual' ? '手动保存' : '回复完成');
+  const kind = (version: WorkspaceSnapshot) => t(version.kind === 'initial' ? '初始副本' :
+    version.point === preview.snapshot?.point ? '此处回复' : version.kind === 'manual' ? '手动保存' : '回复快照');
+  const stamp = (version: WorkspaceSnapshot) => {
+    if (version.kind === 'initial') return '';
     const at = new Date(version.at);
-    const date = at.toLocaleString([], {
+    return at.toLocaleString([], {
       year: at.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
       month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
     });
-    return kind + ' · ' + date;
   };
+  const label = (version: WorkspaceSnapshot) => [kind(version), stamp(version)].filter(Boolean).join(' · ');
 
   const selector = (field: keyof Versions) => {
     const value = pair[field];
     const title = t(field === 'from' ? '基准版本' : '目标版本');
     return <label className="cp-filter cpv-select" title={label(value)}>
-      <span><small>{title}</small>{label(value)}</span><ChevronDown size={13} />
+      <span><small>{title}</small>{kind(value)}{value.at > 0 && <time>{stamp(value)}</time>}</span><ChevronDown size={13} />
       <select aria-label={title} disabled={locked} value={value.point} onChange={event => {
         const next = options.find(v => v.point === event.target.value);
         if (next) {
@@ -99,7 +100,7 @@ function VersionPicker({ initial, preview, conversation, path, page, disabled, o
   const single = options.length < 2;
   return <>
     <div className="cpv-actions">
-      <span>{t(preview.snapshot ? '已选检查点有回复完成时的快照。' : '此处无对应快照，可另选文件版本。')}</span>
+      <span>{t(preview.snapshot ? '这条回复关联了工作区快照。' : '此处没有快照，可另选版本。')}</span>
       <button className="cp-action" type="button" disabled={locked} onClick={() => void load('save')}>
         <Save size={14} />{t(pending === 'save' ? '正在保存…' : '保存当前版本')}
       </button>

@@ -29,6 +29,8 @@ const busy = () => new ChatError('snapshot_busy','Wait until the workspace is id
 const changed = () => new ChatError('snapshot_changed','The selected workspace version changed. Refresh and choose it again.')
 const binding = (c:ChatConversation) => stableDigest([c.id,c.owner,c.createdAt,c.sourceId,c.actor,c.project,c.directPrepared?.sourceRoot,c.directPrepared?.cwd])
 const messageDigest = (m:ChatMessage) => stableDigest([m.id,m.runId,m.conversationId,m.createdAt,m.sequence,m.text,m.status])
+const finalReply = (m:ChatMessage) => m.role==='assistant' && m.status==='complete' && !!m.text.trim() &&
+  !m.opening && !m.commentary && !m.planningOnly && !m.recipient
 const label = (id:string,s:Snapshot) => ({point:s.point,version:stableDigest([id,s.version]),kind:s.kind,at:s.at})
 const manualId = (operation:string) => 's:'+operation
 const initial = 'base'
@@ -45,7 +47,7 @@ export class CheckpointWorkspaces {
     const c=store.get<ChatConversation>('chat-conversation',run.conversationId)
     const message=store.get<ChatMessage>('chat-message',messageId)
     if(!c?.directPrepared || c.executionMode!=='direct' || c.archived || c.deletedAt!==undefined ||
-      !message || message.conversationId!==c.id || message.runId!==run.id || message.status!=='complete')return
+      !message || message.conversationId!==c.id || message.runId!==run.id || !finalReply(message))return
     const point='m:'+messageId,id=key(c.id,point)
     if(!store.get(recordKind,id)){
       const snapshot:Stored={...saved,kind:'reply',conversationId:c.id,binding:binding(c),point,
@@ -78,7 +80,7 @@ export class CheckpointWorkspaces {
     if(s.kind!=='reply' || !s.messageId || !s.runId || s.point!=='m:'+s.messageId)return false
     const m=this.host.store.get<ChatMessage>('chat-message',s.messageId)
     const r=this.host.store.get<ChatRun>('chat-run',s.runId)
-    return !!m && m.conversationId===c.id && m.runId===s.runId && m.status==='complete' && m.role==='assistant' &&
+    return !!m && m.conversationId===c.id && m.runId===s.runId && finalReply(m) &&
       !!r && r.conversationId===c.id && !this.host.memory.cleanup.blocked('chat-run',s.runId,r) &&
       !this.host.memory.cleanup.blocked('chat-message',m.id,m) && s.digest===messageDigest(m)
   }
@@ -125,7 +127,9 @@ export class CheckpointWorkspaces {
     const page=rows.slice(0,40).map(row=>JSON.parse(String(row.body)) as Stored)
     const snapshots=page.filter(item=>this.usable(c,item)).map(item=>label(id,item))
     if(!before)snapshots.push(label(id,{point:initial,at:0,kind:'initial',version:record.base}))
-    return {branches,snapshots,canSave:true,...(rows.length>40 && {before:page.at(-1)?.point})}
+    const current=!before && this.saved(c,point)
+    return {branches,snapshots,canSave:true,...(!before && {snapshot:current?label(id,current):null}),
+      ...(rows.length>40 && {before:page.at(-1)?.point})}
   }
   private idle(id:string,owner:string){
     const {c,record}=this.managed(id,owner)

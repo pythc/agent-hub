@@ -60,6 +60,8 @@ export function WorkspaceComparison({ conversation, from, to, single, preview, o
     setOffset(start);
     show('');
     list.current?.scrollTo(0, 0);
+    // On short screens the entire pane scrolls with the list.
+    list.current?.parentElement?.scrollTo(0, 0);
   };
   const fork = () => {
     if (locked || (!single && !data)) return;
@@ -80,7 +82,8 @@ export function WorkspaceComparison({ conversation, from, to, single, preview, o
           onChange={event => { setQuery(event.target.value); resetList(0); }} />
       </label> : <span className="cpv-spacer">{!count && !!data?.total && t('勾选可只应用部分改动')}</span>}
       {data && !selectedOnly && <span aria-live="polite">
-        {t('{n} 个文件').replace('{n}', (query ? data.matched + ' / ' : '') + data.total)}
+        {t(!query && data.total === 1 ? '1 个文件' : '{n} 个文件')
+          .replace('{n}', (query ? data.matched + ' / ' : '') + data.total)}
       </span>}
       {!!unchecked.length && files && files.length >= 5 && count + unchecked.length <= selectionLimit &&
         <button type="button" className="cp-action" disabled={locked} onClick={() => {
@@ -115,7 +118,7 @@ export function WorkspaceComparison({ conversation, from, to, single, preview, o
             return <div key={path} className="cpv-change">
               <div className="cpv-row">
                 <label><input type="checkbox" checked={checked}
-                  aria-label={t('选择 {path}').replace('{path}', path)}
+                  aria-label={t('选择 {path}').replace('{path}', () => path)}
                   disabled={locked || (!checked && count >= selectionLimit)} onChange={() => toggle(row)} /></label>
                 <button type="button" aria-expanded={open} onClick={() => show(open ? '' : path)}>
                   <span data-change={row.status}>{t(status[row.status])}</span><bdi>{path}</bdi>

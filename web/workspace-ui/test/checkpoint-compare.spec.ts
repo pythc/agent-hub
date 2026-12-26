@@ -52,6 +52,9 @@ it('compares only evidence from the latest run, excluding private messages, part
       row('work', { commentary: true, fileChanges: [{ path: 'a' }, { path: 'a' }] }),
       row('done', { deliveries: [{ id: 'a', name: 'new.md' }, { id: 'b', name: 'new.md' }] }),
       row('unrelated', { recipient: { id: 'another' } }),
+      row('new.md', { deliveries: [{ id: 'b', name: 'new.md' }] }),
+      row('pending.md', { id: 'router-file:pending' }),
+      row('unfinished', { status: 'interrupted' }),
       row('not final', { status: 'streaming' }),
     ],
   } as unknown as Snapshot;
@@ -59,5 +62,8 @@ it('compares only evidence from the latest run, excluding private messages, part
     run: view.run, question: 'request', answer: 'done', files: ['a'], deliveries: ['new.md', 'new.md'], partial: false,
   });
   expect(branchFacts({ ...view, messages: view.messages.slice(2) })).toMatchObject({ partial: true });
+  expect(branchFacts({ ...view, messages: [view.messages[0], ...view.messages.slice(4)] })).toMatchObject({
+    partial: true, answer: undefined, deliveries: ['new.md'],
+  });
   expect(branchFacts({ ...view, run: null })).toBeUndefined();
 });

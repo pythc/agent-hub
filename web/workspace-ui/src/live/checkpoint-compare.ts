@@ -24,6 +24,7 @@ export interface CheckpointCompareProps {
 export type WorkspaceBranch = { id: string; title: string; at: number; seed?: string };
 export interface VersionPage {
   snapshots: WorkspaceSnapshot[];
+  snapshot?: WorkspaceSnapshot | null;
   before?: string;
   canSave: boolean;
   branches: WorkspaceBranch[];
@@ -79,8 +80,11 @@ export function branchFacts(view: Snapshot) {
   const run = view.run;
   const rows = view.messages.filter(m => m.runId === run.id && !m.recipient && !m.opening);
   const question = rows.find(m => m.role === 'user');
-  const answer = rows.findLast(m => m.role === 'assistant' && !m.commentary && m.status !== 'streaming'
-    && !m.ticketId && m.text.trim());
+  // Deliveries can be emitted after a reply, or survive an interrupted turn.
+  // The synthetic filename in such a receipt isn't an answer.
+  const answer = rows.findLast(m => m.role === 'assistant' && !m.commentary && !m.ticketId
+    && (!m.status || m.status === 'complete') && !m.fileChanges?.length && !m.id?.startsWith('router-file:')
+    && m.text.trim() && m.text !== m.deliveries?.map(file => file.name).join(', '));
   const changes = new Set(rows.flatMap(m => m.fileChanges?.map(file => file.path) ?? []));
   const deliveries = new Map(rows.flatMap(m => m.deliveries?.map(file => [file.id, file.name] as const) ?? []));
   return {
@@ -89,6 +93,6 @@ export function branchFacts(view: Snapshot) {
     answer: answer?.text,
     files: [...changes],
     deliveries: [...deliveries.values()],
-    partial: view.hasMore && rows[0] === view.messages[0],
+    partial: view.hasMore && (!question || rows[0] === view.messages[0]),
   };
 }

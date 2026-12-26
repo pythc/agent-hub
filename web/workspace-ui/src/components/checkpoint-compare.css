@@ -16,10 +16,13 @@
 .rp-checkpoints .cpv-pane, .cpv-list {
   min-height: 0;
   flex: 1 1 auto;
-  animation: cp-enter .17s var(--cp-ease);
 }
-.cpv-pane { display: flex; flex-direction: column; }
-.cpv-list { overflow: auto; overscroll-behavior: contain; }
+.cpv-pane, .cpv-options { animation: cp-enter .17s var(--cp-ease); }
+.cpv-pane button, .cpv-options button { -webkit-tap-highlight-color: transparent; }
+.cpv-pane .cp-action:enabled:active, .cpv-options .cp-action:enabled:active { background-color: var(--cp-hover); }
+.cpv-pane { display: flex; flex-direction: column; overflow-y: auto; }
+.cpv-pane > :not(.cpv-list) { flex: none; }
+.cpv-list { min-height: var(--cp-height); overflow: auto; overscroll-behavior: contain; scroll-padding-block: 52px; }
 .cpv-heading, .cpv-actions, .cpv-filter { justify-content: space-between; }
 .cpv-heading {
   padding-bottom: 6px;
@@ -31,13 +34,15 @@
 .cpv-actions, .cpv-filter, .cpv-note { padding: 4px 6px; }
 .cpv-actions .cp-action { color: var(--text-primary); }
 .cpv-pair { justify-content: space-evenly; margin: 4px 0; }
-.cpv-pair .cpv-select { flex: 1; }
+.cpv-pair .cpv-select { flex: 1; align-self: stretch; }
+.cpv-pair .cpv-select > span { align-self: flex-start; }
 .cpv-pair > .cp-action { min-width: 36px; }
 .cpv-more { align-self: flex-start; }
 .cpv-filter { min-height: 32px; flex-wrap: wrap; padding-inline-end: 7px; }
+.cpv-filter .cp-search { flex-basis: 108px; }
 .cpv-filter [aria-pressed="true"] { color: var(--text-primary); }
 .cpv-spacer { flex: 1; }
-.cpv-select {
+.cpv-pane .cpv-select {
   min-width: 0;
   max-width: 100%;
   align-items: center;
@@ -51,6 +56,7 @@
   overflow: hidden;
 }
 .cpv-select small { display: block; color: var(--cp-muted); font-size: .91em; margin-bottom: 3px; }
+.cpv-select time { margin-inline-start: 6px; color: var(--cp-muted); font-size: .94em; }
 .cpv-empty { margin: 32px auto; max-width: 30em; text-align: center; }
 .cpv-change, .cpv-fork { border-top: 1px solid var(--cp-line); }
 .cpv-row { gap: 0; transition: background-color .14s var(--cp-ease); }
@@ -63,11 +69,11 @@
   cursor: pointer;
 }
 .cpv-row label, .cpv-row button { min-height: var(--cp-height); }
-.cpv-row input { appearance: auto; width: 14px; height: 14px; accent-color: var(--roppo-active); }
+.cpv-row input { appearance: auto; width: 14px; height: 14px; accent-color: var(--roppo-active, var(--text-primary)); }
 .cpv-row bdi { flex: 1; font-size: .97em; font-family: var(--roppo-font-mono, ui-monospace, monospace); }
 .cpv-row [data-change] { font-size: .91em; color: var(--cp-muted); }
-.cpv-row [data-change="D"] { color: var(--workspace-danger, var(--text-secondary)); }
-.cpv-row [data-change="A"] { color: var(--workspace-success, var(--text-secondary)); }
+.cpv-row [data-change="D"] { color: var(--workspace-danger, #ab243a); }
+.cpv-row [data-change="A"] { color: var(--workspace-success, #16784a); }
 .cpv-row svg { color: var(--cp-muted); transition: transform .16s var(--cp-ease); }
 .cpv-row button[aria-expanded="true"] svg { transform: rotate(180deg); }
 .cpv-change .rp-patch { animation: cp-enter .15s var(--cp-ease); }
@@ -75,42 +81,77 @@
 .cpv-results {
   table-layout: fixed;
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   text-align: start;
 }
 .cpv-results :is(th, td, caption) {
   text-align: start;
   font-weight: 400;
-  padding: 7px;
+  padding: 6px 7px;
   vertical-align: top;
 }
 .cpv-results :is(th, caption), .cpv-results .cpv-hint { color: var(--cp-muted); }
 .cpv-results th:first-child { width: 21%; }
-.cpv-results thead th { vertical-align: middle; padding: 2px 5px; }
+.cpv-results thead th { vertical-align: middle; padding: 2px; }
+.cpv-results thead th:first-child { padding-inline-start: 7px; }
+.cpv-results :is(thead, tfoot) {
+  position: sticky;
+  background: var(--bg-canvas);
+  z-index: 1;
+}
+.cpv-results thead { top: 0; box-shadow: 0 1px var(--cp-line); }
+.cpv-results tfoot { bottom: 0; }
+.cpv-results strong { font-weight: 550; }
 .cpv-results thead .cpv-select { width: 100%; }
 .cpv-results .cpv-select span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-.cpv-results :is(tbody, tfoot) tr { border-top: 1px solid var(--cp-line); }
+.cpv-results tbody tr:has(.cpv-excerpt) > *,
+.cpv-results tbody tr:has(.cpv-hint) > *,
+.cpv-results tr.cpv-section > *,
+.cpv-results tfoot td { border-top: 1px solid var(--cp-line); }
+.cpv-results tfoot td { padding: 3px 2px; }
 .cpv-excerpt { white-space: pre-wrap; }
 .cpv-results tfoot .cp-action { white-space: normal; }
+.cpv-results tfoot button span + span { display: none; }
 
 @container (max-width: 480px) {
   .cpv-pair { gap: 1px; }
   .cpv-pair .cpv-select { gap: 2px; padding-inline: 4px; }
+  .cpv-pair .cpv-select time { display: block; margin: 1px 0 0; }
   .cpv-actions, .cpv-filter { font-size: .96em; }
   .cpv-results :is(th, td, caption), .cpv-results .cpv-select { padding-inline: 3px; }
   .cpv-results th:first-child { width: 23%; }
+  .cpv-results thead th:first-child { padding-inline-start: 3px; }
 }
 @container (max-width: 350px) {
   .cpv-actions { flex-wrap: wrap; gap: 0; }
   .cpv-filter .cp-search { flex-basis: 100%; }
   .cpv-results .cpv-select { gap: 2px; }
+  .cpv-results th:first-child { width: 25%; }
+  .cpv-results tfoot .cp-action { padding-inline: 0; font-size: .93em; gap: 2px; }
+}
+@container (max-width: 290px) {
+  .cpv-results tfoot button span:first-child { display: none; }
+  .cpv-results tfoot button span + span { display: inline; }
+  .cpv-results th:first-child { width: 28%; }
+  .cpv-options { gap: 2px; }
+  .cpv-options .cp-action { padding-inline: 3px; gap: 4px; }
+  .cpv-heading button:first-child span { display: none; }
+  .cpv-heading button:first-child { min-width: 36px; }
 }
 @media (max-height: 600px) {
-  .cpv-pane { overflow-y: auto; }
   .cpv-pane > * { flex: none; }
   .cpv-pane .cpv-list { overflow: visible; }
+}
+@media (min-height: 520px) and (max-height: 600px) {
+  .cpv-pane:has(.cpv-change:nth-child(6)) { scroll-padding-bottom: 34vh; }
+  .cpv-list:has(.cpv-change:nth-child(6)) + .cpv-fork {
+    position: sticky;
+    bottom: 0;
+    background: var(--bg-canvas);
+  }
 }
