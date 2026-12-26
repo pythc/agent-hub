@@ -109,6 +109,25 @@ function cardMessage(card: HarnessCard): ChatMessageItem | undefined {
   return { id: 'question:' + card.id, role: 'bot', questionCard: harnessQuestion(card) };
 }
 
+// Waiting Direct jobs keep their reply lease (and Stop) while the user
+// decides. Only the generic typing placeholder depends on this predicate.
+export function hasActiveReply(view: Snapshot) {
+  const { run, reply, planning } = view;
+  const awaitingInput = (id: string) => {
+    // Earlier snapshots lack some run IDs. Only associate those with the
+    // current turn, so another turn can continue to report independent work.
+    const matches = (owner?: string) => (owner ?? run?.id) === id;
+    return (run?.id === id && (!working(run.state) || run.state === 'cancel_requested')) ||
+      view.systemPermissions?.some(card => matches(card.runId)) ||
+      view.harnessCards.some(card => matches(card.runId)) ||
+      view.pendingCards?.some(card => matches(card.runId ?? card.request?.runId ?? card.approval?.runId ?? card.question?.runId)) ||
+      view.approvals.some(card => matches(card.runId) && (card.state ?? card.status ?? 'pending') === 'pending') ||
+      (planning && matches(planning.runId) && (planning.state === 'question' || planning.state === 'review'));
+  };
+  return (reply?.state === 'running' && !awaitingInput(reply.runId)) ||
+    (!!run && working(run.state) && !awaitingInput(run.id));
+}
+
 export function transcript(snapshot: Snapshot) {
   const calls = new Map<string, Call[]>();
   for (const call of snapshot.calls ?? []) {
@@ -201,7 +220,12 @@ export function transcript(snapshot: Snapshot) {
     }
     result.push(item);
   }
-  if (snapshot.run) appendActivity(snapshot.run.id);
+  // The host keeps the latest run for context even when newer messages
+  // have pushed that completed turn outside the loaded history window.
+  const latest = snapshot.run;
+  if (latest && (!snapshot.hasMore || working(latest.state) || snapshot.messages.some(item => item.runId === latest.id))) {
+    appendActivity(latest.id);
+  }
   for (const card of snapshot.harnessCards ?? []) {
     const item = cardMessage(card);
     if (item) result.push(item);

@@ -3,6 +3,7 @@ import { useUiText } from '../live/interfaceText';
 import { useInterfacePreferences } from '../live/interfacePreferences';
 import React, { useMemo } from 'react';
 import { useWorkspaceData } from '../live/WorkspaceData';
+import { hasActiveReply } from '../live/projection';
 import { motion } from 'framer-motion';
 import {
   FileCode2,
@@ -399,7 +400,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       empty={empty}
       composer={composerElement}
       messages={messages}
-      isTyping={isTyping}
+      isTyping={isTyping && (!live?.current || live.isSending || hasActiveReply(live.current))}
       privateNotices={onOpenPrivateChat && {
         open: onOpenPrivateChat,
         variant: peerId => live?.bots.find(item => item.id === peerId)?.variant,

@@ -207,7 +207,13 @@ export interface Snapshot {
   backgroundRuns?: Array<{ id: string; createdAt: number; jobs: number; assistants: Assistant[] }>;
   systemPermissions?: SystemPermissionCard[];
   harnessCards: HarnessCard[];
-  pendingCards?: Array<{ kind: string; question?: { id: string; question: string; options?: Choice[] }; approval?: Approval }>;
+  pendingCards?: Array<{
+    kind: string;
+    runId?: string;
+    question?: { id: string; runId?: string; question: string; options?: Choice[] };
+    request?: Approval;
+    approval?: Approval;
+  }>;
   approvals: Approval[];
   publicPlans?: TodoPlan[];
   planning?: Planning | null;

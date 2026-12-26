@@ -21,6 +21,7 @@ export interface QuestionField {
 }
 export interface Approval {
   id: string;
+  runId?: string;
   state?: string;
   status?: string;
   method?: string;
@@ -119,7 +120,7 @@ export function approvalMessage(approval: Approval) {
   } };
 }
 
-export interface Planning { id: string; messageId?: string; state: string }
+export interface Planning { id: string; runId?: string; messageId?: string; state: string }
 export interface PlanMessage {
   id: string;
   planProposal?: 'proposed' | 'confirmed';

@@ -7,7 +7,7 @@ import { toolActionTitle } from '../src/live/call-labels'
 import { callDuration, callPhases, callStats, countsText, durationText, outcome, processDuration,
   receiptMetadata, visibleCall } from '../src/live/call-summary'
 import type { Call, Snapshot } from '../src/live/contracts'
-import { timelineCalls, transcript } from '../src/live/projection'
+import { hasActiveReply, timelineCalls, transcript } from '../src/live/projection'
 import { traceText } from '../src/live/trace-text'
 
 const zh = (s: string) => s
@@ -24,6 +24,42 @@ const snapshot = (calls: Call[]): Snapshot => ({
   assistants: [], approvals: [], schedules: [], harnessCards: [], deliveries: [],
 })
 
+describe('reply placeholder for pending decisions', () => {
+  const view = {
+    ...snapshot([]), run: { id: runId, state: 'running', createdAt: 0 },
+    reply: { runId, state: 'running' },
+  }
+  it('does not misreport a waiting Direct reply as thinking while Stop is still available', () => {
+    const waiting = { ...view, run: { ...view.run, state: 'waiting' },
+      approvals: [{ id: 'edit', runId, state: 'pending' }] }
+    expect(hasActiveReply(waiting)).toBe(false)
+    expect(hasActiveReply({ ...waiting, approvals: [] })).toBe(false)
+    expect(hasActiveReply({ ...view, approvals: waiting.approvals })).toBe(false)
+    expect(hasActiveReply({ ...view, approvals: [{ id: 'approved', state: 'approved' }] })).toBe(true)
+    expect(hasActiveReply({ ...view, run: { ...view.run, state: 'cancel_requested' } })).toBe(false)
+    expect(hasActiveReply({ ...waiting, reply: { runId: 'independent', state: 'running' } })).toBe(true)
+    expect(hasActiveReply({ ...waiting, run: { ...view.run, id: 'independent' } })).toBe(true)
+  })
+
+  it('respects each kind of pending input and preserves concrete process events', () => {
+    const active = { ...example('file'), state: 'running' as const, endedAt: undefined }
+    const question: Snapshot = { ...view, calls: [active], harnessCards: [
+      { id: 'prompt', runId, kind: 'question', request: { question: 'Continue?' } },
+    ] }
+    expect(hasActiveReply(question)).toBe(false)
+    expect(transcript(question).some(item => item.processActivity?.entries.length)).toBe(true)
+    expect(hasActiveReply({ ...view, planning: { id: 'plan', state: 'review' } })).toBe(false)
+    expect(hasActiveReply({ ...view, systemPermissions: [
+      { id: 'desktop', runId, kind: 'desktopDriver', count: 1, opened: false, expiresAt: 10 },
+    ] })).toBe(false)
+    expect(hasActiveReply({ ...view, pendingCards: [{ kind: 'approval', request: { id: 'a', runId } }] })).toBe(false)
+    expect(hasActiveReply({ ...view, pendingCards: [{ kind: 'choice', runId: 'other' }] })).toBe(true)
+    expect(hasActiveReply({ ...view, pendingCards: [{ kind: 'question', question: {
+      id: 'q', runId: 'other', question: 'Continue?',
+    } }] })).toBe(true)
+  })
+})
+
 describe('durations and outcomes use host timestamps, scoped to one turn', () => {
   it('reports 12 seconds for a single call, including when chat ordering timestamps are projected', () => {
     const call = { ...example('read'), timelineAt: 100_000 }
@@ -34,6 +70,18 @@ describe('durations and outcomes use host timestamps, scoped to one turn', () =>
       expect(durationText(result.duration?.ms, en)).toBe('12 s')
       expect(result.entries).toMatchObject([{ kind: 'tool', call: { id: 'read', runId, startedAt: 100_000, endedAt: 112_000 } }])
     }
+  })
+
+  it('waits for the owning page before showing a completed historical run retained for context', () => {
+    const source = snapshot([example('first-turn')])
+    const latest = { ...source.messages[0]!, id: 'newer', runId: 'another', sequence: 120 }
+    const partial = { ...source, hasMore: true, messages: [latest] }
+    expect(transcript(partial).map(item => item.id)).toEqual(['newer'])
+    const restored = transcript({ ...partial, messages: [...source.messages, latest] })
+    expect(restored.map(item => item.id)).toEqual(['activity:turn', 'answer', 'newer'])
+    expect(restored[0]?.processActivity?.elapsedSeconds).toBe(12)
+    const live = transcript({ ...partial, run: { id: runId, state: 'running', createdAt: 0 } })
+    expect(live.at(-1)?.processActivity?.running).toBe(true)
   })
 
   it('keeps delegated background work from extending the visible reply clock after a reload', () => {

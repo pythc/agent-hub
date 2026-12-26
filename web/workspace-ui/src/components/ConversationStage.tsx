@@ -603,11 +603,7 @@ export function ConversationStage({
                 );
               })}
 
-              {isTyping && !hasRunningProcess && (
-                <div className="turn-process" style={{ maxWidth: 648 }}>
-                  <span className="process-sheen">正在思考</span>
-                </div>
-              )}
+              {isTyping && !hasRunningProcess && <ThinkingActivityCard entries={[]} running />}
             </motion.div>
           </div>
         )}
