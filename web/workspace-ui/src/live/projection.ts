@@ -7,6 +7,7 @@ import type { PreservedProcessEntry } from '../components/preserved/ThinkingActi
 import type { CheckpointRecord, ContextUsageSnapshot, ModelConnection, ScheduledTaskItem } from '../data/harness';
 import type { Assistant, Attachment, Bootstrap, Call, Checkpoints, Conversation, HarnessCard, Message, Schedule, Snapshot, TeamUsage, Usage } from './contracts';
 import { threadPath } from './api';
+import { processDuration, receiptMetadata } from './call-summary';
 import { imageReplyGroups } from './image-replies';
 
 export const emptyUsage: ContextUsageSnapshot = { model: '', inputTokens: null, cachedInputTokens: null, capacity: 0 };
@@ -35,7 +36,7 @@ export function timelineAssistants(items: readonly Assistant[], team?: readonly 
 export function timelineCalls(calls: Call[] = []): LeadCall[] {
   return calls.flatMap(call => {
     if (call.kind !== 'tool' && call.kind !== 'status') return [];
-    return [{ ...call, kind: call.kind, action: call.action ?? call.target ?? call.trace?.label ?? call.name }];
+    return [{ ...call, ...receiptMetadata(call), kind: call.kind, action: call.action ?? call.target ?? call.trace?.label ?? call.name }];
   });
 }
 
@@ -44,7 +45,8 @@ function toolEntry(call: Call): PreservedProcessEntry {
   return {
     key: call.id, kind: 'tool', actorLabel: workerName, at: call.timelineAt ?? call.startedAt,
     call: { id: call.id, name: call.name, kind: call.kind === 'status' ? 'status' : 'tool',
-      state: call.state === 'running' || call.state === 'completed' ? call.state : 'failed',
+      ...receiptMetadata(call), state: call.state, permission: call.permission, runId: call.runId,
+      startedAt: call.startedAt, endedAt: call.endedAt,
       target: call.target || call.trace?.label, action: call.action, trace: call.trace, workerName, shellCommand: call.shellCommand,
       analysisImages: call.analysisImages?.map(projectAttachment) },
   };
@@ -105,7 +107,7 @@ function cardMessage(card: HarnessCard): ChatMessageItem | undefined {
 export function transcript(snapshot: Snapshot) {
   const calls = new Map<string, Call[]>();
   for (const call of snapshot.calls ?? []) {
-    if (call.kind !== 'tool' && call.kind !== 'status') continue;
+    if (call.kind !== 'tool' && call.kind !== 'status' && call.kind !== 'direct') continue;
     const items = calls.get(call.runId) ?? [];
     items.push(call);
     calls.set(call.runId, items);
@@ -128,7 +130,8 @@ export function transcript(snapshot: Snapshot) {
   const emitted = new Set<string>();
   const appendActivity = (id: string) => {
     if (emitted.has(id)) return;
-    const entries = [...(activity.get(id) ?? []), ...(calls.get(id) ?? []).map(toolEntry)];
+    const recorded = calls.get(id) ?? [];
+    const entries = [...(activity.get(id) ?? []), ...recorded.filter(call => call.kind !== 'direct').map(toolEntry)];
     const images = earlierImages.get(id);
     if (!entries.length && !images?.length) return;
     entries.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
@@ -140,10 +143,12 @@ export function transcript(snapshot: Snapshot) {
       })));
     }
     emitted.add(id);
-    const active = snapshot.run?.id === id && working(snapshot.run.state);
-    const lastActivity = entries.at(-1)?.at ?? 0;
+    const run = snapshot.run?.id === id ? snapshot.run : undefined;
+    const duration = processDuration(recorded, run);
+    const active = duration.scope !== 'foreground' && working(run?.state);
     result.push({ id: 'activity:' + id, role: 'bot', processActivity: {
-      entries, running: active, elapsedSeconds: Math.max(0, Math.round(((active ? Date.now() : lastActivity) - (entries[0]?.at ?? lastActivity)) / 1000)),
+      entries, running: active, duration,
+      elapsedSeconds: duration.ms === undefined ? undefined : Math.round(duration.ms / 1000),
     } });
   };
   const messages = snapshot.messages.filter(value => !value.commentary && !value.opening);

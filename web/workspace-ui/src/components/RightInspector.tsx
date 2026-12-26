@@ -583,6 +583,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               {activeTab === 'branches' && <RoppoCollabTimelineView
                 key={(live?.selected ?? 'demo') + ':' + (round?.id ?? '')}
                 {...(live ? {
+                  conversationId: live.selected,
                   assistants: liveAssistants,
                   rootName: live.current?.conversation.agentName ?? agentDisplayName,
                   calls: liveCalls,

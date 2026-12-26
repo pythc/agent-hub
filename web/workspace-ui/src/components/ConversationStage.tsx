@@ -249,9 +249,11 @@ export function ConversationStage({
                         style={{ width: '100%' }}
                       >
                         <ThinkingActivityCard
+                          conversationId={actions?.fileConversationId}
                           entries={msg.processActivity.entries}
                           running={msg.processActivity.running}
                           elapsedSeconds={msg.processActivity.elapsedSeconds}
+                          duration={msg.processActivity.duration}
                           openReference={actions ? setPreviewRef : undefined}
                           openImage={setImagePreview}
                         />

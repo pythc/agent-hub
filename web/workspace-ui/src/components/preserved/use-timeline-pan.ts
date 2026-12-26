@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 
 type Gesture = { id: number; x: number; y: number; active: boolean };
 
@@ -9,6 +9,7 @@ export function useTimelinePan(
   enabled: boolean
 ) {
   const gesture = useRef<Gesture | null>(null);
+  const dragged = useRef(false);
 
   useEffect(() => {
     const element = track.current;
@@ -39,7 +40,17 @@ export function useTimelinePan(
   };
 
   return {
+    onClickCapture(event: MouseEvent<HTMLDivElement>) {
+      // A drag can end on the very element that started it. Keep keyboard
+      // activation working even when the most recent pointer gesture panned.
+      if (dragged.current && event.detail !== 0) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      dismiss();
+    },
     onPointerDown(event: PointerEvent<HTMLDivElement>) {
+      dragged.current = false;
       if (!enabled || !event.isPrimary || event.button !== 0) return;
       if (event.target instanceof Element && event.target.closest('[role="tooltip"]')) return;
       gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false };
@@ -51,6 +62,7 @@ export function useTimelinePan(
       if (!drag.active) {
         if (Math.abs(dx) < 5 || Math.abs(dx) < Math.abs(event.clientY - drag.y)) return;
         drag.active = true;
+        dragged.current = true;
         const element = event.currentTarget;
         element.setPointerCapture(event.pointerId);
         element.dataset.dragging = '';

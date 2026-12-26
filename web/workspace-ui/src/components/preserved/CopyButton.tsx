@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
+import { useUiText } from '../../live/interfaceText';
 import { AlertCircle, Check, Copy } from 'lucide-react';
 
 export function CopyButton({
   value,
-  label = '复制',
+  label,
   className = 'copy-button',
 }: {
   value: string;
   label?: string;
   className?: string;
 }) {
+  const t = useUiText();
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timer = useRef<number>();
   const attempt = useRef(0);
@@ -34,7 +36,7 @@ export function CopyButton({
     timer.current = window.setTimeout(() => setState('idle'), 1800);
   };
 
-  const caption = state === 'copied' ? '已复制' : state === 'failed' ? '复制失败' : label;
+  const caption = state === 'copied' ? t('已复制') : state === 'failed' ? t('复制失败') : label ?? t('复制');
   const Icon = state === 'copied' ? Check : state === 'failed' ? AlertCircle : Copy;
   return (
     <button

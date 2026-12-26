@@ -19,6 +19,7 @@ export interface InlineChoiceCardData {
 export interface TurnProcessBlock {
   running?: boolean;
   elapsedSeconds?: number;
+  duration?: import('../live/call-summary').ProcessDuration;
   entries: PreservedProcessEntry[];
 }
 

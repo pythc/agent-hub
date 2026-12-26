@@ -2,6 +2,7 @@ import { useConversationHistory } from './useConversationHistory';
 import { useConversationDrafts } from './conversation-drafts';
 import { checkpointSender } from './checkpoint-history';
 import type { CheckpointWorkspace } from './checkpoint-compare';
+import { mergeChatCalls } from './call-history';
 import { messageAttempt, uncertainDelivery, type MessageAttempt } from './message-attempt';
 import { questionCommand, type QuestionCard } from './request-cards';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -104,9 +105,11 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const { value: usage, refresh: refreshUsage } = useContextReading<Usage>(contextPath,
     [rootCall?.id, rootCall?.usageRevision, current?.run?.state].join(':'),
     selectedRow?.backend ?? initialModel?.backend, selectedRow?.model ?? initialModel?.selected?.model);
+  const chatCalls = useMemo(() => current && earlierCalls.length
+    ? mergeChatCalls(current, earlierCalls) : current?.calls ?? [], [current, earlierCalls]);
   const timelineRound = useMemo(() => teamView === 'branches' && current
-    ? collaborationTimeline(current, timelineChoice, earlier, earlierCalls) : undefined,
-    [current, teamView, timelineChoice, earlier, earlierCalls]);
+    ? collaborationTimeline({ ...current, calls: chatCalls }, timelineChoice, earlier) : undefined,
+    [current, teamView, timelineChoice, earlier, chatCalls]);
   const teamRun = timelineRound?.id;
   const teamPath = selected && teamView && (teamView === 'context' || teamRun)
     ? threadPath(selected, '/team-context') + (teamRun ? '?timeline=1&run=' + encodeURIComponent(teamRun) : '') : undefined;
@@ -642,9 +645,13 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     await refresh(target);
   }, [current?.schedules, refresh]);
   const bots = useMemo(() => {
-    const view = current && earlier.length ? { ...current, messages: [...earlier.filter(item => !current.messages.some(last => last.id === item.id)), ...current.messages] } : current;
+    const view = current && earlier.length ? {
+      ...current,
+      messages: [...earlier.filter(item => !current.messages.some(last => last.id === item.id)), ...current.messages],
+      calls: chatCalls,
+    } : current;
     return conversations.map(value => bot(value, view, variants[value.id], primary, startup?.personalization?.preferences?.appearance));
-  }, [conversations, current, earlier, variants, primary, startup?.personalization?.preferences?.appearance]);
+  }, [conversations, current, earlier, chatCalls, variants, primary, startup?.personalization?.preferences?.appearance]);
 
   return {
     roppoRoomsEnabled: startup?.roppoRooms === true, beginDirectorySync,

@@ -17,11 +17,9 @@ export type StageActivity =
   | 'command'
   | 'connector';
 
-export interface AssistantStage {
-  id: string;
-  at: number;
-  activity: StageActivity;
-}
+export type AssistantStage = { id: string; at: number } & (
+  { activity: StageActivity } | { title: string; blocked?: true }
+);
 
 export type PeerKind = 'question' | 'reply' | 'message';
 export type PeerState = 'queued' | 'entering' | 'entered' | 'held' | 'cancelled';
@@ -85,5 +83,9 @@ export interface LeadCall {
   trace?: { kind?: 'read' | 'search' | 'command' | 'website' | 'edit'; label?: string };
   startedAt: number;
   endedAt?: number;
-  state: 'running' | 'completed' | 'failed';
+  reported?: true;
+  nativeBatch?: import('../../../../../src/chat-insight-contract.ts').CallDetail['nativeBatch'];
+  webBatch?: { items: Array<{ status: 'completed' | 'failed' | 'skipped' }> };
+  state: 'running' | 'completed' | 'failed' | 'interrupted';
+  permission?: 'pending' | 'denied' | 'uncertain' | 'cancelled';
 }
