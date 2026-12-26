@@ -34,6 +34,21 @@ function action(point: CheckpointRecord) {
   return '';
 }
 
+function latestRow(rail: HTMLDivElement) {
+  return rail.lastElementChild?.querySelector<HTMLButtonElement>('button[data-checkpoint]');
+}
+
+// The last checkpoint can have many child links below it. Scroll to the
+// checkpoint and its first two destinations while keeping the parent visible.
+function revealPoint(rail: HTMLDivElement, row: HTMLButtonElement) {
+  const box = rail.getBoundingClientRect(), focus = row.getBoundingClientRect();
+  const first = row.nextElementSibling;
+  const end = (first?.nextElementSibling ?? first)?.getBoundingClientRect().bottom ?? focus.bottom;
+  const bottom = Math.min(end, focus.top + box.height);
+  if (focus.top < box.top) rail.scrollTop -= box.top - focus.top;
+  else if (bottom > box.bottom) rail.scrollTop += bottom - box.bottom;
+}
+
 function focusPoint(event: KeyboardEvent<HTMLDivElement>) {
   if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
   const key = event.key;
@@ -92,8 +107,15 @@ export function RoppoCheckpointsView({ target, onForkFromCheckpoint, onSelectAss
   const active = visible.find(item => item.id === selectedId) ?? (older ? visible[0] : visible.at(-1));
   const canVisitSource = origin && !origin.sourceDeleted && live?.bots.some(bot => bot.id === origin.conversation);
   const follow = !scrolledUp && !selectedId && !anchored && !older && !showOrigin && !busy && !comparing && !needle && filter === '全部';
-  const showLatest = changed || !inherited && (older || anchored || scrolledUp || !!problem?.cursor.through || !!problem?.cursor.before);
+  const showLatest = changed || !inherited && (older || anchored || (scrolledUp && !!page?.before)
+    || !!problem?.cursor.through || !!problem?.cursor.before);
+  // Short histories have no paging strip. Do not insert a new row under
+  // someone's finger when they scroll away from the end.
+  const jumpInToolbar = scrolledUp && !inherited && !showLatest;
+  const toolbarLabel = t(jumpInToolbar ? '回到最新' : '刷新检查点');
   const reset = () => {
+    const last = rail.current && latestRow(rail.current);
+    if (rail.current && last) revealPoint(rail.current, last);
     setNeedle(''); setFilter('全部'); setSelectedId(''); setOlder(false);
     setShowOrigin(false); setComparing(false); setScrolledUp(false);
   };
@@ -107,14 +129,10 @@ export function RoppoCheckpointsView({ target, onForkFromCheckpoint, onSelectAss
     if (comparing) return;
     const container = rail.current, row = selectedRow.current;
     if (!container || !row) return;
+    let pinned = container.scrollTop;
     const reveal = () => {
-      const box = container.getBoundingClientRect(), focus = row.getBoundingClientRect();
-      // Reveal sibling destinations on a jump, with the parent row always in view.
-      const first = row.nextElementSibling;
-      const end = (first?.nextElementSibling ?? first)?.getBoundingClientRect().bottom ?? focus.bottom;
-      const bottom = Math.min(end, focus.top + box.height);
-      if (focus.top < box.top) container.scrollTop -= box.top - focus.top;
-      else if (bottom > box.bottom) container.scrollTop += bottom - box.bottom;
+      revealPoint(container, row);
+      pinned = container.scrollTop;
     };
     reveal();
     // Scope and file options arrive after the selected row. Keep that row in
@@ -122,14 +140,17 @@ export function RoppoCheckpointsView({ target, onForkFromCheckpoint, onSelectAss
     const observer = new ResizeObserver(reveal);
     observer.observe(container);
     const stop = () => observer.disconnect();
+    const unpin = () => { if (Math.abs(container.scrollTop - pinned) > 1) stop(); };
+    container.addEventListener('scroll', unpin, { passive: true });
     container.addEventListener('wheel', stop, { passive: true });
     container.addEventListener('touchmove', stop, { passive: true });
     return () => {
       stop();
+      container.removeEventListener('scroll', unpin);
       container.removeEventListener('wheel', stop);
       container.removeEventListener('touchmove', stop);
     };
-  }, [active?.id, active?.branches?.length, comparing, inherited]);
+  }, [active?.id, active?.branches?.length, visible.length, comparing, inherited]);
   const latest = () => { reset(); void load(); };
   const earlier = async () => {
     if (page?.before && await load({ before: page.before })) {
@@ -167,14 +188,14 @@ export function RoppoCheckpointsView({ target, onForkFromCheckpoint, onSelectAss
       {inherited && origin && <p className="cp-inherited">
         {t(origin.truncated ? '较早的继承记录已截断。这些记录仅供参考。' : '这些记录来自分叉前，仅供参考。')}
         {origin.fileSelection && (origin.fileSelection.count == null ? t('文件来自所选快照。')
-          : t('已在副本中恢复 {n} 个文件。').replace('{n}', String(origin.fileSelection.count)))}
+          : t('已在副本中应用 {n} 项文件改动。').replace('{n}', String(origin.fileSelection.count)))}
         {origin.sourceDeleted && t('来源会话已删除。')}
       </p>}
       {!!records.length && <div className="cp-toolbar">
         <label className="cp-search">
           <Search size={14} />
           <input type="search" disabled={busy} value={needle} onChange={event => setNeedle(event.target.value)}
-            aria-label={t('搜索已载入的记录')} placeholder={t('搜索已载入的记录')} />
+            aria-label={t('搜索已载入的记录')} placeholder={t('搜索已载入记录')} />
         </label>
         <span className="cp-count" aria-live="polite">{visible.length === records.length ? visible.length : visible.length + ' / ' + records.length}</span>
         <label className="cp-filter">
@@ -185,8 +206,9 @@ export function RoppoCheckpointsView({ target, onForkFromCheckpoint, onSelectAss
           </select>
         </label>
         <button type="button" className="cp-action" disabled={!!loading || busy}
-          aria-label={t('刷新检查点')} title={t('刷新检查点')} onClick={refresh}>
-          <RefreshCw size={14} className={loading ? 'cp-loading' : undefined} />
+          aria-label={toolbarLabel} title={toolbarLabel} onClick={refresh}>
+          {jumpInToolbar && !loading ? <ArrowDownToLine size={14} /> :
+            <RefreshCw size={14} className={loading ? 'cp-loading' : undefined} />}
         </button>
       </div>}
       {(!inherited && page?.before || showLatest) && <div className="cp-paging">
@@ -211,7 +233,8 @@ export function RoppoCheckpointsView({ target, onForkFromCheckpoint, onSelectAss
       {!!visible.length && <div className="cp-rail clean-scroll" role="group" aria-label={t('检查点记录')}
         aria-keyshortcuts="ArrowUp ArrowDown Home End" ref={rail} onKeyDown={focusPoint} onScroll={event => {
           const el = event.currentTarget;
-          setScrolledUp(el.scrollHeight - el.clientHeight - el.scrollTop > 48);
+          const last = latestRow(el)?.getBoundingClientRect(), box = el.getBoundingClientRect();
+          setScrolledUp(!!last && (last.bottom > box.bottom + 24 || last.top < box.top - 24));
         }}>
         {visible.map((point, index) => {
           const selected = point.id === active?.id;

@@ -40,6 +40,8 @@ export function CheckpointDetail({ point, conversation, readOnly }: {
   const openEvidence = useOpenEvidence();
   const status = toolStatus(point);
   const receipt = point.tool?.receipt;
+  const duration = checkpointDuration(point.duration);
+  const canOpenCall = !readOnly && point.id.startsWith('t:');
   const links = readOnly ? [] : point.links ?? [];
   const linked = new Set(links.map(file => file.name));
   const text = point.files?.join(', ') === point.text || point.text === point.tool?.name ? '' : point.text;
@@ -51,18 +53,21 @@ export function CheckpointDetail({ point, conversation, readOnly }: {
     </div>
     {point.tool && <div className="cp-call">
       <span data-tone={tone(status)}>{status && t(status)}</span>
-      <span>{checkpointDuration(point.duration)}</span>
+      {duration && <span>{duration}</span>}
       {receipt && receipt.kind !== 'shell' && Number.isFinite(receipt.count) && <span>
         {t(receipt.kind === 'files' ? '{n} 个文件' : receipt.kind === 'matches' ? '{n} 条匹配' : '{n} 字节')
           .replace('{n}', receipt.count.toLocaleString())}
       </span>}
       <code dir="auto">{point.tool.name}</code>
-      {!readOnly && point.id.startsWith('t:') && <button className="cp-action" type="button"
-        onClick={() => openCall({ conversationId: conversation, callId: point.id.slice(2) })}>
-        {t('查看调用')} <ArrowUpRight size={12} />
-      </button>}
+      {(text || canOpenCall) && <div className="cp-call-link">
+        {text && <span dir="auto">{text}</span>}
+        {canOpenCall && <button className="cp-action" type="button"
+          onClick={() => openCall({ conversationId: conversation, callId: point.id.slice(2) })}>
+          {t('查看调用')} <ArrowUpRight size={12} />
+        </button>}
+      </div>}
     </div>}
-    {text && <p className="cp-text" dir="auto">{text}</p>}
+    {!point.tool && text && <p className="cp-text" dir="auto">{text}</p>}
     {links.map(file => {
       const name = <span dir="auto">{file.name}</span>;
       if (file.kind === 'attachment') return <a key={file.id} className="cp-file"
@@ -120,7 +125,7 @@ export function ForkScope({ conversation, point, onFork, selectBranch, expanded,
       <div className="cp-scope" role="status">
         {preview ? <>
           <span data-tone={preview.truncated ? 'warning' : undefined}>{history}</span>
-          <span> · {files}</span>
+          <span className="cp-workspace-scope"><span> · </span>{files}</span>
           <p>{t('原会话保留，已执行的外部操作不变。')}</p>
         </> : <span>{t('正在确认继承范围…')}</span>}
       </div>

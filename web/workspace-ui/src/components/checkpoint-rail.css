@@ -47,10 +47,15 @@
   color: var(--cp-muted);
   white-space: nowrap;
 }
-.cp-action:enabled:hover, .cp-filter:hover, .cp-file:hover, .cp-row:enabled:hover, .cp-branch:enabled:hover {
-  background: var(--cp-hover);
+@media (hover: hover) and (pointer: fine) {
+  .cp-action:enabled:hover, .cp-filter:hover, .cp-file:hover, .cp-branch:enabled:hover {
+    background: var(--cp-hover);
+  }
+  .cp-row:enabled:hover:not([aria-current]) { background: color-mix(in srgb, var(--cp-hover) 60%, transparent); }
+  .cp-action:enabled:hover, .cp-filter:hover { color: var(--text-primary); }
+  .cp-primary:enabled:hover { opacity: .88; }
 }
-.cp-action:enabled:hover, .cp-filter:hover { color: var(--text-primary); }
+.cp-row:enabled:active, .cp-branch:enabled:active, .cp-action:enabled:active { background: var(--cp-hover); }
 .cp-toolbar {
   gap: 4px;
   padding-bottom: 7px;
@@ -176,6 +181,7 @@
 .cp-caption time, .cp-call button { margin-inline-start: auto; }
 .cp-call { flex-wrap: wrap; margin-top: 4px; color: var(--cp-muted); }
 .cp-call code { font-family: ui-monospace, monospace; font-size: .94em; }
+.cp-call-link { display: flex; align-items: center; gap: 8px; flex: 1 auto; max-width: 100%; color: var(--text-primary); }
 .cp-text { margin-top: 6px; white-space: pre-wrap; }
 .cp-file { display: flex; width: 100%; padding: 0 5px; text-decoration: none; margin-top: 5px; }
 .cp-file > span:first-of-type { flex: 1; }
@@ -194,7 +200,6 @@
   background: var(--roppo-active, #19191b);
   transition: transform .14s var(--cp-ease), opacity .14s var(--cp-ease);
 }
-.cp-primary:enabled:hover { opacity: .88; }
 .cp-primary:enabled:active { transform: scale(.975); }
 .cp-primary:disabled { opacity: .5; }
 .cp-loading { animation: cp-rotate 1s linear infinite; }
@@ -206,11 +211,22 @@
   .cp-row, .cp-branch { gap: 6px; padding-inline-end: 5px; }
   .cp-row .cp-duration { display: none; }
   .cp-call code { max-width: 44%; }
+  .cp-inherited, .cp-scope { text-wrap: balance; }
 }
 @container (max-width: 328px) {
   .cp-count { display: none; }
-  .cp-origin { flex-wrap: wrap; }
+  .cp-origin > :first-child:not(:only-child) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0;
+    white-space: nowrap;
+  }
+  .cp-origin > :first-child:not(:only-child) svg { grid-row: span 2; }
   .cp-paging { flex-wrap: wrap; gap: 1px; }
+}
+@container (max-width: 285px) {
+  .cp-workspace-scope { display: block; }
+  .cp-workspace-scope > span { display: none; }
 }
 @media (pointer: coarse) {
   .rp-checkpoints { --cp-height: 44px; }
