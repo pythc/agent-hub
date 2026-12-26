@@ -90,6 +90,7 @@ export function transcript(host: Runtime, link: SharedSessions, id: string, befo
     }
     messages.unshift({
       sequence: m.sequence, runId: m.runId, role: m.role, at: m.createdAt, text,
+      ...(m.role === 'user' && m.remotePeer && { remotePeer: true as const }),
       status: m.status ?? 'complete', ...(text.length < m.text.length && { truncated: true }),
     })
   }

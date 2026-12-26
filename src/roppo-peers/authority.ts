@@ -48,7 +48,9 @@ export class PeerAuthority {
 export function effective<T extends PeerDevice | PeerGrant>(row: T, valid: boolean): T {
   if (row.state === 'revoked' || row.state === 'denied' || row.state === 'expired') return row
   if (!valid) return { ...row, state: 'unavailable', verification: undefined }
-  const expires = row.state === 'active' ? row.expiresAt : row.connectBy
+  // The controller may have been offline while the target approved the claim.
+  // Only the target can declare a pending claim expired at connectBy.
+  const expires = row.state === 'active' || 'route' in row ? row.expiresAt : row.connectBy
   return expires > Date.now() ? row : { ...row, state: 'expired', verification: undefined }
 }
 export function assertActive(row: PeerDevice | PeerGrant) {

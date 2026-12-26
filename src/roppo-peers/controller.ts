@@ -153,6 +153,7 @@ export class PeerController {
     const fresh = this.get(row.owner, row.device.id)
     if (fresh?.generation !== row.generation) return
     const state = signed ? ended(code) : undefined
+    if (!state && !['peer_offline', 'peer_unverified', 'peer_network_disabled', 'peer_route_changed', 'peer_device_unavailable'].includes(code)) return
     if (fresh.device.issue === code && (!state || state === fresh.device.state)) return
     fresh.device = { ...fresh.device, issue: code, ...(state && { state, verification: undefined }) }
     this.put(fresh, state ? 'end' : undefined)
@@ -203,6 +204,7 @@ export class PeerController {
     const device = validate()
     if (device.state !== 'active' && device.state !== 'pending')
       return { peer: device, conversations: [], unavailable: 0 }
+    requirePeer(this.authority.existing(owner) === row.binding, 'peer_unavailable')
     let pending: PeerReceipt | undefined
     if (command.action === 'send' || command.action === 'stop') {
       requirePeer(device.scopes[command.action], 'peer_scope')

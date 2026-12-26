@@ -921,6 +921,10 @@ export class ChatSessions {
     if(!run||run.cancelRequested||run.cancelled||run.feedback)return
     const conversation=this.host.store.get<Conversation>('chat-conversation',run.conversationId)
     if(!conversation||this.host.memory.cleanup.blocked('chat-conversation',conversation.id,conversation))return
+    if(run.remotePeer){
+      if(agentId||ticketId||run.directApprovalMode!=='ask'||!this.currentPermissionEpoch(conversation.owner,run.permissionEpoch))return
+      try{this.host.peers.admit(conversation,run.remotePeer)}catch{return}
+    }
     return {conversationId:conversation.id,runId:run.id,triggerId,ticketId,agentId,workerId:dest?.worker.id??this.router(triggerId).id,
       mode:this.permissionMode(conversation.owner,run)}
   }

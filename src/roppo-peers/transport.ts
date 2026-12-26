@@ -57,7 +57,12 @@ function post(agent: Agent, target: PeerTarget, body: Packet, signal: AbortSigna
   })
 }
 
-export function peerRoute(host: Runtime, owner: string, route: PeerRoute) {
+type TransportHost = {
+  config: { work: { network: boolean } }
+  devices: Pick<Runtime['devices'], 'active' | 'bind'>
+}
+
+export function peerRoute(host: TransportHost, owner: string, route: PeerRoute) {
   requirePeer(host.config.work.network, 'peer_network_disabled')
   if ('localPort' in route) return { revision: stableDigest(route) }
   const device = host.devices.active(owner).find(d => d.id === route.deviceId && !d.checkOnly)
@@ -73,7 +78,7 @@ export interface PeerConnection {
 }
 
 export async function exchange(
-  host: Runtime, connection: PeerConnection, me: InstanceIdentity, payload: PeerPayload,
+  host: TransportHost, connection: PeerConnection, me: InstanceIdentity, payload: PeerPayload,
   cancel: AbortSignal, beforeDispatch: () => void,
 ) {
   const { owner, target, route } = connection

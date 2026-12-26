@@ -122,6 +122,11 @@ export async function restoreState(config:Config,directory:string){
        UNION ALL SELECT 'direct-job',id,state FROM jobs WHERE kind='direct' ORDER BY 1,2`).all()
      if(JSON.stringify(directState(live))!==JSON.stringify(directState(old)))throw Error('Direct Chat sessions, grants or execution receipts advanced after backup; reconcile before restore')
     }
+    // Both accepted and uncertain remote writes can already have changed the other host.
+    for(const row of live.prepare("SELECT id,body FROM records WHERE kind='roppo-peer-receipt' AND json_extract(body,'$.receipt.state')!='rejected'").all()){
+      const saved=old.prepare("SELECT body FROM records WHERE kind='roppo-peer-receipt' AND id=?").get(String(row.id))
+      if(saved?.body!==row.body)throw Error('Remote Chat receipts advanced after backup; reconcile before restore')
+    }
     // A restored host must still recognize every delivered shell call, including
     // aliases received while its original command was pending or in progress.
     const shellCalls=(db:DatabaseSync)=>db.prepare(`SELECT c.id,c.body,json_extract(p.body,'$.phase') AS phase,

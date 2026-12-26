@@ -793,6 +793,13 @@ export class DirectHarness {
       try {
         this.context(id)
       } catch {
+        const run = this.host.store.get<ChatRun>('chat-run', id)
+        if (run?.remotePeer && !active.controller.signal.aborted && !run.cancelRequested) {
+          // Revoke only this inbound run. Use the ordinary cancel path so the
+          // operator's next local message will not depend on a lost remote turn.
+          const c = this.host.store.get<ChatConversation>('chat-conversation', run.conversationId)
+          if (c) void this.host.chat.cancel(c.id, c.owner, id).catch(() => { /* also abort below */ })
+        }
         active.controller.abort(Error('Conversation authorization changed'))
       }
     }

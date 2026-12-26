@@ -92,7 +92,8 @@ export const peerTranscript = z.strictObject({
   messages: z.array(z.strictObject({
     sequence: at, runId, role: z.enum(['user','assistant']), at, text: z.string().max(12_000),
     status: z.enum(['complete','streaming','interrupted','failed']), truncated: z.boolean().optional(),
-  })).max(24),
+    remotePeer: z.literal(true).optional(),
+  }).refine(message => !message.remotePeer || message.role === 'user')).max(24),
   before: z.number().int().positive().optional(),
 })
 export type PeerTranscript = z.infer<typeof peerTranscript>
