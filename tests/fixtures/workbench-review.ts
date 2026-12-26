@@ -1,0 +1,206 @@
+/**
+ * Loopback-only workbench fixture with the real API adapter, tool dispatcher, approvals,
+ * file edits, immutable deliveries and SQLite host. No model credentials are required.
+ * Run npm run build:workspace first, then node --import tsx tests/fixtures/workbench-review.ts.
+ * The private directory must be fresh. Pass it to tests/browser/workbench-review.py.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { dirname, join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { parseArgs } from 'node:util'
+import type { HarnessTurnAudit } from '../../src/backends/harness-turn-store.ts'
+import { configSchema } from '../../src/config.ts'
+import { fileDigest } from '../../src/direct-files.ts'
+import { Runtime } from '../../src/runtime.ts'
+import { serve } from '../../src/server.ts'
+
+const { values, positionals } = parseArgs({
+  options: { help: { type: 'boolean' }, peers: { type: 'boolean' } },
+  allowPositionals: true,
+})
+if (values.help) {
+  console.log('node --import tsx tests/fixtures/workbench-review.ts [--peers] [fresh-private-directory]')
+  console.log('Use --peers only to exercise pairing between two local fixtures with work.network enabled.')
+  process.exit(0)
+}
+assert(positionals.length <= 1, 'Expected one optional private directory')
+const requested = positionals[0] && resolve(positionals[0])
+mkdirSync(requested ? dirname(requested) : '.local', { recursive: true, mode: 0o700 })
+if (requested) mkdirSync(requested, { mode: 0o700 })
+const root = realpathSync(requested || mkdtempSync('.local/workbench-review-'))
+const workspace = join(root, 'workspace')
+mkdirSync(workspace)
+const initial = Array.from({length:60}, (_, i) => 'line-' + (i + 1) + '\n').join('')
+const first = initial.replace('line-3\n', 'REVISION-A\n')
+const second = first.replace('line-10\n', 'REVISION-B\n').replace('line-50\n', 'REVISION-C\n')
+writeFileSync(join(workspace, 'notes.md'), initial)
+writeFileSync(join(workspace, 'checklist.md'), 'Review edits and verify each delivery.\n')
+
+function call(id: string, name: string, args: unknown) {
+  return { id, type: 'function', function: { name, arguments: JSON.stringify(args) } }
+}
+const read = (id:string, path:string) => call(id, 'direct_read', { path })
+const patch = (id:string, old:string, changes:[number,string][]) => call(id, 'file_patch', {
+  path: 'notes.md', revision: fileDigest(old),
+  edits: changes.map(([line, replacement]) => ({ oldText:'line-'+line+'\n', newText:replacement+'\n' })),
+})
+const deliver = (id:string) => call(id, 'direct_deliver', { path:'notes.md' })
+const review = [
+  [read('read-first', 'checklist.md'), read('read-missing', 'missing.md'), read('read-again', 'checklist.md')],
+  [patch('edit-a', initial, [[3, 'REVISION-A']])],
+  [deliver('deliver-a')],
+  [patch('edit-bc', first, [[10, 'REVISION-B'], [50, 'REVISION-C']])],
+  [deliver('deliver-bc')],
+  '已交付两版 notes.md。未找到 missing.md，请确认文件名。',
+]
+let replies: (ReturnType<typeof call>[] | string)[] = []
+let count = 0
+const model = createServer(async (req, res) => {
+  res.setHeader('Content-Type', 'application/json')
+  if (req.method === 'GET' && req.url === '/v1/models') {
+    res.end(JSON.stringify({ data:[{id:'workbench-fixture'}] }))
+    return
+  }
+  if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
+    res.writeHead(404).end()
+    return
+  }
+  // No generic model behavior, external APIs or arbitrary user-issued tools.
+  for await (const _ of req) { /* discard prompt */ }
+  const response = replies.shift() ?? '已收到本地演示消息。'
+  const calling = typeof response !== 'string'
+  const message = calling
+    ? { role:'assistant', content:null, tool_calls:response }
+    : { role:'assistant', content:response }
+  const input = 2400 + (++count * 115)
+  res.end(JSON.stringify({
+    choices:[{ finish_reason:calling ? 'tool_calls' : 'stop', message }],
+    usage:{prompt_tokens:input, completion_tokens:34, total_tokens:input+34, prompt_tokens_details:{cached_tokens:1500}},
+  }))
+})
+await new Promise<void>((ready, reject) => {
+  model.once('error', reject)
+  model.listen(0, '127.0.0.1', ready)
+})
+const address = model.address()
+assert(address && typeof address === 'object')
+const config = configSchema.parse({
+  stateDir:join(root,'state'), port:0,
+  backends:{fixture:{kind:'openai-chat',baseUrl:'http://127.0.0.1:'+address.port+'/v1',model:'workbench-fixture'}},
+  work:{sandboxDriver:'disabled',network:values.peers === true},
+  execution:{backend:'fixture',router:{mode:'assessment'},workers:[]},
+  sources:[{id:'local',kind:'local',cwd:workspace,allowedActors:['operator'],workspace:{mode:'source'}}],
+})
+const runtime = new Runtime(config)
+const host = await serve(runtime, {clientHome:join(root,'client-home')})
+async function stop() {
+  host.server.closeAllConnections()
+  await host.shutdown()
+  model.closeAllConnections()
+  await new Promise<void>(resolve => model.close(() => resolve()))
+}
+process.once('SIGTERM', stop)
+process.once('SIGINT', stop)
+
+async function seed() {
+  const {url} = host
+  const authorization = 'Bearer '+readFileSync(host.tokenPath,'utf8').trim()
+  const setup = await fetch(url+'/account/setup', {
+    method:'POST', headers:{authorization,origin:url,'content-type':'application/json'},
+    body:JSON.stringify({username:'workbench-review',displayName:'工作台验证',password:randomUUID(),remember:false}),
+  })
+  assert.equal(setup.status, 201)
+  const cookie = setup.headers.get('set-cookie')!.split(';')[0]!
+  const identity = await (await fetch(url+'/api/chat/readiness',{headers:{cookie}})).json() as {user:{id:string}}
+  const owner = identity.user.id
+  const create = () => runtime.chat.create(owner,{cwd:workspace,sourceId:'local'},'direct').id
+  const send = (id:string,text:string) => runtime.chat.send(id,owner,{text,clientMessageId:randomUUID()}).runId
+  const pending = (id:string) => runtime.permissions.forChat(id).filter(p=>p.phase==='pending')
+  const direct = create()
+  replies = [...review]
+  const run = send(direct,'核对清单并交付两版记录')
+  const started = Date.now()
+  let accepted = 0
+  while (true) {
+    const job = runtime.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:'+run)
+    if (job?.state === 'done') break
+    assert(job && ['pending','running','background','blocked'].includes(String(job.state)),String(job?.error))
+    assert(Date.now()-started < 60000,'The workbench fixture did not finish its scripted edit')
+    for (const item of pending(direct)) {
+      assert.equal(item.actor.runId,run)
+      assert.equal(item.tool,'file_patch')
+      assert.equal(item.facts.path,'notes.md')
+      assert.equal(item.facts.revision,fileDigest(accepted ? first : initial))
+      assert(accepted < 2)
+      runtime.chat.answerApproval(direct,owner,item.id,'accept')
+      accepted++
+    }
+    await delay(30)
+  }
+  assert.equal(accepted,2)
+  const checkpoints = runtime.chat.checkpoints(direct,owner).records
+  const reads = checkpoints.filter(c=>c.tool?.name==='direct_read')
+  assert.deepEqual(reads.map(c=>c.tool?.state).sort(),['completed','completed','failed'])
+  const snapshot = runtime.chat.view(direct,owner)
+  const timing = runtime.store.list<{turns:{harnessAudit?:HarnessTurnAudit}[]}>('backend-thread')
+    .flatMap(thread=>thread.turns.flatMap(turn=>turn.harnessAudit?.toolTimings??[]))
+  assert.deepEqual(timing.map(t=>t.callId), review.flatMap(batch=>typeof batch==='string' ? [] : batch.map(c=>c.id)))
+  const edits = snapshot.messages.flatMap(m=>m.fileChanges??[])
+  assert.equal(edits.length,2)
+  assert.match(runtime.chat.workerPatch(direct,owner,edits[0]!.id!).text,/\+REVISION-A/)
+  assert.match(runtime.chat.workerPatch(direct,owner,edits[1]!.id!).text,/\+REVISION-B[\s\S]+@@[\s\S]+\+REVISION-C/)
+  const files = snapshot.messages.flatMap(m=>m.deliveries??[])
+  assert.equal(files.length,2)
+  assert.deepEqual(files.map(f=>Buffer.from(runtime.chat.delivery(direct,owner,f.id).bytes).toString()),[first,second])
+  assert.equal(readFileSync(join(workspace,'notes.md'),'utf8'), initial)
+  assert.equal(readFileSync(join(await runtime.chat.prepareWorkbench(direct,owner),'notes.md'),'utf8'), second)
+
+  // Synthetic tied timestamps exercise paging without running 136 additional turns.
+  const history = create(), at = Date.now()-300000
+  runtime.store.atomic(()=>{
+    for(let seq=1;seq<=136;seq++){
+      const id='review-point-'+seq
+      runtime.store.put('chat-message',id,{id,sequence:seq,conversationId:history,runId:'history',createdAt:at,
+        text:'归档记录 '+String(seq).padStart(3,'0'),role:'user',status:'complete'})
+    }
+  })
+  runtime.chat.update(history,owner,{title:'长会话检查点'})
+
+  // The command runner normally disables rename detection. Keep uncommon Git formats
+  // and a write/revert pair on their own clearly labelled synthetic conversation.
+  const edges = create()
+  const example = send(edges,'补丁格式示例')
+  const until = Date.now()+20000
+  while(runtime.chat.view(edges,owner).run?.state!=='completed') {
+    assert(Date.now()<until,'Could not create the example conversation')
+    await delay(40)
+  }
+  const record = (id:string, raw:string) => runtime.chat.recordWorkerPatch('direct:'+example,id,raw)
+  const header = 'diff --git a/revert.txt b/revert.txt\n--- a/revert.txt\n+++ b/revert.txt\n@@ -1 +1 @@\n'
+  record('add', header+'-before\n+after\n')
+  record('undo', header+'-after\n+before\n')
+  record('unusual', [
+    'diff --git a/old.md b/renamed.md','similarity index 100%','rename from old.md','rename to renamed.md',
+    'diff --git a/pixel.png b/pixel.png','Binary files a/pixel.png and b/pixel.png differ',
+    'diff --git a/long.ts b/long.ts','--- a/long.ts','+++ b/long.ts','@@ -1 +1 @@',
+    '-old','+'+'x'.repeat(600)+'END-OF-LONG-LINE','\\ No newline at end of file','',
+  ].join('\n'))
+
+  const approval = create()
+  replies = [[patch('pending',initial,[[3,'REVIEW-PENDING']])]]
+  send(approval,'复核待批准的记录')
+  const deadline = Date.now()+20000
+  while(!pending(approval).length){
+    assert(Date.now()<deadline,'Expected a second conversation with a pending review')
+    await delay(40)
+  }
+  writeFileSync(join(root,'fixture.json'),JSON.stringify({url,cookie,direct,run,history,approval,edges}),{mode:0o600})
+  console.log('Ready',root)
+}
+try { await seed() } catch(error) {
+  await stop()
+  throw error
+}
