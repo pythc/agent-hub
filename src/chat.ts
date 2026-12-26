@@ -925,7 +925,7 @@ export class ChatSessions {
     if(!conversation||this.host.memory.cleanup.blocked('chat-conversation',conversation.id,conversation))return
     if(run.remotePeer){
       if(agentId||ticketId||run.directApprovalMode!=='ask'||!this.currentPermissionEpoch(conversation.owner,run.permissionEpoch))return
-      try{this.host.peers.admit(conversation,run.remotePeer)}catch{return}
+      try{if(!this.host.peers.admit(conversation,run.remotePeer).workspace)return}catch{return}
     }
     return {conversationId:conversation.id,runId:run.id,triggerId,ticketId,agentId,workerId:dest?.worker.id??this.router(triggerId).id,
       mode:this.permissionMode(conversation.owner,run)}
@@ -1152,6 +1152,7 @@ export class ChatSessions {
       JOIN records u ON u.kind='chat-message' AND u.id='user:'||json_extract(m.body,'$.runId')
       WHERE m.kind='chat-message' AND json_extract(m.body,'$.conversationId')=?
       AND json_extract(u.body,'$.sequence')>=? AND json_extract(u.body,'$.sequence')<?
+      AND json_extract(u.body,'$.remotePeer') IS NULL
       AND (json_extract(m.body,'$.role')='user' OR (m.id LIKE 'reply:%'
         AND json_extract(m.body,'$.status')='complete' AND json_extract(m.body,'$.commentary') IS NULL))
       ORDER BY json_extract(m.body,'$.sequence') DESC LIMIT 16`).all(conversation.id,conversation.modelHistoryStart??0,user.sequence)

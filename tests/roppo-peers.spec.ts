@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { backupState, restoreState } from '../src/backup.ts'
+import { ChatError } from '../src/chat-errors.ts'
 import { configSchema } from '../src/config.ts'
 import type { ModelRequest } from '../src/model.ts'
 import { Runtime } from '../src/runtime.ts'
@@ -18,14 +20,14 @@ afterEach(async () => {
   for (const fn of cleanup.splice(0).reverse()) await fn()
 })
 
-async function fixture() {
+async function fixture(router: 'assessment' | 'host' = 'assessment') {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'roppo-peers-')))
   const cwd = join(root, 'project')
   mkdirSync(cwd)
   cleanup.push(() => rmSync(root, { recursive: true, force: true }))
   const config = configSchema.parse({
     stateDir: join(root, 'state'), port: 0,
-    execution: { router: { mode: 'assessment' }, workers: [] },
+    execution: { router: { mode: router }, workers: router === 'host' ? [{ id: 'builder', backend: 'codex' }] : [] },
     work: { sandboxDriver: 'disabled', network: true },
     sources: [{
       id: 'local', kind: 'local', cwd, allowedActors: ['operator'], sandbox: 'workspace-write',
@@ -50,7 +52,7 @@ async function fixture() {
   async function request(route: string, body?: unknown, headers: Record<string, string> = {}) {
     const res = await fetch(host.url + route, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { cookie, origin: host.url, 'content-type': 'application/json', ...headers },
+      headers: { cookie, origin: host.url, connection: 'close', 'content-type': 'application/json', ...headers },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     })
     return {
@@ -152,6 +154,8 @@ it('pairs two registered runtimes, confirms on the target and keeps control limi
   expect(model.input).toContain(send.text)
   expect(model.input).not.toContain('私密历史')
   const page = await a.command(read)
+  expect(page.messages[0].remotePeer).toBe(true)
+  expect(page.messages[1].remotePeer).toBeUndefined()
   expect(page.run).toMatchObject({ id: receipt.runId, state: 'completed' })
   expect(page.messages.map((m: any) => m.text)).toEqual(['[Remote operator · 笔记本 A]\n' + send.text, '已收到，正在本机处理。'])
   expect(b.schema()).toBe(REMOTE_CHAT_DB_SCHEMA)
@@ -247,3 +251,304 @@ it('offers a paired assistant only in foreground local runs, requires per-send c
   expect(b.calls.at(-1)?.input).toContain(remote.text)
   expect(permission()).toMatchObject({ phase:'complete', receipt:{ success:true } })
 }, 60_000)
+
+it('confines opt-in file tools to the managed project and requires a fresh local approval for each patch', async () => {
+  const a = await fixture(), b = await fixture()
+  writeFileSync(join(b.cwd, 'hello.txt'), 'before\n')
+  const conversation = b.create(true)
+  const { id } = await pair(a, b, [conversation], { send: true, workspace: true })
+  const send = { action: 'send', id, conversation, operationId: randomUUID(), text: '请更新 hello.txt' }
+  const denials: boolean[] = []
+  let edited = false
+  b.model(async req => {
+    const invoke = (name: string, args: object) => req.onTool!(name, args, randomUUID())
+    for (const [name, args] of [
+      ['workspace_shell', { command: 'false' }], ['direct_delegate', {}], ['roppo_manage', {}],
+      ['direct_read', { path: join(b.cwd, 'hello.txt') }], ['direct_list', { directory: '..' }],
+      ['direct_search', { query: 'before', paths: ['../hello.txt'] }], ['direct_read', { path: '.env' }],
+      ['file_patch', { path: join(b.root, 'escape.txt'), revision: 'new', edits: [{ oldText: '', newText: 'bad' }] }],
+    ] as const) denials.push(!(await invoke(name, args)).success)
+    const view = await invoke('direct_read', { path: 'hello.txt' })
+    const text = (view.contentItems[0] as { text: string }).text
+    const { revision } = JSON.parse(text)
+    const result = await invoke('file_patch', { path: 'hello.txt', revision, edits: [{ oldText: 'before', newText: 'after' }] })
+    edited = result.success
+    return result.success ? '完成' : '未执行'
+  })
+  const started = await a.command(send)
+  expect(started.state).toBe('accepted')
+  const pending = () => b.runtime.permissions.forChat(conversation).find(p => p.phase === 'pending')
+  await b.wait(() => !!pending())
+  expect(b.calls[0]!.tools?.map(tool => tool.name).sort()).toEqual(['direct_list', 'direct_read', 'direct_search', 'file_patch'])
+  expect(denials).toEqual(Array(8).fill(true))
+  const preview = await a.command({ action: 'view', id, conversation })
+  expect(preview.pending).toBeGreaterThan(0)
+  expect(JSON.stringify(preview)).not.toContain('before')
+  expect(JSON.stringify(preview)).not.toContain(b.root)
+  expect((await a.command({ action: 'approve', id, conversation, approvalId: pending()!.id }, 400)).code).toBe('peer_invalid')
+  expect((await a.command({ ...send, operationId: randomUUID() })).issue).toBe('peer_input_pending')
+  const file = join(b.runtime.direct.workspaces.manager.path(conversation), 'hello.txt')
+  expect(readFileSync(file, 'utf8')).toBe('before\n')
+  b.runtime.chat.answerApproval(conversation, b.owner, pending()!.id, 'accept')
+  await b.settle(started.runId)
+  expect(edited).toBe(true)
+  expect(readFileSync(file, 'utf8')).toBe('after\n')
+  expect(readFileSync(join(b.cwd, 'hello.txt'), 'utf8')).toBe('before\n')
+  expect(existsSync(join(b.root, 'escape.txt'))).toBe(false)
+}, 30_000)
+
+it('persists unknown outcomes without resending, including concurrent submissions and restart on both sides', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const { id } = await pair(a, b, [conversation], { send: true })
+  const input = { action: 'send', id, conversation, operationId: randomUUID(), text: '不可重复发送的动作' }
+  const receive = b.runtime.peers.receive.bind(b.runtime.peers)
+  let attempts = 0
+  const lost = vi.spyOn(b.runtime.peers, 'receive').mockImplementation(async (socket, raw) => {
+    const reply = await receive(socket, raw)
+    if (reply.operation.endsWith('/request/response')) {
+      attempts++
+      throw Error('Simulate a disconnected reply after commit')
+    }
+    return reply
+  })
+  const replies = await Promise.all([a.command(input), a.command(input), a.command(input)])
+  for (const receipt of replies) expect(receipt).toMatchObject({ state: 'unknown', operationId: input.operationId })
+  expect(attempts).toBe(1)
+  lost.mockRestore()
+  const accepted = (await b.inventory()).received[0]!
+  expect(accepted.state).toBe('accepted')
+  await b.settle(accepted.runId!)
+  expect(JSON.stringify((await a.inventory()).receipts)).not.toContain(input.text)
+  await b.restart()
+  await a.restart()
+  expect(await a.command(input)).toMatchObject({ state: 'unknown' })
+  expect((await a.command({ ...input, text: 'replace' }, 409)).code).toBe('peer_operation_conflict')
+  const recovered = await a.command({ action: 'receipt', id, operationId: input.operationId })
+  expect(recovered).toMatchObject({ state: 'accepted', runId: accepted.runId, operationId: input.operationId })
+  expect(await a.command(input)).toEqual(recovered)
+  expect((await b.inventory()).received).toHaveLength(1)
+  expect(b.calls).toHaveLength(1)
+}, 30_000)
+
+it('checks the exact active run before cancelling and never converts a second send into steering', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const { id } = await pair(a, b, [conversation], { send: true, stop: true })
+  const stop = { action: 'stop', conversation, id, operationId: randomUUID() }
+  const send = { action: 'send', conversation, id, operationId: randomUUID(), text: 'wait' }
+  const first = b.send(conversation, 'first')
+  await b.settle(first)
+  b.model(async req => new Promise<string>((_resolve, reject) => {
+    req.signal!.addEventListener('abort', () => reject(Error('Stopped')), { once: true })
+  }))
+  const current = await a.command(send)
+  await b.wait(() => b.calls.length === 2)
+  expect(await a.command({ ...stop, runId: first })).toMatchObject({ state: 'rejected', issue: 'peer_run_changed' })
+  expect(await a.command({ ...send, operationId: randomUUID() })).toMatchObject({ state: 'rejected', issue: 'peer_busy' })
+  expect(b.state(current.runId)?.state).toBe('running')
+  const exact = { ...stop, runId: current.runId, operationId: randomUUID() }
+  const stopped = await a.command(exact)
+  expect(stopped).toMatchObject({ state: 'stopped', runId: current.runId })
+  expect(b.state(current.runId)?.state).toBe('cancelled')
+  expect(await a.command(exact)).toEqual(stopped)
+  expect(b.calls).toHaveLength(2)
+}, 30_000)
+
+it('raises the compatibility fence only with an accepted send and quarantines restored grants', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const { id } = await pair(a, b, [conversation], { send: true })
+  const send = { action: 'send', id, conversation, text: 'accounting', operationId: randomUUID() }
+  const before = b.schema()
+  b.runtime.chat.setApprovalMode(b.owner, 'full')
+  expect(await a.command(send)).toMatchObject({ state: 'rejected', issue: 'peer_approval_required' })
+  expect(b.schema()).toBe(before)
+  b.runtime.chat.setApprovalMode(b.owner, 'ask')
+  vi.spyOn(b.runtime.routerIngress, 'admit').mockImplementationOnce(() => { throw new ChatError('fixture', 'Admission failed') })
+  expect(await a.command({ ...send, operationId: randomUUID() })).toMatchObject({ state: 'rejected', issue: 'peer_send_failed' })
+  expect(b.schema()).toBe(before)
+  const oldA = join(a.root, 'before'), oldB = join(b.root, 'before'), current = join(b.root, 'current')
+  await backupState(a.config, oldA)
+  await backupState(b.config, oldB)
+  const receipt = await a.command({ ...send, operationId: randomUUID() })
+  await b.settle(receipt.runId)
+  expect(b.schema()).toBe(REMOTE_CHAT_DB_SCHEMA)
+  await a.restart(async () => {
+    await expect(restoreState(a.config, oldA)).rejects.toThrow('Remote Chat receipts advanced')
+  })
+  await b.restart(async () => {
+    await expect(restoreState(b.config, oldB)).rejects.toThrow('Older backup cannot preserve remote Chat')
+    await backupState(b.config, current)
+    expect((await restoreState(b.config, current)).restored).toBe(true)
+  })
+  expect((await b.inventory()).grants[0]?.state).toBe('unavailable')
+  expect((await a.command({ action: 'refresh', id })).peer.state).toBe('unavailable')
+  expect((await a.command({ ...send, operationId: randomUUID() }, 409)).code).toBe('peer_unavailable')
+}, 40_000)
+
+it('invalidates access when a session is withdrawn or an account signs out everywhere', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create(), second = b.create()
+  const { id } = await pair(a, b, [conversation, second])
+  b.runtime.chat.delete(conversation, b.owner)
+  const snapshot = await a.command({ action: 'refresh', id })
+  expect(snapshot.unavailable).toBe(1)
+  expect(snapshot.conversations.map((c: any) => c.id)).toEqual([second])
+  expect(await a.command({ action: 'view', id, conversation }, 409)).toMatchObject({ code: 'peer_conversation_unavailable' })
+  expect(await a.command({ action: 'send', id, conversation: second, text: 'no', operationId: randomUUID() }, 409))
+    .toEqual({ code: 'peer_scope' })
+  expect((await b.request('/account/logout-all', {})).status).toBe(200)
+  expect((await a.command({ action: 'refresh', id })).peer.state).toBe('unavailable')
+  await b.login()
+  expect((await b.inventory()).grants[0]?.state).toBe('unavailable')
+}, 30_000)
+
+it('transmits no private command when the target proof is invalid or the initiating browser logs out mid-handshake', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const { id } = await pair(a, b, [conversation], { send: true })
+  const input = { action: 'send', id, conversation, operationId: randomUUID(), text: 'never transmitted' }
+  const receive = b.runtime.peers.receive.bind(b.runtime.peers)
+  const spy = vi.spyOn(b.runtime.peers, 'receive').mockImplementationOnce(async (socket, raw) => {
+    const result = await receive(socket, raw)
+    return { ...result, signature: 'invalid' }
+  })
+  expect(await a.command(input)).toMatchObject({ state: 'rejected', issue: 'peer_unverified' })
+  spy.mockImplementationOnce(async (socket, raw) => {
+    const result = await receive(socket, raw)
+    expect((await a.request('/account/logout', {})).status).toBe(200)
+    return result
+  })
+  expect(await a.command({ ...input, operationId: randomUUID() }, 403)).toEqual({ code: 'peer_account_required' })
+  expect(spy.mock.calls).toHaveLength(2)
+  expect(JSON.stringify(spy.mock.calls.map(([, packet]) => packet))).not.toContain(input.text)
+  expect((await b.inventory()).received).toEqual([])
+  expect(b.calls).toEqual([])
+}, 30_000)
+
+it('requires a live local interactive run and two explicit agent opt-ins, never relays a remotely initiated turn', async () => {
+  const a = await fixture(), b = await fixture()
+  const ca = a.create(), cb = b.create()
+  const toB = await pair(a, b, [cb], { agent: true })
+  expect(a.runtime.peers.agentTargets(a.owner)).toEqual([])
+  const allowed = await pair(a, b, [cb], { agent: true }, true)
+  const back = await pair(b, a, [ca], { send: true })
+  const target = a.runtime.peers.agentTargets(a.owner)[0]!
+  expect(target.id).toBe(allowed.id)
+  const use = (run: string, id = target.id, revision = target.revision) =>
+    a.runtime.peers.agentRequest(a.owner, id, revision, run, { action: 'refresh' }, new AbortController().signal)
+  const nonlocal = a.send(ca, 'not an interactive UI', false)
+  await a.settle(nonlocal)
+  await expect(use(nonlocal)).rejects.toMatchObject({ code: 'peer_scope' })
+  const local = a.send(ca, 'ordinary UI')
+  await a.settle(local)
+  await expect(use(local)).rejects.toMatchObject({ code: 'peer_run_changed' })
+  await expect(use(local, toB.id)).rejects.toMatchObject({ code: 'peer_scope' })
+  await expect(use(local, allowed.id, randomUUID())).rejects.toMatchObject({ code: 'peer_scope' })
+  let rejected = false
+  a.model(async request => {
+    const run = request.activity!.triggerId!
+    await expect(use(run)).rejects.toMatchObject({ code: 'peer_scope' })
+    rejected = true
+    return 'No relay'
+  })
+  const remote = await b.command({
+    action: 'send', id: back.id, conversation: ca, operationId: randomUUID(), text: 'please pass this on',
+  })
+  await a.settle(remote.runId)
+  expect(rejected).toBe(true)
+  expect(b.calls).toHaveLength(0)
+}, 30_000)
+
+it('lets a disconnected controller discover approval after the claim window and expires authority at its deadline', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const { grant, invitation } = await invite(b, [conversation])
+  const { id } = grant
+  const peer = await a.command({
+    action: 'pair', invitation, controller: 'A', route: { localPort: b.port }, agent: false,
+  })
+  const unused = await invite(b, [conversation])
+  await b.command({ action: 'decide', id, accept: true, verification: peer.verification })
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(unused.grant.connectBy + 1)
+  expect((await a.command({ action: 'refresh', id })).peer.state).toBe('active')
+  expect(await a.command({ action: 'preview', invitation: unused.invitation }, 409)).toEqual({ code: 'peer_expired' })
+  expect((await b.inventory()).grants.find(row => row.id === unused.grant.id)?.state).toBe('expired')
+  clock.mockReturnValue(grant.expiresAt + 1)
+  expect((await a.command({ action: 'refresh', id })).peer.state).toBe('expired')
+  expect(await a.command({ action: 'view', id, conversation }, 409)).toEqual({ code: 'peer_expired' })
+  expect((await b.inventory()).grants.find(row => row.id === id)?.state).toBe('expired')
+}, 30_000)
+
+it('invalidates a pending workspace approval on grant withdrawal or permission epoch changes', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create(true)
+  const file = join(b.runtime.direct.workspaces.manager.path(conversation), 'created.txt')
+  b.model(async req => {
+    await req.onTool!('file_patch', {
+      path: 'created.txt', revision: 'new', edits: [{ oldText: '', newText: 'should never be written' }],
+    }, randomUUID())
+    return 'No changes'
+  })
+  for (const reason of ['revoke', 'approval']) {
+    const { id } = await pair(a, b, [conversation], { send: true, workspace: true })
+    const receipt = await a.command({ action: 'send', id, conversation, text: 'make a change', operationId: randomUUID() })
+    const pending = () => b.runtime.permissions.forChat(conversation).find(p => p.phase === 'pending')
+    await b.wait(() => !!pending())
+    const card = pending()!.id
+    if (reason === 'revoke') await b.command({ action: 'revoke', id })
+    else {
+      b.runtime.chat.setApprovalMode(b.owner, 'full')
+      b.runtime.chat.setApprovalMode(b.owner, 'ask')
+    }
+    expect(() => b.runtime.chat.answerApproval(conversation, b.owner, card, 'accept')).toThrow()
+    await b.wait(() => !pending() && b.state(receipt.runId)?.state === 'cancelled')
+    expect(existsSync(file)).toBe(false)
+  }
+}, 40_000)
+
+it('shares scoped text pages with an approval-time floor and allows Team monitoring without remote Team execution', async () => {
+  const a = await fixture(), b = await fixture('host'), direct = b.create(), team = b.create(false, 'team')
+  const { grant, invitation } = await invite(b, [direct])
+  const peer = await a.command({ action: 'pair', invitation, controller: 'A', route: { localPort: b.port }, agent: false })
+  const old = b.send(direct, 'not yet shared')
+  await b.settle(old)
+  await b.command({ action: 'decide', id: grant.id, verification: peer.verification, accept: true })
+  await a.command({ action: 'refresh', id: grant.id })
+  b.runtime.chat.reply('late-' + old, old, 'was initiated before approval')
+  const recent = b.send(direct, 'after approval')
+  await b.settle(recent)
+  const authorized = await a.command({ action: 'view', id: grant.id, conversation: direct })
+  expect(authorized.messages.map((m: any) => m.text)).toEqual(['after approval', '已收到，正在本机处理。'])
+  for (let i = 0; i < 25; i++) b.runtime.chat.reply('extra-' + i, recent, 'item ' + i)
+  b.runtime.chat.reply('long', recent, 'x'.repeat(13_000))
+  const { id, snapshot } = await pair(a, b, [direct, team], { history: true, send: true })
+  expect(snapshot.conversations.find((c: any) => c.id === team)?.executionMode).toBe('team')
+  const read = { action: 'view', id, conversation: direct }
+  const first = await a.command(read)
+  expect(first.messages).toHaveLength(24)
+  expect(first.messages.at(-1).truncated).toBe(true)
+  expect(first.messages.at(-1).text).toHaveLength(12_000)
+  const second = await a.command({ ...read, before: first.before })
+  expect(second.messages[0].text).toBe('not yet shared')
+  expect(second.messages.at(-1).sequence).toBeLessThan(first.messages[0].sequence)
+  expect(second.before).toBeUndefined()
+  const teamSend = await a.command({ action: 'send', id, conversation: team, operationId: randomUUID(), text: 'no' })
+  expect(teamSend).toMatchObject({ state: 'rejected', issue: 'peer_scope' })
+}, 30_000)
+
+it('holds an interrupted remote turn after a host restart without retrying it or inheriting its request in a private model session', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const { id } = await pair(a, b, [conversation], { send: true })
+  b.model(async req => new Promise<string>((_resolve, reject) => {
+    req.signal!.addEventListener('abort', () => reject(Error('Interrupted')), { once: true })
+  }))
+  const input = { action: 'send', id, conversation, operationId: randomUUID(), text: 'remote-only-instruction' }
+  const receipt = await a.command(input)
+  await b.wait(() => b.calls.length === 1)
+  await b.restart()
+  await b.runtime.tick()
+  const run = b.runtime.store.get<{ recovery?: { state: string } }>('chat-run', receipt.runId)
+  expect(run?.recovery?.state).toBe('held')
+  expect((await a.command({ action: 'view', id, conversation })).run.state).toBe('blocked')
+  expect(await a.command(input)).toEqual(receipt)
+  expect(b.calls).toHaveLength(1)
+  b.model(async () => 'fresh local answer')
+  await b.settle(b.send(conversation, 'a new user request'))
+  expect(b.calls).toHaveLength(2)
+  expect(b.calls[1]!.input).not.toContain(input.text)
+}, 30_000)

@@ -542,11 +542,12 @@ export class DirectHarness {
       !source.allowedActors.includes(conversation.actor)
     )
       throw Error('This direct conversation no longer owns this turn')
+    let remoteAccess
     if (run.remotePeer) {
       if (run.directApprovalMode !== 'ask' || run.localUi || run.allowSubagents || run.goalWake || run.roppoDelivery ||
           !this.host.chat.currentPermissionEpoch(conversation.owner, run.permissionEpoch))
         throw Error('Remote turn authority changed')
-      this.host.peers.admit(conversation, run.remotePeer)
+      remoteAccess = this.host.peers.admit(conversation, run.remotePeer)
     }
     if(run.goalWake)this.host.chat.personalGoals.validateWake(conversation,run)
     const mandate = this.host.routerIngress.directAuthority(id, conversation.discussion)
@@ -566,7 +567,7 @@ export class DirectHarness {
     if (run.delegationRoot && workspace.root!==run.delegationRoot) throw Error('Delegated project binding changed')
     if (conversation.project && workspace.root !== conversation.project)
       throw Error('Project source changed')
-    return { run, conversation, source, workspace }
+    return { run, conversation, source, workspace, remoteAccess }
   }
   workspace(conversation: ChatConversation, {root}: DirectWorkspaceBinding) {
     const binding = conversation.directSession ?? conversation.directPrepared
@@ -738,9 +739,9 @@ export class DirectHarness {
   }
   toolAllowed(owner: WorkOwner, name: string) {
     if (!this.valid(owner)) return false
-    const { run } = this.context(owner.assignmentId)
-    if (run.remotePeer && (owner.agentId || !['direct_list','direct_read','direct_search','file_patch'].includes(name) ||
-      !this.host.peers.admit(this.context(owner.assignmentId).conversation, run.remotePeer).workspace)) return false
+    const { run, remoteAccess } = this.context(owner.assignmentId)
+    if (run.remotePeer && (owner.agentId || !remoteAccess?.workspace ||
+        !['direct_list','direct_read','direct_search','file_patch'].includes(name))) return false
     if (run.roppoDelivery && name!==roppoTool.name && !(name==='direct_attachment'&&run.roppoDelivery.files?.length)) return false
     if(restrictedTool(name,this.limits(owner)))return false
     const live = this.host.config.execution.direct?.tools
@@ -4046,9 +4047,9 @@ export class DirectHarness {
   /** A remote send creates a fresh managed activation. It cannot resume the
    * owner's model thread, load personal knowledge, or delegate the turn. */
   private async remoteTurn(id: string, active: Active, signal: AbortSignal) {
-    const { run, conversation, source, workspace } = this.context(id)
+    const { run, conversation, source, workspace, remoteAccess } = this.context(id)
     const { store, peers, chat } = this.host
-    const access = peers.admit(conversation, run.remotePeer!)
+    if (!remoteAccess) throw Error('Remote grant unavailable')
     const message = store.get<ChatMessage>('chat-message', 'user:' + id)
     if (!message?.remotePeer || message.conversationId !== conversation.id ||
         this.host.memory.cleanup.blocked('chat-message', message.id, message))
@@ -4062,7 +4063,7 @@ export class DirectHarness {
       ticketId: ticket(id), assignmentId: id, cwd: modelCwd, sandbox: workspace.sandbox, depth: 0, network: false,
     }
     const tools: ToolSpec[] = []
-    if (access.workspace) {
+    if (remoteAccess.workspace) {
       // Authorized workspace data can be read from its managed checkout. A remote
       // turn may neither run project preparation hooks nor mount the host source.
       if (!conversation.directPrepared && (workspace.settings?.prepare ||
@@ -4081,6 +4082,7 @@ export class DirectHarness {
     const result = await this.infer({
       role: 'worker', directTurn: true, managed: true, ephemeral: true, schema: {},
       allowNativeTools: false, directCodeMode: false, harnessQuestions: false, sandbox: 'read-only',
+      stopHooks: {}, toolReplay: 'off', toolDiscovery: 'off',
       cwd: modelCwd, privateState: this.host.config.stateDir, signal, activity: { triggerId: id, sourceId: source.id },
       backendId: run.router?.backendId, model: run.router?.model, useConnectionDefault: run.router?.useConnectionDefault,
       options: {
