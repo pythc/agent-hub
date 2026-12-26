@@ -1,4 +1,12 @@
 export const compareText: Record<string, string> = {
+  '估算费用': 'Estimate cost', '已设定单价': 'Rates set', '自填单价': 'Your rates',
+  '每百万 Token 的美元单价。统一估算，实际费用以账单为准。':
+    'USD per million tokens. One set of rates applies to all models. Your bill may differ.',
+  '输入单价': 'Input', '缓存单价': 'Cached input', '输出单价': 'Output', '同输入': 'As input',
+  '请输入非负数字，小数用点分隔。': 'Enter a nonnegative number with a decimal point if needed.',
+  '只使用完整用量。': 'Requires complete usage.',
+  '填入输入和输出单价，缓存单价可留空。': 'Enter input and output rates. Cached rate is optional.',
+  '清空单价': 'Clear rates', '预估费用': 'Estimate',
   '文件版本': 'File versions', '分支对比': 'Compare branches', '此处有快照': 'Snapshot here',
   '此处无快照': 'No snapshot here', '刷新': 'Refresh', '正在载入…': 'Loading…',
   '此工作区暂时无法使用文件快照。': 'Snapshots are unavailable for this workspace.',
