@@ -162,35 +162,41 @@ function VersionList({ data, target, path, format, comparison, onCompare }: {
   const t = useUiText();
   const active = useReviewActive();
   const open = useOpenEvidence();
-  const [more, setMore] = useState<Pick<DeliveryEvidence, 'history' | 'before'>>();
-  const [busy, setBusy] = useState(false);
+  const [pages, setPages] = useState<Pick<DeliveryEvidence, 'history' | 'before'>[]>([data]);
+  const [depth, setDepth] = useState(1);
   const [failed, setFailed] = useState(false);
-  const paging = useRef<AbortController>();
   const version = data.version;
+  const cursor = pages.at(-1)?.before;
+  const busy = pages[0] !== data || pages.length < depth;
   useEffect(() => {
-    if (!active) setBusy(false);
-    return () => paging.current?.abort();
-  }, [active]);
-  useEffect(() => { setMore(undefined); setFailed(false); }, [data]);
-  const cursor = more ? more.before : data.before;
-  const versions = [...data.history, ...(more?.history ?? [])];
-  if (!versions.some(file => file.id === version.id)) versions.unshift(version);
-  async function next() {
-    if (!cursor || busy || !active) return;
-    setBusy(true);
-    setFailed(false);
-    const controller = paging.current = new AbortController();
-    try {
-      const page = await request<DeliveryEvidence>(path + '?before=' + encodeURIComponent(cursor), { signal: controller.signal });
-      if (!controller.signal.aborted && page.version.id === version.id) {
-        setMore({ history: [...(more?.history ?? []), ...page.history], before: page.before });
-      }
-    } catch {
-      if (!controller.signal.aborted) setFailed(true);
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
+    if (!active || !busy) return;
+    const controller = new AbortController();
+    // On Back, recheck each previously visible page in order. Updating once
+    // keeps the focused row and scroll position while dropping withdrawn files.
+    const next = pages[0] === data ? [...pages] : [data];
+    async function load() {
+      let error = false;
+      try {
+        while (next.length < depth && !controller.signal.aborted) {
+          const before = next.at(-1)?.before;
+          if (!before) break;
+          const page = await request<DeliveryEvidence>(path + '?before=' + encodeURIComponent(before), {
+            signal: controller.signal,
+          });
+          if (page.version.id !== data.version.id) { error = true; break; }
+          next.push({ history: page.history, before: page.before });
+        }
+      } catch { error = true; }
+      if (controller.signal.aborted) return;
+      setPages(next);
+      setDepth(next.length);
+      setFailed(error);
     }
-  }
+    void load();
+    return () => controller.abort();
+  }, [active, busy, data, depth, pages, path]);
+  const versions = pages.flatMap(page => page.history);
+  if (!versions.some(file => file.id === version.id)) versions.unshift(version);
   return <aside className="evidence-history clean-scroll" aria-label={t('同名交付')}>
     <h3><History size={15} />{t('同名交付')}</h3>
     <ol>
@@ -199,7 +205,7 @@ function VersionList({ data, target, path, format, comparison, onCompare }: {
         const date = format(item.createdAt);
         const displayed = item.sha256 ?? (current ? version.sha256 : undefined);
         const relation = t(current ? '当前查看' : item.relation === 'path' ? '同一路径' : '仅同名');
-        const label = t('对比 {time} 和当前版本').replace('{time}', date);
+        const label = t('对比 {time} 和当前版本').replace('{time}', date + ' · ' + (displayed ?? item.id).slice(0, 8));
         return <li key={item.id} data-current={current || undefined} data-compare={item.id === comparison || undefined}>
           <button type="button" className="evidence-version" aria-current={current || undefined}
             disabled={current} onClick={() => open({ ...target, deliveryId: item.id })}>
@@ -213,8 +219,8 @@ function VersionList({ data, target, path, format, comparison, onCompare }: {
         </li>;
       })}
     </ol>
-    {failed && <p className="evidence-note" role="alert">{t('暂时无法读取，请重试。')}</p>}
-    {cursor && <button type="button" className="evidence-action" disabled={busy} onClick={() => void next()}>
+    {failed && !busy && <p className="evidence-note" role="alert">{t('暂时无法读取，请重试。')}</p>}
+    {cursor && <button type="button" className="evidence-action" disabled={busy} onClick={() => setDepth(value => value + 1)}>
       {t(busy ? '正在读取记录…' : failed ? '重试' : '更早的交付')}
     </button>}
   </aside>;
