@@ -69,13 +69,13 @@
   min-height: 32px;
   padding: 0 6px;
 }
-.rpi-refresh, .rpi-heading > .rpi-link { flex: none; margin: 0 -6px 0 auto; }
+.rpi-refresh, .rpi-heading > .rpi-link { flex: none; margin-left: auto; }
 .rpi-refresh { width: 32px; color: var(--rpi-note); }
 .rpi-refresh svg { transition: transform 180ms var(--rpi-ease); }
 .rpi-refresh:active svg { transform: rotate(100deg); }
 .rpi-link { color: var(--rpi-ink); }
 .rpi-issues, .rpi-note [data-over] { color: var(--workspace-danger, #b83a39); }
-.rpi-issues { flex-wrap: wrap; gap: 4px 8px; margin-left: -6px; }
+.rpi-issues { flex-wrap: wrap; gap: 4px 8px; }
 .rpi-window { display: grid; gap: 7px; grid-template-columns: minmax(0, 1fr); }
 .rpi-amount { color: var(--rpi-note); }
 .rpi-amount strong { font-size: 1.54em; font-weight: 600; color: var(--rpi-ink); letter-spacing: -.025em; }
@@ -113,8 +113,7 @@
   list-style: none;
   gap: 7px;
   min-height: 34px;
-  margin: 0 -5px;
-  padding: 0 5px;
+  padding: 0 3px;
 }
 .rpi-fold summary::-webkit-details-marker { display: none; }
 .rpi-fold summary svg { transition: transform 160ms var(--rpi-ease); }
@@ -138,6 +137,18 @@
 .rpi-tokens dd { margin: 2px 0 0; font-weight: 570; font-size: 1.17em; }
 .rpi-tokens small { font-size: .8em; }
 .rpi-plot-heading { margin: 9px 0 4px; }
+.rpi-model > .roppo-select { max-width: 100%; }
+.rpi-chart-steps {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex: none;
+  white-space: nowrap;
+}
+.rpi-chart-steps > span { font-size: .93em; color: var(--rpi-note); }
+.rpi-chart-steps > button { display: grid; place-items: center; height: 28px; width: 28px; color: var(--rpi-ink); }
+.rpi-track[data-missing] { visibility: hidden; }
 .rpi-chart {
   height: 64px;
   position: relative;
@@ -158,7 +169,7 @@
 .rpi-chart > div > i {
   display: flex;
   align-items: flex-end;
-  max-width: 72%;
+  max-width: min(72%, 58px);
   border-radius: 4px 4px 0 0;
   overflow: hidden;
   background-color: var(--rpi-ink);
@@ -186,13 +197,11 @@
   border-radius: 2px;
   background-color: var(--rpi-blue);
 }
-.rpi-tools-heading { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--rpi-line); }
+.rpi-tools-heading { flex-wrap: wrap; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--rpi-line); }
 .rpi-tools-heading h4 > span { color: var(--rpi-note); font-weight: 500; }
 .rpi-tool-amounts { justify-content: flex-start; color: var(--rpi-note); gap: 4px 18px; margin: 5px 0; }
 .rpi-tool-row, .rpi-phase-row {
-  width: calc(100% + 10px);
-  margin: 0 -5px;
-  padding: 0 5px;
+  padding: 0 3px;
   color: var(--rpi-ink);
 }
 .rpi-tool-row { grid-template-columns: minmax(0, 1.25fr) 4em minmax(0, 1fr) 7em 14px; }
@@ -208,6 +217,7 @@
 @container rpi (max-width: 398px) {
   .rpi-tokens { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rpi-tool-row, .rpi-phase-row { column-gap: 7px; }
+  .rpi-tool-row small { display: none; }
   .rpi-tool-row { grid-template-columns: minmax(0,1.5fr) 3.2em minmax(0,.65fr) 6.5em 13px; }
   .rpi-heading { gap: 7px; }
   .rpi-heading .roppo-select [role='combobox'] { padding: 0 6px !important; }
@@ -215,16 +225,31 @@
 @container rpi (max-width: 315px) {
   .rpi-tool-row { grid-template-columns: minmax(0,1fr) auto auto 13px; }
   .rpi-tool-row .rpi-track { display: none; }
-  .rpi-tools-heading, .rpi-plot-heading { flex-wrap: wrap; }
+  .rpi-plot-heading > .rpi-ellipsis { display: none; }
   .rpi-phase-row > span:nth-child(2) { font-size: .9em; }
   .rpi-plot-heading > .roppo-select { max-width: none; }
 }
 @media (pointer:coarse) {
   .rp-insights button, .rpi-fold summary { min-height: 40px; }
   .rpi-refresh { width: 40px; }
+  .rpi-chart-steps > button { width: 36px; }
+}
+/* Native details keep keyboard and assistive navigation even without intrinsic-size transitions. */
+@supports (interpolate-size: allow-keywords) {
+  .rpi-fold { interpolate-size: allow-keywords; }
+  .rpi-fold::details-content {
+    block-size: 0;
+    overflow: clip;
+    overflow-clip-margin: 4px;
+    transition: block-size 175ms var(--rpi-ease), content-visibility 175ms allow-discrete;
+  }
+  .rpi-fold[open]::details-content { block-size: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .rpi-fold::details-content { transition: none; }
   .rp-insights * { animation: none !important; transition: none !important; }
 }
 [data-settings-reduced-motion] .rp-insights *,
 :root[data-appearance-motion='on'] .rp-insights * { animation: none !important; transition: none !important; }
+[data-settings-reduced-motion] .rpi-fold::details-content,
+:root[data-appearance-motion='on'] .rpi-fold::details-content { transition: none; }

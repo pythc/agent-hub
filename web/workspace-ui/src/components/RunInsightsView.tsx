@@ -1,6 +1,7 @@
 import { useMemo, useState, type CSSProperties } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ModelMetrics, RunInsights, ToolOutcome, ToolPhase } from '../../../../src/chat-insight-contract';
+import { toolActionTitle } from '../live/call-labels';
 import { useOpenCall } from '../live/call-view';
 import type { Assistant } from '../live/contracts';
 import { amount, duration, inputDelta, rate } from '../live/insight-format';
@@ -13,7 +14,7 @@ import { RoppoSelect } from './ui/RoppoPrimitives';
 type Usage = RunInsights['usage'];
 type Tools = RunInsights['tools'];
 const outcomes: Record<ToolOutcome, string> = {
-  completed: '成功', running: '正在执行', failed: '失败', mixed: '部分完成', denied: '已拒绝',
+  completed: '成功', running: '进行中', failed: '失败', mixed: '部分完成', denied: '已拒绝',
   cancelled: '已取消', pending: '等待确认', unknown: '结果未知',
 };
 const phases: Record<ToolPhase, string> = {
@@ -21,7 +22,7 @@ const phases: Record<ToolPhase, string> = {
   receipt: '记录回执', handoff: '交接结果', nextInference: '等待下一次推理',
 };
 
-function InputChart({model}: {model: ModelMetrics}) {
+function InputChart({model, showName}: {model: ModelMetrics; showName: boolean}) {
   const t = useInsightText();
   const {samples} = model;
   const [step, setStep] = useState<number>();
@@ -41,8 +42,24 @@ function InputChart({model}: {model: ModelMetrics}) {
     sample.preflight && t('发送前计数'),
     sample.cached !== undefined && t('其中命中') + ' ' + amount(sample.cached),
   ].filter(Boolean).join(' · ');
+  const move = (to: number) => {
+    if (to < 0 || to > last) return;
+    setHover(undefined);
+    setStep(to === last ? undefined : samples[to].step);
+  };
   return (
     <>
+      <div className="rpi-heading rpi-plot-heading">
+        <h4>{t('每次推理的输入')}</h4>
+        {showName && model.model && <span className="rpi-ellipsis" title={model.model}>{model.model}</span>}
+        {last > 0 && <div className="rpi-chart-steps">
+          <button type="button" aria-label={t('上一次推理')} disabled={position === 0}
+            onClick={() => move(position - 1)}><ChevronLeft size={14} /></button>
+          <span>{sample.step} / {model.promptSteps}</span>
+          <button type="button" aria-label={t('下一次推理')} disabled={position === last}
+            onClick={() => move(position + 1)}><ChevronRight size={14} /></button>
+        </div>}
+      </div>
       {last > 0 && (
         <div className="rpi-chart" style={{'--rpi-step': 100 / samples.length + '%'} as CSSProperties}>
           {samples.map((item, i) => (
@@ -61,19 +78,15 @@ function InputChart({model}: {model: ModelMetrics}) {
             }}
             onPointerLeave={() => setHover(undefined)}
             onKeyDown={() => setHover(undefined)}
-            onChange={event => {
-              setHover(undefined);
-              const selected = event.currentTarget.valueAsNumber;
-              setStep(selected === last ? undefined : samples[selected].step);
-            }} />
+            onChange={event => move(event.currentTarget.valueAsNumber)} />
         </div>
       )}
       <div className="rpi-chart-label">
-        <span>{t('第 {n} 次', sample.step)}</span>
+        {last === 0 && <span>{t('第 {n} 次', sample.step)}</span>}
         <span>{t('输入')} <b>{amount(sample.input)}</b></span>
         {delta && <span>{t('较上次')} <b>{delta}</b></span>}
         {sample.preflight && <span>{t('发送前计数')}</span>}
-        {sample.cached !== undefined && <span data-cache={showCache || undefined}>{t('其中命中')} <b>{amount(sample.cached)}</b></span>}
+        {sample.cached !== undefined && <span data-cache={last > 0 && showCache || undefined}>{t('其中命中')} <b>{amount(sample.cached)}</b></span>}
       </div>
     </>
   );
@@ -106,13 +119,11 @@ function TokenUsage({usage, assistants}: {usage: Usage; assistants: Assistant[]}
       </dl>
       {usage.partial && <p className="rpi-note">{t('部分数据')} · {t('仅计入模型已上报的用量，包含重试和摘要。')}</p>}
       {model && <>
-        <div className="rpi-heading rpi-plot-heading">
-          <h4>{t('每次推理的输入')}</h4>
-          {models.length > 1 && <RoppoSelect ariaLabel={t('选择模型调用')} options={options}
-            value={model.activityId} onChange={select} />}
-          {models.length === 1 && <span className="rpi-ellipsis">{model.model}</span>}
-        </div>
-        <InputChart key={model.activityId} model={model} />
+        {models.length > 1 && <div className="rpi-heading rpi-model">
+          <RoppoSelect ariaLabel={t('选择模型调用')} options={options}
+            value={model.activityId} onChange={select} />
+        </div>}
+        <InputChart key={model.activityId} model={model} showName={models.length === 1} />
         {(model.samples.length < model.promptSteps || model.compactions > 0) && <p className="rpi-note">
           {[t('最近一次尝试'), t('输入记录 {n} 条', model.samples.length + '/' + model.promptSteps),
             model.compactions > 0 && t('已记录 {n} 次摘要请求', model.compactions)].filter(Boolean).join(' · ')}
@@ -132,21 +143,25 @@ function ToolUsage({tools, conversationId, runId}: {tools: Tools; conversationId
   const issues = (Object.keys(outcomes) as ToolOutcome[]).filter(key =>
     key !== 'completed' && key !== 'running' && tools[key] > 0);
   const topDuration = Math.max(1, groups[0]?.activeMs ?? 0);
+  const toolName = (name: string) => {
+    const label = toolActionTitle({name});
+    return typeof label === 'string' && label !== '调用工具' ? t(label) : name;
+  };
   if (!tools.count) return <p className="rpi-note">{t('本回合未记录工具调用。')}</p>;
   return (
     <>
       <div className="rpi-heading rpi-tools-heading">
         <h4>{t('工具调用')} <span>{amount(tools.count)}</span></h4>
-        {tools.running > 0 && <span>{t('正在执行')} {tools.running}</span>}
+        {tools.running > 0 && <span>{t('进行中')} {tools.running}</span>}
+        {!!issues.length && <button type="button" className="rpi-issues" title={t('查看需关注的调用')}
+          onClick={() => open({...target, attention: true})}>
+          {issues.map(key => <span key={key}>{t(outcomes[key])} {tools[key]}</span>)}
+          <ChevronRight size={13} />
+        </button>}
         <button type="button" className="rpi-link" onClick={() => open(target)}>
           {t('查看调用')} <ChevronRight size={14} />
         </button>
       </div>
-      {!!issues.length && <button type="button" className="rpi-issues" title={t('查看需关注的调用')}
-        onClick={() => open({...target, attention: true})}>
-        {issues.map(key => <span key={key}>{t(outcomes[key])} {tools[key]}</span>)}
-        <ChevronRight size={13} />
-      </button>}
       {tools.activeMs !== null
         ? <div className="rpi-between rpi-tool-amounts">
             <span>{t('工具活跃')} <b>{duration(tools.activeMs, t)}</b></span>
@@ -157,9 +172,11 @@ function ToolUsage({tools, conversationId, runId}: {tools: Tools; conversationId
       {(all ? groups : groups.slice(0, 3)).map(row => (
         <button key={row.name} type="button" className="rpi-tool-row"
           onClick={() => open({...target, tool: row.name})}>
-          <span className="rpi-ellipsis" title={row.name}>{row.name}</span>
+          <span className="rpi-ellipsis" title={row.name}>
+            {toolName(row.name)}{toolName(row.name) !== row.name && <small> {row.name}</small>}
+          </span>
           <span>{t('{n} 次', row.count)}</span>
-          <span className="rpi-track" aria-hidden>
+          <span className="rpi-track" aria-hidden data-missing={row.activeMs === null || undefined}>
             <i style={{transform: 'scaleX(' + (row.activeMs ?? 0) / topDuration + ')'}} />
           </span>
           <span>{duration(row.activeMs, t)}</span>
@@ -175,7 +192,7 @@ function ToolUsage({tools, conversationId, runId}: {tools: Tools; conversationId
       {longest && <button type="button" className="rpi-phase-row"
         onClick={() => open({...target, callId: longest.callId})}>
         <span>{t('最长调用')}</span>
-        <span className="rpi-ellipsis" title={longest.name}>{longest.name}</span>
+        <span className="rpi-ellipsis" title={longest.name}>{toolName(longest.name)}</span>
         <span>{duration(longest.ms, t)}</span>
         <ChevronRight size={13} />
       </button>}
@@ -184,8 +201,8 @@ function ToolUsage({tools, conversationId, runId}: {tools: Tools; conversationId
         {observations.map(({phase, count, longest}) => (
           <button type="button" key={phase} className="rpi-phase-row"
             onClick={() => open({...target, callId: longest.callId})}>
-            <span>{t(phases[phase])} <small>({count})</small></span>
-            <span className="rpi-ellipsis" title={longest.name}>{longest.name}</span>
+            <span>{t(phases[phase])} <small>· {t('{n} 次', count)}</small></span>
+            <span className="rpi-ellipsis" title={longest.name}>{toolName(longest.name)}</span>
             <span>{duration(longest.ms, t)}</span>
             <ChevronRight size={13} />
           </button>
