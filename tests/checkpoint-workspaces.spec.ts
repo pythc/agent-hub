@@ -136,6 +136,32 @@ it('compares exact files and restores a user selection only in a new copy, idemp
   expect(readFileSync(join(f.source,'other.md'),'utf8')).toBe('parent\n')
 },40000)
 
+it('indexes existing branches on upgrade for version selection and idempotent retries',async()=>{
+  const f=fixture()
+  const {point}=await f.seed()
+  const {id,owner}=f,operation=randomUUID()
+  const child=await f.h.chat.forkCheckpoint(id,owner,point,operation)
+  // Simulate a database created before the branch indexes existed.
+  f.h.store.db.exec('DROP INDEX chat_workspace_branches; DROP INDEX chat_workspace_fork_operations')
+  await f.restart()
+  const {chat,store}=f.h
+  const capture=vi.spyOn(store.db,'prepare')
+  let reads:string[]
+  try{
+    expect(chat.checkpointWorkspaces.preview(id,owner,point).branchCount).toBe(1)
+    expect((await chat.forkCheckpoint(id,owner,point,operation)).id).toBe(child.id)
+    reads=capture.mock.calls.map(([sql])=>sql)
+  }finally{capture.mockRestore()}
+  // Check the plans of the actual reads. Wall-clock thresholds vary by machine.
+  const plan=(field:string,...args:string[])=>{
+    const query=reads.find(sql=>sql.includes(field))
+    expect(query).toBeTruthy()
+    return store.db.prepare('EXPLAIN QUERY PLAN '+query).all(...args).map(r=>r.detail).join('\n')
+  }
+  expect(plan('$.fork.point',id,point,owner)).toContain('SEARCH records USING INDEX chat_workspace_branches')
+  expect(plan('$.fork.operation',owner,operation)).toContain('SEARCH records USING INDEX chat_workspace_fork_operations')
+},40000)
+
 it('rejects stale, hidden, cross-owner and revoked access and never moves the recovery pointer during a manual save',async()=>{
   const f=fixture()
   const {cwd,point}=await f.seed()

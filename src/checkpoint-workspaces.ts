@@ -40,7 +40,18 @@ const initial = 'base'
  * The small association lives outside chat messages, fork fingerprints and replay inputs. */
 export class CheckpointWorkspaces {
   constructor(private host:Runtime,private conversation:(id:string,owner:string)=>ChatConversation) {
-    host.store.db.exec("CREATE INDEX IF NOT EXISTS chat_workspace_snapshots ON records(json_extract(body,'$.conversationId')) WHERE kind='chat-workspace-snapshot'")
+    // Preview, history and retry checks run on the request thread. Index only
+    // actual branches so they never need to parse unrelated conversations.
+    host.store.db.exec(`
+      CREATE INDEX IF NOT EXISTS chat_workspace_snapshots ON records(json_extract(body,'$.conversationId'))
+        WHERE kind='chat-workspace-snapshot';
+      CREATE INDEX IF NOT EXISTS chat_workspace_branches ON records(
+        json_extract(body,'$.fork.parent'),json_extract(body,'$.owner'),json_extract(body,'$.fork.point'))
+        WHERE kind='chat-conversation' AND json_extract(body,'$.fork.parent') IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS chat_workspace_fork_operations ON records(
+        json_extract(body,'$.fork.operation'),json_extract(body,'$.owner'))
+        WHERE kind='chat-conversation' AND json_extract(body,'$.fork.operation') IS NOT NULL;
+    `)
   }
   remember(run:ChatRun,messageId:string,saved:{version:string;at:number}){
     const {store}=this.host
