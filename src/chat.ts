@@ -1101,9 +1101,11 @@ export class ChatSessions {
     const key='chat-space:'+c.owner
     this.host.store.put('settings',key,{...this.host.store.get<ChatSpaceSettings>('settings',key),conversationId:c.id,nativeId:c.nativeId??'chat:'+c.id})
   }
-  checkpoints(id:string,owner:string,before?:string){
+  checkpoints(id:string,owner:string,before?:string,through?:string){
     this.get(id,owner)
-    const page=checkpointPage(this.host,id,before)
+    const page=checkpointPage(this.host,id,through??before,{inclusive:!!through,displayLinks:true})
+    if(through&&page.records.at(-1)?.id!==through)
+      throw new ChatError('checkpoint_unavailable','The selected checkpoint is unavailable.',404)
     const parents=new Set(page.records.map(point=>point.id))
     const rows=this.host.store.db.prepare(`SELECT body FROM records WHERE kind='chat-conversation'
       AND json_extract(body,'$.fork.parent')=? AND json_extract(body,'$.owner')=?

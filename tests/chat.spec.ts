@@ -2698,6 +2698,42 @@ it('pages checkpoints with tied timestamps, filters internal events and preserve
   expect(()=>h.chat.checkpointOrigin(child.id,owner)).toThrow('selected checkpoint')
 })
 
+it('jumps to an old checkpoint without crossing owners and keeps navigation data out of inherited history',async()=>{
+  const {h}=fixture(),owner='owner',source=h.chat.create(owner),other=h.chat.create(owner)
+  const at=1710000000000,patch=randomUUID(),upload=randomUUID(),delivery=randomUUID()
+  const put=(i:number,values={})=>h.store.put('chat-message','log-'+i,{
+    id:'log-'+i,sequence:i,runId:'jump',role:'assistant',status:'complete',text:'log-'+i,conversationId:source.id,createdAt:at,...values,
+  })
+  h.store.atomic(()=>{
+    for(let i=1;i<=70;i++)put(i)
+    put(71,{fileChanges:[{path:'file.ts',id:patch}]})
+    put(72,{deliveries:[{id:delivery,conversationId:source.id,name:'result.png'}],attachments:[
+      {id:delivery,name:'result.png',url:'/api/chat/conversations/'+source.id+'/deliveries/'+delivery},
+      {id:upload,name:'input.md',url:'/api/chat/conversations/'+source.id+'/attachments/'+upload},
+      {id:'outside',name:'unverified.md',url:'https://invalid.example/file'}]})
+    for(let i=73;i<=136;i++)put(i)
+  })
+  const child=await h.chat.forkCheckpoint(source.id,owner,'m:log-72',randomUUID())
+  expect(h.chat.checkpoints(source.id,owner).records.some(p=>p.id==='m:log-72')).toBe(false)
+  const page=h.chat.checkpoints(source.id,owner,undefined,'m:log-72')
+  expect(page.records).toHaveLength(60)
+  expect(page.records.at(-2)).toMatchObject({id:'m:log-71',links:[{kind:'patch',id:patch,name:'file.ts'}]})
+  expect(page.records.at(-1)).toMatchObject({id:'m:log-72',links:[
+    {kind:'delivery',id:delivery,name:'result.png'}, {kind:'attachment',id:upload,name:'input.md'}]})
+  expect(page.branches.map(b=>b.id)).toEqual([child.id])
+  const previous=h.chat.checkpoints(source.id,owner,page.before)
+  expect(previous.records).toHaveLength(12)
+  expect(previous.records.at(-1)?.id).toBe('m:log-12')
+  expect(()=>h.chat.checkpoints(source.id,'other-owner',undefined,'m:log-72')).toThrow()
+  expect(()=>h.chat.checkpoints(other.id,owner,undefined,'m:log-72')).toThrow()
+  expect(()=>h.chat.checkpoints(source.id,owner,undefined,'m:gone')).toThrow()
+  const inherited=h.chat.checkpointOrigin(child.id,owner)!.records
+  expect(inherited.at(-1)).not.toHaveProperty('links')
+  expect(inherited.at(-2)).not.toHaveProperty('links')
+  expect(JSON.stringify(inherited)).not.toContain(patch)
+  expect(JSON.stringify(inherited)).not.toContain(delivery)
+})
+
 it('keeps the eventual content of an older streamed reply out of an intervening checkpoint',async()=>{
   const {h}=fixture(),owner='owner',source=h.chat.create(owner)
   const runId='legacy',conversationId=source.id

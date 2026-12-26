@@ -1262,7 +1262,10 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         if(action==='checkpoints'){
           const point=z.string().min(3).max(640)
           if(req.method==='GET'){
-            send(res,200,runtime.chat.checkpoints(id,owner,point.optional().parse(query.get('before')??undefined)));return
+            const {before,through}=z.object({before:point.optional(),through:point.optional()})
+              .refine(input=>!input.before||!input.through).parse(Object.fromEntries(query))
+            res.setHeader('cache-control','no-store')
+            send(res,200,runtime.chat.checkpoints(id,owner,before,through));return
           }
           if(req.method==='POST'){
             const input=z.object({point,operationId:z.string().uuid()}).strict().parse(await operatorBody(req))

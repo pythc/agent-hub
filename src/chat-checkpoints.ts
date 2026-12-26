@@ -29,6 +29,8 @@ export interface ChatCheckpoint {
   text: string
   label?: string
   files?: string[]
+  /** Only present when displaying checkpoints in the originating conversation. */
+  links?: Array<{kind:'patch' | 'delivery' | 'attachment'; id:string; name:string}>
   speaker?: string
   tool?: Pick<ExecutionCall, 'name' | 'action' | 'trace' | 'receipt' | 'state' | 'permission'>
   duration?: number
@@ -65,7 +67,7 @@ export function transcriptText(id:string,text:string){
   return text
 }
 
-function project(host: Runtime, conversation: string, row: RecordRow): ChatCheckpoint | undefined {
+function project(host: Runtime, conversation: string, row: RecordRow, displayLinks = false): ChatCheckpoint | undefined {
   if (row.kind === 'chat-call') {
     const call: ChatCall = JSON.parse(row.body)
     if (call.conversationId !== conversation || call.kind !== 'tool' || !call.endedAt ||
@@ -85,7 +87,9 @@ function project(host: Runtime, conversation: string, row: RecordRow): ChatCheck
   if (!text) return
   const kind = message.fileChanges?.length ? 'edit' : message.deliveries?.length ? 'delivery' :
     message.handoff ? 'handoff' : message.role
+  const links = displayLinks && files.length ? checkpointLinks(message) : []
   return {id: 'm:' + row.id, at: row.at, kind, text, files:files.length ? files : undefined,
+    ...(links.length ? {links} : {}),
     speaker:message.speaker?.kind === 'worker' ? message.speaker.label : undefined}
 }
 
@@ -98,7 +102,8 @@ function target(host: Runtime, conversation: string, key: string) {
   return {point,row}
 }
 
-export function checkpointPage(host: Runtime, conversation: string, before?: string, inclusive = false, limit = pageSize) {
+export function checkpointPage(host: Runtime, conversation: string, before?: string,
+  {inclusive, limit = pageSize, displayLinks}: {inclusive?:boolean; limit?:number; displayLinks?:boolean} = {}) {
   const bound = before ? target(host, conversation, before).row : undefined
   let at = bound?.at ?? Number.MAX_SAFE_INTEGER, serial = bound?.serial ?? Number.MAX_SAFE_INTEGER
   // Both streams use the same records table. Its rowid breaks millisecond ties on old histories.
@@ -111,7 +116,7 @@ export function checkpointPage(host: Runtime, conversation: string, before?: str
   while (points.length <= limit) {
     const rows = query.all(conversation, at, at, serial, batch) as RecordRow[]
     for (const row of rows) {
-      const point = project(host, conversation, row)
+      const point = project(host, conversation, row, displayLinks)
       if (point) points.push(point)
     }
     if (rows.length < batch) break
@@ -141,7 +146,7 @@ function settledAtBoundary(host: Runtime, conversation: string, records: ChatChe
 }
 
 export function checkpointForkHistory(host: Runtime, source: ChatConversation, key: string) {
-  const page = checkpointPage(host, source.id, key, true, historySize)
+  const page = checkpointPage(host, source.id, key, {inclusive:true, limit:historySize})
   const selected = page.records.at(-1)
   if (!selected || selected.id !== key) throw missing()
   const records = settledAtBoundary(host, source.id, page.records, selected)
@@ -191,6 +196,20 @@ export function displayCheckpoint(point: ChatCheckpoint): ChatCheckpoint {
   const text = point.text.length > 6000 ? point.text.slice(0, 5999) + '…' : point.text
   const label = point.kind === 'assistant' ? messageText(text.slice(0, 300)).slice(0, 180) : undefined
   return {...point, text, label}
+}
+
+// Keep file destinations out of durable fork digests and inherited model context.
+function checkpointLinks(message: ChatMessage) {
+  const conversation = message.conversationId
+  return [
+    ...(message.fileChanges ?? []).map(file => ({kind:'patch' as const, id:file.id, name:file.path})),
+    ...(message.deliveries ?? []).filter(file => file.conversationId === conversation)
+      .map(file => ({kind:'delivery' as const, id:file.id, name:file.name})),
+    // Shared output images can appear both as deliveries and attachments. Never
+    // trust a message-provided URL or mistake a delivery for an uploaded file.
+    ...(message.attachments ?? []).filter(file => file.url === '/api/chat/conversations/'+conversation+'/attachments/'+file.id)
+      .map(file => ({kind:'attachment' as const, id:file.id, name:file.name})),
+  ]
 }
 
 export function checkpointModelContext(points: ChatCheckpoint[]) {
