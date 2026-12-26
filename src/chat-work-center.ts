@@ -9,7 +9,8 @@ import { approvalHistoryPage, type HistoryCursor } from './chat-approval-history
 import { sidebarPreviewText } from './chat-sidebar.ts'
 import { transcriptText } from './chat-checkpoints.ts'
 import { editBlocks, editFacts, editInput } from './direct-files.ts'
-import type { PermissionAction } from './chat-permissions.ts'
+import { permissionCard, type PermissionAction } from './chat-permissions.ts'
+import { currentToolName, storedToolIdentity } from './tool-names.ts'
 import { ChatError } from './chat-errors.ts'
 import { workViews, type WorkEntry, type WorkGroup, type WorkPage, type WorkCheckRound, type WorkResult } from '../web/shared/task-center.ts'
 
@@ -50,6 +51,37 @@ function category(state: string): WorkGroup {
     : ['planned', 'scheduled', 'waiting', 'watching'].includes(state) ? 'scheduled' : 'history'
 }
 
+// A grant can be complete as soon as a shell starts. Read its durable job
+// outcome using the same ticket check as the original approval detail.
+function unknownOperation(host: Runtime, id: string) {
+  const action = host.store.get<PermissionAction>('chat-permission', id)
+  if (!action || host.memory.cleanup.blocked('chat-permission', id, action)) return false
+  if (action.phase === 'uncertain') return true
+  if (action.phase !== 'complete' || currentToolName(action.tool) !== 'workspace_shell') return false
+  if (action.jobId && host.memory.cleanup.blocked('work', action.jobId,
+    host.store.historyFence.current().roots.size ? host.store.get('work', action.jobId) : undefined)) return false
+  return permissionCard(action, host.store).executionState === 'uncertain'
+}
+
+function unknownRuns(host: Runtime, conversations: string[], runId?: string) {
+  const runs = new Set<string>()
+  // Exclude intact shell jobs in SQL. Older records can have only a receipt,
+  // so let permissionCard recover the actual outcome for those records.
+  const rows = host.store.db.prepare(`SELECT a.id,r.id AS run FROM records a JOIN records r
+    ON r.kind='chat-run' AND r.id=json_extract(a.body,'$.actor.runId')
+      AND json_extract(r.body,'$.conversationId')=json_extract(a.body,'$.actor.conversationId')
+    WHERE a.kind='chat-permission' AND (? IS NULL OR r.id=?)
+      AND json_extract(a.body,'$.actor.conversationId') IN (SELECT value FROM json_each(?))
+      AND (json_extract(a.body,'$.phase')='uncertain' OR
+        (json_extract(a.body,'$.phase')='complete' AND json_extract(a.body,'$.tool') IN (?,?)
+          AND NOT EXISTS (SELECT 1 FROM records w WHERE w.kind='work' AND w.id=json_extract(a.body,'$.jobId')
+            AND json_extract(w.body,'$.ticketId')=coalesce(json_extract(a.body,'$.actor.ticketId'),'direct:'||r.id)
+            AND json_extract(w.body,'$.state')!='interrupted')))`).iterate(
+    runId ?? null, runId ?? null, JSON.stringify(conversations), 'workspace_shell', storedToolIdentity('workspace_shell'))
+  for (const row of rows) if (unknownOperation(host, String(row.id))) runs.add(String(row.run))
+  return runs
+}
+
 function runRows(host: Runtime, ids: string[], pending: Set<string>, add: (row: WorkEntry) => void) {
   if (!ids.length) return
   const { store } = host
@@ -64,19 +96,12 @@ function runRows(host: Runtime, ids: string[], pending: Set<string>, add: (row: 
   for (const job of store.db.prepare(`SELECT r.id,j.state FROM jobs j JOIN records r
     ON r.kind='chat-run' AND r.id=json_extract(j.payload,'$.triggerId')
     WHERE j.kind IN ('router','direct') AND json_extract(r.body,'$.conversationId') IN (SELECT value FROM json_each(?))
-      AND (j.state!='failed' OR json_type(j.payload,'$.messageId') IS NULL)`).iterate(allowed)) {
+      AND (j.state!='failed' OR j.kind!='router' OR json_type(j.payload,'$.messageId') IS NOT 'text')`).iterate(allowed)) {
     mark(String(job.id), String(job.state))
   }
   // An interrupted write can outlive a model reply. Do not project automatic
   // grant arguments or receipts into the list, even to the same operator.
-  for (const row of store.db.prepare(`SELECT a.id,r.id AS run FROM records a JOIN records r
-    ON r.kind='chat-run' AND r.id=json_extract(a.body,'$.actor.runId')
-      AND json_extract(r.body,'$.conversationId')=json_extract(a.body,'$.actor.conversationId')
-    WHERE a.kind='chat-permission' AND json_extract(a.body,'$.phase')='uncertain'
-      AND json_extract(a.body,'$.actor.conversationId') IN (SELECT value FROM json_each(?))`).iterate(allowed)) {
-    const id = String(row.id)
-    if (!host.memory.cleanup.blocked('chat-permission', id, store.get('chat-permission', id))) mark(String(row.run), 'uncertain')
-  }
+  for (const id of unknownRuns(host, ids)) mark(id, 'uncertain')
   const fence = store.historyFence.current()
   const hidden = (kind: string, id: string) =>
     host.memory.cleanup.blocked(kind, id, fence.roots.size ? store.get(kind, id) : undefined)
@@ -122,7 +147,9 @@ function approvalRows(host: Runtime, conversations: ChatConversation[], input: W
           !host.chat.businessDecisions(c.id, c.owner, { questionId: record.id })[0]?.answer) continue
       items.push({ id: record.id, kind: 'decision', group: 'approvals', conversationId: c.id,
         title: sidebarPreviewText(record.label || record.tool), at: record.createdAt, state: record.result,
-        execution: record.kind === 'chat-permission' && record.state === 'uncertain' ? record.state : undefined })
+        execution: record.kind === 'chat-permission' &&
+          (record.state === 'uncertain' || (record.state === 'complete' &&
+            currentToolName(record.tool) === 'workspace_shell' && unknownOperation(host, record.id))) ? 'uncertain' : undefined })
     }
     before = page.next ?? undefined
   } while (before && items.length < pageSize)
@@ -277,18 +304,23 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ChatRun, v
     if (visible('flow-run', id, store.get('flow-run', id)))
       workflows.push({id, name: String(row.name ?? ''), state: String(row.state)})
   }
-  const writes = store.db.prepare(`SELECT id FROM records WHERE kind='chat-permission'
-    AND json_extract(body,'$.actor.conversationId')=? AND json_extract(body,'$.actor.runId')=?
-    AND json_extract(body,'$.phase')='uncertain'`).all(c.id, run.id)
-  const uncertain = writes.some(({id}) => visible('chat-permission', String(id), store.get('chat-permission',String(id)))) ||
+  const uncertain = unknownRuns(host, [c.id], run.id).has(run.id) ||
     !!store.db.prepare(`SELECT 1 FROM jobs WHERE kind IN ('router','direct')
       AND json_extract(payload,'$.triggerId')=? AND state='uncertain' LIMIT 1`).get(run.triggerId)
   const plan = view.publicPlans.find(p => p.todo && p.runId === run.id)
   const checklist = plan && visible('direct-todo', run.id, store.get('direct-todo', run.id))
     ? { live: plan.live, steps: plan.steps.map(({title,state}) => ({title,state})) } : undefined
-  return {runId: run.id, startedAt: run.createdAt, title, messageId, reply, uncertain, checklist,
-    state: uncertain ? 'uncertain' : run.cancelled || run.cancelRequested ? view.run?.state ?? 'cancelled'
-      : run.recovery?.state ?? view.run?.state ?? 'recorded',
+  let state = uncertain ? 'uncertain' : run.cancelled || run.cancelRequested ? view.run?.state ?? 'cancelled'
+    : run.recovery?.state ?? view.run?.state ?? 'recorded'
+  // A transcript restored without its job must not imply work is still queued.
+  if (state === 'queued' && !view.replyRunIds.includes(run.triggerId) &&
+      !store.db.prepare(`SELECT 1 FROM records b
+        WHERE b.kind='router-batch' AND json_extract(b.body,'$.discussion')=?
+          AND ? IN (SELECT value FROM json_each(b.body,'$.triggerIds'))
+          AND (json_extract(b.body,'$.state')='pending' OR EXISTS
+            (SELECT 1 FROM jobs WHERE kind='router-batch' AND json_extract(payload,'$.batchId')=b.id AND state='pending'))
+        LIMIT 1`).get(c.discussion,run.triggerId)) state = 'recorded'
+  return {runId: run.id, startedAt: run.createdAt, title, messageId, reply, uncertain, checklist, state,
     pendingWork: view.run?.beforeWork, background: view.backgroundRuns.find(r => r.id === run.id)?.jobs,
     tasks: tasks.map(({id,title,state}) => ({id,title,state})), documents: [...documents.values()],
     changes: {edits: edits.size, files: paths.size}, workflows, commits}

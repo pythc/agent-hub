@@ -149,6 +149,7 @@ it('paginates across conversations, filters by subject and keeps deleted sources
   expect(new Set(entries.map(item=>item.id)).size).toBe(49)
   expect(h.chat.workCenter(owner,{view:'all',q:'REPORT'}).items).toMatchObject([{id:'turn-31'}])
   expect(h.chat.workCenter(owner,{view:'all',q:'DOCUMENTS'}).items.every(i=>i.conversationId===b.id)).toBe(true)
+  expect(h.chat.workDetail(b.id,owner,'run','turn-8')).toMatchObject({state:'recorded'})
   h.chat.update(b.id,owner,{archived:true})
   expect(h.chat.workCenter(owner,{view:'all',q:'DOCUMENTS'}).items).toEqual([])
   expect(()=>h.chat.workDetail(b.id,owner,'run','turn-8')).toThrow()
@@ -252,4 +253,36 @@ it('links an explicit public task plan to its originating run and removes it whe
   h.store.put('history-plan','clearing',{id:'clearing',records:[['chat-plan',task.id]]})
   expect(h.chat.workCenter(owner,{view:'all'}).items.some(row=>row.id===task.id)).toBe(false)
   expect(()=>h.chat.workDetail(c.id,owner,'task',task.id)).toThrow()
+})
+
+it('reconciles interrupted shell jobs against the approved ticket even when the grant already completed', () => {
+  const { h, calls } = fixture()
+  const c = h.chat.create(owner,undefined,'direct')
+  const {runId} = h.chat.send(c.id,owner,{clientMessageId:randomUUID(),text:'Prepare a report'})
+  expect(h.chat.workDetail(c.id,owner,'run',runId)).toMatchObject({state:'queued'})
+  h.store.jobState('direct:'+runId,'done')
+  const id = 'approved-shell', jobId = 'job', ticketId = 'direct:'+runId
+  const grant = {id,jobId,phase:'complete',createdAt:Date.now(),automatic:false,tool:'workspace_shell',
+    actor:{conversationId:c.id,runId},args:{},facts:{command:'sensitive command'},notice:'Prepare report',
+    receipt:{success:true,contentItems:[{type:'inputText',text:JSON.stringify({id:jobId,state:'running'})}]}}
+  h.store.put('chat-permission',id,grant)
+  const job = {id:jobId,state:'interrupted',ticketId,output:'private output'}
+  h.store.put('work',jobId,job)
+  const attention = () => h.chat.workCenter(owner,{view:'attention'}).items
+  const result = () => h.chat.workDetail(c.id,owner,'run',runId)
+  expect(attention()).toMatchObject([{id:runId,state:'uncertain'}])
+  expect(result()).toMatchObject({state:'uncertain',uncertain:true})
+  const decisions = h.chat.workCenter(owner,{view:'approvals'}).items
+  expect(decisions).toMatchObject([{id,state:'approved',execution:'uncertain'}])
+  expect(JSON.stringify([attention(),result(),decisions])).not.toMatch(/sensitive command|private output/)
+  h.store.put('work',jobId,{...job,ticketId:'other'})
+  expect(attention()).toEqual([])
+  expect(result()).toMatchObject({uncertain:false})
+  h.store.put('work',jobId,{...job,state:'succeeded'})
+  expect(attention()).toEqual([])
+  expect(h.store.get('chat-permission',id)).toEqual(grant)
+  h.store.put('chat-permission',id,{...grant,jobId:undefined,tool:'superagent_shell',
+    receipt:{success:false,contentItems:[{type:'inputText',text:JSON.stringify({state:'interrupted'})}]}})
+  expect(attention()).toMatchObject([{id:runId,state:'uncertain'}])
+  expect(calls()).toBe(0)
 })
