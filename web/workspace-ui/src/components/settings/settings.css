@@ -518,6 +518,7 @@
 .settings-badge { display: inline-flex; align-items: center; gap: 5px; border-radius: 20px; background: var(--settings-track); color: var(--settings-muted); padding: 4px 8px; font-size: 11px; }
 .settings-badge[data-active='true'] { background: #22c55e16; color: var(--settings-success); }
 .settings-badge[data-active='true']::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #24ce71; }
+.settings-model-efforts { max-width: 100%; overflow-x: auto; white-space: nowrap; }
 .settings-model-menu { max-width: 100%; width: 210px; }
 .settings-model-menu .settings-select, .settings-model-menu .settings-select > div { width: 100%; }
 .settings-model-menu .settings-select > div > button { width: 100%; min-width: 0; }
@@ -603,6 +604,7 @@
   .settings-row { flex-wrap: wrap; padding: 12px; }
   .settings-row-copy { flex-basis: 120px; }
   .settings-row-actions { max-width: 100%; }
+  .settings-model-efforts button { padding-inline: 7px !important; }
   .settings-drawer { padding-inline: 12px; }
   .settings-provider { flex-wrap: wrap; padding: 12px; gap: 7px; }
   .settings-provider .settings-row-copy { min-width: 110px; }

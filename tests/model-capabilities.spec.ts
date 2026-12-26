@@ -48,10 +48,23 @@ it('applies role preferences only for explicitly supported reasoning levels and 
   expect(preferredTeamEffort({...muse,kind:'gemini'},undefined,'high')).toBeUndefined()
 })
 
+it('intersects subscription levels with the Responses transport while preserving native capabilities',async()=>{
+  const data={models:[{slug:'test',supported_reasoning_levels:[{effort:'max'},{effort:'ultra'}],default_reasoning_level:'ultra'}]}
+  const runtime=host({sub:{kind:'openai-responses',baseUrl:'https://api.openai.com/v1',model:'test',
+    subscription:{provider:'chatgpt',account:'test',backgroundAuthorized:true,owner:{source:'local',actor:'operator'}}}},data)
+  Object.assign(runtime,{subscriptions:{list:()=>[],models:async()=>data}})
+  const catalog=new ModelCapabilityCatalog()
+  expect((await catalog.read(runtime,'sub')).reasoning).toEqual({source:'catalog',efforts:['max']})
+  expect((await catalog.read(runtime,'codex','test')).reasoning)
+    .toEqual({source:'catalog',efforts:['max','ultra'],defaultEffort:'ultra'})
+})
+
 it('reads native, DeepSeek and Claude levels and distinguishes missing metadata from explicit lack of support', () => {
   expect(catalogReasoning({supportedReasoningEfforts: [
     {reasoningEffort: 'low'}, {reasoningEffort: 'ultra'}, {reasoningEffort: 'private'},
   ], defaultReasoningEffort: 'low'})).toEqual({efforts: ['low','ultra'], defaultEffort: 'low', source: 'catalog'})
+  expect(catalogReasoning({supported_reasoning_levels:[{effort:'low'},{effort:'high'}],default_reasoning_level:'high'}))
+    .toEqual({efforts:['low','high'],defaultEffort:'high',source:'catalog'})
   expect(catalogReasoning({effort: {supported_levels: ['low','high','max'], default_level: 'high'}}))
     .toEqual({efforts: ['low','high','max'], defaultEffort: 'high', source: 'catalog'})
   expect(catalogReasoning({capabilities: {effort: {supported: true, low: {supported: true}, max: {supported: false}}}}))

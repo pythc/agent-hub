@@ -21,13 +21,14 @@ import {businessDecision,assertBusinessDecision,decisionActorMatches,hasOutstand
 import {permissionCard,type ApprovalMode,type PermissionActor,type PermissionAction} from './chat-permissions.ts'
 import {allowNewTaskInputs} from './task-context.ts'
 import {configuredContextWindow,isApiBackend} from './backend-config.ts'
-import {preferredTeamEffort} from './model-capabilities.ts'
+import {acceptsEffort,preferredTeamEffort} from './model-capabilities.ts'
 import {createHash, randomUUID} from 'node:crypto'
 import type {SourceConfig} from './config.ts'
 import type {Runtime} from './runtime.ts'
 import {agentOptionsSchema, type AgentOptions} from './backend-config.ts'
 import {BackendRegistry} from './backends/registry.ts'
 import {liveHarnessTurnStores} from './backends/harness-turn-store.ts'
+import type {DirectModelChoice} from './direct-model-choice.ts'
 import {configuredReasoningEffort, isOpenRouter, mergeOptions, reasoningOverride} from './agent-options.ts'
 import {canBootstrapPersonalChat} from './personal-chat-scope.ts'
 import {workerProfiles} from './worker-pool.ts'
@@ -99,6 +100,7 @@ interface Conversation {
   directPrepared?: {cwd:string;sourceRoot:string}
   executionMode?:ChatExecutionMode
   directModel?:ChatRouterBinding
+  modelLocked?:true
   directSession?:{modelCwd?:string;cwd:string;sourceRoot:string;backendId?:string;model?:string;threadId?:string;contextId?:string;handoffFrom?:string}
   previousDirectSessions?:{threadId:string;cwd:string}[]
   modelHistoryStart?:number
@@ -717,7 +719,7 @@ export class ChatSessions {
     const kind=binding?.backendId ? this.host.config.backends[binding.backendId]?.kind : undefined
     return {...options,...reasoningOverride(kind??'codex',options.parameters,effort),reasoningControl:binding?.options?.reasoningControl}
   }
-  private publicConversation(c:Conversation){const {backend,model,effort}=this.readiness(c.executionMode,c.directModel);return {executionMode:c.executionMode??'team',...(c.team && {team:c.team}),...(c.roppoProfile && {agentName:c.roppoProfile.name,agentAppearance:roppoAppearance(c),...(c.roppoProfile.appearanceSynced&&{agentAppearanceSynced:true as const})}),...(c.titleEdited&&{titleEdited:true as const}),...(c.fork?{forkedFrom:{conversation:c.fork.parent,point:c.fork.point}}:{}),...(c.directPrepared?{workspace:c.directPrepared.cwd}:{}),id:c.id,sequence:c.sequence,title:c.title,createdAt:c.createdAt,updatedAt:c.updatedAt,archived:c.archived,...(c.project?{project:c.project}:{}),backend,model,effort,reasoningControl:c.directModel?.options?.reasoningControl}}
+  private publicConversation(c:Conversation){const {backend,model,effort}=this.readiness(c.executionMode,c.directModel);return {executionMode:c.executionMode??'team',...(c.team && {team:c.team}),...(c.roppoProfile && {agentName:c.roppoProfile.name,agentAppearance:roppoAppearance(c),...(c.roppoProfile.appearanceSynced&&{agentAppearanceSynced:true as const})}),...(c.titleEdited&&{titleEdited:true as const}),...(c.fork?{forkedFrom:{conversation:c.fork.parent,point:c.fork.point}}:{}),...(c.directPrepared?{workspace:c.directPrepared.cwd}:{}),id:c.id,sequence:c.sequence,title:c.title,createdAt:c.createdAt,updatedAt:c.updatedAt,archived:c.archived,...(c.project?{project:c.project}:{}),backend,model,effort,...(c.modelLocked&&{modelLocked:true as const}),reasoningControl:c.directModel?.options?.reasoningControl}}
   private routerBinding(ready=this.readiness()):ChatRouterBinding{
     const router=this.host.config.execution.router??{}
     const definition=this.host.model instanceof BackendRegistry?this.host.model.definition(ready.backend!):undefined
@@ -955,11 +957,11 @@ export class ChatSessions {
     }
     if(binding&&this.readiness('direct',binding).ready&&this.source(sourceId,'direct',binding.backendId))return binding
   }
-  createNamedRoppo(owner:string,profile:RoppoProfile){
+  createNamedRoppo(owner:string,profile:RoppoProfile,binding?:ChatRouterBinding){
     if(!this.host.store.get<ChatSpaceSettings>('settings','chat-space:'+owner)?.conversationId)this.space(owner)
     const appearance=profile.appearance??nextRoppoAppearance(
       this.listedConversations(owner).filter(c=>c.roppoProfile).map(roppoAppearance))
-    const created=this.createConversation(randomUUID(),owner,undefined,'direct',this.newAssistantModel(owner),undefined,
+    const created=this.createConversation(randomUUID(),owner,undefined,'direct',binding??this.newAssistantModel(owner),undefined,
       {roppoProfile:{...profile,appearance}})
     this.roppos.directoryChanged(owner)
     return created
@@ -973,12 +975,15 @@ export class ChatSessions {
       .get(finishing?'direct:'+finishing.id:'',c.owner,c.id,c.id)
     if(busy)throw new ChatError('roppo_busy','This assistant has work in progress. Wait for it to finish.')
   }
-  updateRoppo(c:Conversation,patch:Partial<Pick<RoppoProfile,'name'|'systemPrompt'|'appearance'>>,run:ChatRun){
+  updateRoppo(c:Conversation,patch:Partial<Pick<RoppoProfile,'name'|'systemPrompt'|'appearance'>>,run:ChatRun,choice?:DirectModelChoice){
     this.assertRoppoIdle(c,run)
+    // Model-only edits must not promote a renamed legacy chat into a saved profile.
+    if(choice&&!patch.name&&!patch.systemPrompt&&!patch.appearance)return this.chooseDirectModel(c.id,c.owner,choice)
+    const binding=choice&&this.resolveDirectModel(c.id,c.owner,choice)
     const profile:RoppoProfile={...c.roppoProfile,name:patch.name??roppoName(c),
       systemPrompt:patch.systemPrompt??c.roppoProfile?.systemPrompt??'',
       ...(patch.appearance&&{appearance:patch.appearance,appearanceSynced:true})}
-    const next={...c,roppoProfile:profile,...(patch.name&&c.titleEdited&&{title:patch.name}),updatedAt:Math.max(Date.now(),c.updatedAt+1)}
+    const next={...c,...(binding&&{directModel:binding}),roppoProfile:profile,...(patch.name&&c.titleEdited&&{title:patch.name}),updatedAt:Math.max(Date.now(),c.updatedAt+1)}
     this.host.store.requireRoppoChatSchema()
     this.host.store.put('chat-conversation',c.id,next)
     this.changed(c.id)
@@ -1041,12 +1046,20 @@ export class ChatSessions {
           contextWindow:configuredContextWindow({model:active.model},d)}}:{})}]
     })
   }
-  chooseDirectModel(id:string|undefined,owner:string,choice:{backendId:string;model?:string;effort?:AgentOptions['effort'];reasoningControl?:AgentOptions['reasoningControl']}){
+  setDirectModelLock(id:string,owner:string,locked:boolean){
+    const c=this.roppo(owner,id)
+    const next={...c,modelLocked:locked?true as const:undefined}
+    this.host.store.put('chat-conversation',id,next)
+    this.changed(id)
+    this.roppos.directoryChanged(owner)
+    return this.publicConversation(next)
+  }
+  resolveDirectModel(id:string|undefined,owner:string,choice:DirectModelChoice){
     const c=id?this.get(id,owner):undefined,offered=this.directModels(id,owner).find(d=>d.backend===choice.backendId)
     if(!offered)throw new ChatError('model_unavailable','This connection is unavailable in this conversation.')
     const current=c?this.readiness('direct',c.directModel):undefined
     const sameConnection=current?.backend===choice.backendId
-    const existingModel=sameConnection&&choice.effort!==undefined?current.model:undefined
+    const existingModel=sameConnection&&(choice.effort!==undefined||choice.reasoningControl!==undefined)?current.model:undefined
     const model=choice.model??existingModel??offered.model
     const sameModel=current?.backend===choice.backendId && current.model===model
     const keep=choice.effort===undefined&&choice.reasoningControl===undefined&&sameModel
@@ -1058,22 +1071,29 @@ export class ChatSessions {
       typeof control==='number'&&control>=Math.min(definition.limits?.maxOutputTokens??Infinity,
         this.host.config.execution.direct?.maxOutputTokens??definition.defaults?.maxOutputTokens??definition.maxOutputTokens)))
       throw new ChatError('reasoning_effort_unavailable','Choose a supported reasoning setting below the output limit.',400)
-    if(effort!=null && this.host.config.backends[choice.backendId]?.kind==='gemini')
+    if(effort!=null&&!acceptsEffort(definition,effort))
+      throw new ChatError('reasoning_effort_unavailable','This connection cannot send that reasoning effort. Choose a supported level.',400)
+    if(effort!=null && definition?.kind==='gemini')
       throw new ChatError('reasoning_effort_unavailable','Configure Gemini thinking in the connection parameters.',400)
     const binding:ChatRouterBinding={backendId:choice.backendId,model,...(effort!==undefined?{options:{effort,reasoningControl:control}}:{})}
     const ready=this.readiness('direct',binding)
     if(!ready.ready)throw new ChatError(ready.code,'The selected direct connection is not ready.')
+    return binding
+  }
+  chooseDirectModel(id:string|undefined,owner:string,choice:DirectModelChoice){
+    const binding=this.resolveDirectModel(id,owner,choice)
     return this.host.store.atomic(()=>{
-      if(!c){
+      if(!id){
         const next=this.create(owner,undefined,'direct',binding)
         this.selectPersonal(this.get(next.id,owner))
         return next
       }
-      const target=this.get(c.id,owner)
+      const target=this.get(id,owner)
       if(target.archived)throw new ChatError('conversation_archived','Restore this conversation before changing its model.')
       const next={...target,directModel:binding}
       this.host.store.put('chat-conversation',next.id,next)
       this.changed(next.id)
+      this.roppos.directoryChanged(owner)
       return this.publicConversation(next)
     })
   }
@@ -2559,7 +2579,7 @@ export class ChatSessions {
         const keepEffort=backend===current.backend && selectedModel===current.model && current.effort!==undefined
         const effort=template.root.effort ?? (keepEffort?undefined:
           preferredTeamEffort(backend?this.host.config.backends[backend]:undefined,selectedModel,preferredEffort))
-        if(backendId||model||effort!==undefined){
+        if(!c.modelLocked&&(backendId||model||effort!==undefined)){
           if(!backend)throw new ChatError('model_unavailable','No model is available for this team.')
           this.chooseDirectModel(id,owner,{backendId:backend,model:selectedModel,effort})
           c.directModel=this.get(id,owner).directModel

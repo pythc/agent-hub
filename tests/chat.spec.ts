@@ -2741,3 +2741,20 @@ it('shows live system requests only on localhost and accepts only fixed response
   expect(await (await respond({action:'check'})).json()).toEqual({state:'expired'})
   expect(await (await fetch(url,{headers})).json()).not.toHaveProperty('systemPermissions')
 })
+
+it('lets the operator lock and change one Roppo model without granting agents the lock control',async()=>{
+  const {h,root}=fixture(),host=await serve(h);servers.push(host.server)
+  const owner='local-operator',a=h.chat.create(owner,undefined,'direct'),b=h.chat.create(owner,undefined,'direct')
+  const base=host.url+'/api/chat/conversations/'+a.id
+  const headers={authorization:'Bearer '+readFileSync(join(root,'state/access-token'),'utf8').trim(),'content-type':'application/json'}
+  const post=(path:string,body:object)=>fetch(base+path,{headers,method:'POST',body:JSON.stringify(body)})
+  expect((await fetch(base+'/model-lock',{method:'POST',body:'{"locked":true}'})).status).toBe(401)
+  expect((await post('/model-lock',{locked:'false'})).status).toBe(400)
+  expect(await (await post('/model-lock',{locked:true})).json()).toMatchObject({modelLocked:true})
+  expect(await (await post('/model',{backendId:'codex',model:'manual',effort:'high'})).json())
+    .toMatchObject({model:'manual',effort:'high',modelLocked:true})
+  expect(h.chat.roppo(owner,b.id).modelLocked).toBeUndefined()
+  expect(h.chat.view(a.id,owner).conversation.modelLocked).toBe(true)
+  expect((await post('/model-lock',{locked:false})).status).toBe(200)
+  expect(h.chat.view(a.id,owner).conversation.modelLocked).toBeUndefined()
+})

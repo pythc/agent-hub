@@ -7,7 +7,7 @@ import { DecisionLayerSection } from './DecisionLayerSection';
 import { EFFORT_LABELS, type ReasoningEffort } from '../../data/harness';
 import { command } from '../../live/api';
 import { useWorkspaceData } from '../../live/WorkspaceData';
-import { SettingsButton, SettingsDisclosure, SettingsField, SettingsInput, SettingsNotice, SettingsRow, SettingsSection, SettingsSelect, SettingsSegments } from './SettingsControls';
+import { SettingsButton, SettingsDisclosure, SettingsField, SettingsInput, SettingsNotice, SettingsRow, SettingsSection, SettingsSelect, SettingsSegments, SettingsSwitch } from './SettingsControls';
 import { applyModelConnection, ExistingModelConnection } from './ModelConnectionEditor';
 import { type ConfigurationResource, type DecisionSettings, type ModelConnectionCheck, saveConfiguration, useConfiguration, useSettingsAction } from './settings-data';
 
@@ -96,9 +96,9 @@ export function ModelSettings() {
           </SettingsRow>
           {!unavailable && <SettingsRow title={supported.includes('enabled') ? '思考' : '默认思考强度'}
             description={supported.includes('enabled') ? '此模型只提供开关，开启后由模型决定强度' : '复杂规划与调试时分配的推理预算'}>
-            {efforts.length ? <SettingsSegments label="思考强度" value={effort ?? 'default'}
+            {efforts.length ? <div className="settings-model-efforts clean-scroll"><SettingsSegments label="思考强度" value={effort ?? 'default'}
               choices={[[ 'default', '默认'], ...efforts.map(value=>[value,EFFORT_LABELS[value]] as const)]}
-              disabled={selection.busy} onChange={value=>choose(backend,model,value === 'default'?null:value)} />
+              disabled={selection.busy} onChange={value=>choose(backend,model,value === 'default'?null:value)} /></div>
               : <span className="settings-value">{selectedModel?.mandatory ? '始终开启' : '模型默认'}</span>}
           </SettingsRow>}
           {selectedModel?.supportsMaxTokens && backend && <SettingsRow title="自定义思考上限"
@@ -107,6 +107,11 @@ export function ModelSettings() {
             <SettingsButton disabled={selection.busy || !/^[1-9]\d*$/.test(tokens) || tokens === budget}
               onClick={() => void selection.run(() => workspace!.chooseModel(backend, model, 'budget', Number(tokens)))}>应用</SettingsButton>
           </SettingsRow>}
+          {workspace && conversation?.executionMode === 'direct' &&
+            <SettingsRow title="锁定当前 Roppo 的模型和强度" description="锁定后，只有你能修改当前选择。">
+              <SettingsSwitch label="锁定当前 Roppo 的模型和强度" checked={!!conversation.modelLocked}
+                disabled={selection.busy} onChange={locked => void selection.run(() => workspace.setModelLock(conversation.id, locked))} />
+            </SettingsRow>}
           {current && <SettingsRow title="快速子任务模型" description="未指定模型的独立子任务使用，角色配置优先">
             <div className="settings-model-menu"><SettingsSelect ariaLabel="快速子任务模型" value={quick} options={quickMenu}
               disabled={edit.busy} onChange={value=>void edit.run(async()=>{

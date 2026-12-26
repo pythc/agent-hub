@@ -10,6 +10,12 @@ const unknown:ReasoningCapability={efforts:[],source:'unknown'}
 const listLifetime=120_000
 const retryDelay=10_000
 
+// The ChatGPT model catalog can advertise levels that its Responses endpoint rejects.
+// Native Codex and other providers use their own contracts.
+export function acceptsEffort(definition:BackendDefinition|undefined,effort:ReasoningEffort){
+  return !(definition&&isApiBackend(definition)&&definition.subscription&&effort==='ultra')
+}
+
 function capability(levels:unknown[],preferred:unknown,source:ReasoningCapability['source']):ReasoningCapability {
   const efforts=[...new Set(levels.filter(isReasoningEffort))]
   return {efforts,source,...(isReasoningEffort(preferred)&&efforts.includes(preferred)?{defaultEffort:preferred}:{})}
@@ -37,6 +43,8 @@ export function catalogReasoning(row:unknown):ReasoningCapability|undefined {
     return capability(model.supportedReasoningEfforts.map(level=>record(level)?.reasoningEffort??level),model.defaultReasoningEffort,'catalog')
   if(Array.isArray(model?.supported_reasoning_efforts))
     return capability(model.supported_reasoning_efforts,model.default_reasoning_effort,'catalog')
+  if(Array.isArray(model?.supported_reasoning_levels))
+    return capability(model.supported_reasoning_levels.map(level=>record(level)?.effort??level),model.default_reasoning_level,'catalog')
   const deepseek=record(model?.effort)
   if(Array.isArray(deepseek?.supported_levels))
     return capability(deepseek.supported_levels,deepseek.default_level,'catalog')
@@ -200,6 +208,9 @@ export class ModelCapabilityCatalog {
         try{reasoning=catalogReasoning(await catalogJson(apiBase(definition)+'/models/'+encodeURIComponent(selected),apiHeaders(definition)))}catch{/* No model metadata. */}
       }
       reasoning??=await this.official(definition,selected,preview)
+    }
+    if(reasoning?.efforts.some(level=>!acceptsEffort(definition,level))){
+      reasoning=capability(reasoning.efforts.filter(level=>acceptsEffort(definition,level)),reasoning.defaultEffort,reasoning.source)
     }
     return {model:selected,models:available,reasoning:reasoning??unknown,...catalogStatus}
   }

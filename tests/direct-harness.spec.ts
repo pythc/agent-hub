@@ -9313,3 +9313,135 @@ it('keeps the change verification reminder for workspace, proposed and paged edi
     expect(completionGuidance([plain,{result}])).toContain('Verify changes')
   }
 })
+
+function modelChoiceFixture() {
+  const f=fixture(async()=> 'ok',{
+    execution:{backend:'codex',direct:{backend:'codex',model:'base'},workers:[]},
+    backends:{codex:{kind:'codex',model:'base'}},
+  })
+  const {chat,store}=f.h,owner='owner',self=f.c.id
+  chat.space(owner)
+  const rows=['base','next',...Array.from({length:26},(_,i)=>'other-'+i)]
+    .map(slug=>({slug,supported_reasoning_levels:[{effort:'low'},{effort:'high'}]}))
+  const catalog=vi.fn(async()=>({models:rows}))
+  Object.assign(f.h.model,{catalog})
+  const call=(input:object,id=randomUUID(),overrides:object={},check?:()=>void)=>
+    chat.roppos.call(chat.roppo(owner,self),{id:'tool-turn',conversationId:self,...overrides} as any,input,id,check)
+  return {...f,chat,store,owner,self,call,catalog,rows}
+}
+
+it('paginates selectable models and applies self changes only to new requests, including effort-only edits and retries',async()=>{
+  const {chat,store,owner,self,call,send,settle}=modelChoiceFixture()
+  expect(roppoReadOnly({action:'list_models'})).toBe(true)
+  expect(roppoReadOnly({action:'set_model',model:'next'})).toBe(false)
+  const list=await call({action:'list_models',model:'next'}) as any
+  expect(list).toMatchObject({current:{backendId:'codex',model:'base'},model:'next',reasoning:{efforts:['low','high']},nextOffset:24,locked:false})
+  expect(list.models).toHaveLength(24)
+  expect(await call({action:'list_models',offset:list.nextOffset})).toMatchObject({models:['other-22','other-23','other-24','other-25']})
+  const pending=send('accepted before change')
+  const change={action:'set_model',model:'next',effort:'high'},key=randomUUID()
+  const result=await call(change,key)
+  expect(result).toMatchObject({model:'next',effort:'high',effective:'next_request'})
+  expect(store.get<any>('chat-run',pending).router.model).toBe('base')
+  await settle(pending)
+  const fresh=send('after change')
+  expect(store.get<any>('chat-run',fresh).router).toMatchObject({model:'next',options:{effort:'high'}})
+  await settle(fresh)
+  expect(await call({action:'set_model',effort:'low'})).toMatchObject({model:'next',effort:'low'})
+  expect(await call({action:'set_model',effort:null})).toMatchObject({model:'next',effort:null})
+  chat.chooseDirectModel(self,owner,{backendId:'codex',model:'base',effort:'low'})
+  expect(await call(change,key)).toEqual(result)
+  await expect(call({...change,effort:'low'},key)).rejects.toThrow('different content')
+  expect(chat.roppo(owner,self).directModel).toMatchObject({model:'base',options:{effort:'low'}})
+})
+
+it('creates with a model, edits an idle assistant atomically and respects profile and user boundaries',async()=>{
+  const {chat,owner,self,call,settle}=modelChoiceFixture()
+  const input={action:'create',name:'Other',systemPrompt:'Test',model:'next',effort:'low'}
+  const key=randomUUID(),created=await call(input,key) as any
+  expect(await call(input,key)).toEqual(created)
+  expect(created).toMatchObject({model:'next',effort:'low'})
+  const id=created.id,update={action:'update_roppo',roppoId:id,name:'Changed',model:'base',effort:'high'}
+  const target=()=>chat.roppo(owner,id)
+  for(const invalid of [{model:'made-up'},{backendId:'missing'},{effort:'medium'},{reasoningControl:25}]){
+    await expect(call({...update,...invalid})).rejects.toThrow()
+    expect(target()).toMatchObject({roppoProfile:{name:'Other'},directModel:{model:'next',options:{effort:'low'}}})
+  }
+  const busy=chat.send(id,owner,{text:'work',clientMessageId:randomUUID()})
+  await expect(call(update)).rejects.toThrow('work in progress')
+  await settle(busy.runId)
+  expect(await call(update)).toMatchObject({name:'Changed',model:'base',effort:'high'})
+  expect(target().roppoProfile?.systemPrompt).toBe('Test')
+  chat.setDirectModelLock(id,owner,true)
+  await expect(call({...update,effort:'low'})).rejects.toThrow('locked')
+  expect(await call({action:'list_models',roppoId:id})).toMatchObject({locked:true,current:{effort:'high'}})
+  expect(chat.chooseDirectModel(id,owner,{backendId:'codex',model:'next'})).toMatchObject({model:'next',modelLocked:true})
+  await expect(call({...update,roppoId:self})).rejects.toThrow('primary')
+  const foreign=chat.createNamedRoppo('another',{name:'Private',systemPrompt:''})
+  await expect(call({...update,roppoId:foreign.id})).rejects.toThrow()
+  const legacy=chat.create(owner,undefined,'direct')
+  chat.update(legacy.id,owner,{title:'Legacy'})
+  await call({action:'update_roppo',roppoId:legacy.id,model:'next'})
+  expect(chat.roppo(owner,legacy.id).roppoProfile).toBeUndefined()
+  expect(chat.roppo(owner,legacy.id).directModel?.model).toBe('next')
+})
+
+it('rechecks locks, consent, run state and target selection after awaiting a model catalog',async()=>{
+  const {chat,owner,self,call}=modelChoiceFixture()
+  const op={action:'set_model',model:'next',effort:'low'}
+  const pending=call(op)
+  chat.setDirectModelLock(self,owner,true)
+  await expect(pending).rejects.toThrow('locked')
+  chat.setDirectModelLock(self,owner,false)
+  const race=call(op)
+  chat.chooseDirectModel(self,owner,{backendId:'codex',model:'base',effort:'high'})
+  await expect(race).rejects.toThrow('selection changed')
+  let running=true
+  const cancelled=call(op,randomUUID(),{},()=>{if(!running)throw Error('cancelled')})
+  running=false
+  await expect(cancelled).rejects.toThrow('cancelled')
+  expect(chat.roppo(owner,self).directModel).toMatchObject({model:'base',options:{effort:'high'}})
+  for(const context of [{goalWake:{}},{feedback:{}},{roppoDelivery:{recipientId:self,mode:'direct',sender:{id:'peer'}}}]){
+    expect(()=>call(op,randomUUID(),context)).toThrow()
+  }
+  expect(()=>call({action:'set_model'})).toThrow('Supply')
+  expect(()=>call({...op,roppoId:randomUUID()})).toThrow()
+  expect(()=>call({...op,modelLocked:false})).toThrow()
+})
+
+it('applies an @mentioned Roppo choice to its personal chat and subsequent group deliveries, without changing the current turn',async()=>{
+  const f=fixture(async req=>{
+    const {message}=JSON.parse(req.input)
+    if(message==='change'){
+      expect(await use(req,'roppo_manage',{action:'set_model',model:'next',effort:'high'}))
+        .toMatchObject({model:'next',effective:'next_request'})
+    }
+    return 'ok'
+  },{execution:{backend:'codex',direct:{backend:'codex',model:'base'},workers:[]},backends:{codex:{kind:'codex',model:'base'}}})
+  Object.assign(f.h.model,{catalog:async()=>({models:['base','next']})})
+  const {chat,store}=f.h,owner='owner'
+  chat.space(owner)
+  const other=chat.createNamedRoppo(owner,{name:'Other',systemPrompt:''})
+  const room=chat.roppos.create(owner,{name:'Choice',members:[f.c.id,other.id],clientMessageId:randomUUID()})
+  const ask=async(text:string)=>{
+    const post=chat.roppos.post(owner,room.id,{text,mentions:[other.id],clientMessageId:randomUUID()})
+    const run=store.get<any>('chat-roppo-message',post.messageId).runs[0].runId
+    await f.settle(run)
+    return store.get<any>('chat-run',run).router
+  }
+  expect(await ask('change')).toMatchObject({model:'base'})
+  expect(chat.roppo(owner,other.id).directModel).toMatchObject({model:'next',options:{effort:'high'}})
+  expect(await ask('verify')).toMatchObject({model:'next',options:{effort:'high'}})
+  expect(chat.roppo(owner,f.c.id).directModel?.model).toBe('base')
+})
+
+it('retains a user-locked model when loading a team with its own root model and effort',async()=>{
+  const {chat,owner,self,store}=modelChoiceFixture()
+  const team=JSON.parse(researchTeam)
+  Object.assign(team.root,{model:'next',effort:'high'})
+  chat.chooseDirectModel(self,owner,{backendId:'codex',model:'base',effort:'low'})
+  chat.setDirectModelLock(self,owner,true)
+  const {runId}=chat.send(self,owner,{text:'team',teamTemplate:JSON.stringify(team),clientMessageId:randomUUID()})
+  expect(store.get<any>('chat-run',runId).router).toMatchObject({model:'base',options:{effort:'low'}})
+  expect(chat.roppo(owner,self).team?.id).toBe(team.id)
+})

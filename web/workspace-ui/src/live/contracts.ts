@@ -21,6 +21,7 @@ export interface Conversation {
   model?: string;
   effort?: ReasoningEffort | null;
   reasoningControl?: true | number;
+  modelLocked?: boolean;
   sequence: number;
   updatedAt: number;
   createdAt: number;

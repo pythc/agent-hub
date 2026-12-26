@@ -3250,7 +3250,10 @@ export class DirectHarness {
         case 'roppo_manage': {
           if(owner.agentId || owner.depth || !this.toolAllowed(owner,name))throw Error('Roppo management is available to main Roppos.')
           const {conversation,run}=this.context(owner.assignmentId)
-          return response(this.host.chat.roppos.call(conversation,run,args,callId))
+          return response(await this.host.chat.roppos.call(conversation,run,args,callId,()=>{
+            this.assert(owner,signal)
+            if(!this.toolAllowed(owner,name))throw Error('Roppo management is no longer available.')
+          }))
         }
         case 'direct_list': {
           const input=listInput.parse(args)

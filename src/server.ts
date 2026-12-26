@@ -1,7 +1,8 @@
 import {flowHttp,FlowCompileError} from './flow-triggers.ts'
 import {siteIcon} from './chat-site-icons.ts'
 import { renderWordPreview } from './connected-apps/word-preview.ts'
-import {effortSchema,reasoningControlSchema} from './backend-config.ts'
+import {isApiBackend} from './backend-config.ts'
+import {directModelChoice,checkReasoningChoice} from './direct-model-choice.ts'
 import { appKinds, isCommunication } from './connected-apps/contract.ts'
 import { visibleLinearTeams } from './connected-apps/development.ts'
 import { SlackLiveSearch, liveSearchRequest } from './connected-apps/slack-live-search.ts'
@@ -102,7 +103,6 @@ import {WebhookError} from './webhook-protocol.ts'
 import {enabledView,viewCatalog,viewArtifactReference,viewVersion} from './workspace-view-package.ts'
 import {viewQuerySchema,workspaceViewData} from './workspace-view-data.ts'
 
-const directModelChoice=z.object({backendId:z.string().min(1).max(100),model:z.string().trim().min(1).max(300).optional(),effort:effortSchema.nullable().optional(),reasoningControl:reasoningControlSchema.optional()}).strict()
 const chatTimeZone = z.string().max(100).transform(value => validTimeZone(value) ? value : undefined).optional()
 const approvalIdSchema = z.union([z.string().uuid(),z.string().regex(/^permission:[a-f0-9]{64}$/)])
 
@@ -936,17 +936,15 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       const chooseModel=async(id?:string)=>{
         const choice=directModelChoice.parse(await operatorBody(req))
         const definition=runtime.config.backends[choice.backendId]
-        if(isOpenRouter(definition)&&(choice.reasoningControl!==undefined||choice.effort!=null)){
+        const router=isOpenRouter(definition)
+        if((router||definition&&isApiBackend(definition)&&definition.subscription)&&(choice.reasoningControl!==undefined||choice.effort!=null)){
           const selected=runtime.chat.directModels(id,owner).find(row=>row.backend===choice.backendId)
           if(!selected)throw new ChatError('model_unavailable','This connection is unavailable.')
           const capabilities=await modelCapabilities.read(runtime,choice.backendId,choice.model??selected.selected?.model??selected.model)
           requireCurrentOperator(req)
-          const {reasoning}=capabilities
-          if(definition!==runtime.config.backends[choice.backendId]||
-            (choice.reasoningControl===true&&!reasoning.toggle)||
-            (typeof choice.reasoningControl==='number'&&!reasoning.supportsMaxTokens)||
-            (choice.effort!=null&&!reasoning.efforts.includes(choice.effort)))
-            throw new ChatError('reasoning_effort_unavailable','Refresh the available reasoning settings for this model.',400)
+          if(definition!==runtime.config.backends[choice.backendId])
+            throw new ChatError('model_unavailable','Connection changed while selecting the model.')
+          if(router||capabilities.reasoning.source!=='unknown')checkReasoningChoice(choice,capabilities.reasoning)
           choice.model=capabilities.model
         }
         return runtime.chat.chooseDirectModel(id,owner,choice)
@@ -1252,7 +1250,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           res.end(req.method==='HEAD'?undefined:readFileSync(file.path));return
         }
       }
-      const match=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/(checkpoints|checkpoint-origin|assistants|model|messages|steer|events|cancel|pause|resume|files|memory|reactions|schedules|goals|experience|context|team-context|references|planning|task-detail|task-acceptance|close-expired-review|approval-history|approvals|decisions|harness-cards|system-permissions|file-reviews))?$/)
+      const match=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/(checkpoints|checkpoint-origin|assistants|model|model-lock|messages|steer|events|cancel|pause|resume|files|memory|reactions|schedules|goals|experience|context|team-context|references|planning|task-detail|task-acceptance|close-expired-review|approval-history|approvals|decisions|harness-cards|system-permissions|file-reviews))?$/)
       if(match){
         const id=match[1]!,action=match[2]
         if (action==='system-permissions' && req.method==='POST') {
@@ -1275,6 +1273,10 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         if(action==='assistants'&&req.method==='POST'){
           const input=z.object({runId:z.string().min(1).max(600),jobId:z.string().min(1).max(200)}).strict().parse(await operatorBody(req))
           send(res,200,await runtime.chat.stopAssistant(id,owner,input.runId,input.jobId));return
+        }
+        if(action==='model-lock'&&req.method==='POST'){
+          const {locked}=z.strictObject({locked:z.boolean()}).parse(await operatorBody(req))
+          send(res,200,runtime.chat.setDirectModelLock(id,owner,locked));return
         }
         if(action==='model'&&req.method==='GET'){send(res,200,runtime.chat.directModels(id,owner));return}
         if(action==='model'&&req.method==='POST'){

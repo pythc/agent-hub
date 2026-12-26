@@ -12,7 +12,8 @@ export type ReasoningEffort =
   | 'medium'
   | 'high'
   | 'xhigh'
-  | 'max';
+  | 'max'
+  | 'ultra';
 
 export interface ModelConnection {
   id: string;
@@ -38,6 +39,7 @@ export const EFFORT_LABELS: Record<ReasoningEffort, string> = {
   high: '高',
   xhigh: '超高',
   max: '极高',
+  ultra: 'Ultra',
 };
 
 export function formatEffortLabel(effort: ReasoningEffort | null): string {

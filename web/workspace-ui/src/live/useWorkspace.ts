@@ -354,7 +354,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     if (!info) return;
     const model = selectedRow?.backend === backend ? selectedRow.model : info.selected?.model ?? info.model;
     const params = new URLSearchParams({ backend, ...(model ? { model } : {}) });
-    const allowed = new Set<Effort>(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+    const allowed = new Set<Effort>(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
     const key = params.toString();
     const cache = capabilityCache.current;
     // Switching between two models on one connection may complete out of order.
@@ -472,6 +472,11 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
       select(row.id);
     }
   }, [moveDraftTeam, refresh, select, upsert]);
+  const setModelLock = useCallback(async (id: string, locked: boolean) => {
+    const row = await command<Conversation>(threadPath(id, '/model-lock'), { locked });
+    upsert({ ...row, modelLocked: !!row.modelLocked });
+    if (selection.current === id) await refresh(id);
+  }, [refresh, upsert]);
   const changeApproval = useCallback(async (mode: ApprovalMode) => {
     const value = await command<{ approvalMode: ApprovalMode }>(chat + '/space', { approvalMode: mode }, 'PATCH');
     setApproval(value.approvalMode);
@@ -659,7 +664,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     isRunning, isSending, requestingConversations, canLoadTeam, teamDraft, readingTeam, loadTeamFile,
     removeTeamDraft: () => saveTeam(selection.current, null),
     attachments, upload, removeAttachment, uploading: uploading > 0,
-    create, ensureThread, rename, remove, chooseModel, changeApproval, send, discardRetry, stop, answerApproval, answerQuestion, answerChoice, confirmPlan, cancelPlan, refresh,
+    create, ensureThread, rename, remove, chooseModel, setModelLock, changeApproval, send, discardRetry, stop, answerApproval, answerQuestion, answerChoice, confirmPlan, cancelPlan, refresh,
     applyVariant, usage: contextUsage(usage, team, current, initialModel?.selected?.contextWindow ?? undefined), checkpoints: checkpoints(points, conversations), loadInspector, fork, loadOlder,
     timeline, timelineRound, chooseTimeline,
     canLoadOlder: hasEarlier && (!!earlier.length || !!current?.hasMore), loadingEarlier,
