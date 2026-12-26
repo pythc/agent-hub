@@ -2706,7 +2706,7 @@ it('jumps to an old checkpoint without crossing owners and keeps navigation data
   })
   h.store.atomic(()=>{
     for(let i=1;i<=70;i++)put(i)
-    put(71,{fileChanges:[{path:'file.ts',id:patch}]})
+    put(71,{fileChanges:[{path:'file.ts',id:patch},{path:'legacy.ts'}]})
     put(72,{deliveries:[{id:delivery,conversationId:source.id,name:'result.png'}],attachments:[
       {id:delivery,name:'result.png',url:'/api/chat/conversations/'+source.id+'/deliveries/'+delivery},
       {id:upload,name:'input.md',url:'/api/chat/conversations/'+source.id+'/attachments/'+upload},

@@ -202,7 +202,7 @@ export function displayCheckpoint(point: ChatCheckpoint): ChatCheckpoint {
 function checkpointLinks(message: ChatMessage) {
   const conversation = message.conversationId
   return [
-    ...(message.fileChanges ?? []).map(file => ({kind:'patch' as const, id:file.id, name:file.path})),
+    ...(message.fileChanges ?? []).flatMap(file => file.id ? [{kind:'patch' as const, id:file.id, name:file.path}] : []),
     ...(message.deliveries ?? []).filter(file => file.conversationId === conversation)
       .map(file => ({kind:'delivery' as const, id:file.id, name:file.name})),
     // Shared output images can appear both as deliveries and attachments. Never
