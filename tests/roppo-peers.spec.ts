@@ -10,7 +10,8 @@ import type { ModelRequest } from '../src/model.ts'
 import { Runtime } from '../src/runtime.ts'
 import { serve } from '../src/server.ts'
 import { REMOTE_CHAT_DB_SCHEMA } from '../src/store.ts'
-import { peerPath } from '../src/roppo-peers/protocol.ts'
+import { peerIdentity, peerPath } from '../src/roppo-peers/protocol.ts'
+import { exchange, type PeerConnection } from '../src/roppo-peers/transport.ts'
 import type { PeerInventory, PeerScopes } from '../src/roppo-peers/contract.ts'
 
 const path = '/api/settings/roppo-peers'
@@ -184,6 +185,7 @@ it('requires a local account, both network switches, a one-time ticket and an ex
   const { invitation, grant } = await invite(b, [conversation])
   const { id } = grant
   expect(JSON.stringify(await b.inventory())).not.toContain(invitation)
+  expect(JSON.stringify(b.runtime.store.list('roppo-peer-grant'))).not.toContain(invitation)
   expect(await a.command({ action: 'preview', invitation })).toMatchObject({ id, count: 1, name: grant.name })
   expect(await a.command({ action: 'preview', invitation: invitation.slice(0, -3) }, 400)).toEqual({ code: 'peer_invalid' })
   const input = { action: 'pair', invitation, controller: 'Controller A', route: { localPort: b.port }, agent: false }
@@ -551,4 +553,30 @@ it('holds an interrupted remote turn after a host restart without retrying it or
   await b.settle(b.send(conversation, 'a new user request'))
   expect(b.calls).toHaveLength(2)
   expect(b.calls[1]!.input).not.toContain(input.text)
+}, 30_000)
+
+it('deduplicates concurrent signed commands on the target itself across fresh streams and restart', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create(), other = b.create()
+  const { id } = await pair(a, b, [conversation], { send: true })
+  const link = a.runtime.store.list<PeerConnection>('roppo-peer-link')[0]!
+  const me = peerIdentity(a.config.stateDir, false)
+  const input = { action: 'send' as const, operationId: randomUUID(), conversation, text: 'exactly once' }
+  // Exercise receiver-side deduplication separately from the controller's own journal.
+  const transmit = (command = input) => exchange(
+    a.runtime, link, me, { agent: false, command }, new AbortController().signal, () => {},
+  )
+  const [first, second, third] = await Promise.all([transmit(), transmit(), transmit()])
+  expect(first.data).toMatchObject({ id, state: 'accepted', operationId: input.operationId })
+  expect(second.data).toEqual(first.data)
+  expect(third.data).toEqual(first.data)
+  await b.settle((first.data as { runId: string }).runId)
+  await b.restart()
+  expect((await transmit()).data).toEqual(first.data)
+  expect((await transmit({ ...input, text: 'different' })).error).toBe('peer_operation_conflict')
+  expect((await b.inventory()).received).toHaveLength(1)
+  expect((await transmit({ ...input, conversation: other, operationId: randomUUID() })).data)
+    .toMatchObject({ state: 'rejected', issue: 'peer_scope' })
+  await b.command({ action: 'revoke', id })
+  expect((await transmit()).error).toBe('peer_revoked')
+  expect(b.calls).toHaveLength(1)
 }, 30_000)
