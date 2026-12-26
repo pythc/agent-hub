@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { reduceDrafts } from '../web/workspace-ui/src/live/conversation-drafts.ts'
+import { reduceDrafts } from '../src/live/conversation-drafts.ts'
 
 const sent = {
   text: 'Review the previous version',

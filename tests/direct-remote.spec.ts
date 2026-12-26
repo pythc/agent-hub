@@ -180,7 +180,7 @@ it('reconciles only the matching terminal receipt and leaves rejected effects fa
   const stop=f.call(command)
   const row=await f.decision(true)
   await stop
-  const receipt={ ...f.writes[0]!, state:'rejected' as const, issue:'peer_run_changed' }
+  const receipt={ ...f.writes[0]!, state:'rejected' as const, issue:'peer_run_changed' as const }
   const confirm=(partial:Partial<PeerReceipt>={},owner='local',revision=f.peer.revision)=>
     f.permissions.confirmRemoteEffect(owner,revision,{...receipt,...partial})
   for (const data of [{agent:false},{runId:'two'},{id:'other'},{state:'unknown' as const},

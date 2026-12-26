@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { historyGap, joinHistory, unionById, type HistoryWindow } from '../web/workspace-ui/src/live/history-window.ts'
+import { historyGap, joinHistory, unionById, type HistoryWindow } from '../src/live/history-window.ts'
 
 function windowFrom(start: number, size=100): HistoryWindow {
   return {
