@@ -21,7 +21,7 @@ const phaseKeys: [ToolPhase, keyof CallTiming, keyof CallTiming][] = [
 
 /** Integrate the union of observed intervals. Concurrency includes nested calls.
  * Neither a sum of durations nor overlapping time is a speedup estimate. */
-function durations(periods: Period[]) {
+export function durations(periods: Period[]) {
   if (!periods.length) return {spanMs: null, activeMs: null, parallelMs: null}
   const points: [number, number][] = []
   for (const [start, end] of periods) points.push([start, 1], [end, -1])
@@ -82,7 +82,7 @@ function toolMetrics(calls: StoredCall[], truncated: boolean): Tools {
     }
   }
   const groups = Array.from(byName, ([name, group]) => ({
-    name, count: group.count, failed: group.failed, activeMs: durations(group.periods).activeMs,
+    name, count: group.count, failed: group.failed, measured: group.periods.length, activeMs: durations(group.periods).activeMs,
   })).sort((a, b) => (b.activeMs ?? -1) - (a.activeMs ?? -1) || b.count - a.count)
   return {
     ...counts, count: calls.length, measured: periods.length, partial: truncated || periods.length < calls.length,
@@ -97,6 +97,7 @@ function toolMetrics(calls: StoredCall[], truncated: boolean): Tools {
 function modelMetrics(call: StoredCall, usage: UsageRecord | undefined, aggregate: ModelUsage[]): ModelMetrics {
   const entries = Object.entries(usage?.steps ?? {})
   const attempts = new Set(Object.keys(usage?.attempts ?? {}))
+  const retries = attempts.size ? attempts.size - 1 : undefined
   let latest = 0
   for (const attempt of attempts) latest = Math.max(latest, Number(attempt) || 0)
   for (const [key] of entries) latest = Math.max(latest, Number.parseInt(key, 10) || 0)
@@ -120,7 +121,7 @@ function modelMetrics(call: StoredCall, usage: UsageRecord | undefined, aggregat
       ...(step.inputTokens === undefined ? {preflight: true} : {cached: step.cachedInputTokens})})
   }
   return {
-    activityId: call.id, agentId: call.agentId, workerId: call.workerId,
+    activityId: call.id, retries, agentId: call.agentId, workerId: call.workerId,
     model: usage?.model ?? call.model, role: call.kind, promptSteps,
     samples: samples.slice(-32), totalTokens: sumUsage(steps).totalTokens, partial: partial || attempts.size > 0, compactions,
   }
@@ -161,14 +162,22 @@ export function runInsights(host: Runtime, conversationId: string, owner: string
   const runId = requested ?? db.prepare("SELECT id FROM records WHERE kind='chat-run' AND json_extract(body,'$.conversationId')=? " +
     "AND json_extract(body,'$.feedback') IS NULL ORDER BY rowid DESC LIMIT 1").get(conversationId)?.id
   if (typeof runId !== 'string' || !visibleRun(host, conversationId, runId)) throw unavailable()
+  return inspectRunMetrics(host, conversation, runId, maximumCalls)
+}
+
+// Callers must have already resolved an owner-visible conversation and turn.
+export function inspectRunMetrics(host: Runtime, conversation: ChatConversation,
+  runId: string, limit: number): RunInsights {
+  const { db } = host.store
+  const conversationId = conversation.id
   const visible = visibleCallReader(host, conversation)
   const rows = db.prepare("SELECT id,body FROM records WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=? " +
     "AND json_extract(body,'$.runId')=? ORDER BY json_extract(body,'$.startedAt') DESC,rowid DESC LIMIT ?")
-    .iterate(conversationId, runId, maximumCalls + 1)
+    .iterate(conversationId, runId, limit + 1)
   const tools: StoredCall[] = [], models: StoredCall[] = []
   let count = 0, truncated = false, start = Infinity, end = 0, complete = true
   for (const row of rows) {
-    if (++count > maximumCalls) { truncated = true; break }
+    if (++count > limit) { truncated = true; break }
     const call = visible(String(row.id), JSON.parse(String(row.body)))
     if (!call) continue
     if (call.kind === 'tool') tools.push(call)

@@ -30,6 +30,7 @@ export interface PermissionAction {
   facts: Record<string, string>
   phase: Phase
   createdAt: number
+  decidedAt?: number
   notice?: string
   jobId?: string
   automatic: boolean
@@ -227,7 +228,7 @@ export class ChatPermissions {
         if (action.approved === accept) return
         throw Error('This operation already has a different decision')
       }
-      const next = this.save({ ...action, phase: accept ? 'approved' : 'denied', approved: accept })
+      const next = this.save({ ...action, phase: accept ? 'approved' : 'denied', approved: accept, decidedAt: Date.now() })
       wake(next)
     })
   }
