@@ -135,7 +135,10 @@ function usageMetrics(host: Runtime, calls: StoredCall[], truncated: boolean): U
   })
   const totals = sumUsage(all)
   const partial = truncated || !all.length || models.some(model => model.partial)
-  const cacheKnown = !partial && all.every(step => step.inputTokens !== undefined && step.cachedInputTokens !== undefined)
+  // An unfinished run can still have complete counters for every reported step.
+  // Its denominators stay provisional, like the other totals shown with the partial flag.
+  const cacheKnown = !truncated && all.length > 0 && models.every(model => model.totalTokens !== null) &&
+    all.every(step => step.inputTokens !== undefined && step.cachedInputTokens !== undefined)
   const cachedInputTokens = cacheKnown ? totals.cachedInputTokens : null
   const inputTokens = totals.inputTokens
   return {

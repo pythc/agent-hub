@@ -298,3 +298,19 @@ it('defers parallel timing writes into a single transaction and skips deleted ac
   expect(inspect(ids[1]!).timing?.nextInferenceAtMs).toBeDefined()
   expect(host.store.get('chat-call',ids[2]!)).toBeUndefined()
 })
+
+it('shows measured in-flight cache only with a matching denominator for every reported step', () => {
+  const {host,conversationId,runId,add} = fixture()
+  const model = add({kind:'direct',name:'direct',state:'running',endedAt:undefined})
+  const usage = () => runInsights(host,conversationId,'owner',runId).usage
+  host.usage.begin(model,'direct',{})
+  host.usage.attempt(model,0,'running')
+  host.usage.record(model,0,{id:'one',inputTokens:80,cachedInputTokens:20,outputTokens:5})
+  expect(usage()).toMatchObject({cachedInputTokens:20,cachePercent:25,partial:true})
+  host.usage.record(model,0,{id:'two',inputTokens:120,outputTokens:10})
+  expect(usage()).toMatchObject({cachedInputTokens:null,cachePercent:null,partial:true})
+  host.usage.record(model,0,{id:'two',inputTokens:120,cachedInputTokens:0,outputTokens:10})
+  expect(usage()).toMatchObject({cachedInputTokens:20,cachePercent:10,partial:true})
+  add({kind:'subagent',name:'auxiliary'})
+  expect(usage()).toMatchObject({cachedInputTokens:null,cachePercent:null,partial:true})
+})
