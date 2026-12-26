@@ -81,7 +81,7 @@ import {ensurePatchIndex,patchHistory,turnPatch} from './chat-patches.ts'
 import {splitWorkerPatch,type WorkerFilePatch,type PatchQuery} from './worker-patch.ts'
 import { RoppoGoals, type GoalWake } from './roppo-goals.ts'
 export type {WorkerFilePatch} from './worker-patch.ts'
-import {commitRepository,localCommitHistory,type ChatCommitHistory} from './chat-commit-trail.ts'
+import {commitRepository,localCommitHistory,type ChatCommitHistory,type CommitPage} from './chat-commit-trail.ts'
 import type {ChatSkillRef,SelectedChatSkill} from './chat-skills.ts'
 import {chatPersonalization} from './chat-personalization.ts'
 import {ChatRoppos,roppoName,roppoAppearance,type RoppoChannel,type RoppoDelivery,type RoppoProfile} from './chat-roppos.ts'
@@ -3029,7 +3029,7 @@ export class ChatSessions {
     }
     return detail
   }
-  async commitHistory(owner:string,input:{conversation?:string;repository?:string;branch?:string},
+  async commitHistory(owner:string,input:{conversation?:string;repository?:string;branch?:string;page?:CommitPage},
     authorize:()=>void,signal:AbortSignal):Promise<ChatCommitHistory>{
     const conversation=input.conversation ? this.get(input.conversation,owner) : undefined
     const source=conversation
@@ -3055,9 +3055,10 @@ export class ChatSessions {
     const repository=named?'github:'+named:input.repository??repositories[0]?.id
     if(!repository)return {repositories}
     const history=repository==='local'
-      ? await localCommitHistory(local!,input.branch,signal)
-      : await this.host.github.commitHistory(repository.slice('github:'.length),input.branch,authorize,signal)
+      ? await localCommitHistory(local!,input.branch,signal,input.page)
+      : await this.host.github.commitHistory(repository.slice('github:'.length),input.branch,authorize,signal,input.page)
     authorize()
+    if(input.page&&history.branch!==input.branch)throw new ChatError('commit_history_changed','Commit history changed.',409)
     if(conversation)linkCommitHistory(this.host,this.get(conversation.id,owner),repository,history.commits)
     return {repositories,repository,...history}
   }

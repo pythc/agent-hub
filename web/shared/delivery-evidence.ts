@@ -36,6 +36,7 @@ export interface DeliveryEvidence {
     runId: string
     call?: { id: string; name: string }
     handoffTo?: string
+    taskId?: string
     changes?: boolean
     issuedAt: number
     mode: 'assistant' | 'worker' | 'retained' | 'document'

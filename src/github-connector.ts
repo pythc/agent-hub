@@ -14,7 +14,7 @@ import type {GithubApi} from './connectors/github.ts'
 import type {ToolConnection} from './connector-config.ts'
 import type {ToolSpec} from './model.ts'
 import type {ToolResult} from './chat-permissions.ts'
-import {remoteCommitHistory,type CommitHistory} from './chat-commit-trail.ts'
+import {remoteCommitHistory,type CommitHistory,type CommitPage} from './chat-commit-trail.ts'
 import {GithubOAuth,type GithubTokens} from './github-oauth.ts'
 import type {GithubReadOptions} from './github-read-cache.ts'
 import {githubApiPath,githubArguments,githubEvidence,githubRestVerb,githubToolArguments,githubToolConnection,
@@ -490,7 +490,7 @@ export class GithubConnector {
   this.repositoryChoices={id,at:Date.now(),names}
   return names
  }
- async commitHistory(repository:string,requested:string|undefined,check:()=>void,signal:AbortSignal):Promise<CommitHistory>{
+ async commitHistory(repository:string,requested:string|undefined,check:()=>void,signal:AbortSignal,page?:CommitPage):Promise<CommitHistory>{
   check()
   const target=githubRepository(repository)
   if(!target)throw new GithubError('invalid_request')
@@ -511,7 +511,7 @@ export class GithubConnector {
   check()
   this.live(access)
   if(!Array.isArray(raw))throw new GithubError('unavailable')
-  return {branch,branches,...remoteCommitHistory(raw,head)}
+  return {branch,branches,...remoteCommitHistory(raw,head,page)}
  }
  async prepare(name:'github_write'|'github_git',input:unknown,workspace?:string,signal?:AbortSignal):Promise<Plan>{
   if(this.current()?.legacyWritesUnavailable)throw new GithubError('unsupported')

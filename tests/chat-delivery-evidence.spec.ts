@@ -41,11 +41,16 @@ function setup() {
 it('binds concurrent deliveries to distinct host calls, keeps links private, and preserves the first download', async () => {
   const {host,chat,send,evidence,deliver} = setup()
   const {runId} = send()
-  const produce = (name:string, delay:number) => host.activity.tool('direct_deliver',{triggerId:runId},async () => {
-    await new Promise(ok=>setTimeout(ok,delay))
+  let allowSecond!: () => void
+  const gate = new Promise<void>(resolve => { allowSecond = resolve })
+  const produce = (name:string) => host.activity.tool('direct_deliver',{triggerId:runId},async () => {
+    await (name === 'two' ? gate : Promise.resolve())
     return {success:true, id:deliver(runId,name,'private/directory/notes.md')}
   })
-  const [{id:second},{id:first}] = await Promise.all([produce('two',8), produce('one',0)])
+  const pending = produce('two')
+  const {id:first} = await produce('one')
+  allowSecond()
+  const {id:second} = await pending
   const left = evidence(first), right = evidence(second)
   expect(left.version).toMatchObject({id:first,sha256:digest('one'),integrity:'checked'})
   expect(right.version).toMatchObject({id:second,sha256:digest('two'),integrity:'checked'})
@@ -129,6 +134,9 @@ it('protects the HTTP evidence route, withholds payloads and rejects unrelated c
     expect(JSON.stringify(data)).not.toContain('secret-delivery-contents')
     expect((await fetch(path+'?acceptance=test',{headers})).status).toBe(400)
     expect((await fetch(path+'?before='+randomUUID(),{headers})).status).toBe(404)
+    const commits=server.url+'/api/chat/commit-trail?conversation='+chat.id+'&repository=local&branch=main'
+    for(const query of ['&offset=20','&offset=19&cursor='+'a'.repeat(40),'&cursor=HEAD~40','&offset=1000&cursor='+'a'.repeat(40)])
+      expect((await fetch(commits+query,{headers})).status).toBe(400)
   }finally{
     server.server.closeAllConnections()
     await new Promise<void>(ok=>server.server.close(()=>ok()))

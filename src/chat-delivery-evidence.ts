@@ -114,7 +114,15 @@ function inputs(host: Runtime, file: DeliveryRow, run: ChatRun, fromWorker: bool
       .all(file.ticketId, assignment, run.id)
     for (const row of rows) {
       const material: OpenedChatArtifact = JSON.parse(String(row.body))
-      if (host.memory.cleanup.blocked('asset',material.id,material) || !recorded(material.sha256)) continue
+      if (!recorded(material.sha256) || !host.chat.retained.canReadInput(material,{
+        ticketId:file.ticketId,assignmentId:assignment,
+      })) continue
+      // A workspace input identifies an immutable copy for the worker. It does
+      // not identify any published file, even if the path or digest matches.
+      if (material.workspaceInput) {
+        result.set(material.id,{name:material.name,size:material.bytes,sha256:material.sha256,kind:'worker'})
+        continue
+      }
       if (host.store.get('asset', material.artifactId)) upload(material.artifactId,'worker',material.sha256)
       else delivery(material.artifactId,'worker',material.sha256)
     }
@@ -122,7 +130,20 @@ function inputs(host: Runtime, file: DeliveryRow, run: ChatRun, fromWorker: bool
   return { inputs: [...result.values()], edited: !!doc }
 }
 
-function verification(host: Runtime, chat: ChatConversation, file: DeliveryRow, sha256: string) {
+function reviewedGoal(host: Runtime, file: DeliveryRow) {
+  const ticketId = file.ticketId!
+  const proposal = host.store.get<GoalDelivery>('goal-delivery',ticketId)
+  const index = proposal?.files?.indexOf(file.id) ?? -1
+  if (!proposal || proposal.ticketId !== ticketId || index < 0 ||
+      host.memory.cleanup.blocked('goal-delivery',ticketId,proposal)) return
+  const goal = host.goals.get(proposal.goalId)
+  if (!goal || goal.scopeId !== proposal.scopeId || !goal.taskIds.includes(ticketId) ||
+      host.memory.cleanup.blocked('router-goal',goal.id,goal)) return
+  return {proposal,goal,index}
+}
+
+function verification(host: Runtime, chat: ChatConversation, file: DeliveryRow, sha256: string,
+  review: ReturnType<typeof reviewedGoal>) {
   const ticketId = file.ticketId!
   const result: DeliveryEvidence['reviews'] = {}
   const inspection = host.store.get<{ticketId:string;fileId:string;content:string}>('chat-file-inspection',file.id)
@@ -133,13 +154,8 @@ function verification(host: Runtime, chat: ChatConversation, file: DeliveryRow, 
       if (read?.sha256 === sha256 && read.bytes === file.size) result.inspected = true
     } catch { /* Do not report unreadable legacy evidence. */ }
   }
-  const proposal = host.store.get<GoalDelivery>('goal-delivery',ticketId)
-  const index = proposal?.files?.indexOf(file.id) ?? -1
-  if (!proposal || proposal.ticketId !== ticketId || index < 0 ||
-      host.memory.cleanup.blocked('goal-delivery',ticketId,proposal)) return result
-  const goal = host.goals.get(proposal.goalId)
-  if (!goal || goal.scopeId !== proposal.scopeId || !goal.taskIds.includes(ticketId) ||
-      host.memory.cleanup.blocked('router-goal',goal.id,goal)) return result
+  if (!review) return result
+  const {proposal,goal,index} = review
   result.project = projectEvidence(host,chat,proposal)
   const node = goal.nodes?.find(n => n.ticketId === ticketId)
   const roundId = goal.finalRoundId ?? node?.roundId
@@ -178,11 +194,13 @@ function subject(host: Runtime, chat: ChatConversation, id: string) {
 export function deliveryEvidence(host: Runtime, chat: ChatConversation, id: string, before?: string): DeliveryEvidence {
   const {file,message,run} = subject(host,chat,id)
   const worker = !!file.ticketId && !!taskSource(host,chat.id,file.ticketId,run.id)
+  const review = worker ? reviewedGoal(host,file) : undefined
+  const taskId = review ? 'goal:' + review.goal.id : undefined
   const selected = inspect(host,file,version(file,message,file))
   const available = selected.integrity !== 'missing' && selected.integrity !== 'mismatch'
   const call = !file.ticketId || worker ? deliveryCall(host,file) : undefined
   const material = inputs(host,file,run,worker)
-  const reviews = worker && selected.sha256 && available ? verification(host,chat,file,selected.sha256) : {}
+  const reviews = worker && selected.sha256 && available ? verification(host,chat,file,selected.sha256,review) : {}
   if (available && message.fileReview?.state === 'approved' && message.fileReview.fileId === id)
     reviews.approvedAt = message.fileReview.resolvedAt
   const changes = host.store.db.prepare(`SELECT id,body FROM records WHERE kind='chat-message'
@@ -191,7 +209,7 @@ export function deliveryEvidence(host: Runtime, chat: ChatConversation, id: stri
   return {
     version: selected,
     origin: {
-      messageId: message.id, runId: run.id, issuedAt: file.createdAt,
+      messageId: message.id, runId: run.id, issuedAt: file.createdAt, ...(taskId && {taskId}),
       mode: file.retained ? 'retained' : material.edited ? 'document' : file.ticketId ? 'worker' : 'assistant',
       ...(call && {call: {id: call.id, name: call.name}}),
       ...(message.handoff === 'files' && {handoffTo: message.recipient?.label}),

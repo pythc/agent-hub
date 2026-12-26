@@ -132,7 +132,7 @@ it('reads the original Chat goal and its Worker result through the model tools a
  expect(download.status).toBe(200)
  expect(await download.text()).toBe('Original retained evidence')
  const provenance=host.chat.deliveryEvidence(chat.id,owner,file.id)
- expect(provenance).toMatchObject({version:{integrity:'checked'},origin:{runId:answer.trigger.id,mode:'worker'},
+ expect(provenance).toMatchObject({version:{integrity:'checked'},origin:{runId:answer.trigger.id,mode:'worker',taskId:'goal:'+goal.id},
   reviews:{inspected:true,acceptance:{state:'passed',cited:true}}})
  expect(provenance.origin.handoffTo).toBeTruthy()
  const unrelated=host.chat.create(owner)

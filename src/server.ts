@@ -1,3 +1,4 @@
+import {maxTrail,trailLimit} from './chat-commit-trail.ts'
 import {flowHttp,FlowCompileError} from './flow-triggers.ts'
 import {siteIcon} from './chat-site-icons.ts'
 import {checkpointWorkspace,snapshotRoute,snapshotRequest} from './checkpoint-workspaces.ts'
@@ -1105,7 +1106,13 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         send(res,200,changeChatPersonalization(runtime.store,owner,input));return
       }
       if(path==='/api/chat/commit-trail'&&req.method==='GET'){
-        const input=z.object({conversation:z.string().uuid().optional(),repository:z.string().max(250).optional(),branch:z.string().max(300).optional()}).parse(Object.fromEntries(query))
+        const {offset,cursor,...scope}=z.object({conversation:z.string().uuid().optional(),
+          repository:z.string().max(250).optional(),branch:z.string().max(300).optional(),
+          offset:z.coerce.number().int().min(trailLimit).lt(maxTrail).multipleOf(trailLimit).optional(),
+          cursor:z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/).optional(),
+        }).refine(value=>value.offset===undefined&&value.cursor===undefined||!!(value.offset&&value.cursor&&value.repository&&value.branch))
+          .parse(Object.fromEntries(query))
+        const input={...scope,page:offset&&cursor?{offset,cursor}:undefined}
         const controller=new AbortController()
         res.once('close',()=>controller.abort())
         res.setHeader('cache-control','private, no-store')

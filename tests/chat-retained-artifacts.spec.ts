@@ -503,3 +503,27 @@ it('previews the verified original of a retained raster image and keeps the sepa
  expect(Buffer.from(await download.arrayBuffer())).toEqual(image)
  expect(h.chat.view(chat.id,owner).messages.some(message=>message.deliveries?.some(item=>item.id===file.id))).toBe(true)
 })
+
+it('shows only the exact input a Worker obtained while the original upload remains authorized',async()=>{
+ const inputId=randomUUID(),name='numbers.csv',content=Buffer.from('count\n42\n')
+ const f=fixture(async request=>{
+  if(request.role!=='worker')return {reply:'Received'}
+  const input=await request.onTool!('chat_artifact_open',{id:inputId},'open-input')
+  expect(input.success).toBe(true)
+  writeFileSync(join(request.cwd,'summary.txt'),'count 42')
+  return {state:'ready',summary:'Reported count',reply:'Completed',question:null,handbacks:[],files:['summary.txt']}
+ })
+ const {h,chat,owner}=f
+ await h.chat.uploads.upload(chat.id,owner,inputId,{name,mimeType:'text/csv'},(async function*(){yield content})())
+ const source=h.chat.send(chat.id,owner,{text:'Keep data',clientMessageId:randomUUID(),attachments:[inputId]})
+ const request=f.send('Summarize data')
+ await f.assign(request.runId,'review','Check the counts')
+ const current=()=>h.chat.view(chat.id,owner).messages.flatMap(message=>message.deliveries??[]).find(file=>file.name==='summary.txt')
+ await settle(h,()=>!!current())
+ const file=current()!
+ const evidence=()=>h.chat.deliveryEvidence(chat.id,owner,file.id)
+ expect(evidence().inputs).toEqual([{kind:'worker',attachmentId:inputId,name,size:content.length,
+  sha256:createHash('sha256').update(content).digest('hex')}])
+ h.store.put('router-cancelled',source.runId,true)
+ expect(evidence().inputs).toEqual([])
+})
