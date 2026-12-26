@@ -1,4 +1,5 @@
 import {maxTrail,trailLimit} from './chat-commit-trail.ts'
+import {comparisonQuery} from './run-comparison.ts'
 import {workQuery} from './chat-work-center.ts'
 import {flowHttp,FlowCompileError} from './flow-triggers.ts'
 import {siteIcon} from './chat-site-icons.ts'
@@ -1009,6 +1010,10 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       const query=new URL(req.url!,'http://localhost').searchParams
       const chatId=/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/|$)/.exec(path)?.[1]
       if(chatId)runtime.chat.assertVisibleConversation(chatId,owner)
+      if(path==='/api/chat/run-comparisons'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        send(res,200,runtime.chat.comparisons(owner,comparisonQuery.parse(Object.fromEntries(query))));return
+      }
       if(path==='/api/chat/work-center'&&req.method==='GET'){
         res.setHeader('cache-control','private, no-store')
         const input=workQuery.parse(Object.fromEntries(query))

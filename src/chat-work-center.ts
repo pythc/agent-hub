@@ -63,27 +63,26 @@ function unknownOperation(host: Runtime, id: string) {
   return permissionCard(action, host.store).executionState === 'uncertain'
 }
 
-function unknownRuns(host: Runtime, conversations: string[], runId?: string) {
+function unknownRuns(host: Runtime, conversations: string[], runIds?: readonly string[]) {
   const runs = new Set<string>()
   // Exclude intact shell jobs in SQL. Older records can have only a receipt,
   // so let permissionCard recover the actual outcome for those records.
   const rows = host.store.db.prepare(`SELECT a.id,r.id AS run FROM records a JOIN records r
     ON r.kind='chat-run' AND r.id=json_extract(a.body,'$.actor.runId')
       AND json_extract(r.body,'$.conversationId')=json_extract(a.body,'$.actor.conversationId')
-    WHERE a.kind='chat-permission' AND (? IS NULL OR r.id=?)
+    WHERE a.kind='chat-permission' AND (? IS NULL OR r.id IN (SELECT value FROM json_each(?)))
       AND json_extract(a.body,'$.actor.conversationId') IN (SELECT value FROM json_each(?))
       AND (json_extract(a.body,'$.phase')='uncertain' OR
         (json_extract(a.body,'$.phase')='complete' AND json_extract(a.body,'$.tool') IN (?,?)
           AND NOT EXISTS (SELECT 1 FROM records w WHERE w.kind='work' AND w.id=json_extract(a.body,'$.jobId')
             AND json_extract(w.body,'$.ticketId')=coalesce(json_extract(a.body,'$.actor.ticketId'),'direct:'||r.id)
             AND json_extract(w.body,'$.state')!='interrupted')))`).iterate(
-    runId ?? null, runId ?? null, JSON.stringify(conversations), 'workspace_shell', storedToolIdentity('workspace_shell'))
+    JSON.stringify(runIds) ?? null, JSON.stringify(runIds) ?? null, JSON.stringify(conversations), 'workspace_shell', storedToolIdentity('workspace_shell'))
   for (const row of rows) if (unknownOperation(host, String(row.id))) runs.add(String(row.run))
   return runs
 }
 
-function runRows(host: Runtime, ids: string[], pending: Set<string>, add: (row: WorkEntry) => void) {
-  if (!ids.length) return
+export function requestJobStates(host: Runtime, ids: string[], runIds?: readonly string[]) {
   const { store } = host
   const allowed = JSON.stringify(ids)
   const jobs = new Map<string, Set<string>>()
@@ -96,12 +95,21 @@ function runRows(host: Runtime, ids: string[], pending: Set<string>, add: (row: 
   for (const job of store.db.prepare(`SELECT r.id,j.state FROM jobs j JOIN records r
     ON r.kind='chat-run' AND r.id=json_extract(j.payload,'$.triggerId')
     WHERE j.kind IN ('router','direct') AND json_extract(r.body,'$.conversationId') IN (SELECT value FROM json_each(?))
-      AND (j.state!='failed' OR j.kind!='router' OR json_type(j.payload,'$.messageId') IS NOT 'text')`).iterate(allowed)) {
+      AND (? IS NULL OR r.id IN (SELECT value FROM json_each(?)))
+      AND (j.state!='failed' OR j.kind!='router' OR json_type(j.payload,'$.messageId') IS NOT 'text')`).iterate(allowed, JSON.stringify(runIds) ?? null, JSON.stringify(runIds) ?? null)) {
     mark(String(job.id), String(job.state))
   }
   // An interrupted write can outlive a model reply. Do not project automatic
   // grant arguments or receipts into the list, even to the same operator.
-  for (const id of unknownRuns(host, ids)) mark(id, 'uncertain')
+  for (const id of unknownRuns(host, ids, runIds)) mark(id, 'uncertain')
+  return jobs
+}
+
+function runRows(host: Runtime, ids: string[], pending: Set<string>, add: (row: WorkEntry) => void) {
+  if (!ids.length) return
+  const { store } = host
+  const allowed = JSON.stringify(ids)
+  const jobs = requestJobStates(host, ids)
   const fence = store.historyFence.current()
   const hidden = (kind: string, id: string) =>
     host.memory.cleanup.blocked(kind, id, fence.roots.size ? store.get(kind, id) : undefined)
@@ -304,7 +312,7 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ChatRun, v
     if (visible('flow-run', id, store.get('flow-run', id)))
       workflows.push({id, name: String(row.name ?? ''), state: String(row.state)})
   }
-  const uncertain = unknownRuns(host, [c.id], run.id).has(run.id) ||
+  const uncertain = unknownRuns(host, [c.id], [run.id]).has(run.id) ||
     !!store.db.prepare(`SELECT 1 FROM jobs WHERE kind IN ('router','direct')
       AND json_extract(payload,'$.triggerId')=? AND state='uncertain' LIMIT 1`).get(run.triggerId)
   const plan = view.publicPlans.find(p => p.todo && p.runId === run.id)

@@ -68,6 +68,7 @@ import type {BudgetReceipt} from './context-budget.ts'
 import {ChatError} from './chat-errors.ts'
 import {chatRunControl} from './chat-run-control.ts'
 import {messageText,normalizeExcerpt,isReaction,chatReactionSchema,type AgentReaction,type ChatQuote,type ChatQuoteView} from './chat-interactions.ts'
+import {comparisonPage,intakeProfile,type ComparisonQuery,type IntakeProfile} from './run-comparison.ts'
 import {fullEditRequest,requestEntries,resultForRun,workCenterPage,workChecks,type WorkQuery} from './chat-work-center.ts'
 import {commitEvidenceForRun} from './chat-commit-evidence.ts'
 import {taskActivities,type ChatTask} from './chat-task-activity.ts'
@@ -164,6 +165,7 @@ type PendingCard =
   | {kind:'question';id:string;messageId:string;createdAt:number;question:ReturnType<ChatSessions['businessDecisions']>[number]}
 type ChatRouterBinding=Pick<ModelRequest,'backendId'|'model'|'options'|'useConnectionDefault'>
 interface ChatRun {
+  intake?:IntakeProfile
   remotePeer?:{id:string;agent:boolean}
   methodsStaged?:true
   goalWake?:GoalWake
@@ -2699,6 +2701,7 @@ export class ChatSessions {
       const permission=this.permissionSetting(owner)
       const run:ChatRun={...direct,...(goalWake&&{goalWake}),...(teamTemplateDigest && {teamTemplateDigest}),...(ordinary?{beforeWork:true as const}:{}),permissionEpoch:permission.epoch,
         ...(c.executionMode==='direct' && {directApprovalMode:permission.mode,...(input.localUi&&!roppoDelivery&&{localUi:true as const})}),id:received.triggerId,triggerId:received.triggerId,conversationId:id,clientMessageId:input.clientMessageId,locale:input.locale,timeZone:input.timeZone,openingLocale:input.openingLocale,createdAt:Date.now(),router:c.executionMode==='direct'?{backendId:ready.backend,model:ready.model,options:this.directOptions(c.directModel)}:this.routerBinding(ready),...(skill?{skill}:{}),...(approval?{planApproval:approval}:{})}
+      run.intake=intakeProfile(this.host.config,c,run)
       this.host.store.put('chat-run',run.id,run)
       this.uploads.bind(attachments.map(a=>a.id),run.id)
       const visibleText=approval?(input.openingLocale==='zh-CN'||input.locale?.startsWith('zh')?'确认并执行方案':'Confirm and run the plan'):text
@@ -3002,6 +3005,9 @@ export class ChatSessions {
         return allowed.has(item.runId)
       })
     return {cards,allowed}
+  }
+  comparisons(owner:string,input:ComparisonQuery){
+    return comparisonPage(this.host,this.listedConversations(owner),input)
   }
   workCenter(owner:string,input:WorkQuery,localDesktop=false){
     return workCenterPage(this.host,this.listedConversations(owner),input,{
