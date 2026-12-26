@@ -1,9 +1,15 @@
+import { traceText } from './trace-text';
+import { diffText } from './diff-text';
+import { compareText } from './compare-text';
 import { checkpointText } from './checkpoints-text';
 import { useInterfacePreferences } from './interfacePreferences';
 
 // Translate static interface labels only. Model IDs, server messages and user data remain verbatim.
 const english: Record<string, string> = {
   ...checkpointText,
+  ...traceText,
+  ...diffText,
+  ...compareText,
   '原消息已不可用，当前展示该会话的最新内容。':'Original message unavailable. Showing the latest conversation.',
   '未能加载原消息，请重试。':'Could not load the original message. Try again.',
   '中间还有消息':'Some messages are omitted', '继续加载':'Load more', '回到最新':'Jump to latest',
