@@ -1230,6 +1230,19 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         else send(res,200,await readWorkbenchFile(file))
         return
       }
+      const changes=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/patches(?:\/([a-f0-9-]{36})\/net)?$/)
+      if(changes){
+        if(req.method!=='GET'){send(res,405,{code:'method_not_allowed'});return}
+        res.setHeader('cache-control','private, no-store')
+        if(changes[2]){
+          const {through}=z.object({through:z.literal('1').optional()}).strict().parse(Object.fromEntries(query))
+          send(res,200,runtime.chat.turnPatch(changes[1]!,owner,changes[2],!!through));return
+        }
+        const input=z.object({before:z.string().regex(/^\d{1,15}:\d{1,10}$/).optional(),q:z.string().max(256).optional(),
+          path:z.string().min(1).max(4096).optional(),runId:z.string().min(1).max(600).optional(),patchId:z.string().uuid().optional()
+        }).strict().parse(Object.fromEntries(query))
+        send(res,200,runtime.chat.patchHistory(changes[1]!,owner,input));return
+      }
       const patch=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/patches\/([a-f0-9-]{36})(\/open)?$/)
       if(patch){
         if(patch[3]){

@@ -77,7 +77,8 @@ import {managedWorkspacePath} from './workspace.ts'
 import {projectWorkspace} from './project-code.ts'
 import {openWorkbenchFile,unavailableFile,withinWorkspace} from './chat-workbench-files.ts'
 import {directHostCommandsAllowed,isDirectWork,type WorkItem} from './work.ts'
-import {splitWorkerPatch,type WorkerFilePatch} from './worker-patch.ts'
+import {ensurePatchIndex,patchHistory,turnPatch} from './chat-patches.ts'
+import {splitWorkerPatch,type WorkerFilePatch,type PatchQuery} from './worker-patch.ts'
 import { RoppoGoals, type GoalWake } from './roppo-goals.ts'
 export type {WorkerFilePatch} from './worker-patch.ts'
 import {commitRepository,localCommitHistory,type ChatCommitHistory} from './chat-commit-trail.ts'
@@ -232,6 +233,7 @@ export class ChatSessions {
   constructor(private host:Runtime){
     ensureCheckpointIndex(host)
     this.checkpointWorkspaces=new CheckpointWorkspaces(host,(id,owner)=>this.get(id,owner))
+    ensurePatchIndex(host)
     this.roppos=new ChatRoppos(host,this)
     this.personalGoals=new RoppoGoals(host,this)
     this.deliveries=new ChatDeliveries(host)
@@ -1977,12 +1979,20 @@ export class ChatSessions {
       const files=patches.map(({file,raw:text})=>{
         const id=randomUUID(),path=root?join(root,file.path):file.path
         this.host.store.put('chat-worker-patch',id,{id,conversationId:dest.c.id,ticketId,messageId,path,text})
-        return {...file,path,id}
+        return {...file,path,id,bytes:Buffer.byteLength(text),...(root&&file.previousPath?{previousPath:join(root,file.previousPath)}:{})}
       })
       this.message(dest.c,{id:messageId,workerPatchReceipt:true,runId:dest.run.id,role:'assistant',text:'',status:'complete',
         speaker:dest.worker,...(direct?{}:{recipient:this.router(dest.run.triggerId),ticketId}),fileChanges:files})
     })
     this.changed(dest.c.id)
+  }
+  patchHistory(conversationId:string,owner:string,input:PatchQuery={}){
+    this.get(conversationId,owner)
+    const receipt=input.patchId?this.workerPatch(conversationId,owner,input.patchId).messageId:undefined
+    return patchHistory(this.host,conversationId,input,receipt)
+  }
+  turnPatch(conversationId:string,owner:string,id:string,through=false){
+    return turnPatch(this.host,conversationId,id,key=>this.workerPatch(conversationId,owner,key),through)
   }
   workerPatch(conversationId:string,owner:string,id:string){
     const conversation=this.get(conversationId,owner)
