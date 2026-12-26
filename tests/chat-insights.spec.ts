@@ -318,3 +318,38 @@ it('shows measured in-flight cache only with a matching denominator for every re
   add({kind:'subagent',name:'auxiliary'})
   expect(usage()).toMatchObject({cachedInputTokens:null,cachePercent:null,partial:true})
 })
+
+it('applies the legacy corrected-permission rule to list, detail, grouped selection and counts without changing the run', () => {
+  const {host,runId,conversationId,add,inspect} = fixture()
+  const saved = host.store.get<object>('chat-run',runId)
+  const corrected = {...saved,decisionTicketId:'earlier-decision',directApprovalMode:'full'}
+  host.store.put('chat-run',runId,corrected)
+  const pending = add({state:'failed',permission:'pending'})
+  const denied = add({state:'failed',permission:'denied'})
+  const page = (ids?: string[]) => host.chat.inspectCalls(conversationId,'owner',
+    ids ? {run:runId,ids} : {run:runId}) as CallPage
+  expect(() => inspect(pending)).toThrow('unavailable')
+  expect(page().calls.map(c=>c.id)).toEqual([denied])
+  expect(page([pending,denied]).calls.map(c=>c.id)).toEqual([denied])
+  expect(runInsights(host,conversationId,'owner',runId).tools).toMatchObject({count:1,pending:0,denied:1})
+  expect(host.store.get('chat-run',runId)).toEqual(corrected)
+  host.store.put('chat-run',runId,{...corrected,permissionEpoch:3})
+  expect(inspect(pending).call.permission).toBe('pending')
+  expect(runInsights(host,conversationId,'owner',runId).tools).toMatchObject({count:2,pending:1,denied:1})
+})
+
+it('exposes mixed native results as a single measured batch while keeping remote ids and targets out of every view', () => {
+  const {host,runId,conversationId,add,inspect} = fixture()
+  const items = (['completed','failed','skipped'] as const).map(status=>({
+    target:'abcdeffedcba9876',status,queuedAt:100,startedAt:101,endedAt:200,
+  }))
+  const id = add({name:'opencode/webfetch_batch',webBatch:{callId:'provider-reference',items}})
+  const detail = inspect(id)
+  expect(detail.call).toMatchObject({endedAt:200,nativeBatch:{completed:1,failed:1,skipped:1}})
+  expect(detail.call.reported).toBeUndefined()
+  const page = host.chat.inspectCalls(conversationId,'owner',{run:runId}) as CallPage
+  expect(page.calls).toEqual([detail.call])
+  const metrics = runInsights(host,conversationId,'owner',runId)
+  expect(metrics.tools).toMatchObject({count:1,measured:1,mixed:1,failed:0,completed:0,activeMs:100})
+  expect(JSON.stringify([page,detail,metrics])).not.toMatch(/provider-reference|abcdeffedcba9876/)
+})
