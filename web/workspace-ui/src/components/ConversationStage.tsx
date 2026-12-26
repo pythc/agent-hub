@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { BookCheck, ChevronRight, Workflow, CircleAlert, ClipboardList, FileDiff, Quote, X } from 'lucide-react';
+import { peerMessageLabel } from '../live/peer-label';
 import { useUiText } from '../live/interfaceText';
 import type { MethodReceipt } from '../live/contracts';
 import { WorkflowRunResult } from './WorkflowRunResult';
@@ -93,6 +94,7 @@ export function ConversationStage({
   id, title, header, compactHeader, overlay, messages, leading, afterMessage, empty, composer, error, isTyping = false, privateNotices, history, actions,
 }: ConversationStageProps) {
   const reducedMotion = useReducedMotion();
+  const t = useUiText();
   const scrollRef = useRef<HTMLDivElement>(null);
   const historyAnchor = useRef<{ conversation: string; height: number; top: number }>();
   const following = useRef(true);
@@ -184,6 +186,7 @@ export function ConversationStage({
                 const isHovered = hoveredMsgId === msg.id;
                 const imageOnly = msg.imageShares?.[0]?.id === msg.id;
                 const text = imageOnly ? '' : messageText(msg);
+                const sender = peerMessageLabel(text, isUser && msg.remotePeer);
 
                 return (
                   <motion.div
@@ -324,7 +327,9 @@ export function ConversationStage({
                       </div>
                     )}
 
-                    {/* 2b. User reply keeps its bubble */}
+                    {sender && <span className="peer-sender">
+                      {t(sender.type === 'operator' ? '远程操作员' : '远程助理')} · <bdi>{sender.name}</bdi>
+                    </span>}
                     {isUser && !!text && (
                       <div
                         className="user-bubble"
@@ -371,7 +376,8 @@ export function ConversationStage({
                           </div>
                         )}
 
-                        <ChatMarkdown text={text} files={msg.attachments} openReference={actions ? setPreviewRef : undefined} />
+                        <ChatMarkdown text={sender?.body ?? text} files={msg.attachments}
+                          inertReferences={msg.remotePeer} openReference={actions && !msg.remotePeer ? setPreviewRef : undefined} />
 
                         {/* Hover Micro-Toolbar: Copy + Quote */}
                         <AnimatePresence>

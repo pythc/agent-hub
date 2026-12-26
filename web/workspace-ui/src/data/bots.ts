@@ -48,6 +48,7 @@ export interface ChatMessageItem {
   paragraphs?: string[];
   /** Optional sender badge for multi-bot group thread (草台班子) */
   senderName?: string;
+  remotePeer?: true;
   senderVariant?: MascotVariant;
   mentions?: string[];
   deliveryStatus?: { pending: number; incomplete: string[] };
