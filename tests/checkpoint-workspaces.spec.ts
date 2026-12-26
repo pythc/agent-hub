@@ -204,3 +204,73 @@ it('exposes only owner-authorized version selectors over HTTP and refuses a gues
   const branch=await fork.json() as {id:string}
   expect(readFileSync(join(await f.h.chat.prepareWorkbench(branch.id,f.owner),'other.md'),'utf8')).toBe('parent\n')
 },40000)
+
+it('keeps cleanup fenced through an in-flight clone, including directories first created after the reset request',async()=>{
+  const f=fixture(),{point}=await f.seed()
+  const {h,id,owner}=f,api=h.chat.checkpointWorkspaces,manager=h.direct.workspaces.manager
+  const version=api.options(id,owner,point).snapshots[0]!
+  let release!:()=>void,start!:(directory:string)=>void
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  const entering=new Promise<string>(resolve=>{start=resolve})
+  const git=manager.gitFor(id)
+  const original=git.inherit
+  const copy=vi.spyOn(Object.getPrototypeOf(git) as typeof git,'inherit')
+    .mockImplementation(async function(this:typeof git,from,key){
+      start(this.versions)
+      await gate
+      return original.call(this,from,key)
+    })
+  const request=h.chat.forkCheckpoint(id,owner,point,randomUUID(),pin(version))
+  const cleanup=h.memory.cleanup
+  try{
+    const directory=await entering
+    expect(existsSync(directory)).toBe(false)
+    const plan=planChatHistory(h.store,h.config.stateDir,'scope','reset',Date.now(),[id])
+    expect(plan.files).toContain(directory)
+    cleanup.apply(plan)
+    await cleanup.process(h.model,async()=>true)
+    expect(cleanup.receipts()[0]).toMatchObject({status:'processing',phase:'quiescing'})
+    release()
+    await expect(request).rejects.toMatchObject({code:'conversation_reset'})
+    expect(existsSync(directory)).toBe(true)
+    await cleanup.process(h.model,async()=>true)
+    expect(cleanup.receipts()[0]).toMatchObject({status:'completed'})
+    expect(existsSync(directory)).toBe(false)
+    expect(readFileSync(join(f.source,'notes.md'),'utf8')).toBe('original\n')
+  }finally{
+    release()
+    await request.catch(noop)
+    copy.mockRestore()
+  }
+},40000)
+
+it('distinguishes equal snapshots across pages, filters files before paging, and declines incomplete managed versions',async()=>{
+  const f=fixture(),{cwd,point}=await f.seed()
+  const {h,id,owner}=f,api=h.chat.checkpointWorkspaces,manager=h.direct.workspaces.manager
+  const initial=api.options(id,owner,point).snapshots[0]!
+  for(let i=0;i<105;i++)writeFileSync(join(cwd,'file-'+String(i).padStart(3,'0')+'.txt'),'payload')
+  const real=await api.save(id,owner,randomUUID(),noop,signal)
+  const query={from:initial.point,fromVersion:initial.version,to:real.point,toVersion:real.version,offset:100}
+  const page=await api.compare(id,owner,query,noop,signal)
+  expect(page).toMatchObject({total:105,matched:105,more:false,files:Array.from({length:5},(_,i)=>({path:'file-'+(i+100)+'.txt',status:'A'}))})
+  expect(await api.compare(id,owner,{...query,q:'FILE-10',offset:0},noop,signal)).toMatchObject({matched:5,total:105,more:false})
+  const git=manager.gitFor(id)
+  const base=await git.sealed(manager.get(id)!.base)
+  const save=vi.spyOn(manager,'saveSnapshot').mockResolvedValue(base)
+  for(let i=0;i<41;i++)await api.save(id,owner,randomUUID(),noop,signal)
+  save.mockRestore()
+  const first=api.options(id,owner,point)
+  expect(first.snapshots).toHaveLength(41)
+  expect(first.snapshots.at(-1)?.kind).toBe('initial')
+  const second=api.options(id,owner,point,first.before)
+  expect(second.snapshots.at(-1)).toEqual(real)
+  expect(new Set([...first.snapshots,...second.snapshots].map(s=>s.point)).size).toBe(43)
+  expect(second.before).toBeUndefined()
+  const old=vi.spyOn(manager,'get').mockReturnValue(undefined)
+  expect(api.preview(id,owner,point)).toMatchObject({canSave:false,comparisons:false})
+  expect(api.options(id,owner,point)).toMatchObject({canSave:false,snapshots:[]})
+  old.mockRestore()
+  writeFileSync(join(git.versions,base.id,'version.json'),JSON.stringify({...base,commit:'0'.repeat(40)}))
+  await expect(h.chat.forkCheckpoint(id,owner,point,randomUUID(),pin(initial))).rejects.toMatchObject({code:'snapshot_unavailable'})
+  expect(api.options(id,owner,point).branches).toHaveLength(0)
+},40000)

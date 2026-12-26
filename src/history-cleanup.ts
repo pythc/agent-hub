@@ -132,9 +132,13 @@ function expandPlan(store:Store,stateDir:string,plan:HistoryPlan):HistoryPlan {
   }
   if(r.kind==='chat-conversation' && r.body.executionMode==='direct')for(const path of workspaceHistoryPaths(stateDir,r.id,false))files.add(path)
   // A fork can be interrupted after cloning a version, before the child exists.
-  if(r.kind==='chat-workspace-fork' && selected.has('chat-conversation\0'+r.body.conversationId) &&
-     typeof r.body.forkId==='string' && /^[a-f0-9-]{36}$/.test(r.body.forkId) && !store.get('chat-conversation',r.body.forkId))
-    for(const path of workspaceHistoryPaths(stateDir,r.body.forkId,false))files.add(path)
+  if(r.kind==='chat-workspace-fork' && isHistoryId(r.body.conversationId) &&
+     selected.has('chat-conversation\0'+r.body.conversationId) && typeof r.body.forkId==='string' &&
+     /^[a-f0-9-]{36}$/.test(r.body.forkId) && !store.get('chat-conversation',r.body.forkId)){
+    // The receipt is redacted when the fence goes up. Record both locations
+    // even if checkout has not created the directories yet.
+    for(const id of [r.body.conversationId,r.body.forkId])for(const path of workspaceHistoryPaths(stateDir,id,false,true))files.add(path)
+  }
   if(r.kind==='chat-conversation')for(const session of [r.body.directSession,...(r.body.previousDirectSessions??[])]){
     if(!isHistoryId(session?.threadId))continue
     const {threadId}=session
@@ -205,6 +209,15 @@ function sharedCopies(store:Store,stateDir:string,plan:HistoryPlan){
 
 export class HistoryCleanup {
  private busy=false
+ private workspaceWrites=new Map<string,number>()
+ async duringWorkspaceCopy<T>(id:string,copy:()=>Promise<T>){
+  this.workspaceWrites.set(id,(this.workspaceWrites.get(id)??0)+1)
+  try{return await copy()}finally{
+   const remaining=this.workspaceWrites.get(id)!-1
+   if(remaining)this.workspaceWrites.set(id,remaining)
+   else this.workspaceWrites.delete(id)
+  }
+ }
  private readonly blockedDirectories=new Map<string,{at:number;retryAt:number;version:string;cwd:string;threadId:string}>()
  // A failed spawn can mean that the original working directory disappeared.
  // Keep the fence and receipt intact. Never substitute an unrelated cwd for a purge.
@@ -340,7 +353,8 @@ export class HistoryCleanup {
    try{
     save({attempts:receipt.attempts+1,error:undefined,nextAt:undefined,phase:'quiescing'})
     const {chats,copies,absent}=sharedCopies(this.store,this.stateDir,plan)
-    if(!await quiesce(plan)||creatingSharedWord(this.store,chats)||[...copies.values()].some(copy=>sharedWordBusy(copy.path))){
+    if(!await quiesce(plan)||creatingSharedWord(this.store,chats)||[...copies.values()].some(copy=>sharedWordBusy(copy.path))||
+       plan.records.some(([kind,id])=>kind==='chat-conversation'&&this.workspaceWrites.has(id))){
      if(quiesceRetryMs>0)save({nextAt:Date.now()+quiesceRetryMs})
      continue
     }

@@ -97,6 +97,18 @@ export class WorkspaceGit {
       throw Error('Workspace snapshot is unavailable')
     return value
   }
+  /** A branch can be published before its first checkout. Check the refs it
+   * will need in the independent repository, not through the parent's pool. */
+  async checkedSeed(id:string,signal:AbortSignal){
+    const version=await this.sealed(id),repo=this.repo(version)
+    const refs=[version.commit+'^{tree}',version.index+'^{tree}',...(version.head?[version.head+'^{commit}']:[])]
+    const actual=await git(this.state,['--git-dir='+repo,'rev-parse',...refs],signal)
+    if(actual.trim()!==[version.tree,version.index,...(version.head?[version.head]:[])].join('\n'))
+      throw Error('Workspace snapshot is incomplete')
+    if(version.intent && createHash('sha256').update(await readFile(join(repo,'info','workspace-intent'))).digest('hex')!==version.intent)
+      throw Error('Staged file intent is unavailable')
+    return version
+  }
   private async comparison(before:string,after:string,signal:AbortSignal) {
     const [base,target]=await Promise.all([this.sealed(before),this.sealed(after)])
     const repo=this.repo(target)
@@ -160,7 +172,7 @@ export class WorkspaceGit {
       const merged={...base,tree,commit,emptyDirs}
       merged.id=versionId(merged)
       await this.storeVersion(area,merged)
-      return this.sealed(merged.id)
+      return this.checkedSeed(merged.id,signal)
     }finally{await rm(area,{recursive:true,force:true})}
   }
   private async shareObjects(repo:string){

@@ -61,15 +61,16 @@ export class CheckpointWorkspaces {
       throw new ChatError('project_source_unavailable','The source of this conversation is unavailable.')
     return c
   }
+  private activeWorkspace(c:ChatConversation){
+    if(c.executionMode!=='direct'||!c.directPrepared)return
+    const record=this.host.direct.workspaces.manager.get(c.id)
+    if(record && record.session===c.id && !record.parent && record.status==='active' &&
+      record.source===c.directPrepared.sourceRoot && record.cwd===c.directPrepared.cwd)return record
+  }
   private managed(id:string,owner:string){
-    const c=this.grant(id,owner)
-    if(c.executionMode!=='direct' || !c.directPrepared)throw unavailable()
-    const manager=this.host.direct.workspaces.manager
-    const record=manager.get(id)
-    if(!record || record.session!==id || record.parent || record.status!=='active' ||
-      record.source!==c.directPrepared.sourceRoot || record.cwd!==c.directPrepared.cwd ||
-      record.cwd!==this.host.chat.workbenchRoot(id,owner))throw unavailable()
-    return {c,record,git:manager.gitFor(id)}
+    const c=this.grant(id,owner),record=this.activeWorkspace(c)
+    if(!record || record.cwd!==this.host.chat.workbenchRoot(id,owner))throw unavailable()
+    return {c,record,git:this.host.direct.workspaces.manager.gitFor(id)}
   }
   private usable(c:ChatConversation,s:Stored) {
     if(s.conversationId!==c.id || s.binding!==binding(c) || this.host.memory.cleanup.blocked(recordKind,key(c.id,s.point),s))return false
@@ -102,7 +103,7 @@ export class CheckpointWorkspaces {
   preview(id:string,owner:string,point:string){
     const c=this.grant(id,owner)
     const history=checkpointForkHistory(this.host,c,point)
-    const managed=c.executionMode==='direct' && !!c.directPrepared
+    const managed=!!this.activeWorkspace(c)
     const saved=managed && this.saved(c,point)
     const branchCount=this.branches(c,point).length
     return {count:history.history.length,truncated:!!history.truncated,
@@ -113,8 +114,9 @@ export class CheckpointWorkspaces {
     const c=this.grant(id,owner)
     checkpointForkHistory(this.host,c,point)
     const branches=this.branches(c,point)
-    if(c.executionMode!=='direct'||!c.directPrepared)return {branches,snapshots:[],canSave:false}
-    const {record}=this.managed(id,owner)
+    const record=this.activeWorkspace(c)
+    if(!record)return {branches,snapshots:[],canSave:false}
+    if(record.cwd!==this.host.chat.workbenchRoot(id,owner))throw unavailable()
     const db=this.host.store.db
     const cursor=before?db.prepare("SELECT rowid FROM records WHERE kind='chat-workspace-snapshot' AND id=?")
       .get(key(c.id,before))?.rowid:Number.MAX_SAFE_INTEGER
@@ -145,7 +147,8 @@ export class CheckpointWorkspaces {
         this.host.direct.workspaces.manager.get(id)?.generation!==record.generation)throw busy()
     }
     guard()
-    const savedVersion=await this.host.direct.workspaces.manager.saveSnapshot(id,guard,signal).catch(error=>{
+    const savedVersion=await this.host.memory.cleanup.duringWorkspaceCopy(id,
+      ()=>this.host.direct.workspaces.manager.saveSnapshot(id,guard,signal)).catch(error=>{
       if(error instanceof ChatError)throw error
       guard()
       throw new ChatError('snapshot_failed','The workspace changed or could not be saved. Try again.')
@@ -213,7 +216,7 @@ export class CheckpointWorkspaces {
       await git.sealed(before)
       check()
       await target.inherit(git,before)
-      await target.sealed(before)
+      await target.checkedSeed(before,signal)
     } catch(error) {
       if(error instanceof ChatError)throw error
       check()

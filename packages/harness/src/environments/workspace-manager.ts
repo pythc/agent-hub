@@ -15,13 +15,13 @@ export interface WorkspaceRecord {
 export interface WorkspaceIntegration {status:'integrated'|'conflict'|'stale'|'verification_failed'|'recovery_required'; files?:string[];verificationFailure?:'command_failed'|'candidate_changed'}
 type WorkspaceSetup=(cwd:string,signal:AbortSignal)=>Promise<void>
 export type WorkspaceVerification=(cwd:string,signal:AbortSignal)=>Promise<boolean>
-export function workspaceHistoryPaths(state:string,id:string,child:boolean){
+export function workspaceHistoryPaths(state:string,id:string,child:boolean,includePending=false){
   const key=workspaceKey(id)
   const directory=child?'assistant-workspaces':'session-workspaces',leaf=child?id:key
   const cwd=join(state,directory,leaf),physical=join(existsSync(state)?realpathSync(state):state,directory,leaf)
   const paths=[cwd,join(state,'workspace-git',workspaceKey(physical)),join(state,'workspace-records',key+'.json')]
   if(!child)for(const kind of ['workspace-versions','workspace-integrations','workspace-views','workspace-retained'])paths.push(join(state,kind,key))
-  return paths.filter(existsSync)
+  return includePending?paths:paths.filter(existsSync)
 }
 /** A state directory has one host writer. Logical leases serialize operations within
  * that host. Persisted checkpoints and an intent written before publication survive it. */

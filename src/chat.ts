@@ -1207,15 +1207,15 @@ export class ChatSessions {
       // Persist the operation binding before the first await. A retry can never
       // silently reuse a different file selection, even after a host restart.
       if(!saved)store.put('chat-workspace-fork',receipt,{conversationId:id,point,forkId,selection})
-      if(input){
-        seed=await this.checkpointWorkspaces.inherit(id,owner,forkId,input,authorize,signal)
-      }else{
+      seed=await this.host.memory.cleanup.duringWorkspaceCopy(id,async()=>{
+        if(input)return this.checkpointWorkspaces.inherit(id,owner,forkId,input,authorize,signal)
         await this.prepareWorkbench(id,owner)
         validate()
-        seed=(await manager.checkpoint(id,signal,'chat-fork/'+operation)).id
+        const current=(await manager.checkpoint(id,signal,'chat-fork/'+operation)).id
         validate()
-        await manager.gitFor(forkId).inherit(manager.gitFor(id),seed)
-      }
+        await manager.gitFor(forkId).inherit(manager.gitFor(id),current)
+        return current
+      })
     }else if(input || saved){
       throw new ChatError('snapshot_unavailable','The saved workspace version is unavailable.',404)
     }
