@@ -72,6 +72,7 @@ export interface ChatMessageItem {
     command: string;
     scope: string;
     blocked?: boolean;
+    edit?: import('../live/edit-approval').EditApproval;
     status?: 'pending' | 'approved' | 'rejected';
   };
   /** Optional quoted message block from /ref */

@@ -1,4 +1,5 @@
 import {maxTrail,trailLimit} from './chat-commit-trail.ts'
+import {workQuery} from './chat-work-center.ts'
 import {flowHttp,FlowCompileError} from './flow-triggers.ts'
 import {siteIcon} from './chat-site-icons.ts'
 import {checkpointWorkspace,snapshotRoute,snapshotRequest} from './checkpoint-workspaces.ts'
@@ -1008,6 +1009,17 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       const query=new URL(req.url!,'http://localhost').searchParams
       const chatId=/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/|$)/.exec(path)?.[1]
       if(chatId)runtime.chat.assertVisibleConversation(chatId,owner)
+      if(path==='/api/chat/work-center'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        const input=workQuery.parse(Object.fromEntries(query))
+        send(res,200,runtime.chat.workCenter(owner,input,localDesktop));return
+      }
+      if(chatId&&path==='/api/chat/conversations/'+chatId+'/work-detail'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        const input=z.object({kind:z.enum(['run','request','schedule','task','decision','goal']),id:z.string().min(1).max(1000)})
+          .strict().parse(Object.fromEntries(query))
+        send(res,200,runtime.chat.workDetail(chatId,owner,input.kind,input.id));return
+      }
       if(path==='/api/chat/workspace-bootstrap'&&req.method==='GET'){
         res.setHeader('cache-control','private, no-store')
         const conversations=runtime.chat.workspaceConversations(owner,query.get('recent')==='1'?40:Infinity)

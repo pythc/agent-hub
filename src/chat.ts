@@ -68,6 +68,8 @@ import type {BudgetReceipt} from './context-budget.ts'
 import {ChatError} from './chat-errors.ts'
 import {chatRunControl} from './chat-run-control.ts'
 import {messageText,normalizeExcerpt,isReaction,chatReactionSchema,type AgentReaction,type ChatQuote,type ChatQuoteView} from './chat-interactions.ts'
+import {fullEditRequest,requestEntries,resultForRun,workCenterPage,workChecks,type WorkQuery} from './chat-work-center.ts'
+import {commitEvidenceForRun} from './chat-commit-evidence.ts'
 import {taskActivities,type ChatTask} from './chat-task-activity.ts'
 import {taskExecutionDetail,type TaskExecutionDetail} from './chat-task-detail.ts'
 import {retainedGoalDelivery} from './goal-acceptance.ts'
@@ -2865,7 +2867,9 @@ export class ChatSessions {
   /** Pending harness cards (ask_user questions and tool approvals) for this conversation. */
   harnessCards(id:string,owner:string){
     this.get(id,owner)
-    const runs=this.rows<ChatRun>('chat-run','conversationId',id)
+    return this.liveCards(id,this.rows<ChatRun>('chat-run','conversationId',id))
+  }
+  private liveCards(id:string,runs:Pick<ChatRun,'id'|'cancelRequested'|'cancelled'>[]){
     return runs.flatMap(run=>{
       const cards=liveHarnessTurnStores(run.id)
         .filter(store=>store.sessionId===id)
@@ -2960,6 +2964,99 @@ export class ChatSessions {
     const routerPlanIds=new Set(conversationPlans.filter(plan=>!plan.ticketId&&!plan.workerId).map(plan=>plan.id))
     const goals=this.conversationGoals(c)
     return {conversationPlans,goals,tasks:this.tasks(c,undefined,routerPlanIds,goals)}
+  }
+  private visibleWorkActivities(c:Conversation,run?:ChatRun,onlyTickets?:Set<string>){
+    const {conversationPlans,goals,tasks}=this.conversationTasks(c)
+    const visible=(kind:string,id:string,value:unknown)=>!this.host.memory.cleanup.blocked(kind,id,value)
+    const publicPlans=conversationPlans.filter(p=>visible('chat-plan',p.id,p))
+    const plans=goals.filter(g=>visible('router-goal',g.id,g)).map(g=>this.goalPlan(this.host.goals.visibleGoal(g)))
+    const allowed=tasks.filter(t=>visible('ticket',t.id,this.host.store.tickets.get(t.id)))
+    const activities=taskActivities({plans,publicPlans,tasks:allowed})
+    if(!run)return activities
+    const attached=new Set([
+      ...plans.filter(p=>p.runId===run.id).map(p=>'goal:'+p.id),
+      ...publicPlans.filter(p=>p.runId===run.id).map(p=>p.id),
+    ])
+    return activities.filter(item=>attached.has(item.id)||item.tickets.some(ticket=>onlyTickets?.has(ticket.id)))
+  }
+  private workPending(c:Conversation,business=true){
+    const {store,memory}=this.host
+    const closed=new Set<string>()
+    const allowed=new Set<string>()
+    const runs=store.db.prepare(`SELECT id,json_extract(body,'$.cancelled') AS stopped,
+      json_extract(body,'$.cancelRequested') AS stopping FROM records
+      WHERE kind='chat-run' AND json_extract(body,'$.conversationId')=?`).all(c.id)
+    const fence=store.historyFence.current()
+    const visible=(kind:string,id:string)=>!memory.cleanup.blocked(kind,id,fence.roots.size?store.get(kind,id):undefined)
+    for(const row of runs){
+      const id=String(row.id)
+      if(row.stopped||row.stopping||!visible('chat-run',id))closed.add(id)
+      else allowed.add(id)
+    }
+    const {native,managed}=pendingChatApprovals(store,c.id)
+    const cards=this.pendingCards(c,closed,native.filter(a=>visible('approval',a.id)),managed.filter(a=>visible('chat-permission',a.id)),business)
+      .filter(item=>{
+        if(item.kind==='approval')return allowed.has(item.request.runId)
+        if(item.kind==='question')return allowed.has(item.question.runId)&&visible('business-decision',item.id)
+        return allowed.has(item.runId)
+      })
+    return {cards,allowed}
+  }
+  workCenter(owner:string,input:WorkQuery,localDesktop=false){
+    return workCenterPage(this.host,this.listedConversations(owner),input,{
+      activities:c=>this.visibleWorkActivities(c),
+      schedules:c=>this.publicSchedules(c),
+      requests:(c,business)=>{
+        const {cards,allowed}=this.workPending(c,business)
+        const plan=this.planning(c.id),runId=plan?.turns.at(-1)
+        const system=localDesktop?this.host.direct.systemAccess.requests.cards(c.id).filter(r=>allowed.has(r.runId)):[]
+        const harness=this.liveCards(c.id,Array.from(allowed,id=>({id})))
+        return requestEntries(c,cards,harness,system,plan&&runId&&allowed.has(runId)?{...plan,runId}:undefined)
+      },
+    })
+  }
+  workDetail(id:string,owner:string,kind:'request'|'run'|'schedule'|'task'|'decision'|'goal',item:string){
+    const c=this.get(id,owner)
+    const missing=()=>new ChatError('work_missing','This item is no longer available.',404)
+    if(c.archived||c.roppoDelivery)throw missing()
+    if(kind==='decision'){
+      const record=this.approvalRecord(id,owner,item)
+      return record.kind==='approval'?{...record,request:fullEditRequest(this.host,id,record.request)}:record
+    }
+    if(kind==='task'){
+      const activity=this.visibleWorkActivities(c).find(row=>row.id===item)
+      if(!activity)throw missing()
+      const detail=this.taskDetail(id,owner,item)
+      const goal=this.acceptanceGoal(c,item)
+      if(detail.activity.state==='needs_input')activity.state='needs_input'
+      return {activity,events:detail.events,calls:detail.calls.map(call=>({id:call.id})),callsTruncated:detail.callsTruncated,
+        acceptance:detail.acceptance,rounds:goal?workChecks(this.host,goal):[]}
+    }
+    if(kind==='goal'){
+      const goal=this.personalGoals.list(owner,id).find(g=>g.goalId===item)
+      if(!goal)throw missing()
+      const {objective,progress,state,wakeAt,standingUntil,focus,reason,revision}=goal
+      return {objective,progress,state,wakeAt,standingUntil,focus,reason,revision}
+    }
+    if(kind==='request'){
+      const card=this.workPending(c).cards.find(row=>row.id===item)
+      if(!card)throw missing()
+      if(card.kind==='file')return {...card,...this.fileReviewText(id,owner,item)}
+      if(card.kind==='approval')return {...card,request:fullEditRequest(this.host,id,card.request)}
+      return card
+    }
+    if(kind==='schedule'){
+      const plan=this.publicSchedules(c).find(row=>row.id===item)
+      if(!plan)throw missing()
+      const {name,revision,timing,active,nextAt,lastRun,closed}=plan
+      return {name,revision,timing,active,nextAt,lastRun,closed}
+    }
+    const run=this.host.store.get<ChatRun>('chat-run',item)
+    if(!run||run.conversationId!==c.id||run.feedback||run.roppoDelivery||this.host.memory.cleanup.blocked('chat-run',item,run))
+      throw missing()
+    const view=this.view(id,owner,undefined,undefined,undefined,run.id)
+    const tasks=this.visibleWorkActivities(c,run,new Set(view.tasks.map(t=>t.id)))
+    return resultForRun(this.host,c,run,view,tasks,commitEvidenceForRun(this.host,id,run.id))
   }
   async closeExpiredReview(id:string,owner:string,ticketId:string,reviewId:string){
     const c=this.get(id,owner),ticket=this.host.store.tickets.get(ticketId)
@@ -3093,7 +3190,7 @@ export class ChatSessions {
     }
     return record
   }
-  private pendingCards(c:Conversation,closedRuns:Set<string>,requests:Approval[],managed:PermissionAction[]):PendingCard[]{
+  private pendingCards(c:Conversation,closedRuns:Set<string>,requests:Approval[],managed:PermissionAction[],business=true):PendingCard[]{
     if(c.archived)return []
     const cards:PendingCard[]=[]
     const planning=this.planning(c.id)
@@ -3137,7 +3234,7 @@ export class ChatSessions {
       String(anchor.get(c.id,item.runId,item.createdAt,item.ticketId,item.createdAt)?.id??'user:'+item.runId)
     for(const request of approvals)if(!closedRuns.has(request.runId))
       cards.push({kind:'approval',id:request.id,messageId:messageFor(request),createdAt:request.createdAt,request})
-    for(const question of this.businessDecisions(c.id,c.owner,{currentOnly:true})){
+    if(business)for(const question of this.businessDecisions(c.id,c.owner,{currentOnly:true})){
       if(!closedRuns.has(question.runId)&&question.status==='pending')
         cards.push({kind:'question',id:question.id,messageId:messageFor(question),createdAt:question.createdAt,question})
     }

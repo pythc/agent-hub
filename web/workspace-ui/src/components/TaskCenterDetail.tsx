@@ -1,0 +1,186 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowUpRight, RefreshCw } from 'lucide-react';
+import { command, threadPath, WorkspaceRequestError } from '../live/api';
+import { useUiText } from '../live/interfaceText';
+import { useReviewActive } from '../live/review-navigation';
+import { useWorkspaceData } from '../live/WorkspaceData';
+import { kindLabels, workError, workKey, workLabel, workTime } from '../live/task-center';
+import { fetchTask, taskDescriptor, type ActionProps, type TaskCommand, type TaskData } from '../live/task-details';
+import type { WorkEntry } from '../../../shared/task-center';
+import { TaskCenterRequest } from './TaskCenterRequest';
+import { RunResult, TaskResult } from './TaskCenterResult';
+import { RoppoButton } from './ui/RoppoPrimitives';
+
+export type TaskLinks = {
+  onSelectConversation(id: string, messageId?: string): void;
+  onOpenChanges(target: { conversationId: string; runId?: string; patchId?: string }): void;
+};
+
+function Schedule({ entry, data, disabled, submit }: ActionProps & {
+  data: Extract<TaskData, { kind: 'goal' | 'schedule' }>;
+}) {
+  const t = useUiText();
+  if (data.kind === 'goal') {
+    const goal = data.item;
+    const resume = goal.state === 'paused';
+    return <>
+      {goal.progress && <><h4>{t('当前进展')}</h4><p className="task-text">{goal.progress}</p></>}
+      {goal.focus && <><h4>{t('当前重点')}</h4><p className="task-text">{goal.focus}</p></>}
+      {goal.reason && <p className="task-text">{goal.reason}</p>}
+      <dl className="task-facts">
+        {goal.wakeAt && <><dt>{t('下次跟进')}</dt><dd>{workTime(Date.parse(goal.wakeAt))}</dd></>}
+        {goal.standingUntil && <><dt>{t('截至')}</dt><dd>{workTime(Date.parse(goal.standingUntil))}</dd></>}
+      </dl>
+      {['paused', 'scheduled', 'waiting'].includes(goal.state) && <>
+        {resume && <small>{t('继续后会立即安排一次跟进。')}</small>}
+        <div className="task-actions">
+          <RoppoButton variant="outline" size="sm" disabled={disabled} onClick={() =>
+            submit('/goals', { goalId: entry.id, action: resume ? 'resume' : 'pause', revision: goal.revision },
+              resume ? '已请求继续。' : '已请求暂停。')}>{t(resume ? '继续委托' : '暂停委托')}</RoppoButton>
+        </div>
+      </>}
+    </>;
+  }
+
+  const plan = data.item;
+  const { timing } = plan;
+  const weekdays = timing.weekdays?.map(d =>
+    new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(new Date(2025, 5, 1 + d)));
+  const repeat = timing.kind === 'weekly' ? [t('每周'), weekdays?.join(' '), timing.time]
+    : timing.kind === 'daily' ? [t('每天'), timing.time]
+    : timing.kind === 'interval' ? [t('每 {n} 秒').replace('{n}', String(timing.intervalSeconds))] : [t('单次')];
+  return <>
+    <dl className="task-facts">
+      <dt>{t('执行时间')}</dt><dd>{repeat.join(' ')} {timing.time && timing.timezone}</dd>
+      <dt>{t('开始时间')}</dt><dd>{workTime(Date.parse(timing.startAt))}</dd>
+      {timing.endAt && <><dt>{t('截至')}</dt><dd>{workTime(Date.parse(timing.endAt))}</dd></>}
+      {plan.nextAt && <><dt>{t('下次执行')}</dt><dd>{workTime(plan.nextAt)}</dd></>}
+      <dt>{t('上次执行')}</dt><dd>{plan.lastRun
+        ? [workTime(plan.lastRun.at), t(workLabel(plan.lastRun.state))].join(' · ') : t('尚未运行')}</dd>
+    </dl>
+    {!plan.closed && <div className="task-actions">
+      <RoppoButton variant="outline" size="sm" disabled={disabled} onClick={() =>
+        submit('/schedules', { id: entry.id, operationId: crypto.randomUUID(), expectedRevision: plan.revision,
+          active: !plan.active }, plan.active ? '已暂停任务。' : '已启用任务。', 'PATCH')}>
+        {t(plan.active ? '暂停任务' : '启用任务')}
+      </RoppoButton>
+    </div>}
+  </>;
+}
+
+// Navigating back or closing a dialog cannot unsend an operation. A subsequent
+// visit waits for the original request and rereads the existing host record.
+const sending = new Map<string, Promise<unknown>>();
+
+export function TaskCenterDetail({ entry, revision, source, onComplete, onRefresh, ...links }: TaskLinks & {
+  entry: WorkEntry; revision: number; source?: string; onRefresh(): void; onComplete(message: string): void;
+}) {
+  const t = useUiText();
+  const live = useWorkspaceData();
+  const active = useReviewActive();
+  const mounted = useRef(false);
+  const [data, setData] = useState<TaskData>();
+  const [error, setError] = useState('');
+  const [sendingError, setSendingError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saved, setSaved] = useState('');
+  const [reload, setReload] = useState(0);
+  const key = workKey(entry);
+  const { conversationId } = entry;
+  const latestEntry = useRef(entry);
+  useLayoutEffect(() => { latestEntry.current = entry; });
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const selected = latestEntry.current;
+    setLoading(true);
+    setError('');
+    const read = async () => {
+      if (sending.has(key)) await sending.get(key)?.catch(() => undefined);
+      if (signal.aborted) return;
+      try {
+        const value = await fetchTask(selected, signal);
+        if (!signal.aborted) setData(value);
+      } catch (e) {
+        if (!signal.aborted) { setData(undefined); setError(workError(e)); }
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    };
+    void read();
+    return () => controller.abort();
+  }, [active, revision, key, reload]);
+
+  const disabled = !active || loading || saving || !!sendingError;
+  const submit: TaskCommand = async (path, body, message, method) => {
+    if (disabled || !data || sending.has(key)) return;
+    setSaving(true);
+    setSaved('');
+    const sent = command<{ state?: string }>(threadPath(conversationId, path), body, method);
+    sending.set(key, sent);
+    try {
+      const result = await sent;
+      if (live?.selected === conversationId) void live.refresh(conversationId).catch(() => undefined);
+      if (!mounted.current) return;
+      const done = path === '/task-acceptance' && result.state === 'held' ? '验收仍需处理。' : message;
+      setSaved(done);
+      setLoading(true);
+      onComplete(done);
+    } catch (error) {
+      if (!mounted.current) return;
+      setSendingError(error instanceof WorkspaceRequestError && [403, 404, 409, 410].includes(error.status)
+        ? '此项已处理、已更改或不再可见。' : '未能确认操作结果。请先刷新核对，避免重复提交。');
+    } finally {
+      sending.delete(key);
+      if (mounted.current) setSaving(false);
+    }
+  };
+
+  const { title, state, at } = data ? taskDescriptor(entry, data) : entry;
+  const actionProps = { entry, disabled, submit };
+  const messageId = data?.kind === 'run' ? data.item.messageId
+    : data?.kind === 'task' ? data.item.events.find(e => e.kind === 'received' && e.runId)?.id
+    : entry.kind === 'request' && ['user_input', 'harness_question'].includes(entry.state) ? 'question:' + entry.id
+    : entry.kind === 'request' && ['harness', 'approval'].includes(entry.state) ? 'approval:' + entry.id
+    : entry.kind === 'request' && entry.state === 'system' ? 'system-permission:' + entry.id : entry.messageId;
+  const refresh = () => {
+    setSendingError(''); setSaved(''); setReload(n => n + 1);
+    onRefresh();
+  };
+  return <article className="task-detail clean-scroll" aria-busy={loading || saving}>
+    <div className="task-detail-top">
+      <small>{source === title ? t(kindLabels[entry.kind]) : source}</small>
+      <button type="button" className="task-text-action" disabled={saving}
+        onClick={() => links.onSelectConversation(conversationId, messageId)}>
+        {t('原会话')}<ArrowUpRight aria-hidden size={15} />
+      </button>
+      <button type="button" title={t('刷新')} className="task-refresh task-detail-refresh"
+        aria-label={t('刷新')} onClick={refresh} disabled={loading || saving}><RefreshCw size={15} aria-hidden /></button>
+    </div>
+    {error ? <div className="task-empty">
+      <span role="alert">{t(error)}</span><button type="button" onClick={refresh}>{t('刷新')}</button>
+    </div> : !data ? <p role="status">{t('正在加载…')}</p> : <>
+      <h3>{title || t(kindLabels[entry.kind])}</h3>
+      <div className="task-detail-meta">
+        <span>{t(workLabel(state))}</span>{!!at && <time>{workTime(at)}</time>}
+      </div>
+      {sendingError && <div className="task-action-error">
+        <p role="alert">{t(sendingError)}</p><button type="button" onClick={refresh}>{t('刷新')}</button>
+      </div>}
+      {saved && <p role="status">{t(saved)}</p>}
+      {data.kind === 'source' && <p>{t('请回到原会话核对完整请求。')}</p>}
+      {(data.kind === 'goal' || data.kind === 'schedule') && <Schedule {...actionProps} data={data} />}
+      {(data.kind === 'request' || data.kind === 'decision') && <TaskCenterRequest
+        key={data.item.kind === 'question' ? data.item.question.version : entry.id} {...actionProps} item={data.item} />}
+      {data.kind === 'run' && <RunResult {...actionProps} {...links} item={data.item} revision={revision} />}
+      {data.kind === 'task' && <TaskResult {...actionProps} {...links} item={data.item} />}
+    </>}
+  </article>;
+}

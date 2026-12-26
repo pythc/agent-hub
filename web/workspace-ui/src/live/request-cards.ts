@@ -1,3 +1,4 @@
+import { editPreview, type EditApproval } from './edit-approval.ts';
 import type { FormView } from '../../../../packages/harness/src/runtime/form.ts';
 
 export interface Choice { id?: string; label?: string; detail?: string; description?: string }
@@ -86,9 +87,16 @@ export function approvalMessage(approval: Approval) {
   const { tool, action, path, change, to, revision } = facts;
   let title = methodTitles[method ?? ''] || tool || '审批请求';
   let incomplete = false;
+  let edit: EditApproval | undefined;
   if (tool === 'direct_edit' || tool === 'file_patch') {
     title = revision === 'new' ? '新建文件' : '编辑文件';
-    incomplete = !path?.trim() || !change?.trim();
+    const blocks = change && editPreview(change);
+    incomplete = !path?.trim() || !revision?.trim() || !blocks;
+    if (path && revision && change) edit = {
+      id, path, revision, notice, change, blocks: blocks || undefined,
+      details: Object.entries(facts).filter(([key, value]) => value && !['path', 'revision', 'change'].includes(key))
+        .map(([key, value]) => ({ label: factLabels[key] ?? key, value })),
+    };
   } else if (tool === 'file_change') {
     title = action === 'move' ? '移动文件' : action === 'delete' ? '删除文件' : '变更文件';
     incomplete = !path?.trim() || (action === 'move' ? !to?.trim() : action !== 'delete');
@@ -107,7 +115,7 @@ export function approvalMessage(approval: Approval) {
     : [notice, ...details].filter(Boolean).join('\n');
   return { id: 'approval:' + id, role: 'bot' as const, approvalCard: {
     id, title, scope: '仅允许本次操作', status: 'pending' as const, command,
-    blocked: incomplete || !command.trim(),
+    ...(edit && { edit }), blocked: incomplete || !command.trim(),
   } };
 }
 

@@ -1,0 +1,255 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it } from 'vitest'
+import { editFacts } from '../src/direct-files.ts'
+import { permissionActionId } from '../src/chat-permissions.ts'
+import { workChecks } from '../src/chat-work-center.ts'
+import type { RouterGoal } from '../src/router-goals.ts'
+import { configSchema } from '../src/config.ts'
+import { Runtime } from '../src/runtime.ts'
+import { serve } from '../src/server.ts'
+import type { ChatConversation } from '../src/chat.ts'
+import type { WorkPage } from '../web/shared/task-center.ts'
+
+const owner = 'local-operator'
+const clean: Array<() => Promise<void>> = []
+afterEach(async () => { for (const finish of clean.splice(0)) await finish() })
+function fixture() {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'work-center-')))
+  const config = configSchema.parse({
+    stateDir: join(cwd, 'state'), port: 0, work: { sandboxDriver: 'disabled' },
+    execution: { router: { mode: 'host' }, management: { enabled: true },
+      workers: [{ id: 'research', label: 'Research', backend: 'codex' }] },
+    sources: [{ id: 'local', kind: 'local', cwd, allowedActors: ['operator'] }],
+  })
+  let calls = 0
+  const h = new Runtime(config, { model: { async run() {
+    calls++
+    return { threadId: randomUUID(), turnId: randomUUID(), text: 'done' }
+  } } })
+  let server: Awaited<ReturnType<typeof serve>> | undefined
+  clean.push(async () => {
+    if (server) await server.shutdown()
+    else await h.close()
+    rmSync(cwd, { recursive: true, force: true })
+  })
+  return { h, calls: () => calls, start: async () => server = await serve(h) }
+}
+
+it('limits the work center and deep-linked results to the current visible owner and avoids replay on inspection', async () => {
+  const {h, calls, start} = fixture(), server = await start()
+  const headers = {authorization: 'Bearer ' + readFileSync(server.tokenPath, 'utf8').trim()}
+  const url = server.url + '/api/chat/work-center'
+  const direct = h.chat.create(owner, undefined, 'direct')
+  const run = h.chat.send(direct.id, owner, {clientMessageId:randomUUID(), text:'Reconcile this result'}).runId
+  h.store.jobState('direct:'+run,'uncertain')
+  const others = [h.chat.create('someone'),h.chat.create(owner),h.chat.create(owner),h.chat.create(owner)]
+  for (const [index,c] of others.entries()) {
+    const record = h.store.get<ChatConversation>('chat-conversation',c.id)!
+    const change = [{}, {archived:true}, {deletedAt:1}, {roppoDelivery:{}}][index]
+    h.store.put('chat-conversation', c.id, {...record,title:'hidden conversation',...change})
+  }
+  const receipt = {id:'unknown', actor:{conversationId:direct.id,runId:run}, phase:'uncertain',
+    tool:'direct_edit', args:{oldText:'private body'}, facts:{command:'private command'}, automatic:true, createdAt:1}
+  h.store.put('chat-permission',receipt.id,receipt)
+  const get = (path:string) => fetch(path,{headers})
+  expect((await fetch(url)).status).toBe(401)
+  const response = await get(url+'?view=attention')
+  expect(response.status).toBe(200)
+  expect(response.headers.get('cache-control')).toContain('no-store')
+  const visible = await response.json() as WorkPage
+  expect(visible.conversations.map(item=>item.id)).toEqual([direct.id])
+  expect(visible.items).toMatchObject([{kind:'run',id:run,title:'Reconcile this result',state:'uncertain'}])
+  expect(JSON.stringify(visible)).not.toMatch(/private|hidden/)
+  const detail = (cid:string) => server.url+'/api/chat/conversations/'+cid+'/work-detail?kind=run&id='+run
+  for(const other of others){
+    expect((await get(url+'?conversation='+other.id)).status).toBe(404)
+    expect((await get(detail(other.id))).status).toBe(404)
+  }
+  const inspect = await get(detail(direct.id))
+  expect(inspect.status).toBe(200)
+  expect(await inspect.json()).toMatchObject({state:'uncertain',uncertain:true})
+  expect((await get(url+'?view=made-up')).status).toBe(400)
+  expect((await get(url+'?before=invalid')).status).toBe(400)
+  expect(h.store.get('chat-permission', receipt.id)).toEqual(receipt)
+  expect(h.store.db.prepare('SELECT state FROM jobs WHERE id=?').get('direct:'+run)?.state).toBe('uncertain')
+  expect(calls()).toBe(0)
+})
+
+it('reads unanswered choices and private file reviews beyond the transcript window until the original endpoint closes them', () => {
+  const { h } = fixture()
+  const c = h.chat.create(owner), direct = h.chat.create(owner, undefined, 'direct')
+  const {runId} = h.chat.send(c.id, owner, {clientMessageId:randomUUID(), text:'Choose the release layout'})
+  const {messageId} = h.chat.requestDecision(runId,{question:'Which layout?',options:[{label:'Table'},{label:'List'}]})
+  const draft = h.chat.deliverText(runId,{name:'draft.md',content:'Draft review text',requireApproval:true})
+  if(!('messageId' in draft))throw Error('Expected a file review')
+  const seed = h.chat.view(c.id,owner).messages[0]!
+  for(let i=0;i<105;i++)h.store.put('chat-message','later-'+i,{...seed,id:'later-'+i,sequence:seed.sequence+10+i})
+  expect(h.chat.view(c.id,owner).messages.some(m=>m.id===messageId)).toBe(false)
+  const pending = () => h.chat.workCenter(owner,{view:'attention'}).items
+  expect(pending().map(row=>row.id).sort()).toEqual([messageId,draft.messageId].sort())
+  expect(JSON.stringify(pending())).not.toContain('Draft review text')
+  expect(h.chat.workDetail(c.id,owner,'request',draft.messageId)).toMatchObject({text:'Draft review text'})
+  expect(h.chat.workDetail(c.id,owner,'request',messageId)).toMatchObject({kind:'choice',decision:{question:'Which layout?'}})
+  expect(()=>h.chat.workDetail(direct.id,owner,'request',draft.messageId)).toThrow()
+  expect(h.chat.workCenter(owner,{view:'all',conversation:direct.id}).items).toEqual([])
+  h.chat.answerDecision(c.id,owner,messageId,'List')
+  h.chat.answerFileReview(c.id,owner,draft.messageId,'denied')
+  expect(pending()).toEqual([])
+  expect(()=>h.chat.workDetail(c.id,owner,'request',messageId)).toThrow()
+  expect(h.chat.workCenter(owner,{view:'approvals',result:'answered'}).items).toMatchObject([{id:messageId}])
+  expect(h.chat.workCenter(owner,{view:'approvals',result:'denied'}).items).toMatchObject([{id:draft.messageId}])
+  expect(h.chat.workDetail(c.id,owner,'decision',messageId)).toMatchObject({kind:'choice',decision:{answer:'List'}})
+  expect(()=>h.chat.workDetail(direct.id,owner,'decision',messageId)).toThrow()
+})
+
+it('combines approval history over tied timestamps without disclosing proposals or inferring a successful execution', () => {
+  const {h} = fixture(), a = h.chat.create(owner), b = h.chat.create(owner,undefined,'direct')
+  const seed = (id:string,conversationId:string,at=1000,automatic=false) => {
+    h.store.put('chat-permission',id,{id,createdAt:at,phase:'complete',automatic,actor:{conversationId,workerId:'research',runId:'run',ticketId:'ticket'},
+      tool:'workspace_shell',facts:{command:'sensitive proposal'},args:{},receipt:{success:false},notice:'Check a file'})
+  }
+  for(let i=0;i<45;i++)seed('item-'+String(i).padStart(2,'0'),i%2?a.id:b.id)
+  seed('automatic',a.id,1001,true)
+  seed('foreign',h.chat.create('elsewhere').id,1002)
+  const page = (before?:string) => h.chat.workCenter(owner,{view:'approvals',q:'FILE',before})
+  const first = page()
+  expect(first.items).toHaveLength(20)
+  expect(JSON.stringify(first)).not.toMatch(/sensitive|automatic|foreign/)
+  seed('new',a.id,1003)
+  const second = page(first.next)
+  const last = page(second.next)
+  expect(last.next).toBeUndefined()
+  expect([...first.items,...second.items,...last.items].map(i=>i.id)).toEqual(
+    Array.from({length:45},(_,i)=>'item-'+String(44-i).padStart(2,'0')))
+  expect(first.items[0]).toMatchObject({state:'approved',id:'item-44'})
+  expect(first.items[0]?.execution).toBeUndefined()
+  expect(h.chat.workDetail(b.id,owner,'decision','item-44')).toMatchObject({
+    request:{executionState:'failed',facts:{command:'sensitive proposal'}}
+  })
+  expect(()=>h.chat.workCenter(owner,{view:'history',before:first.next})).toThrow()
+})
+
+it('paginates across conversations, filters by subject and keeps deleted sources hidden', () => {
+  const { h } = fixture()
+  const a = h.chat.create(owner), b = h.chat.create(owner,undefined,'direct')
+  h.chat.update(b.id,owner,{title:'Documents'})
+  for (let i=0;i<49;i++) {
+    const id = 'turn-'+i, conversationId = i%2?a.id:b.id
+    h.store.put('chat-run',id,{id,conversationId,createdAt:30,triggerId:id})
+    h.store.put('chat-message','user:'+id,{id:'user:'+id,runId:id,conversationId,createdAt:30,
+      role:'user',sequence:i,text:i===31?'Find this report':'History'})
+  }
+  const next = (before?:string) => h.chat.workCenter(owner,{view:'history',before})
+  const one = next(), two = next(one.next), three = next(two.next)
+  const entries = [...one.items,...two.items,...three.items]
+  expect(entries).toHaveLength(49)
+  expect(new Set(entries.map(item=>item.id)).size).toBe(49)
+  expect(h.chat.workCenter(owner,{view:'all',q:'REPORT'}).items).toMatchObject([{id:'turn-31'}])
+  expect(h.chat.workCenter(owner,{view:'all',q:'DOCUMENTS'}).items.every(i=>i.conversationId===b.id)).toBe(true)
+  h.chat.update(b.id,owner,{archived:true})
+  expect(h.chat.workCenter(owner,{view:'all',q:'DOCUMENTS'}).items).toEqual([])
+  expect(()=>h.chat.workDetail(b.id,owner,'run','turn-8')).toThrow()
+})
+
+it('binds a result to a single run, even for older replies, and keeps worker-only messages private', () => {
+  const { h } = fixture()
+  const c = h.chat.create(owner,undefined,'direct')
+  const {runId} = h.chat.send(c.id,owner,{clientMessageId:randomUUID(),text:'Make the report'})
+  const add = (id:string,sequence:number,extra:Record<string,unknown>) => h.store.put('chat-message',id,{
+    id,sequence,runId,conversationId:c.id,createdAt:Date.now(),text:'hidden',role:'assistant',status:'complete',...extra})
+  add('reply:'+runId,2,{text:'Public answer'})
+  for (let i=0;i<110;i++) add('private:'+i,10+i,{commentary:true})
+  add('worker:handoff',121,{recipient:{id:'router'},speaker:{id:'research',kind:'worker',label:'Research'}})
+  add('other-answer',122,{runId:'other',text:'Not this turn'})
+  add('partial',123,{status:'streaming'})
+  h.chat.recordWorkerPatch('direct:'+runId,'a','diff --git a/test.txt b/test.txt\n--- a/test.txt\n+++ b/test.txt\n@@ -1 +1 @@\n-before\n+after\n')
+  const detail = h.chat.workDetail(c.id,owner,'run',runId)
+  expect(detail).toMatchObject({title:'Make the report',reply:{text:'Public answer'},changes:{edits:1,files:1}})
+  expect(JSON.stringify(detail)).not.toMatch(/hidden|Not this turn/)
+})
+
+it('reveals complete, validated file edits only on scoped review, without changing the grant or its compact preview', () => {
+  const { h } = fixture()
+  const chat = h.chat.create(owner,undefined,'direct'), foreign = h.chat.create(owner)
+  const {runId} = h.chat.send(chat.id,owner,{clientMessageId:randomUUID(),text:'Review the edit'})
+  const actor = h.chat.permissionActor(runId)!
+  const args = {path:'project.txt',revision:'new',edits:[{oldText:'',newText:'x'.repeat(1800)+' end of file'}]}
+  const facts = editFacts(args), id = permissionActionId(actor,'file_patch',args,facts)
+  const action = {id,actor,createdAt:1,automatic:false,phase:'pending',tool:'file_patch',args,facts}
+  h.store.put('chat-permission',id,action)
+  expect(facts.change).toHaveLength(1000)
+  expect(JSON.stringify(h.chat.workCenter(owner,{view:'attention'}))).not.toContain('end of file')
+  expect(()=>h.chat.workDetail(foreign.id,owner,'request',id)).toThrow()
+  const complete = {request:{facts:{path:args.path,revision:'new',change:JSON.stringify(args.edits)}}}
+  expect(h.chat.workDetail(chat.id,owner,'request',id)).toMatchObject(complete)
+  expect(h.store.get('chat-permission',id)).toEqual(action)
+  expect(h.chat.view(chat.id,owner).approvals.find(a=>a.id===id)?.facts.change).toHaveLength(1000)
+  h.store.put('chat-permission',id,{...action,phase:'complete'})
+  expect(h.chat.workDetail(chat.id,owner,'decision',id)).toMatchObject(complete)
+  expect(()=>h.chat.workDetail(chat.id,owner,'request',id)).toThrow()
+  h.store.put('chat-permission',id,{...action,phase:'complete',args:{...args,path:'elsewhere.txt'}})
+  expect(JSON.stringify(h.chat.workDetail(chat.id,owner,'decision',id))).not.toContain('end of file')
+  h.store.put('history-plan','cleanup',{id:'cleanup',records:[['chat-permission',id]]})
+  expect(h.chat.workCenter(owner,{view:'approvals'}).items).toEqual([])
+  expect(()=>h.chat.workDetail(chat.id,owner,'decision',id)).toThrow()
+})
+
+it('shows only the declared check labels and scoped verdicts, without disclosing evidence or claiming a node is final',()=>{
+  const { h } = fixture()
+  const goal = {id:'goal',triggerId:'turn',scopeId:'scope',entryId:'entry',finalRoundId:'final',
+    criteria:[{id:'report',description:'Signed report'}], nodes:[{id:'step',roundId:'review',title:'Inspect'}]} as RouterGoal
+  const round = {id:'review',goalId:'goal',triggerId:'turn',scopeId:'scope',entryId:'entry',nodeId:'step',at:1,finishedAt:2,
+    checks:[{criterionId:'report',verdict:'passed',explanation:'sensitive',method:'program'}],
+    snapshot:{evidence:['private']},state:'passed'}
+  h.store.put('goal-verification','review',round)
+  h.store.put('goal-verification','final',{...round,id:'final',nodeId:undefined,scopeId:'other'})
+  expect(workChecks(h,goal)).toEqual([{title:'Inspect',state:'passed',at:2,
+    checks:[{label:'Signed report',verdict:'passed',method:'program'}]}])
+  h.store.put('history-plan','cleanup',{id:'cleanup',records:[['goal-verification','review']]})
+  expect(workChecks(h,goal)).toEqual([])
+})
+
+it('uses the original schedule scope, read-only status and optimistic revision on pause or resume', () => {
+  const { h, calls } = fixture()
+  h.scopes.command({action:'scope.put',operationId:'seed',expectedRevision:0,scope:{
+    id:'local',tenantId:'local',name:'Local',managers:[JSON.stringify(['local','operator'])],
+    sourceIds:['local'],workerIds:[],backendIds:['codex']}})
+  const c=h.chat.create(owner), other=h.chat.create(owner)
+  const {runId}=h.chat.send(c.id,owner,{clientMessageId:randomUUID(),text:'Check Wednesday'})
+  const context=h.scopes.context(h.store.triggers.get(runId)!,'local:chat:'+c.id)!
+  const startAt = new Date(Date.now()+3600000).toISOString()
+  const schedule={id:'review',name:'Review checklist',triggerId:runId,prompt:'Private schedule body',
+    mode:'standalone',notification:'always',timing:{kind:'once',startAt}}
+  h.proactive.command({action:'schedule.put',scopeId:context.route.scopeId,operationId:'create',expectedRevision:0,schedule},context)
+  const page=()=>h.chat.workCenter(owner,{view:'scheduled'}).items
+  expect(page()).toMatchObject([{kind:'schedule',id:'review',state:'scheduled',conversationId:c.id}])
+  expect(JSON.stringify(page())).not.toContain('Private schedule body')
+  expect(()=>h.chat.workDetail(other.id,owner,'schedule','review')).toThrow()
+  expect(h.chat.workDetail(c.id,owner,'schedule','review')).toMatchObject({revision:1,active:true})
+  const change={id:'review',active:false,expectedRevision:1,operationId:randomUUID()}
+  h.chat.changeSchedule(c.id,owner,change)
+  expect(()=>h.chat.changeSchedule(c.id,owner,{...change,operationId:randomUUID(),active:true})).toThrow('Revision')
+  expect(page()).toMatchObject([{kind:'schedule',id:'review',state:'disabled'}])
+  expect(h.chat.workDetail(c.id,owner,'schedule','review')).toMatchObject({revision:2,active:false})
+  expect(calls()).toBe(0)
+})
+
+it('links an explicit public task plan to its originating run and removes it when history is cleared', () => {
+  const { h } = fixture(), c = h.chat.create(owner), other = h.chat.create(owner)
+  const {runId} = h.chat.send(c.id,owner,{clientMessageId:randomUUID(),text:'Draft the plan'})
+  const call = {id:'plan-activity',kind:'router',runId,conversationId:c.id,state:'running',startedAt:Date.now(),name:'Plan'}
+  h.store.put('chat-call',call.id,call)
+  expect(h.chat.publishPlan(call.id,{title:'Guide',steps:[{id:'draft',title:'Write the guide',state:'running'}]})).toBe(true)
+  const task = h.chat.workCenter(owner,{view:'running'}).items.find(row=>row.kind==='task')!
+  expect(task).toMatchObject({title:'Guide',state:'running'})
+  expect(h.chat.workDetail(c.id,owner,'run',runId)).toMatchObject({tasks:[{id:task.id,title:'Guide'}]})
+  expect(h.chat.workDetail(c.id,owner,'task',task.id)).toMatchObject({
+    activity:{title:'Guide',steps:[{title:'Write the guide'}]},rounds:[]})
+  expect(()=>h.chat.workDetail(other.id,owner,'task',task.id)).toThrow()
+  h.store.put('history-plan','clearing',{id:'clearing',records:[['chat-plan',task.id]]})
+  expect(h.chat.workCenter(owner,{view:'all'}).items.some(row=>row.id===task.id)).toBe(false)
+  expect(()=>h.chat.workDetail(c.id,owner,'task',task.id)).toThrow()
+})

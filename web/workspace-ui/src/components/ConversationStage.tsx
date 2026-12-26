@@ -2,6 +2,9 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { BookCheck, ChevronRight, Workflow, CircleAlert, ClipboardList, Quote, X } from 'lucide-react';
 import { peerMessageLabel } from '../live/peer-label';
+import { useOpenTasks } from '../live/review-navigation';
+import { useWorkspaceData } from '../live/WorkspaceData';
+import { resultLinks } from '../live/task-summary';
 import { useUiText } from '../live/interfaceText';
 import type { MethodReceipt } from '../live/contracts';
 import { InlineChanges } from './FileChanges';
@@ -96,6 +99,9 @@ export function ConversationStage({
 }: ConversationStageProps) {
   const reducedMotion = useReducedMotion();
   const t = useUiText();
+  const openTasks = useOpenTasks();
+  const view = useWorkspaceData()?.current;
+  const results = useMemo(() => resultLinks(view?.conversation.id === id ? view : undefined), [id, view]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const historyAnchor = useRef<{ conversation: string; height: number; top: number }>();
   const following = useRef(true);
@@ -183,6 +189,7 @@ export function ConversationStage({
               {messages.map((msg) => {
                 if (msg.privateChat && privateNotices) return <PrivateChatNotice key={msg.id}
                   notice={msg.privateChat} variant={privateNotices.variant(msg.privateChat.peerId)} onOpen={privateNotices.open} />;
+                const result = results.get(msg.id);
                 const isUser = msg.role === 'user';
                 const isHovered = hoveredMsgId === msg.id;
                 const imageOnly = msg.imageShares?.[0]?.id === msg.id;
@@ -194,6 +201,7 @@ export function ConversationStage({
                 return (
                   <motion.div
                     key={msg.renderKey ?? msg.id}
+                    data-workspace-anchor={msg.id}
                     initial={leading ? false : { opacity: 0, y: 10, scale: 0.985 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     transition={ROPPO_SPRING_SNAPPY}
@@ -321,6 +329,16 @@ export function ConversationStage({
                               <Quote size={13} />
                             </button>
                             )}
+                            {result && <button type="button" className="message-result"
+                              title={t(result.failed ? '有调用失败' : '查看本轮结果')}
+                              onClick={() => openTasks({ conversationId: id, runId: result.runId })}>
+                              {t('本轮结果')}{result.delivered && result.changed ? ' · ' + t('文件与变更')
+                                : result.delivered ? ' · ' + t('已交付文件') : result.changed ? ' · ' + t('文件变更')
+                                : result.failed ? ' · ' + t('有调用失败') : ''}
+                              {result.failed && (result.delivered || result.changed) &&
+                                <CircleAlert aria-label={t('有调用失败')} role="img" size={12} />}
+                              <ChevronRight size={12} aria-hidden />
+                            </button>}
                           </div>
                         </div>
                       </div>
@@ -462,6 +480,8 @@ export function ConversationStage({
                         <RoppoApprovalCard
                           onceOnly={actions?.live}
                           blocked={msg.approvalCard.blocked}
+                          edit={msg.approvalCard.edit}
+                          conversationId={actions?.live ? id : undefined}
                           title={msg.approvalCard.title}
                           command={msg.approvalCard.command}
                           scope={msg.approvalCard.scope}

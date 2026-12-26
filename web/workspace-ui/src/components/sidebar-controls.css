@@ -120,3 +120,8 @@
   z-index: 24;
   background: color-mix(in srgb, var(--text-primary) 18%, transparent);
 }
+
+.sidebar-search__tasks { inset-inline-end: 46px; }
+@media (pointer: coarse) {
+  .sidebar-search__tasks::before { content: ""; position: absolute; inset: -6px -3px; }
+}

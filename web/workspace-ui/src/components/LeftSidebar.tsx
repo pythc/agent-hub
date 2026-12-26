@@ -1,3 +1,4 @@
+import { useOpenTasks } from '../live/review-navigation';
 import { useUiText } from '../live/interfaceText';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -5,6 +6,7 @@ import {
   CalendarClock,
   FolderOpen,
   GitFork,
+  Inbox,
   Pencil,
   Plug,
   Search,
@@ -71,6 +73,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   userName = '灿宇 周',
 }) => {
   const t = useUiText();
+  const openTasks = useOpenTasks();
   const [alexHovered, setAlexHovered] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -219,6 +222,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   placeholder={t('搜索助理')+'...'}
                 />
               </div>
+              {!searchOpen && <button type="button" className="sidebar-search__toggle sidebar-search__tasks"
+                title={t('任务中心')} aria-label={t('任务中心')} onClick={() => openTasks()}>
+                <Inbox size={15} aria-hidden />
+              </button>}
               <button
                 ref={searchToggle}
                 type="button"

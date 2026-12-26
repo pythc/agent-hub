@@ -10,12 +10,17 @@ export type HistoryCursor = {at:number; id:string}
 export type HistoryResult = 'approved'|'denied'|'answered'|'closed'
 export type HistoryFilter = {query?:string; result?:HistoryResult}
 const pageSize = 20
-const nativeScope = "kind='approval' AND json_extract(body,'$.chat.conversationId')=?"
-const managedScope = "kind='chat-permission' AND json_extract(body,'$.actor.conversationId')=?"
+const nativeSource = "json_extract(body,'$.chat.conversationId')"
+const managedSource = "json_extract(body,'$.actor.conversationId')"
+const native = (match:string) => "kind='approval' AND " + nativeSource + match
+const managed = (match:string) => "kind='chat-permission' AND " + managedSource + match
+const nativeScope = native('=?')
+const managedScope = managed('=?')
 const human = "coalesce(json_extract(body,'$.automatic'),0)=0"
 const created = "json_extract(body,'$.createdAt')"
-const completedPermissions = `((${nativeScope} AND json_extract(body,'$.status')!='pending' AND ${human}) OR
-  (${managedScope} AND json_extract(body,'$.phase')!='pending' AND ${human}))`
+const completed = (match:string) => `((${native(match)} AND json_extract(body,'$.status')!='pending' AND ${human}) OR
+  (${managed(match)} AND json_extract(body,'$.phase')!='pending' AND ${human}))`
+const completedPermissions = completed('=?')
 
 export function pendingChatApprovals(store:Store, conversation:string) {
   const records = store.db.prepare(`SELECT kind,body FROM records WHERE
@@ -71,19 +76,21 @@ function entry(store:Store,kind:string,body:string) {
   return {kind:'approval' as const,id:request.id,createdAt:request.createdAt,request}
 }
 
-const archiveScope = `(
-  (${completedPermissions} AND
+const decisionSource = (match:string) => `SELECT json_extract(run.body,'$.conversationId') FROM records action JOIN records run
+      ON run.kind='chat-run' AND run.id=json_extract(action.body,'$.triggerId')
+      WHERE action.kind='business-decision-action' AND json_extract(action.body,'$.decisionId')=records.id
+        AND json_extract(run.body,'$.conversationId')${match}
+        AND json_extract(run.body,'$.decisionTicketId')=json_extract(records.body,'$.ticketId')`
+const archiveFor = (match:string) => `(
+  (${completed(match)} AND
     (coalesce(json_extract(body,'$.native.method'),'')!='item/tool/requestUserInput' OR json_extract(body,'$.outcome')='answered'))
-  OR (kind='chat-message' AND json_extract(body,'$.conversationId')=? AND id NOT GLOB 'card-preview:*'
+  OR (kind='chat-message' AND json_extract(body,'$.conversationId')${match} AND id NOT GLOB 'card-preview:*'
     AND (json_extract(body,'$.fileReview.state') IN ('approved','denied','superseded','cancelled')
       OR length(json_extract(body,'$.decision.answer'))>0))
   OR (kind='business-decision' AND json_extract(body,'$.status')='answered'
-    AND EXISTS(SELECT 1 FROM records action JOIN records run
-      ON run.kind='chat-run' AND run.id=json_extract(action.body,'$.triggerId')
-      WHERE action.kind='business-decision-action' AND json_extract(action.body,'$.decisionId')=records.id
-        AND json_extract(run.body,'$.conversationId')=?
-        AND json_extract(run.body,'$.decisionTicketId')=json_extract(records.body,'$.ticketId')))
+    AND EXISTS(${decisionSource(match)}))
 )`
+const archiveScope = archiveFor('=?')
 const state = `coalesce(json_extract(body,'$.phase'),json_extract(body,'$.outcome'),
   json_extract(body,'$.fileReview.state'),CASE WHEN length(json_extract(body,'$.decision.answer'))>0 THEN 'answered' END,
   json_extract(body,'$.status'))`
@@ -96,19 +103,32 @@ const result = `CASE WHEN state IN ('denied','answered') THEN state
 
 // Use the immutable creation time and ID so simultaneous requests and concurrent decisions cannot shift offsets.
 export function approvalHistory(store:Store, conversation:string, cursor?:HistoryCursor, filter:HistoryFilter={}) {
-  const rows=store.db.prepare(`WITH archive AS (
-    SELECT kind,id,${created} AS at,${label} AS label,${state} AS state,
+  const page=approvalHistoryPage(store,conversation,cursor,filter)
+  return {...page,items:page.items.map(({conversationId:_,...item})=>item)}
+}
+
+// A single filtered pass for the work center, with the same archive predicate,
+// stable cursor and projection as the original per-conversation history.
+export function approvalHistoryPage(store:Store, conversation:string|string[], cursor?:HistoryCursor, filter:HistoryFilter={}) {
+  const single=typeof conversation==='string'
+  const match=' IN (SELECT value FROM visible_chats)'
+  const context=single?'':'visible_chats AS (SELECT value FROM json_each(?)),'
+  const scope=single?archiveScope:archiveFor(match)
+  const source=single?'NULL':`CASE kind WHEN 'approval' THEN ${nativeSource} WHEN 'chat-permission' THEN ${managedSource}
+    WHEN 'chat-message' THEN json_extract(body,'$.conversationId') ELSE (${decisionSource(match)} LIMIT 1) END`
+  const args=single?[conversation,conversation,conversation,conversation]:[JSON.stringify(conversation)]
+  const rows=store.db.prepare(`WITH ${context} archive AS (
+    SELECT kind,id,${source} AS conversation,${created} AS at,${label} AS label,${state} AS state,
       CASE WHEN json_extract(body,'$.fileReview.state') IS NOT NULL THEN json_extract(body,'$.text') END AS name,
       coalesce(json_extract(body,'$.tool'),json_extract(body,'$.native.method'),'') AS tool
-    FROM records WHERE ${archiveScope} AND (${created},id)<(?,?)
+    FROM records WHERE ${scope} AND (${created},id)<(?,?)
   ) SELECT *,${result} AS result FROM archive
     WHERE (? IS NULL OR ${result}=?)
       AND instr(lower(label||' '||coalesce(name,'')||' '||tool),lower(?))>0
     ORDER BY at DESC,id DESC LIMIT ?`).all(
-      conversation,conversation,conversation,conversation,
-      cursor?.at??Number.MAX_SAFE_INTEGER,cursor?.id??'',filter.result??null,filter.result??null,filter.query??'',pageSize+1)
+      ...args,cursor?.at??Number.MAX_SAFE_INTEGER,cursor?.id??'',filter.result??null,filter.result??null,filter.query??'',pageSize+1)
   const items=rows.slice(0,pageSize).map(row=>({
-    id:String(row.id),createdAt:Number(row.at),kind:String(row.kind),state:String(row.state),result:row.result as HistoryResult,
+    conversationId:String(row.conversation??conversation),id:String(row.id),createdAt:Number(row.at),kind:String(row.kind),state:String(row.state),result:row.result as HistoryResult,
     label:String(row.name||row.label||'').slice(0,360),tool:String(row.tool||''),
   }))
   const last=items.at(-1)

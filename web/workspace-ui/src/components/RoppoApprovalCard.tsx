@@ -1,3 +1,5 @@
+import { EditApprovalPreview, useFullEdit } from './EditApprovalPreview';
+import type { EditApproval } from '../live/edit-approval';
 import { useUiText } from '../live/interfaceText';
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -11,15 +13,21 @@ export const RoppoApprovalCard: React.FC<{
   onDecision?: (decision: 'allow' | 'always' | 'deny') => void | Promise<boolean>;
   onceOnly?: boolean;
   blocked?: boolean;
+  edit?: EditApproval;
+  conversationId?: string;
 }> = ({
   title,
   command,
   scope,
   onDecision,
   onceOnly = false,
-  blocked = false,
+  blocked: initialBlock = false,
+  edit,
+  conversationId,
 }) => {
   const t = useUiText();
+  const preview = useFullEdit(edit, conversationId);
+  const blocked = initialBlock && !preview.resolved;
   const [decision, setDecision] = useState<'pending' | 'allow' | 'always' | 'deny'>(
     'pending'
   );
@@ -93,7 +101,8 @@ export const RoppoApprovalCard: React.FC<{
               <RoppoBadge tone="amber">{t('需授权')}</RoppoBadge>
             </div>
 
-            <div
+            {edit ? <EditApprovalPreview edit={preview.resolved ?? edit}
+              busy={preview.busy} failed={preview.failed} onLoad={conversationId ? preview.load : undefined} /> : <div
               style={{
                 padding: '8px 10px',
                 borderRadius: 11,
@@ -109,8 +118,8 @@ export const RoppoApprovalCard: React.FC<{
               }}
             >
               {onceOnly ? command : '$ ' + command}
-            </div>
-            {blocked && <span role="alert">{t('操作详情不完整，暂时无法允许。')}</span>}
+            </div>}
+            {blocked && !edit && <span role="alert">{t('操作详情不完整，暂时无法允许。')}</span>}
 
             <button
               type="button"
@@ -174,7 +183,7 @@ export const RoppoApprovalCard: React.FC<{
                 disabled={saving}
                 onClick={() => void choose('deny')}
               >
-                {t('拒绝')}
+                {t('拒绝请求')}
               </RoppoButton>
             </div>
           </motion.div>

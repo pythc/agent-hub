@@ -1,0 +1,144 @@
+import { useEffect, useState } from 'react';
+import { ArrowUpRight, ShieldCheck } from 'lucide-react';
+import { useUiText } from '../live/interfaceText';
+import { approvalMessage } from '../live/request-cards';
+import { useOpenCall, useOpenTasks } from '../live/review-navigation';
+import { workLabel, workTime } from '../live/task-center';
+import type { RequestRecord, ActionProps } from '../live/task-details';
+import { EditApprovalPreview } from './EditApprovalPreview';
+import { RoppoButton } from './ui/RoppoPrimitives';
+
+function AnswerForm({ item, disabled, submit, entry }: ActionProps & {
+  item: Extract<RequestRecord, { kind: 'question' | 'choice' }>;
+}) {
+  const t = useUiText();
+  const [option, setOption] = useState('');
+  const [text, setText] = useState('');
+  const choice = item.kind === 'choice' ? item.decision : undefined;
+  const business = item.kind === 'question' ? item.question : undefined;
+  const target = business?.target;
+  const custom = !choice || option === 'custom';
+  const answer = custom ? text.trim() : choice?.options[Number(option) - 1]?.label;
+  const previous = business?.answer?.text ?? choice?.answer;
+  const historical = entry.kind === 'decision';
+  return <>
+    {business?.summary && <p className="task-text">{business.summary}</p>}
+    {target && <dl className="task-facts">
+      <dt>{t('确认对象')}</dt><dd>{target.label}</dd>
+      <dt>{t('版本')}</dt><dd>{target.version}</dd>
+      {target.amount && <><dt>{t('金额')}</dt><dd>{target.amount.value} {target.amount.currency}</dd></>}
+      {target.recipient && <><dt>{t('接收方')}</dt><dd>{target.recipient.label} · {target.recipient.id}</dd></>}
+    </dl>}
+    {historical ? <>
+      <h4>{t('当时的答复')}</h4>
+      <p className="task-text">{previous || t('没有可显示的答复')}</p>
+      {business?.answer && <small>{workTime(business.answer.at)}</small>}
+    </> : <form className="task-answer" onSubmit={event => {
+      event.preventDefault();
+      if (disabled || !answer) return;
+      if (business && business.status === 'pending') {
+        submit('/decisions', { action: 'answer', id: entry.id, version: business.version,
+          requestId: crypto.randomUUID(), text: answer }, '答复已提交。');
+      } else if (choice && !choice.replyRunId) {
+        submit('/decisions', { messageId: entry.id, answer, locale: navigator.language,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }, '答复已提交。');
+      }
+    }}>
+      <fieldset disabled={disabled}>
+        {choice?.defaultOption && <p>{t('已按这个选项继续')} · {choice.defaultOption}</p>}
+        {choice?.options.map((o, i) => <label key={i}>
+          <input type="radio" name="answer" value={i + 1} checked={option === String(i + 1)}
+            onChange={event => setOption(event.target.value)} />
+          <span>{o.label}{o.detail && <small>{o.detail}</small>}</span>
+        </label>)}
+        {choice && <label>
+          <input type="radio" name="answer" value="custom" checked={custom} onChange={() => setOption('custom')} />
+          {t('自己填写')}
+        </label>}
+        {custom && <textarea aria-label={t('输入答复')} placeholder={t('输入答复')}
+          rows={3} maxLength={choice ? 8000 : 10000} value={text} onChange={event => setText(event.target.value)} />}
+      </fieldset>
+      <RoppoButton size="sm" type="submit" disabled={disabled || !answer}>{t('提交答复')}</RoppoButton>
+    </form>}
+  </>;
+}
+
+export function TaskCenterRequest({ item, entry, disabled, submit }: ActionProps & { item: RequestRecord }) {
+  const t = useUiText();
+  const openCalls = useOpenCall();
+  const openTasks = useOpenTasks();
+  const historical = entry.kind === 'decision';
+  const approval = item.kind === 'approval' ? item.request : undefined;
+  const expiresAt = approval?.expiresAt ?? (item.kind === 'question' ? item.question.expiresAt : undefined);
+  const [expired, setExpired] = useState(() => !!expiresAt && expiresAt <= Date.now());
+  useEffect(() => {
+    if (!expiresAt || historical) return;
+    const timer = window.setTimeout(() => setExpired(true), Math.max(0, expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [expiresAt, historical]);
+  const { conversationId } = entry;
+  const runId = approval?.runId ?? (item.kind === 'question' ? item.question.runId :
+    item.kind === 'choice' ? item.decision.replyRunId : undefined);
+  const projected = approval && approvalMessage(approval);
+  const card = projected?.approvalCard;
+  const proposal = approval && !card?.edit && approvalMessage({ ...approval, notice: undefined }).approvalCard?.command;
+  const execution = approval?.executionState;
+  const busy = disabled || expired;
+  return <>
+    {expiresAt && !historical && <small role={expired ? 'alert' : undefined}>
+      {expired ? t('请求已过期') : t('截至') + ' ' + workTime(expiresAt)}
+    </small>}
+    {item.kind === 'file' && <>
+      {item.review.notice && <p className="task-text">{item.review.notice}</p>}
+      {historical ? <p>{t(workLabel(item.review.state))} · {workTime(item.review.resolvedAt)}</p> : <>
+        <pre className="task-proposal">{item.text || t('空文件')}</pre>
+        <div className="task-actions">
+          <RoppoButton size="sm" disabled={busy || item.text === undefined || item.review.state !== 'pending'}
+            onClick={() => submit('/file-reviews', { messageId: entry.id, state: 'approved' }, '已同意文件审阅。')}>
+            {t('同意文件')}</RoppoButton>
+          <RoppoButton size="sm" variant="outline" disabled={busy || item.review.state !== 'pending'}
+            onClick={() => submit('/file-reviews', { messageId: entry.id, state: 'denied' }, '已拒绝文件。')}>
+            {t('拒绝请求')}</RoppoButton>
+        </div>
+      </>}
+    </>}
+    {(item.kind === 'choice' || item.kind === 'question') && <AnswerForm item={item}
+      entry={entry} disabled={busy} submit={submit} />}
+    {approval && card && <>
+      <div className="task-verdict"><ShieldCheck size={16} aria-hidden />{t(card.title)}
+        {!historical && <small>{t('仅允许本次操作')}</small>}</div>
+      {card.edit && <EditApprovalPreview edit={card.edit} hideNotice />}
+      {proposal && <pre className="task-proposal">{proposal}</pre>}
+      {historical ? <dl className="task-facts">
+        <dt>{t('审批结果')}</dt><dd>{t(workLabel(entry.state))}</dd>
+        {execution && !['denied', 'cancelled'].includes(execution) &&
+          <><dt>{t('执行结果')}</dt><dd>{t(workLabel(execution))}</dd></>}
+      </dl> : <>
+        {card.blocked && !card.edit && <p role="alert">{t('缺少完整的操作说明，请在原会话中核对。')}</p>}
+        <div className="task-actions">
+          <RoppoButton size="sm" disabled={busy || card.blocked || approval.state !== 'pending'}
+            onClick={() => submit('/approvals', { id: entry.id, value: 'accept' }, '已同意本次操作。')}>
+            {t('允许一次')}</RoppoButton>
+          <RoppoButton size="sm" variant="outline" disabled={busy || approval.state !== 'pending'}
+            onClick={() => submit('/approvals', { id: entry.id, value: 'decline' }, '已拒绝本次操作。')}>
+            {t('拒绝请求')}</RoppoButton>
+        </div>
+      </>}
+    </>}
+    {approval && projected?.questionCard && <>
+      {projected.questionCard.fields.map(field => <p key={field.id} className="task-text">{field.question}</p>)}
+      <p className="task-text">{historical ? approval.answerText || t('没有可显示的答复')
+        : t('请回到原会话填写完整表单。')}</p>
+    </>}
+    {historical && runId && <>
+      {execution === 'uncertain' && <p role="alert">{t('执行结果未知。请先核对调用和实际结果，避免重复操作。')}</p>}
+      <div className="task-links">
+        {approval && <button type="button" onClick={() => openCalls({ conversationId, runId })}>
+          {t('查看本轮调用')}<ArrowUpRight size={15} aria-hidden /></button>}
+        <button type="button" onClick={() => openTasks({ conversationId, runId })}>
+          {t(item.kind === 'choice' ? '查看答复后的执行' : '查看本轮结果')}<ArrowUpRight size={15} aria-hidden />
+        </button>
+      </div>
+    </>}
+  </>;
+}

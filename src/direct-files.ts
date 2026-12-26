@@ -84,7 +84,7 @@ export async function newFileSnapshot(root: string, path: string) {
   throw Error('destination_exists: Select a new path or grant the existing file.')
 }
 
-function editBlocks(input: EditInput) {
+export function editBlocks(input: EditInput) {
   return input.edits ?? [{ oldText: input.oldText!, newText: input.newText! }]
 }
 function editPlan(input: EditInput, current?: { revision: string; text: string }) {

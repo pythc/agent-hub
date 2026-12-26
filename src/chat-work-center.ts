@@ -1,0 +1,337 @@
+import { z } from 'zod'
+import type { ChatConversation, ChatMessage, ChatRun, ChatSessions } from './chat.ts'
+import type { RouterGoal } from './router-goals.ts'
+import type { VerificationRound } from './goal-verification.ts'
+import type { Runtime } from './runtime.ts'
+import type { ChatSchedule } from './chat-schedules.ts'
+import type { TaskActivity } from './chat-task-activity.ts'
+import { approvalHistoryPage, type HistoryCursor } from './chat-approval-history.ts'
+import { sidebarPreviewText } from './chat-sidebar.ts'
+import { transcriptText } from './chat-checkpoints.ts'
+import { editBlocks, editFacts, editInput } from './direct-files.ts'
+import type { PermissionAction } from './chat-permissions.ts'
+import { ChatError } from './chat-errors.ts'
+import { workViews, type WorkEntry, type WorkGroup, type WorkPage, type WorkCheckRound, type WorkResult } from '../web/shared/task-center.ts'
+
+const pageSize = 20
+export const workQuery = z.object({
+  view: z.enum(workViews).default('all'),
+  q: z.string().trim().max(120).optional(),
+  conversation: z.string().uuid().optional(),
+  result: z.enum(['approved', 'denied', 'answered', 'closed']).optional(),
+  before: z.string().min(1).max(4096).optional(),
+}).strict()
+export type WorkQuery = z.infer<typeof workQuery>
+
+type WorkRead = {
+  activities(c: ChatConversation): TaskActivity[]
+  requests(c: ChatConversation, business: boolean): WorkEntry[]
+  schedules(c: ChatConversation): ChatSchedule[]
+}
+
+const priority: Record<WorkGroup, number> = { attention: 2, running: 3, scheduled: 4, history: 5, approvals: 6 }
+const marker = z.tuple([z.number().int().min(0).max(6), z.number().finite(), z.string().min(1).max(2048)])
+const position = (item: WorkEntry): z.infer<typeof marker> =>
+  [item.kind === 'request' && item.state !== 'optional' ? 0 : item.state === 'uncertain' ? 1 : priority[item.group],
+    item.at, item.kind === 'decision' ? item.id : JSON.stringify([item.conversationId, item.kind, item.id])]
+function readCursor(before?: string) {
+  if (before === undefined) return
+  try { return marker.parse(JSON.parse(Buffer.from(before, 'base64url').toString())) }
+  catch { throw new ChatError('work_cursor', 'Invalid work list cursor.', 400) }
+}
+function compare([rank, at, key]: z.infer<typeof marker>, [other, time, id]: z.infer<typeof marker>) {
+  return rank - other || time - at || (key === id ? 0 : key > id ? -1 : 1)
+}
+
+const active = new Set(['running', 'background', 'queued', 'pending', 'cancel_requested', 'active', 'reviewing', 'rebuilding'])
+const attention = new Set(['needs_input', 'review_expired', 'held', 'uncertain', 'blocked', 'paused', 'failed', 'interrupted'])
+function category(state: string): WorkGroup {
+  return active.has(state) ? 'running' : attention.has(state) ? 'attention'
+    : ['planned', 'scheduled', 'waiting', 'watching'].includes(state) ? 'scheduled' : 'history'
+}
+
+function runRows(host: Runtime, ids: string[], pending: Set<string>, add: (row: WorkEntry) => void) {
+  if (!ids.length) return
+  const { store } = host
+  const allowed = JSON.stringify(ids)
+  const jobs = new Map<string, Set<string>>()
+  const mark = (run: string, state: string) => {
+    if (!jobs.has(run)) jobs.set(run, new Set())
+    jobs.get(run)!.add(state)
+  }
+  // Project only the lifecycle of the user request here. Worker assignments and
+  // verification are separate rows, with their own scopes and outcomes.
+  for (const job of store.db.prepare(`SELECT r.id,j.state FROM jobs j JOIN records r
+    ON r.kind='chat-run' AND r.id=json_extract(j.payload,'$.triggerId')
+    WHERE j.kind IN ('router','direct') AND json_extract(r.body,'$.conversationId') IN (SELECT value FROM json_each(?))
+      AND (j.state!='failed' OR json_type(j.payload,'$.messageId') IS NULL)`).iterate(allowed)) {
+    mark(String(job.id), String(job.state))
+  }
+  // An interrupted write can outlive a model reply. Do not project automatic
+  // grant arguments or receipts into the list, even to the same operator.
+  for (const row of store.db.prepare(`SELECT a.id,r.id AS run FROM records a JOIN records r
+    ON r.kind='chat-run' AND r.id=json_extract(a.body,'$.actor.runId')
+      AND json_extract(r.body,'$.conversationId')=json_extract(a.body,'$.actor.conversationId')
+    WHERE a.kind='chat-permission' AND json_extract(a.body,'$.phase')='uncertain'
+      AND json_extract(a.body,'$.actor.conversationId') IN (SELECT value FROM json_each(?))`).iterate(allowed)) {
+    const id = String(row.id)
+    if (!host.memory.cleanup.blocked('chat-permission', id, store.get('chat-permission', id))) mark(String(row.run), 'uncertain')
+  }
+  const fence = store.historyFence.current()
+  const hidden = (kind: string, id: string) =>
+    host.memory.cleanup.blocked(kind, id, fence.roots.size ? store.get(kind, id) : undefined)
+  // Avoid materializing every turn, transcript or saved tool payload. The index
+  // identifies the original user message without guessing from adjacent rows.
+  for (const row of store.db.prepare(`SELECT r.id,json_extract(r.body,'$.conversationId') AS conversation,
+    json_extract(r.body,'$.createdAt') AS at,json_extract(r.body,'$.cancelRequested') AS stopping,
+    json_extract(r.body,'$.cancelled') AS cancelled,json_extract(r.body,'$.recovery.state') AS recovery,
+    m.id AS messageId,substr(json_extract(m.body,'$.text'),1,512) AS title
+    FROM records r LEFT JOIN records m ON m.kind='chat-message' AND m.id='user:'||r.id
+      AND json_extract(m.body,'$.role')='user' AND json_extract(m.body,'$.runId')=r.id
+      AND json_extract(m.body,'$.conversationId')=json_extract(r.body,'$.conversationId')
+    WHERE r.kind='chat-run' AND json_extract(r.body,'$.conversationId') IN (SELECT value FROM json_each(?))
+      AND json_extract(r.body,'$.feedback') IS NULL AND json_extract(r.body,'$.roppoDelivery') IS NULL`).iterate(allowed)) {
+    const id = String(row.id), states = jobs.get(id)
+    const messageId = row.messageId ? String(row.messageId) : undefined
+    if (hidden('chat-run', id) || (messageId && hidden('chat-message', messageId))) continue
+    const state = states?.has('uncertain') ? 'uncertain' : row.cancelled ? 'cancelled' : row.stopping ? 'cancel_requested'
+      : row.recovery === 'held' ? 'held' : row.recovery === 'rebuilding' ? 'rebuilding'
+      : ['background','running','pending','paused','blocked','failed','done'].find(s => states?.has(s)) ?? 'recorded'
+    // Required input has its own actionable row. Don't count a waiting parent
+    // a second time as running or already done.
+    if (pending.has(id) && !['uncertain','held','background'].includes(state)) continue
+    add({ id, runId: id, messageId, conversationId: String(row.conversation), kind: 'run',
+      title: sidebarPreviewText(transcriptText(messageId ?? '', String(row.title ?? ''))),
+      at: Number(row.at), group: category(state), state })
+  }
+}
+
+function approvalRows(host: Runtime, conversations: ChatConversation[], input: WorkQuery, cursor?: z.infer<typeof marker>) {
+  const items: WorkEntry[] = []
+  const byId = new Map(conversations.map(c => [c.id, c]))
+  const ids = [...byId.keys()]
+  const cleanup = host.memory.cleanup
+  const cleaning = cleanup.plans().length > 0
+  let before: HistoryCursor | undefined = cursor ? { at: cursor[1], id: cursor[2] } : undefined
+  do {
+    const page = approvalHistoryPage(host.store, ids, before, { result: input.result, query: input.q })
+    for (const record of page.items) {
+      const c = byId.get(record.conversationId)
+      if (!c || (cleaning && cleanup.blocked(record.kind, record.id, host.store.get(record.kind, record.id)))) continue
+      if (record.kind === 'business-decision' &&
+          !host.chat.businessDecisions(c.id, c.owner, { questionId: record.id })[0]?.answer) continue
+      items.push({ id: record.id, kind: 'decision', group: 'approvals', conversationId: c.id,
+        title: sidebarPreviewText(record.label || record.tool), at: record.createdAt, state: record.result,
+        execution: record.kind === 'chat-permission' && record.state === 'uncertain' ? record.state : undefined })
+    }
+    before = page.next ?? undefined
+  } while (before && items.length < pageSize)
+  return { items, more: !!before }
+}
+
+export function workCenterPage(host: Runtime, conversations: ChatConversation[], input: WorkQuery, read: WorkRead): WorkPage {
+  const cursor = readCursor(input.before)
+  if (cursor && (input.view === 'approvals') !== (cursor[0] === priority.approvals))
+    throw new ChatError('work_cursor', 'Invalid work list cursor.', 400)
+  const titles = new Map(conversations.map(c => [c.id, sidebarPreviewText([...new Set([c.roppoProfile?.name, c.title].filter(Boolean))].join(' · '))]))
+  const scope = input.conversation ? conversations.filter(c => c.id === input.conversation) : conversations
+  if (input.conversation && !scope.length) throw new ChatError('conversation_missing','Conversation not found.',404)
+  const listing = input.view === 'approvals' ? approvalRows(host, scope, input, cursor) : { items: [] as WorkEntry[], more: false }
+  if (input.view !== 'approvals') {
+    const search = input.q?.toLowerCase()
+    const add = (row: WorkEntry) => {
+      if (input.view === 'scheduled') {
+        if (row.kind !== 'goal' && row.kind !== 'schedule') return
+      } else if (input.view !== 'all' && row.group !== input.view &&
+          !(input.view === 'history' && row.state === 'failed')) return
+      if (cursor && compare(position(row), cursor) <= 0) return
+      if (search && ![titles.get(row.conversationId), row.title].some(t => t?.toLowerCase().includes(search))) return
+      listing.items.push({ ...row, title: sidebarPreviewText(row.title) })
+    }
+    // Skip entire families when this installation has no corresponding
+    // records. Their full ownership checks are still used whenever present.
+    const exists = host.store.db.prepare('SELECT 1 FROM records WHERE kind=? LIMIT 1')
+    const business = !!exists.get('business-decision')
+    const activities = exists.get('worker-assignment') || exists.get('router-goal') || exists.get('chat-plan')
+    const goals = exists.get('roppo-goal')
+    const schedules = exists.get('router-schedule')
+    const pending = new Set<string>()
+    for (const c of scope) {
+      if (input.view !== 'scheduled') {
+        for (const row of read.requests(c, business)) {
+          if (row.runId && row.state !== 'optional') pending.add(row.runId)
+          add(row)
+        }
+      }
+      if (activities && input.view !== 'scheduled') for (const task of read.activities(c)) {
+        const state = task.state === 'waiting' && task.tickets.some(t => t.question) ? 'needs_input' : task.state
+        add({kind: 'task', conversationId: c.id, id: task.id, title: task.title, state,
+          group: ['planned', 'waiting'].includes(state) ? 'running' : category(state), at: task.updatedAt})
+      }
+      if (goals && c.executionMode === 'direct') {
+        for (const goal of host.chat.personalGoals.list(c.owner, c.id)) {
+          const state = goal.state === 'waiting' && goal.watches?.length ? 'watching' : goal.state
+          add({kind: 'goal', id: goal.goalId, conversationId: c.id, title: goal.objective, at: goal.updatedAt,
+            group: category(state), state, nextAt: goal.wakeAt ? Date.parse(goal.wakeAt) : undefined})
+        }
+      }
+      if (schedules) for (const plan of read.schedules(c)) {
+        const state = plan.closed ?? (!plan.active ? 'disabled' : plan.lastRun?.state === 'running' ? 'running' : 'scheduled')
+        add({kind: 'schedule', id: plan.id, conversationId: c.id, title: plan.name,
+          at: plan.lastRun?.at ?? c.createdAt, group: category(state), state, nextAt: plan.nextAt})
+      }
+    }
+    if (input.view !== 'scheduled') runRows(host, scope.map(c => c.id), pending, add)
+  }
+  listing.items.sort((a, b) => compare(position(a), position(b)))
+  const items = listing.items.slice(0, pageSize), last = items.at(-1)
+  const next = last && (listing.more || listing.items.length > items.length)
+    ? Buffer.from(JSON.stringify(position(last))).toString('base64url') : undefined
+  return { conversations: [...titles].map(([id,title]) => ({id,title})), items, next }
+}
+
+type View = ReturnType<ChatSessions['view']>
+type Notice = View['pendingCards'][number]
+
+export function requestEntries(c: ChatConversation, cards: Notice[], harness: View['harnessCards'],
+  systems: NonNullable<View['systemPermissions']>, plan?: {messageId?: string; createdAt?: number; runId?: string; state: string}) {
+  const items: WorkEntry[] = []
+  const add = (id: string, state: string, title: string, runId: string, at: number, messageId?: string) =>
+    items.push({kind: 'request', group: 'attention', conversationId: c.id, id, state, title, runId, at, messageId})
+  const existing = new Set(harness.map(card => card.id))
+  for (const item of cards) {
+    if (existing.has(item.id)) continue
+    if (item.kind === 'approval') {
+      const a = item.request
+      const question = a.method === 'item/tool/requestUserInput'
+      const facts: Record<string, string> = a.facts
+      const title = question ? a.questions[0]?.question : a.notice || facts.path || facts.tool || facts.reason
+      add(item.id, question ? 'user_input' : 'approval', title ?? '', a.runId, item.createdAt, item.messageId)
+    } else if (item.kind === 'question') {
+      add(item.id, 'question', item.question.question, item.question.runId, item.createdAt, item.messageId)
+    } else if (item.kind === 'file') {
+      add(item.id, 'file', item.name, item.runId, item.createdAt, item.id)
+    } else {
+      add(item.id, item.decision.defaultOption ? 'optional' : 'choice', item.decision.question, item.runId, item.createdAt, item.id)
+    }
+  }
+  for (const item of harness) {
+    const question = item.kind === 'question'
+    const label = question ? item.request.question : item.request.name
+    add(item.id, question ? 'harness_question' : 'harness', typeof label === 'string' ? label : '', item.runId,
+      typeof item.request.createdAt === 'number' ? item.request.createdAt : c.updatedAt)
+  }
+  for (const item of systems) add(item.id, 'system', '', item.runId, c.updatedAt)
+  if (plan?.state === 'review' && plan.messageId && plan.runId)
+    add(plan.messageId, 'plan', '', plan.runId, plan.createdAt ?? c.updatedAt, plan.messageId)
+  return items
+}
+
+export function resultForRun(host: Runtime, c: ChatConversation, run: ChatRun, view: View,
+  tasks: TaskActivity[], commits: WorkResult['commits']): WorkResult {
+  const { store } = host
+  const visible = (kind: string, id: string, body: unknown) => !host.memory.cleanup.blocked(kind, id, body)
+  const published = new Map(view.deliveries.filter(file => visible('chat-delivery', file.id, file)).map(file => [file.id, file]))
+  const documents = new Map<string, WorkResult['documents'][number]>()
+  const paths = new Set<string>()
+  const edits = new Set<string>()
+  let title = '', messageId: string | undefined, reply: WorkResult['reply']
+  // Use the whole turn, not the current 100-message transcript window.
+  for (const row of store.db.prepare(`SELECT body FROM records WHERE kind='chat-message'
+    AND json_extract(body,'$.conversationId')=? AND json_extract(body,'$.runId')=?
+    AND id NOT GLOB 'card-preview:*' AND id NOT GLOB 'worker:failure:*'
+    AND json_extract(body,'$.opening') IS NULL AND json_extract(body,'$.commentary') IS NULL
+    AND (json_extract(body,'$.recipient') IS NULL OR json_type(body,'$.fileChanges')='array'
+      OR json_type(body,'$.deliveries')='array')
+    ORDER BY json_extract(body,'$.sequence')`).iterate(c.id, run.id)) {
+    const m: ChatMessage = JSON.parse(String(row.body))
+    if (!visible('chat-message', m.id, m)) continue
+    if (m.role === 'user') {
+      if (!messageId && !m.steeringTurnId) {
+        messageId = m.id
+        title = m.text.slice(0, 600)
+      }
+      continue
+    }
+    if (m.status !== 'complete') continue
+    for (const ref of m.deliveries ?? []) {
+      const file = published.get(ref.id)
+      if (file) documents.set(file.id, {id: file.id, name: file.name, size: file.size})
+    }
+    for (const patch of m.fileChanges ?? []) {
+      if (!patch.id || !patch.path || !visible('chat-worker-patch', patch.id,
+          store.historyFence.current().roots.size ? store.get('chat-worker-patch', patch.id) : undefined)) continue
+      paths.add(JSON.stringify([m.ticketId ?? m.speaker?.id ?? 'direct', patch.path]))
+      edits.add(patch.id)
+    }
+    if (m.text.trim() && !m.recipient && !m.decision && !m.imageShare && m.speaker?.kind !== 'worker' && !m.handoff && !m.fileReview && !m.workerPatchReceipt) {
+      const text = transcriptText(m.id, m.text)
+      reply = {id: m.id, text: text.slice(0, 1800), truncated: text.length > 1800}
+    }
+  }
+  const workflows: WorkResult['workflows'] = []
+  for (const row of store.db.prepare(`SELECT id,json_extract(body,'$.doc.name') AS name,json_extract(body,'$.state') AS state
+    FROM records WHERE kind='flow-run' AND json_extract(body,'$.options.conversationId')=?
+    AND json_extract(body,'$.options.triggerId')=? ORDER BY rowid`).iterate(c.id, run.id)) {
+    const id = String(row.id)
+    if (visible('flow-run', id, store.get('flow-run', id)))
+      workflows.push({id, name: String(row.name ?? ''), state: String(row.state)})
+  }
+  const writes = store.db.prepare(`SELECT id FROM records WHERE kind='chat-permission'
+    AND json_extract(body,'$.actor.conversationId')=? AND json_extract(body,'$.actor.runId')=?
+    AND json_extract(body,'$.phase')='uncertain'`).all(c.id, run.id)
+  const uncertain = writes.some(({id}) => visible('chat-permission', String(id), store.get('chat-permission',String(id)))) ||
+    !!store.db.prepare(`SELECT 1 FROM jobs WHERE kind IN ('router','direct')
+      AND json_extract(payload,'$.triggerId')=? AND state='uncertain' LIMIT 1`).get(run.triggerId)
+  const plan = view.publicPlans.find(p => p.todo && p.runId === run.id)
+  const checklist = plan && visible('direct-todo', run.id, store.get('direct-todo', run.id))
+    ? { live: plan.live, steps: plan.steps.map(({title,state}) => ({title,state})) } : undefined
+  return {runId: run.id, startedAt: run.createdAt, title, messageId, reply, uncertain, checklist,
+    state: uncertain ? 'uncertain' : run.cancelled || run.cancelRequested ? view.run?.state ?? 'cancelled'
+      : run.recovery?.state ?? view.run?.state ?? 'recorded',
+    pendingWork: view.run?.beforeWork, background: view.backgroundRuns.find(r => r.id === run.id)?.jobs,
+    tasks: tasks.map(({id,title,state}) => ({id,title,state})), documents: [...documents.values()],
+    changes: {edits: edits.size, files: paths.size}, workflows, commits}
+}
+
+/** Historical verdicts only. Never read the evidence contents, re-run a
+ * verification, or reuse a node's checks as final acceptance. */
+export function workChecks(host: Runtime, goal: RouterGoal): WorkCheckRound[] {
+  const rounds: WorkCheckRound[] = []
+  const labels = new Map(goal.criteria.map(c => [c.id, c.description]))
+  function add(id?: string, nodeId?: string, title?: string) {
+    if (!id) return
+    const round = host.store.get<VerificationRound>('goal-verification', id)
+    if (!round || round.goalId !== goal.id || round.nodeId !== nodeId || round.scopeId !== goal.scopeId ||
+        round.triggerId !== goal.triggerId || round.entryId !== goal.entryId ||
+        host.memory.cleanup.blocked('goal-verification', id, round)) return
+    const checks = ['passed', 'failed', 'insufficient'].includes(round.state)
+      ? round.checks.flatMap(({criterionId, verdict, method}) => {
+          const label = labels.get(criterionId)
+          return label ? [{label, verdict, method}] : []
+        }) : []
+    rounds.push({title, state: round.state, at: round.finishedAt ?? round.at, checks})
+  }
+  add(goal.finalRoundId)
+  for (const node of goal.nodes ?? []) add(node.roundId, node.id, node.title)
+  return rounds
+}
+
+/** Only after the normal pending or historical approval lookup has succeeded.
+ * A saved preview can stop at 1,000 characters. Return only its verified edit
+ * blocks, never the request object, and leave the durable grant untouched. */
+export function fullEditRequest<T extends {id:string; method:string; runId:string; facts:Record<string,string>}>(
+  host:Runtime, conversation:string, request:T,
+): T {
+  const { facts, id } = request
+  if (request.method !== 'roppo/tool' || !['direct_edit','file_patch'].includes(facts.tool ?? '') ||
+      !facts.change || facts.change.length < 1000) return request
+  const saved = host.store.get<PermissionAction>('chat-permission', id)
+  if (!saved || saved.id !== id || saved.automatic || saved.actor.conversationId !== conversation ||
+      saved.actor.runId !== request.runId || !['direct_edit','file_patch'].includes(saved.tool) ||
+      host.memory.cleanup.blocked('chat-permission', id, saved)) return request
+  const parsed = editInput.safeParse(saved.args)
+  if (!parsed.success || parsed.data.path !== facts.path || parsed.data.revision !== facts.revision ||
+      editFacts(parsed.data).change !== facts.change) return request
+  return { ...request, facts: { ...facts, change: JSON.stringify(editBlocks(parsed.data)) } }
+}
