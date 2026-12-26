@@ -1,0 +1,160 @@
+import { z } from 'zod'
+import { watchHostTiming } from './backends/tool-timing.ts'
+import type { ChatConversation, ChatRun } from './chat.ts'
+import { ChatError } from './chat-errors.ts'
+import type { CallDetail, CallPage, CallRecord, CallTiming } from './chat-insight-contract.ts'
+import { deliveriesForCall } from './chat-delivery-links.ts'
+import { internalChatTools } from './chat-visible-tools.ts'
+import type { ExecutionCall } from './execution-activity.ts'
+import type { Runtime } from './runtime.ts'
+
+const key = z.string().min(1).max(256)
+export const callQuery = z.union([
+  z.object({call: key, toolCommands: z.literal('1').optional()}).strict(),
+  z.object({run: key, ids: z.string().max(3700).transform(value => value.split(','))
+    .pipe(z.array(z.string().uuid()).min(1).max(100))}).strict(),
+  z.object({run: key.optional(), before: key.optional()}).strict(),
+])
+export type CallQuery = z.output<typeof callQuery>
+export type StoredCall = ExecutionCall & {conversationId: string; runId: string; toolTiming?: CallTiming}
+const missing = () => new ChatError('call_missing', 'Tool call unavailable.', 404)
+const validTime = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000_000
+
+// Whitelist phase offsets both when persisting and when projecting a stored record. Older
+// histories have no mapping between a host activity id and a provider's per-activation id.
+const phaseKeys = ['arrivedAtMs', 'responseAtMs', 'queuedAtMs', 'admittedAtMs', 'invokedAtMs',
+  'hostStartAtMs', 'returnedAtMs', 'receiptAtMs', 'handoffAtMs', 'nextInferenceAtMs'] as const
+export function callTiming(source?: CallTiming) {
+  if (!source || source.queuedAtMs === undefined) return
+  let previous = 0
+  const timing: CallTiming = {queuedAtMs: source.queuedAtMs}
+  for (const key of phaseKeys) {
+    const value = source[key]
+    if (value === undefined) continue
+    if (!Number.isFinite(value) || value < previous || value > Number.MAX_SAFE_INTEGER) return
+    timing[key] = previous = value
+  }
+  return timing
+}
+
+/** Attach numeric measurements to a retained call in place, under its existing deletion
+ * fence. Late callbacks cannot recreate a call, revive a deleted conversation or move it. */
+export function captureToolTiming(host: Runtime, call: StoredCall) {
+  const {id, name, parentId, runId, conversationId, startedAt} = call
+  if (!parentId || internalChatTools.has(name)) return
+  watchHostTiming(parentId, name, raw => {
+    const timing = callTiming(raw)
+    if (!timing) return
+    const stored = host.store.get<StoredCall>('chat-call', id)
+    if (!stored || stored.id !== id || stored.conversationId !== conversationId || stored.runId !== runId ||
+        stored.parentId !== parentId || stored.startedAt !== startedAt || stored.name !== name ||
+        stored.kind !== 'tool' || stored.state === 'running' || host.memory.cleanup.blocked('chat-call', id, stored)) return
+    const conversation = host.store.get<ChatConversation>('chat-conversation', conversationId)
+    if (!conversation || conversation.deletedAt !== undefined || !visibleRun(host, conversationId, runId) ||
+        host.memory.cleanup.blocked('chat-conversation', conversationId, conversation)) return
+    host.store.put('chat-call', id, {...stored, toolTiming: timing})
+  })
+}
+
+export function visibleRun(host: Runtime, conversationId: string, runId: string) {
+  const run = host.store.get<ChatRun>('chat-run', runId)
+  if (run?.id === runId && run.conversationId === conversationId && !run.feedback &&
+      !host.memory.cleanup.blocked('chat-run', runId, run)) return run
+}
+
+/** Caller already checked conversation ownership. Keep the view's legacy corrected-
+ * permission rule alongside the history fence and the checkpoint tool allowlist. */
+export function visibleCallReader(host: Runtime, conversation: ChatConversation) {
+  const runs = new Map<string, ChatRun | undefined>()
+  return (id: string, call = host.store.get<StoredCall>('chat-call', id)) => {
+    if (!call || call.id !== id || call.conversationId !== conversation.id || !call.runId ||
+        !validTime(call.startedAt) || internalChatTools.has(call.name) ||
+        host.memory.cleanup.blocked('chat-call', id, call)) return
+    if (!runs.has(call.runId)) runs.set(call.runId, visibleRun(host, conversation.id, call.runId))
+    const run = runs.get(call.runId)
+    if (!run || (call.permission === 'pending' && run.decisionTicketId && run.permissionEpoch === undefined &&
+        host.chat.directApprovalMode(conversation.owner, run) === 'full')) return
+    return call
+  }
+}
+
+export const reportedOnly = (call: StoredCall) =>
+  call.kind === 'tool' && call.name.startsWith('opencode/') && !call.webBatch
+
+export function measuredEnd(call: StoredCall) {
+  return call.state !== 'interrupted' && call.state !== 'running' && !reportedOnly(call) &&
+    validTime(call.endedAt) && call.endedAt >= call.startedAt ? call.endedAt : undefined
+}
+
+function project(call: StoredCall, parentId?: string): CallDetail {
+  const {id, runId, kind, name, action, agentId, workerId, backend, model, state,
+    startedAt, permission, receipt, trace, webBatch} = call
+  const target = ['worker_manage', 'tool_describe', 'connector_tool_search'].includes(name) ? call.target : undefined
+  return {
+    id, runId, kind, name, action, target, agentId, workerId, backend, model, state,
+    startedAt, endedAt: measuredEnd(call), parentId, permission,
+    ...(reportedOnly(call) && {reported: true}),
+    ...(trace && {trace: {kind: trace.kind, label: trace.label, sites: trace.sites}}),
+    ...(receipt && {receipt: receipt.kind === 'shell' ? {kind: receipt.kind, jobId: receipt.jobId} :
+      {kind: receipt.kind, count: receipt.count}}),
+    ...(webBatch && {nativeBatch: {
+      completed: webBatch.items.filter(item => item.status === 'completed').length,
+      failed: webBatch.items.filter(item => item.status === 'failed').length,
+      skipped: webBatch.items.filter(item => item.status === 'skipped').length,
+    }}),
+  }
+}
+
+export function inspectChatCalls(host: Runtime, conversation: ChatConversation, input: CallQuery,
+  shellCommand: (call: StoredCall) => string | undefined): CallPage | CallRecord {
+  const visible = visibleCallReader(host, conversation)
+  const parents = new Map<string, StoredCall | undefined>()
+  const parentOf = (call: StoredCall) => {
+    if (!call.parentId || call.parentId === call.id) return
+    if (!parents.has(call.parentId)) parents.set(call.parentId, visible(call.parentId))
+    const parent = parents.get(call.parentId)
+    return parent?.runId === call.runId ? parent : undefined
+  }
+  if ('call' in input) {
+    const call = visible(input.call)
+    if (call?.kind !== 'tool') throw missing()
+    const parent = parentOf(call)
+    const detail = project(call, parent?.id)
+    if (input.toolCommands && conversation.executionMode === 'direct') detail.shellCommand = shellCommand(call)
+    const deliveries = deliveriesForCall(host, conversation.id, call.runId, call.id)
+    return {call: detail, parent: parent && project(parent), timing: callTiming(call.toolTiming),
+      ...(deliveries.length && {deliveries})}
+  }
+
+  // The cursor is the oldest visible host id from the previous page. Do not trust
+  // caller-supplied sort times or silently skip ties when multiple calls start together.
+  const db = host.store.db
+  const where = ["kind='chat-call'", "json_extract(body,'$.conversationId')=?", "json_extract(body,'$.kind')='tool'"]
+  const params: (string | number)[] = [conversation.id]
+  if (input.run) {
+    if (!visibleRun(host, conversation.id, input.run)) throw missing()
+    where.push("json_extract(body,'$.runId')=?")
+    params.push(input.run)
+  }
+  if ('ids' in input) {
+    where.push('id IN (SELECT value FROM json_each(?))')
+    params.push(JSON.stringify(input.ids))
+  } else if (input.before) {
+    const cursor = visible(input.before)
+    if (cursor?.kind !== 'tool' || (input.run && cursor.runId !== input.run)) throw missing()
+    where.push("(json_extract(body,'$.startedAt'),rowid) < (?,(SELECT rowid FROM records WHERE kind='chat-call' AND id=?))")
+    params.push(cursor.startedAt, cursor.id)
+  }
+  const rows = db.prepare("SELECT id,body FROM records WHERE " + where.join(' AND ') +
+    " ORDER BY json_extract(body,'$.startedAt') DESC,rowid DESC").iterate(...params)
+  const calls: CallDetail[] = []
+  let before: string | undefined
+  for (const row of rows) {
+    const call = visible(String(row.id), JSON.parse(String(row.body)))
+    if (!call) continue
+    if (calls.length === 100) { before = calls.at(-1)!.id; break }
+    calls.push(project(call, parentOf(call)?.id))
+  }
+  return {calls: calls.reverse(), before}
+}

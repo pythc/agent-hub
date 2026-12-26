@@ -92,6 +92,8 @@ import {ChatError} from './chat.ts'
 import {goalControl,observationControl} from './roppo-goals.ts'
 import {roppoAssistantCreate,roppoRoomRename,roppoUserPost,roppoCreate,roppoMembers} from './chat-roppos.ts'
 import {listWorkbenchFiles,readWorkbenchFile} from './chat-workbench-files.ts'
+import {callQuery} from './chat-calls.ts'
+import {runInsights} from './chat-insights.ts'
 import {chatTerminalRequest,terminalPath} from './chat-terminal-http.ts'
 import {openWorkerPatch,sendWorkerPatch,revealLocalFile,revealRetainedDelivery,sendRetainedDelivery} from './chat-file-http.ts'
 import {heartbeatChange} from './heartbeat.ts'
@@ -1102,6 +1104,15 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         requireCurrentOperator(req)
         if(!res.destroyed)send(res,200,result)
         return
+      }
+      if(chatId && req.method==='GET' && path==='/api/chat/conversations/'+chatId+'/calls'){
+        res.setHeader('Cache-Control','private, no-store')
+        send(res,200,runtime.chat.inspectCalls(chatId,owner,callQuery.parse(Object.fromEntries(query))));return
+      }
+      if(chatId && req.method==='GET' && path==='/api/chat/conversations/'+chatId+'/insights'){
+        const {run}=z.object({run:z.string().min(1).max(256).optional()}).strict().parse(Object.fromEntries(query))
+        res.setHeader('Cache-Control','private, no-store')
+        send(res,200,runInsights(runtime,chatId,owner,run));return
       }
       const icon=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/calls\/([a-f0-9-]{36})\/icons\/([0-7]|web-\d{1,3})$/)
       if(icon && req.method==='GET'){

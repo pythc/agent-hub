@@ -1,0 +1,253 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { markHostToolStart, ToolTimings, watchHostTiming } from '../src/backends/tool-timing.ts'
+import { callQuery, type StoredCall } from '../src/chat-calls.ts'
+import { runInsights } from '../src/chat-insights.ts'
+import type { CallPage, CallRecord, CallTiming } from '../src/chat-insight-contract.ts'
+import { contextReading } from '../src/chat-team-context.ts'
+import { configSchema } from '../src/config.ts'
+import { Runtime } from '../src/runtime.ts'
+import type { UsageRecord } from '../src/usage-ledger.ts'
+
+const fixtures: {root: string; host: Runtime}[] = []
+afterEach(async () => {
+  vi.restoreAllMocks()
+  for (const {root,host} of fixtures.splice(0)) {
+    await host.close()
+    rmSync(root, {recursive: true, force: true})
+  }
+})
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'roppo-insights-'))
+  const host = new Runtime(configSchema.parse({
+    stateDir: join(root,'state'), work: {sandboxDriver: 'disabled'},
+    sources: [{kind: 'local', id: 'local', allowedActors: ['operator'], cwd: root}],
+    execution: {backend: 'api', workers: []},
+    backends: {api:{kind:'openai-chat',baseUrl:'https://fixture.invalid/v1',model:'offline'}},
+  }))
+  fixtures.push({root, host})
+  const create = () => host.chat.create('owner', undefined, 'direct', {backendId:'api',model:'offline'}).id
+  const conversationId = create(), other = create(), runId = randomUUID()
+  host.store.put('chat-run',runId,{id:runId,conversationId,triggerId:runId,createdAt:100,executionMode:'direct'})
+  const add = (data: Partial<StoredCall> = {}) => {
+    const call: StoredCall = {id:randomUUID(),conversationId,runId,kind:'tool',name:'direct_read',
+      state:'completed',startedAt:100,endedAt:200,...data}
+    host.store.put('chat-call',call.id,call)
+    return call.id
+  }
+  const inspect = (id: string) => host.chat.inspectCalls(conversationId,'owner',{call:id}) as CallRecord
+  return {host,conversationId,other,runId,add,inspect}
+}
+
+it('joins concurrent calls to the exact activation and host parent, including a duplicate provider id', async () => {
+  const {host,runId,inspect} = fixture()
+  const record = async (native: boolean) => {
+    const clock = new ToolTimings()
+    const parent = host.activity.begin('direct','direct',{triggerId:runId})
+    clock.queue('reused')
+    const pair = await clock.invoke('reused',async () => {
+      markHostToolStart('reused',parent,'direct_read')
+      const child = host.activity.begin('tool','direct_read',{triggerId:runId},randomUUID())
+      await Promise.resolve()
+      const tool = host.activity.begin('tool','direct_read',{triggerId:runId},parent)
+      const later = host.activity.begin('tool','direct_read',{triggerId:runId},parent)
+      for (const id of [child,tool,later]) host.activity.finish(id,'completed')
+      return {parent,child,tool,later}
+    })
+    clock.handoff('reused',native)
+    if (!native) clock.nextInference()
+    host.activity.finish(parent,'completed')
+    return pair
+  }
+  const both = await Promise.all([record(true),record(false)])
+  for (const [index,{parent,child,tool,later}] of both.entries()) {
+    expect(inspect(child).timing).toBeUndefined()
+    expect(inspect(later).timing).toBeUndefined()
+    const detail = inspect(tool)
+    expect(detail.parent?.id).toBe(parent)
+    expect(detail.timing).toMatchObject({hostStartAtMs:expect.any(Number),handoffAtMs:expect.any(Number)})
+    expect(detail.timing?.nextInferenceAtMs !== undefined).toBe(index === 1)
+    expect(JSON.stringify(detail)).not.toContain('reused')
+  }
+})
+
+it('keeps late observations out of deleted history without surfacing observer failures', async () => {
+  const {host,runId} = fixture()
+  const clock = new ToolTimings()
+  const parent = host.activity.begin('direct','direct',{triggerId:runId})
+  clock.queue('p1')
+  const id = await clock.invoke('p1',async () => {
+    markHostToolStart('p1',parent,'direct_read')
+    const tool = host.activity.begin('tool','direct_read',{triggerId:runId},parent)
+    host.activity.finish(tool,'completed')
+    return tool
+  })
+  expect(host.store.get('chat-call',id)).toBeDefined()
+  host.store.db.prepare("DELETE FROM records WHERE kind='chat-call' AND id=?").run(id)
+  clock.handoff('p1')
+  clock.nextInference()
+  await Promise.resolve()
+  expect(host.store.get('chat-call',id)).toBeUndefined()
+  clock.queue('p2')
+  const record = vi.fn(() => { throw Error('closed') })
+  await clock.invoke('p2',async () => {
+    markHostToolStart('child',parent,'direct_read')
+    watchHostTiming(parent,'direct_read',record)
+  })
+  clock.handoff('p2',true)
+  await Promise.resolve()
+  expect(record).not.toHaveBeenCalled()
+  clock.queue('p3')
+  await clock.invoke('p3',async () => {
+    markHostToolStart('p3',parent,'direct_read')
+    watchHostTiming(parent,'direct_read',record)
+  })
+  clock.handoff('p3',true)
+  await Promise.resolve()
+  expect(record).toHaveBeenCalledOnce()
+})
+
+it('retains only public details and rejects guessed ids across conversations and cleanup boundaries', () => {
+  const {host,conversationId,other,runId,add,inspect} = fixture()
+  const parent = add({kind:'direct',name:'direct',backend:'api',model:'offline'})
+  const timing = {queuedAtMs:0,hostStartAtMs:3.1,callId:'hidden-id',private:'hidden-input'}
+  const id = add({parentId:parent,shellCallKey:'hidden-key',target:'hidden-arg',
+    trace:{kind:'read',label:'demo.md',creationGroup:'hidden-group'},
+    receipt:{kind:'bytes',count:44},toolTiming:timing})
+  const detail = inspect(id)
+  expect(detail).toMatchObject({call:{receipt:{kind:'bytes',count:44},trace:{label:'demo.md'}},
+    parent:{id:parent,model:'offline'},timing:{queuedAtMs:0,hostStartAtMs:3.1}})
+  expect(JSON.stringify(detail)).not.toContain('hidden-')
+  expect(inspect(add({name:'opencode/read'})).call).toMatchObject({reported:true,endedAt:undefined})
+  expect(inspect(add({state:'interrupted'})).call.endedAt).toBeUndefined()
+  expect(inspect(add({toolTiming:{queuedAtMs:5,admittedAtMs:4}})).timing).toBeUndefined()
+  for (const unavailable of [parent,add({name:'chat_status_update'}),add({conversationId:other})])
+    expect(() => inspect(unavailable)).toThrow('unavailable')
+  expect(() => host.chat.inspectCalls(other,'owner',{call:id})).toThrow('unavailable')
+  expect(() => host.chat.inspectCalls(conversationId,'different',{call:id})).toThrow()
+  expect(() => runInsights(host,other,'owner',runId)).toThrow('unavailable')
+  expect(() => runInsights(host,conversationId,'different',runId)).toThrow()
+  const blocked = vi.spyOn(host.memory.cleanup,'blocked')
+  blocked.mockImplementation((kind,key) => kind === 'chat-call' && key === parent)
+  expect(inspect(id).parent).toBeUndefined()
+  expect(inspect(id).call.parentId).toBeUndefined()
+  blocked.mockImplementation((kind,key) => kind === 'chat-run' && key === runId)
+  expect(() => inspect(id)).toThrow('unavailable')
+  expect(() => runInsights(host,conversationId,'owner',runId)).toThrow('unavailable')
+})
+
+it('pages tied timestamps without overlap, deduplicates ids and scopes exact groups to a single turn', () => {
+  const {host,conversationId,runId,add} = fixture()
+  const keys = host.store.atomic(() => Array.from({length:205},(_,i) => {
+    if (i % 4 === 0) add({name:'chat_opening'})
+    return add()
+  }))
+  const page = (query: object) => host.chat.inspectCalls(conversationId,'owner',callQuery.parse(query)) as CallPage
+  const c = page({run:runId}), b = page({run:runId,before:c.before}), a = page({run:runId,before:b.before})
+  expect(a.before).toBeUndefined()
+  expect(c.calls).toHaveLength(100)
+  expect([...a.calls,...b.calls,...c.calls].map(row=>row.id)).toEqual(keys)
+  const grouped = page({run:runId, ids:[keys[2],keys[1],keys[2],randomUUID()].join(',')})
+  expect(grouped.calls.map(row => row.id)).toEqual([keys[1],keys[2]])
+  expect(() => page({run:randomUUID(),before:c.before})).toThrow()
+  expect(() => page({run:runId,ids:keys.join(',')})).toThrow()
+  expect(() => page({ids:keys[0]})).toThrow()
+  expect(() => page({run:runId,call:keys[0]})).toThrow()
+})
+
+it('accounts for overlaps and every attempt without counting cache twice or mixing summary and active windows', () => {
+  const {host,conversationId,runId,add} = fixture()
+  const model = add({kind:'direct',name:'direct',startedAt:0,endedAt:12_000})
+  host.usage.begin(model,'direct',{})
+  host.usage.attempt(model,0,'failed')
+  host.usage.record(model,0,{id:'step',inputTokens:500,cachedInputTokens:400,outputTokens:1})
+  host.usage.attempt(model,1,'completed')
+  host.usage.record(model,1,{id:'step',inputTokens:50,cachedInputTokens:20,outputTokens:2})
+  host.usage.record(model,1,{id:'step',inputTokens:60,cachedInputTokens:30,outputTokens:3})
+  host.usage.record(model,1,{id:'step2',inputTokens:70,cachedInputTokens:30,outputTokens:4})
+  host.usage.record(model,1,{id:'compaction:summary',inputTokens:800,cachedInputTokens:100,outputTokens:2})
+  host.usage.finish(model,'completed')
+  expect(contextReading(host.store,host.store.get<UsageRecord>('model-usage',model))).toMatchObject({inputTokens:70,cachedInputTokens:30})
+  const t: CallTiming = {queuedAtMs:3.2,admittedAtMs:7.9,hostStartAtMs:10,returnedAtMs:55}
+  const first = add({startedAt:100,endedAt:5100,toolTiming:t})
+  add({startedAt:100,endedAt:5100,state:'failed'})
+  add({startedAt:2500,endedAt:4900})
+  add({startedAt:9000,endedAt:11000,name:'file_patch',permission:'denied',state:'failed'})
+  const result = runInsights(host,conversationId,'owner',runId)
+  expect(result).toMatchObject({elapsedMs:12000,tools:{count:4,measured:4,completed:2,failed:1,denied:1,
+    spanMs:10900,activeMs:7000,parallelMs:5000,partial:false},
+    usage:{steps:4,inputTokens:1430,outputTokens:10,totalTokens:1440,cachedInputTokens:560}})
+  expect(result.tools.groups).toContainEqual({name:'direct_read',count:3,failed:1,activeMs:5000})
+  expect(result.tools.phases).toContainEqual({phase:'queue',count:1,longest:{ms:4.7,callId:first,name:'direct_read'}})
+  expect(result.usage.models[0]).toMatchObject({compactions:1,promptSteps:2,
+    samples:[{step:1,input:60,cached:30},{step:2,input:70,cached:30}]})
+  expect(JSON.stringify(result)).not.toContain('compaction:summary')
+})
+
+it('keeps missing, interrupted and in-progress values distinct from measured zeroes', () => {
+  const {host,conversationId,add} = fixture()
+  const model=add({kind:'router',name:'router',state:'running',endedAt:undefined})
+  host.usage.begin(model,'router',{})
+  host.usage.attempt(model,0,'running')
+  host.usage.record(model,0,{id:'a',requestInputTokens:130})
+  host.usage.record(model,0,{id:'b',inputTokens:0,outputTokens:0})
+  add({state:'interrupted'})
+  add({name:'opencode/list'})
+  add({state:'running',endedAt:undefined})
+  add({permission:'uncertain',state:'failed',endedAt:50})
+  add({name:'chat_opening'})
+  const initial = runInsights(host,conversationId,'owner')
+  expect(initial).toMatchObject({elapsedMs:null,partial:true,
+    tools:{count:4,measured:0,activeMs:null,parallelMs:null,running:1,unknown:2,partial:true},
+    usage:{inputTokens:0,cachedInputTokens:null,cachePercent:null,partial:true}})
+  expect(initial.usage.models[0]?.samples).toEqual([{step:1,input:130,preflight:true},{step:2,input:0,cached:undefined}])
+  add({startedAt:100,endedAt:100})
+  expect(runInsights(host,conversationId,'owner').tools).toMatchObject({measured:1,activeMs:0,parallelMs:0})
+})
+
+it('retains provider preflight readings separately from charged tokens and bounds the chart to the last attempt', () => {
+  const {host,conversationId,add} = fixture()
+  const model = add({kind:'direct',name:'direct'})
+  host.usage.begin(model,'direct',{})
+  host.usage.attempt(model,0,'failed')
+  host.usage.attempt(model,1,'completed')
+  for (let i = 0; i < 36; i++) {
+    host.usage.record(model,1,{id:'h'+i,inputTokens:i,cachedInputTokens:0,outputTokens:1})
+  }
+  host.usage.record(model,1,{id:'measure',requestInputTokens:30})
+  host.usage.finish(model,'completed')
+  const reading=contextReading(host.store,host.store.get<UsageRecord>('model-usage',model))
+  expect(reading).toMatchObject({inputTokens:30,preflight:true})
+  const {usage} = runInsights(host,conversationId,'owner')
+  expect(usage).toMatchObject({inputTokens:630,cachedInputTokens:null,outputTokens:36,totalTokens:666,partial:true})
+  expect(usage.models[0]?.samples).toHaveLength(32)
+  expect(usage.models[0]?.samples[0]).toMatchObject({step:6,input:5,cached:0})
+  expect(usage.models[0]?.samples.at(-1)).toEqual({step:37,input:30,preflight:true})
+})
+
+it('excludes system conversations, deleted turns, hidden usage records and missing host activities from rollups', () => {
+  const {host,conversationId,runId,add,inspect} = fixture()
+  const model = add({kind:'direct',name:'direct'})
+  const id = add()
+  for (const key of [model,randomUUID()]) {
+    host.usage.begin(key,'direct',{})
+    host.usage.record(key,0,{id:'one',inputTokens:10,cachedInputTokens:10,outputTokens:3})
+    host.usage.finish(key,'completed')
+  }
+  const read = () => runInsights(host,conversationId,'owner',runId)
+  expect(read().usage).toMatchObject({totalTokens:13,cachePercent:100})
+  const blocked = vi.spyOn(host.memory.cleanup,'blocked')
+  blocked.mockImplementation((kind,key) => kind === 'model-usage' && key === model)
+  expect(read().usage).toMatchObject({totalTokens:null,cachePercent:null,partial:true})
+  blocked.mockRestore()
+  const conversation = host.store.get<object>('chat-conversation',conversationId)
+  for (const patch of [{roppoDelivery:true},{deletedAt:100}]) {
+    host.store.put('chat-conversation',conversationId,{...conversation,...patch})
+    expect(read).toThrow()
+    expect(() => inspect(id)).toThrow()
+  }
+})

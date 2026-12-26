@@ -25,7 +25,7 @@ import { hfConnection } from './huggingface-mcp.ts'
 import { kaggleConnection } from './kaggle-mcp.ts'
 
 type Result = Awaited<ReturnType<NonNullable<ModelRequest['onTool']>>>
-type ObserveControl = (name:string,args:unknown,run:()=>Promise<Result>)=>Promise<Result>
+type ObserveControl = (name:string,args:unknown,run:()=>Promise<Result>,id:string)=>Promise<Result>
 const activityControls = new Set(['tool_search', 'tool_describe', codeTool.name])
 export const defaultDirectToolBudget = 128 * 1024
 const inline = [
@@ -334,7 +334,7 @@ export function withDirectToolSurface(
           try { return await call() } finally { directViews.delete(id) }
         }
         const observed = activityControls.has(name) || !!scopedReader && name===reader
-        const result = await (observeControl && observed ? observeControl(name,args,call) : call())
+        const result = await (observeControl && observed ? observeControl(name,args,call,id) : call())
         if (name === reader) return account(result,fitResourcePage(result, Math.min(16 * 1024, budget)))
         // Special web projections already own their persistent receipt. Never
         // wrap a receipt in another receipt or apply this to a resource page.

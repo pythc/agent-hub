@@ -876,7 +876,7 @@ export class Runtime {
         return dispatch.run(shared,()=>{
           signal?.throwIfAborted()
           if(request.directTurn)checkDirectProgram()
-          markHostToolStart(id)
+          markHostToolStart(id,activity,name)
           // A checklist patch is serialized with other writes but only changes this turn's
           // local progress. Keep the recovery fence available for the first actual effect.
           const progress = name === chatStatusTool.name || (request.directTurn && name === 'todo_write')
@@ -897,8 +897,10 @@ export class Runtime {
           largeToolResults: request.largeToolResults ?? this.config.execution.direct?.largeToolResults,
         }
       }
-      request = withDirectToolSurface(request,toolLimit,(name,args,run)=>
-        this.activity.tool(name,context,run,activity,chatToolDetails(name,args),args),this.directSearchCache)
+      request = withDirectToolSurface(request,toolLimit,(name,args,run,id)=>{
+        markHostToolStart(id,activity,name)
+        return this.activity.tool(name,context,run,activity,chatToolDetails(name,args),args)
+      },this.directSearchCache)
     } else {
       if(role!=='router')request=withCodeMode(request,toolLimit,true)
       if(request.managed&&(role==='router'||role==='worker')&&this.model instanceof BackendRegistry)request=withProgressiveTools(request)

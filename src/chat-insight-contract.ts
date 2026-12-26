@@ -1,0 +1,96 @@
+/** Browser-safe call metadata. Never add raw provider arguments, outputs or model call ids. */
+export interface CallDetail {
+  id: string
+  runId: string
+  kind: 'direct' | 'router' | 'worker' | 'subagent' | 'tool'
+  name: string
+  state: 'running' | 'completed' | 'failed' | 'interrupted'
+  startedAt: number
+  endedAt?: number
+  parentId?: string
+  agentId?: string
+  workerId?: string
+  backend?: string
+  model?: string
+  action?: string
+  target?: string
+  permission?: 'pending' | 'denied' | 'uncertain' | 'cancelled'
+  receipt?: {kind: 'files' | 'bytes' | 'matches'; count: number} | {kind: 'shell'; jobId: string}
+  trace?: {kind: string; label?: string; sites?: string[]}
+  reported?: true
+  nativeBatch?: {completed: number; failed: number; skipped: number}
+  shellCommand?: string
+}
+
+/** Monotonic milliseconds from the start of this activation. Omitted means unobserved. */
+export interface CallTiming {
+  arrivedAtMs?: number
+  responseAtMs?: number
+  queuedAtMs: number
+  admittedAtMs?: number
+  invokedAtMs?: number
+  hostStartAtMs?: number
+  returnedAtMs?: number
+  receiptAtMs?: number
+  handoffAtMs?: number
+  nextInferenceAtMs?: number
+}
+export interface CallRecord {call: CallDetail; parent?: CallDetail; timing?: CallTiming; deliveries?: {id: string; name: string}[]}
+export interface CallPage {calls: CallDetail[]; before?: string}
+
+export type ToolOutcome = 'mixed' | 'completed' | 'failed' | 'running' | 'pending' | 'denied' | 'cancelled' | 'unknown'
+export type ToolPhase = 'queue' | 'dispatch' | 'hostQueue' | 'execution' | 'receipt' | 'handoff' | 'nextInference'
+export interface ToolMetric {
+  name: string
+  count: number
+  failed: number
+  activeMs: number | null
+}
+export interface PromptSample {
+  step: number
+  input: number
+  cached?: number
+  /** Provider-side token count before inference, not a billing counter. */
+  preflight?: true
+}
+export interface ModelMetrics {
+  activityId: string
+  role: string
+  model?: string
+  agentId?: string
+  workerId?: string
+  totalTokens: number | null
+  partial: boolean
+  promptSteps: number
+  samples: PromptSample[]
+  compactions: number
+}
+export interface RunInsights {
+  runId: string
+  elapsedMs: number | null
+  truncated: boolean
+  partial: boolean
+  tools: Record<ToolOutcome, number> & {
+    count: number
+    measured: number
+    partial: boolean
+    spanMs: number | null
+    activeMs: number | null
+    parallelMs: number | null
+    longest?: {callId: string; name: string; ms: number}
+    phases: {phase: ToolPhase; count: number; longest: {callId: string; ms: number; name: string}}[]
+    groups: ToolMetric[]
+    groupsTruncated: boolean
+  }
+  usage: {
+    inputTokens: number | null
+    cachedInputTokens: number | null
+    outputTokens: number | null
+    totalTokens: number | null
+    cachePercent: number | null
+    partial: boolean
+    steps: number
+    models: ModelMetrics[]
+    modelsTruncated: boolean
+  }
+}

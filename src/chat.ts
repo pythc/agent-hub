@@ -16,6 +16,7 @@ import {resourcePage} from './execution-limits.ts'
 import {chatScheduleCards,type ChatScheduleChange} from './chat-schedules.ts'
 import {clearSidebarPreviews,workspaceSidebarPreviews} from './chat-sidebar.ts'
 import {teamContext,contextReading,timelineContext} from './chat-team-context.ts'
+import {captureToolTiming, inspectChatCalls, type CallQuery} from './chat-calls.ts'
 import {realpathSync,statSync} from 'node:fs'
 import {z} from 'zod'
 import {businessDecision,assertBusinessDecision,decisionActorMatches,hasOutstandingQuestion,isRuntimeRecoveryQuestion,runtimeRecoveryQuestions,type BusinessDecisionView} from './business-decisions.ts'
@@ -347,12 +348,18 @@ export class ChatSessions {
     const compaction=previous?.compaction==='running' && call.state!=='running' ? undefined : previous?.compaction
     const saved={...call,checkpointAt,timelineAt,compaction,usageRevision:previous?.usageRevision,conversationId:previous?.conversationId??run.conversationId,runId:previous?.runId??run.id}
     this.host.store.put('chat-call',call.id,saved);this.changed(saved.conversationId)
+    if(!previous && call.kind==='tool' && call.state==='running')captureToolTiming(this.host,saved)
   }
   preparationActivity(triggerId:string,name:'chat_skill_load'|'chat_team_template',source:{id:string;name:string},agentId?:string){
     const id='preparation:'+stableDigest([triggerId,agentId,name,source.id])
     if(this.host.store.get('chat-call',id))return
     const at=Date.now()
     this.recordCall({id,kind:'tool',name,target:source.name,triggerId,agentId,startedAt:at,endedAt:at,state:'completed'})
+  }
+  inspectCalls(id:string,owner:string,input:CallQuery){
+    const conversation=this.get(id,owner)
+    if(conversation.roppoDelivery)throw new ChatError('conversation_missing','Conversation not found.',404)
+    return inspectChatCalls(this.host,conversation,input,call=>this.shellCommand(call))
   }
   private shellCommand(call:ChatCall){
     const {store,memory}=this.host
@@ -1574,13 +1581,13 @@ export class ChatSessions {
       const budgetAttempt=receipt?(receipt.attempt??0):undefined
       const latest=attempts.at(-1)??recorded?.attempt
       const sample=(attempt:number|undefined)=>{
-        const {inputTokens,cachedInputTokens,capacity:reported}=contextReading(this.host.store,usage,source?.backend,attempt)
+        const {inputTokens,cachedInputTokens,preflight,capacity:reported}=contextReading(this.host.store,usage,source?.backend,attempt)
         const pending=direct && !selected && !previous && (!source || (
           source.state==='running' && (!source.model || source.model===model) && inputTokens===null))
         const capacity=reported ?? (pending && backend ? configuredContextWindow({model},this.host.config.backends[backend]) : null)
         const budget=receipt&&(attempt===undefined||budgetAttempt===attempt)?{bytes:receipt.bytes,reservedBytes:receipt.reservedBytes,maxBytes:receipt.maxBytes}:null
         return {activity:activity??null,at:source?.startedAt??null,model:usage?.model??source?.model??model??null,
-          composition:recorded?.attempt===attempt?recorded?.size??null:null,inputTokens,cachedInputTokens,capacity,budget,previous}
+          composition:recorded?.attempt===attempt?recorded?.size??null:null,inputTokens,cachedInputTokens,capacity,budget,previous,...(preflight && {preflight})}
       }
       const measured=sample(latest)
       if(previous&&latest!==undefined&&!usable(measured)){
@@ -3224,7 +3231,12 @@ export class ChatSessions {
           AND json_extract(body,'$.runId') IN (SELECT value FROM json_each(?))
           ORDER BY json_extract(body,'$.startedAt'),rowid`).all(id,JSON.stringify([...pageRuns]))
       : this.host.store.db.prepare("SELECT body FROM records WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=? ORDER BY json_extract(body,'$.startedAt') DESC,rowid DESC LIMIT 200").all(id).reverse()
-    const storedCalls=callRows.map(r=>({call:JSON.parse(String(r.body)) as ChatCall,position:Number(r.position)}))
+    const storedCalls=callRows.map(r=>{
+      // Per-call phase timings are loaded on demand, not on every chat update.
+      const call=JSON.parse(String(r.body)) as ChatCall & {toolTiming?:unknown}
+      delete call.toolTiming
+      return {call,position:Number(r.position)}
+    })
     if(c.executionMode==='direct')restoreWebActivities(this.host,storedCalls)
     const foregroundEnds=new Map(runs.filter(run=>run.foregroundEndedAt!==undefined).map(run=>[run.id,run.foregroundEndedAt!]))
     const inspectedImages=new Set<string>()

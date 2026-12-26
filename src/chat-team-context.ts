@@ -35,13 +35,15 @@ function sessionCapacity(store: Store, usage: UsageRecord, attempt: number, back
 export function contextReading(store: Store, usage: UsageRecord | undefined, callBackend?: string, attempt?: number) {
   const attempts = Object.keys(usage?.attempts ?? {}).map(Number)
   const selected = attempt ?? (attempts.length ? Math.max(...attempts) : undefined)
-  const steps = Object.entries(usage?.steps ?? {})
+  // Summary requests are billable but cannot replace the active model's window.
+  const steps = Object.entries(usage?.steps ?? {}).filter(([,step]) => !step.id?.startsWith('compaction:'))
   const inAttempt = (key: string) => selected === undefined || key.startsWith(selected + ':')
   const last = steps.findLast(([key, step]) => inAttempt(key) && (step.inputTokens !== undefined || step.requestInputTokens !== undefined))
     ?? steps.findLast(([key]) => inAttempt(key))
   const readingAttempt = selected ?? (last ? parseInt(last[0],10) : undefined)
   return {
     inputTokens: last?.[1].inputTokens ?? last?.[1].requestInputTokens ?? null,
+    ...(last?.[1].inputTokens === undefined && last?.[1].requestInputTokens !== undefined && {preflight: true as const}),
     cachedInputTokens: last?.[1].cachedInputTokens ?? null,
     capacity: contextWindowSize(last?.[1].contextWindowTokens) ?? (usage && readingAttempt !== undefined
       ? sessionCapacity(store, usage, readingAttempt, usage.backend ?? callBackend) : null),
