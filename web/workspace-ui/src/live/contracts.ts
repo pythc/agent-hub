@@ -217,6 +217,9 @@ export interface Snapshot {
 }
 export type Usage = Omit<ContextUsageSnapshot, 'capacity'> & { capacity: number | null };
 export interface TeamUsage {
+  startedAt?: number;
+  preflight?: boolean;
+  composition?: ContextUsageSnapshot['composition'] | null;
   agentId: string | null;
   workerId: string | null;
   role: string;

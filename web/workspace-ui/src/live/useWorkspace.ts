@@ -671,7 +671,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     attachments, upload, removeAttachment, uploading: uploading > 0,
     create, ensureThread, rename, remove, chooseModel, setModelLock, changeApproval, send, discardRetry, stop, answerApproval, answerQuestion, answerChoice, confirmPlan, cancelPlan, refresh,
     applyVariant, usage: contextUsage(usage, team, current, initialModel?.selected?.contextWindow ?? undefined), loadInspector, fork, loadOlder,
-    timeline, timelineRound, chooseTimeline,
+    timeline, timelineRound, chooseTimeline, contextHistory: earlier,
     canLoadOlder, loadingEarlier, locateMessage, gapAfter, loadGap,
     schedules: schedulesFor(current), changeSchedule, report,
   };

@@ -258,11 +258,12 @@ export function contextUsage(usage: Usage | undefined, team: TeamUsage[] | undef
     compaction: state === 'running' && !working(snapshot?.run?.state) ? undefined : state,
     composition: usage?.composition ? { ...usage.composition, toolOutput: usage.composition.toolOutput ?? 0, reasoning: usage.composition.reasoning ?? 0 } : undefined,
     teamActors: team?.flatMap(row => {
-      if (row.inputTokens === null) return [];
+      if (row.inputTokens === null || row.activity === usage?.activity) return [];
       const assistant = snapshot?.assistants?.find(a => a.id === row.agentId || a.assistantId === row.agentId);
       return [{ id: row.activity, name: row.role === 'router' ? agentDisplayName : assistantName(assistant) || row.workerId || '子智能体',
         role: row.role, model: row.model ?? '', inputTokens: row.inputTokens,
-        cachedInputTokens: row.cachedInputTokens ?? 0, capacity: row.capacity ?? 0, taskLabel: assistant?.shortTitle ?? '' }];
+        cachedInputTokens: row.cachedInputTokens, capacity: row.capacity ?? 0,
+        startedAt: row.startedAt, preflight: row.preflight, composition: row.composition ?? undefined, taskLabel: assistant?.shortTitle ?? '' }];
     }),
   };
 }

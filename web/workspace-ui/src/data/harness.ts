@@ -90,6 +90,9 @@ export interface ContextComposition {
 }
 
 export interface ContextUsageSnapshot {
+  activity?: string | null;
+  previous?: boolean;
+  preflight?: boolean;
   compaction?: import('../../../../src/usage-contract').ContextCompaction;
   capacitySource?: import('../../../../src/usage-contract').ContextWindowSource;
   model: string;
@@ -108,8 +111,11 @@ export interface ContextUsageSnapshot {
     role: string;
     model: string;
     inputTokens: number;
-    cachedInputTokens: number;
+    cachedInputTokens: number | null;
     capacity: number;
+    preflight?: boolean;
+    startedAt?: number;
+    composition?: ContextComposition;
     taskLabel: string;
   }>;
 }
