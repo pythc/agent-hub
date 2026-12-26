@@ -6,6 +6,7 @@ export type CallTarget = {
   runId?: string;
   callIds?: readonly string[];
   agentId?: string;
+  tool?: string;
   attention?: boolean;
 };
 export type TaskTarget = { conversationId: string; runId?: string; taskId?: string };
