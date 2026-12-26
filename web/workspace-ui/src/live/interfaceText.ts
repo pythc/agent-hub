@@ -2,6 +2,8 @@ import { useInterfacePreferences } from './interfacePreferences';
 
 // Translate static interface labels only. Model IDs, server messages and user data remain verbatim.
 const english: Record<string, string> = {
+  任务中心:"Activity", 执行详情:"Execution details", 成果来源:"File history", 返回:"Back",
+  "无法打开详情，请关闭后重试。":"Details unavailable. Close and try again.",
   桌面控制:'Desktop control', 准备桌面驱动:'Set up desktop driver', 辅助功能:'Accessibility', 屏幕录制:'Screen Recording',
   文稿文件夹:'Documents folder', 下载文件夹:'Downloads folder', 桌面文件夹:'Desktop folder', 完全磁盘访问权限:'Full Disk Access',
   '桌面操作需要 Cua Driver。确认后将下载并安装驱动，系统权限需另行授权。':'Desktop control requires Cua Driver. Confirm to download and install it. System access requires separate consent.',
