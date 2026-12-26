@@ -52,6 +52,8 @@ import {chatScreenshotId,chatSendImagesInput,imagePreviewMime} from './chat-imag
 import {ChatToolImages} from './chat-tool-images.ts'
 import {evidenceBytes} from './goal-artifacts.ts'
 import {ChatDeliveries,routerFileInput,type ChatDelivery} from './chat-deliveries.ts'
+import {linkCommitHistory} from './chat-commit-evidence.ts'
+import {deliveryComparison,deliveryEvidence} from './chat-delivery-evidence.ts'
 import { parseTeamTemplate, type TeamTemplate } from './direct-team-template.ts'
 import { directTodoPlans } from './direct-todos.ts'
 import {decisionSchema,goalPlan,publicApproval,publicPlanSchema,type ChatDecision,type ChatPlan} from './chat-workflow.ts'
@@ -1850,13 +1852,13 @@ export class ChatSessions {
     }
     return this.uploads.downloadVersion(id, owner, preview.attachmentId, preview.revision).content
   }
-  deliverDirect(runId:string,name:string,bytes:Buffer){
+  deliverDirect(runId:string,name:string,bytes:Buffer,pathKey?:string){
     const run=this.host.store.get<ChatRun>('chat-run',runId)!
     const c=this.host.store.get<Conversation>('chat-conversation',run.conversationId)!
     const digest=createHash('sha256').update(bytes).digest('hex'),key='direct-file:'+stableDigest([runId,name,digest])
     return this.host.store.atomic(()=>{
       const prior=this.host.store.get<Message>('chat-message',key)?.deliveries?.[0]
-      const file=prior??this.deliveries.workspaceFile(c.id,runId,name,bytes)
+      const file=prior??this.deliveries.workspaceFile(c.id,runId,name,bytes,{sha256:digest,pathKey})
       if(!prior)this.message(c,{id:key,runId,role:'assistant',text:name,status:'complete',deliveries:[file]})
       this.changed(c.id)
       return {name,size:file.size,sha256:digest,url:'/api/chat/conversations/'+c.id+'/deliveries/'+file.id}
@@ -2094,6 +2096,10 @@ export class ChatSessions {
     }
     throw unavailableFile()
   }
+  deliverySource(ticketId:string){
+    const dest=this.workerDestination(ticketId,{includeDelegated:true})
+    if(dest)return {conversationId:dest.c.id,runId:dest.displayRunId}
+  }
   canDeliverWorkerFiles(ticketId:string){return !!this.workerDestination(ticketId,{includeDelegated:true})}
   captureFiles(ticketId:string,cwd:string,paths:string[]){
     const dest=this.workerDestination(ticketId,{includeDelegated:true})
@@ -2110,6 +2116,14 @@ export class ChatSessions {
     this.message(dest.c,{id,handoff:'files',runId:deliveries[0]!.runId??dest.run.id,role:'assistant',text:deliveries.map(f=>f.name).join(', '),status:'complete',speaker:dest.worker,recipient:this.router(dest.run.triggerId),ticketId,deliveries})
     this.changed(dest.c.id)
     return true
+  }
+  deliveryComparison(id:string,owner:string,fileId:string,other:string){
+    const conversation=this.get(id,owner)
+    return this.host.scopes.readOnly(()=>this.host.memory.readOnly(()=>deliveryComparison(this.host,conversation,fileId,other)))
+  }
+  deliveryEvidence(id:string,owner:string,fileId:string,before?:string){
+    const conversation=this.get(id,owner)
+    return this.host.scopes.readOnly(()=>this.host.memory.readOnly(()=>deliveryEvidence(this.host,conversation,fileId,before)))
   }
   delivery(id:string,owner:string,fileId:string,acceptanceTask?:string){
     const c=this.get(id,owner)
@@ -2986,7 +3000,7 @@ export class ChatSessions {
       ? await localCommitHistory(local!,input.branch,signal)
       : await this.host.github.commitHistory(repository.slice('github:'.length),input.branch,authorize,signal)
     authorize()
-    if(conversation)this.get(conversation.id,owner)
+    if(conversation)linkCommitHistory(this.host,this.get(conversation.id,owner),repository,history.commits)
     return {repositories,repository,...history}
   }
   async files(id:string,owner:string,input:{ticket?:string;path?:string;kind?:'directory'|'files';offset?:number;cursor?:string}={}){

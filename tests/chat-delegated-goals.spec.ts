@@ -131,6 +131,10 @@ it('reads the original Chat goal and its Worker result through the model tools a
  const download=await fetch(url+'/deliveries/'+file.id,{headers})
  expect(download.status).toBe(200)
  expect(await download.text()).toBe('Original retained evidence')
+ const provenance=host.chat.deliveryEvidence(chat.id,owner,file.id)
+ expect(provenance).toMatchObject({version:{integrity:'checked'},origin:{runId:answer.trigger.id,mode:'worker'},
+  reviews:{inspected:true,acceptance:{state:'passed',cited:true}}})
+ expect(provenance.origin.handoffTo).toBeTruthy()
  const unrelated=host.chat.create(owner)
  expect((await fetch(server.url+'/api/chat/conversations/'+unrelated.id+q,{headers})).status).toBe(404)
  expect((await fetch(url+q)).status).toBe(401)

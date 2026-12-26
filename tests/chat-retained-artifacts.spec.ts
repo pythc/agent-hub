@@ -110,6 +110,9 @@ it('reuses an authorized package from a stopped task, supports resumed downloads
  expect(cards).toEqual([expect.objectContaining({name,sha256:sha,localFile:true,retained:true})])
  expect(view().pendingCards).toEqual([])
  const file=cards[0]!
+ expect(h.chat.deliveryEvidence(chat.id,owner,file.id)).toMatchObject({
+  version:{sha256:sha,integrity:'retained'},origin:{mode:'retained',runId:target.runId},
+ })
  expect(h.store.db.prepare('SELECT id FROM chat_delivery_bytes WHERE id=?').get(file.id)).toBeUndefined()
  await expect(h.chat.retainedDelivery(chat.id,'other-owner',file.id)).rejects.toThrow('Conversation not found')
  const other=h.chat.create(owner)
@@ -133,6 +136,7 @@ it('reuses an authorized package from a stopped task, supports resumed downloads
  h.scopes.command({action:'task.channel',operationId:'withdraw',expectedRevision:grant.revision,ticketId:original.ticketId,
   entryId,context:true,request:true,result:false})
  expect((await read('bytes=5-')).status).toBe(404)
+ expect(()=>h.chat.deliveryEvidence(chat.id,owner,file.id)).toThrow('unavailable')
  expect(await h.chat.artifactTool(target.runId,'chat_artifact_find',{query:'Windows'},()=>{})).toMatchObject({
   contentItems:[{text:'{"items":[],"more":false}'}],
  })

@@ -1179,6 +1179,16 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
           'x-content-type-options':'nosniff','cache-control':'private, no-store'})
         res.end(req.method==='HEAD'?undefined:bytes);return
       }
+      const evidence=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/deliveries\/([a-f0-9-]{36})\/evidence$/)
+      if(evidence){
+        if(req.method!=='GET'){send(res,405,{code:'method_not_allowed'});return}
+        const [conversation,file]=z.tuple([z.string().uuid(),z.string().uuid()]).parse(evidence.slice(1))
+        const {before,compare}=z.strictObject({before:z.string().uuid().optional(),compare:z.string().uuid().optional()})
+          .refine(input=>!input.before||!input.compare).parse(Object.fromEntries(query))
+        res.setHeader('cache-control','private, no-store')
+        send(res,200,compare?runtime.chat.deliveryComparison(conversation,owner,file,compare):
+          runtime.chat.deliveryEvidence(conversation,owner,file,before));return
+      }
       const delivery=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/deliveries\/([a-f0-9-]{36})(\/reveal)?$/)
       if(delivery?.[3]){
         if(req.method!=='POST'){send(res,405,{code:'method_not_allowed'});return}

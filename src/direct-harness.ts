@@ -3644,7 +3644,9 @@ export class DirectHarness {
               ? await this.localRead(owner,name,signal,()=>this.localAccess(owner).fileBytes('',path,chatDownloadMaxBytes))
               : await fileBytes(root, path, chatDownloadMaxBytes)
           this.assert(owner, signal)
-          return response(this.host.chat.deliverDirect(owner.assignmentId, basename(path), bytes))
+          // Compare subsequent handbacks from this exact source without publishing local paths.
+          const pathKey = stableDigest(['direct-file', taskId ?? owner.agentId ?? null, isAbsolute(path) ? path : join(root, path)])
+          return response(this.host.chat.deliverDirect(owner.assignmentId, basename(path), bytes, pathKey))
         }
         case chatSendImagesTool.name:
           if(owner.agentId || !this.toolAllowed(owner,name))throw new ToolNotExecutedError('Image sharing is unavailable for this turn')

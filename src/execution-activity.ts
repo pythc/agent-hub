@@ -2,6 +2,7 @@ import { currentToolName } from './tool-names.ts'
 import {resultSites} from './tool-sites.ts'
 import {toolReceipt, type ToolReceipt, type ToolTrace} from './tool-trace.ts'
 import {randomUUID} from 'node:crypto'
+import {AsyncLocalStorage} from 'node:async_hooks'
 import type {Store} from './store.ts'
 import {chatStatusSchema,type ChatStatus} from './chat-status.ts'
 import type {BackendIssue} from './backends/plugin-contract.ts'
@@ -23,6 +24,8 @@ export type ExecutionDetails=Pick<ExecutionCall,'action'|'target'|'trace'|'shell
 type ObservedToolContent = {type:string;text?:string;imageUrl?:string}
 /** Execution metadata and explicit public status only; never copy prompts, arbitrary arguments, output or provider errors. */
 export class ExecutionActivity {
+ private readonly activeTool=new AsyncLocalStorage<string>()
+ currentToolId(){return this.activeTool.getStore()}
  private listeners=new Set<(call:ExecutionCall)=>void>()
  subscribe(listener:(call:ExecutionCall)=>void){this.listeners.add(listener);return()=>{this.listeners.delete(listener)}}
  private changed(call:ExecutionCall){for(const listener of this.listeners)listener(call)}
@@ -83,7 +86,7 @@ export class ExecutionActivity {
  async tool<T extends {success:boolean;permission?:ExecutionCall['permission'];contentItems?:readonly ObservedToolContent[]}>(name:string,context:ExecutionContext,run:()=>Promise<T>,parentId=this.parent(context),details:ExecutionDetails={},args?:unknown){
   const id=this.begin('tool',name,context,parentId,details)
   try{
-   const result=await run()
+   const result=await this.activeTool.run(id,run)
    const webActivity=resultWebActivity(result)
    const sites=!webActivity && result.success && !result.permission && details.trace?.kind==='website' && !details.trace.sites?.length
      ? resultSites(result.contentItems) : undefined

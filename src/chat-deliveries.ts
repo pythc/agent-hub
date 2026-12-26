@@ -8,6 +8,8 @@ import type {RetainedChatFile} from './chat-retained-artifacts.ts'
 import { chatDownloadMaxBytes } from './execution-limits.ts'
 import { pendingNoticeSchema, pendingNoticeProperty } from './chat-pending-notice.ts'
 import { ChatError } from './chat-errors.ts'
+import { deliveryProvenance, publicDelivery, type DeliveryRow } from './chat-delivery-links.ts'
+import { stableDigest } from './sources.ts'
 
 export interface ChatDelivery {
   id: string
@@ -25,7 +27,6 @@ export interface ChatDelivery {
   localFile?: true
   sha256?: string
 }
-type DeliveryRow=ChatDelivery&{published:boolean;reference?:RetainedChatFile;originalPath?:string}
 const images: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -101,6 +102,7 @@ export class ChatDeliveries {
     origin: { runId: string; ticketId?: string; workerId?: string },
     originalPath?: string,
     imageMime?: string,
+    version?: { sha256: string; pathKey?: string },
   ) {
     const ext = extname(name).toLowerCase(),
       mime = imageMime ?? images[ext],
@@ -116,15 +118,19 @@ export class ChatDeliveries {
       mime: mime ?? (preview === 'text' ? 'text/plain' : ext === '.pdf' && bytes.subarray(0,5).toString() === '%PDF-' ? 'application/pdf' : 'application/octet-stream'),
       createdAt: Date.now(),
     }
-    this.host.store.put('chat-delivery', item.id, { ...item, published, ...(originalPath ? {originalPath, sha256:createHash('sha256').update(bytes).digest('hex')} : {}) })
+    const sha256 = version?.sha256 ?? createHash('sha256').update(bytes).digest('hex')
+    const pathKey = originalPath ? stableDigest(['worker', origin.ticketId, originalPath]) : version?.pathKey
+    const provenance = deliveryProvenance(this.host, item, sha256, pathKey)
+    this.host.store.put('chat-delivery', item.id, { ...item, published, provenance,
+      ...(originalPath ? {originalPath, sha256} : {}) } satisfies DeliveryRow)
     this.host.store.db.prepare('INSERT INTO chat_delivery_bytes VALUES(?,?)').run(item.id, bytes)
     return item
   }
   text(conversationId: string, runId: string, name: string, content: string, published = true) {
     return this.save(conversationId, name, Buffer.from(content), published, { runId })
   }
-  workspaceFile(conversationId:string,runId:string,name:string,bytes:Buffer){
-    return this.save(conversationId,name,bytes,true,{runId})
+  workspaceFile(conversationId:string,runId:string,name:string,bytes:Buffer,version?:{sha256:string;pathKey?:string}){
+    return this.save(conversationId,name,bytes,true,{runId},undefined,undefined,version)
   }
   image(conversationId:string,origin:{runId:string;ticketId?:string;workerId?:string},name:string,bytes:Buffer,mime:string) {
     return this.save(conversationId,name,bytes,true,origin,undefined,mime)
@@ -132,7 +138,8 @@ export class ChatDeliveries {
   retain(conversationId:string,runId:string,source:{name:string;size:number},reference:RetainedChatFile,local:boolean){
     const item:ChatDelivery={id:randomUUID(),conversationId,runId,name:source.name,size:source.size,preview:null,retained:true,
       ...(local?{localFile:true}:{}),sha256:reference.sha256,mime:'application/octet-stream',createdAt:Date.now()}
-    this.host.store.put('chat-delivery',item.id,{...item,published:true,reference} satisfies DeliveryRow)
+    this.host.store.put('chat-delivery',item.id,{...item,published:true,reference,
+      provenance:deliveryProvenance(this.host,item,reference.sha256)} satisfies DeliveryRow)
     return item
   }
   capture(
@@ -163,7 +170,7 @@ export class ChatDeliveries {
       if (!row?.mime || row.conversationId !== conversationId ||
           ('ticketId' in origin ? row.ticketId !== origin.ticketId : !!row.ticketId || row.runId !== origin.runId))
         throw new ChatError('delivery_missing', 'Delivery unavailable.', 404)
-      const { published, originalPath, reference, ...item } = row
+      const { published, ...item } = publicDelivery(row)
       this.host.store.put('chat-delivery', id, { ...row, published: true })
       return item
     })
@@ -211,10 +218,7 @@ export class ChatDeliveries {
         "SELECT body FROM records WHERE kind='chat-delivery' AND json_extract(body,'$.conversationId')=? AND json_extract(body,'$.published')=1 AND json_extract(body,'$.mime') IS NOT NULL ORDER BY rowid DESC",
       )
       .all(conversationId)
-      .map((row) => {
-        const {reference,originalPath,...item}=JSON.parse(String(row.body)) as DeliveryRow
-        return item
-      })
+      .map(row => publicDelivery(JSON.parse(String(row.body))))
   }
   private allowed(conversationId:string,id:string,draft?:{runId:string}|{ticketId:string}){
     const item = this.host.store.get<DeliveryRow>('chat-delivery', id)
@@ -231,12 +235,12 @@ export class ChatDeliveries {
     return item
   }
   reference(conversationId:string,id:string){
-    const {reference,originalPath,...item}=this.allowed(conversationId,id)
+    const row=this.allowed(conversationId,id),reference=row.reference,item=publicDelivery(row)
     if(item.retained&&!reference)throw new ChatError('delivery_missing','Delivery unavailable.',404)
     return reference?{item,reference}:undefined
   }
   read(conversationId: string, id: string, draft?: { runId: string } | { ticketId: string }) {
-    const {reference,originalPath,...item}=this.allowed(conversationId,id,draft)
+    const item=publicDelivery(this.allowed(conversationId,id,draft))
     const data = this.host.store.db.prepare('SELECT bytes FROM chat_delivery_bytes WHERE id=?').get(id)
     if (!data) throw new ChatError('delivery_missing', 'Delivery unavailable.', 404)
     return { item, bytes: data.bytes as Uint8Array }

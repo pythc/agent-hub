@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { realpath } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { promisify } from 'node:util'
+import type { CommitEvidence } from './chat-commit-evidence.ts'
 
 export type CommitKind = 'feature' | 'fix' | 'docs' | 'merge' | 'release'
 export interface ChatCommit {
@@ -15,6 +16,7 @@ export interface ChatCommit {
   added?: number
   removed?: number
   commits?: ChatCommit[]
+  evidence?: CommitEvidence[]
 }
 
 export interface CommitHistory {
