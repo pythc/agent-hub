@@ -166,7 +166,8 @@
   left: -15px;
   border-left: 1px dashed currentColor;
 }
-.cp-branch .roppo-name { flex: 1; }
+.cp-branch-number { flex: none; }
+.cp-branch > svg:last-child { margin-inline-start: auto; }
 .cp-detail {
   border-top: 1px solid var(--cp-line);
   margin-top: 10px;

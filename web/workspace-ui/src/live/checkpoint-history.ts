@@ -44,6 +44,13 @@ export function olderCheckpoints(current: Checkpoints, earlier: Checkpoints): Ch
   };
 }
 
+// Siblings generated from the same long text differ only at the end. Keep
+// that number outside the ellipsis while leaving custom names intact.
+export function checkpointBranchTitle(value: string) {
+  const generated = /^↳\s+(.+?)(?:\s+(\(\d+\)))?$/u.exec(value);
+  return { title: generated?.[1] ?? value, suffix: generated?.[2] };
+}
+
 export function checkpointRevision(view?: Snapshot) {
   if (!view) return '';
   const message = view.messages.findLast(row => !row.commentary && !row.opening && row.status !== 'streaming');

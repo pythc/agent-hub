@@ -4,7 +4,7 @@ import type { Checkpoints, Snapshot } from '../src/live/contracts';
 import { WorkspaceRequestError } from '../src/live/api';
 import { checkpointText } from '../src/live/checkpoints-text';
 import {
-  checkpointDuration, checkpointError, checkpointRevision, checkpointSender, olderCheckpoints, toolStatus,
+  checkpointBranchTitle, checkpointDuration, checkpointError, checkpointRevision, checkpointSender, olderCheckpoints, toolStatus,
 } from '../src/live/checkpoint-history';
 import { checkpoints } from '../src/live/projection';
 
@@ -28,6 +28,13 @@ it('prepends older records and their branches, retaining server order even with 
   expect(records[16].branches?.[0]?.threadId).toBe('fork-a');
   expect(records.at(-1)?.branches?.[0]?.threadId).toBe('fork-b');
   expect(() => olderCheckpoints(recent, recent)).toThrow('Repeated checkpoint cursor');
+});
+
+it('keeps a sibling number visible when the shared branch name is truncated', () => {
+  const title = 'A long conversation '.repeat(3).trim();
+  expect(checkpointBranchTitle('↳ ' + title)).toEqual({ title, suffix: undefined });
+  expect(checkpointBranchTitle('↳ ' + title + ' (12)')).toEqual({ title, suffix: '(12)' });
+  expect(checkpointBranchTitle('Named conversation (12)').title).toBe('Named conversation (12)');
 });
 
 it('keeps explicit permission and interruption states distinct and does not invent missing duration', () => {

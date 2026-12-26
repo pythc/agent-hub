@@ -5,7 +5,9 @@ import {
 import type { CheckpointRecord } from '../data/harness';
 import { threadPath } from '../live/api';
 import { toolActionTitle } from '../live/call-labels';
-import { checkpointDuration, checkpointRevision, toolStatus, type ForkFromCheckpoint } from '../live/checkpoint-history';
+import {
+  checkpointBranchTitle, checkpointDuration, checkpointRevision, toolStatus, type ForkFromCheckpoint,
+} from '../live/checkpoint-history';
 import type { CheckpointOrigin, CheckpointTarget } from '../live/contracts';
 import { useUiText } from '../live/interfaceText';
 import { checkpoints } from '../live/projection';
@@ -258,11 +260,16 @@ export function RoppoCheckpointsView({ target, onForkFromCheckpoint, onSelectAss
               {point.tool && <span className="cp-duration">{checkpointDuration(point.duration)}</span>}
               <time>{timeFormat.format(point.at)}</time>
             </button>
-            {point.branches?.map(branch => <button key={branch.threadId} type="button" className="cp-branch"
-              disabled={busy} title={branch.title} onClick={() => onSelectAssistant(branch.threadId)}>
-              <GitFork size={13} aria-label={t('分支')} />
-              <span className="roppo-name">{branch.title.replace(/^↳\s+(?=\S)/, '')}</span><ArrowUpRight size={12} />
-            </button>)}
+            {point.branches?.map(branch => {
+              const { title, suffix } = checkpointBranchTitle(branch.title);
+              return <button key={branch.threadId} type="button" className="cp-branch"
+                disabled={busy} title={branch.title} onClick={() => onSelectAssistant(branch.threadId)}>
+                <GitFork size={13} aria-label={t('分支')} />
+                <span className="roppo-name" dir="auto">{title}</span>
+                {suffix && <span className="cp-branch-number">{suffix}</span>}
+                <ArrowUpRight size={12} />
+              </button>;
+            })}
           </div>;
         })}
       </div>}
