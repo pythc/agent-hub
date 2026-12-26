@@ -140,7 +140,17 @@ export interface QuotedMessageRef {
 
 export interface CheckpointRecord {
   id: string;
-  kind: 'user' | 'assistant' | 'tool' | 'edit' | 'delivery';
+  kind: 'user' | 'assistant' | 'tool' | 'edit' | 'delivery' | 'handoff';
+  tool?: {
+    name: string;
+    action?: string;
+    trace?: { kind: string; label?: string };
+    state: 'running' | 'completed' | 'failed' | 'interrupted';
+    permission?: 'pending' | 'denied' | 'uncertain' | 'cancelled';
+    receipt?: { kind: 'files' | 'matches' | 'bytes'; count: number } | { kind: 'shell'; jobId: string };
+  };
+  duration?: number;
+  links?: Array<{ kind: 'patch' | 'delivery' | 'attachment'; id: string; name: string }>;
   speaker?: string;
   label: string;
   text: string;

@@ -12,7 +12,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -24,16 +23,13 @@ import {
   Folder,
   FolderOpen,
   GitCompareArrows,
-  GitFork,
   Globe,
   Hand,
   History,
-  MessageSquare,
   Play,
   Plus,
   Quote,
   RefreshCw,
-  RotateCcw,
   RotateCw,
   Search,
   Terminal,
@@ -41,7 +37,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  CheckpointRecord,
   type CommitRecord,
   ContextUsageSnapshot,
   contextWindowLabel,
@@ -1484,278 +1479,6 @@ export const RoppoBrowserView: React.FC<{
           {pageData.summary}
         </p>}
       </div>
-    </div>
-  );
-};
-
-// ============================================================================
-// 5. CHECKPOINTS (AgentCheckpoints.tsx — Real SVG Branch Rail + Fork Links)
-// ============================================================================
-export const RoppoCheckpointsView: React.FC<{
-  checkpoints: CheckpointRecord[];
-  onForkFromCheckpoint: (cp: CheckpointRecord) => void;
-  onSelectAssistant?: (id: string) => void;
-}> = ({ checkpoints, onForkFromCheckpoint, onSelectAssistant }) => {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const activeCp =
-    checkpoints.find((c) => c.id === selectedId) ??
-    checkpoints[checkpoints.length - 1] ??
-    null;
-
-  if (checkpoints.length === 0) {
-    return (
-      <div
-        style={{
-          padding: '32px 16px',
-          borderRadius: 15,
-          border: '1px solid var(--workspace-border, #EFEFF2)',
-          textAlign: 'center',
-          fontSize: 12.4,
-          color: 'var(--workspace-subtle, #8E8E95)',
-        }}
-      >
-        发送消息后即可查看检查点，并支持从任意节点分叉出新助理。
-      </div>
-    );
-  }
-
-  // Build flat rail rows: main checkpoints + any forked branch children
-  type RailNode = {
-    id: string;
-    lane: number;
-    parentIdx?: number;
-    cp?: CheckpointRecord;
-    branch?: { title: string; threadId: string; at: number };
-  };
-  const nodes: RailNode[] = [];
-  let previousCheckpoint: number | undefined;
-  for (const cp of checkpoints) {
-    const parentIdx = nodes.length;
-    nodes.push({ id: cp.id, lane: 0, parentIdx: previousCheckpoint, cp });
-    previousCheckpoint = parentIdx;
-    const branches = cp.branches ?? (cp.branchTitle && cp.branchThreadId
-      ? [{ threadId: cp.branchThreadId, title: cp.branchTitle, at: cp.at }] : []);
-    for (const branch of branches) {
-      nodes.push({ id: 'br-' + branch.threadId, lane: 1, parentIdx, branch });
-    }
-  }
-
-  const rowH = 40;
-  const maxLane = Math.max(...nodes.map((n) => n.lane), 0);
-  const svgW = 20 + maxLane * 11;
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
-      <div
-        style={{
-          border: '1px solid var(--workspace-border, #EFEFF2)',
-          borderRadius: 15,
-          background: 'var(--workspace-control, #FFFFFF)',
-          padding: '6px 8px',
-          display: 'flex',
-        }}
-      >
-        {/* Authentic SVG Bezier Branch Rail */}
-        <svg
-          width={svgW}
-          height={nodes.length * rowH}
-          style={{ flexShrink: 0 }}
-          aria-hidden="true"
-        >
-          {nodes.map((node, i) => {
-            const x = 9 + node.lane * 11;
-            const y = i * rowH + rowH / 2;
-            const parent =
-              node.parentIdx !== undefined ? nodes[node.parentIdx] : undefined;
-            const px = parent ? 9 + parent.lane * 11 : x;
-            const py =
-              node.parentIdx !== undefined
-                ? node.parentIdx * rowH + rowH / 2
-                : y;
-            const d =
-              parent === undefined
-                ? null
-                : x === px
-                  ? `M ${px} ${py} V ${y}`
-                  : `M ${px} ${py} C ${px} ${py + 12}, ${x} ${py + 10}, ${x} ${py + 20} V ${y}`;
-            return (
-              <g key={node.id}>
-                {d && (
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke={node.lane === 0 ? 'var(--workspace-control-ink, #18181B)' : 'var(--workspace-subtle, #A1A1AA)'}
-                    strokeWidth={node.lane === 0 ? 1.6 : 1.3}
-                    strokeDasharray={node.lane > 0 ? '3 2' : undefined}
-                  />
-                )}
-                <circle
-                  cx={x}
-                  cy={y}
-                  r={i === nodes.length - 1 && node.lane === 0 ? 4.2 : 3.2}
-                  fill={
-                    node.lane === 0
-                      ? i === nodes.length - 1
-                        ? 'var(--workspace-control-ink, #18181B)'
-                        : 'var(--workspace-subtle, #52525B)'
-                      : 'var(--workspace-control, #FFFFFF)'
-                  }
-                  stroke="var(--workspace-control-ink, #18181B)"
-                  strokeWidth={node.lane > 0 ? 1.5 : 0}
-                />
-              </g>
-            );
-          })}
-        </svg>
-
-        <div style={{ flex: 1, minWidth: 0 }}>
-          {nodes.map((node) => {
-            if (node.branch) {
-              return (
-                <button
-                  key={node.id}
-                  type="button"
-                  onClick={() => onSelectAssistant?.(node.branch!.threadId)}
-                  style={{
-                    width: '100%',
-                    height: rowH,
-                    padding: '0 8px',
-                    borderRadius: 10,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 7,
-                    color: 'var(--workspace-subtle, #52525B)',
-                    fontSize: 12,
-                  }}
-                >
-                  <GitFork size={12.5} />
-                  <span
-                    style={{
-                      flex: 1,
-                      textAlign: 'left',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {node.branch.title}
-                  </span>
-                  <ArrowUpRight size={12} />
-                </button>
-              );
-            }
-            const cp = node.cp!;
-            const isSel = activeCp?.id === cp.id;
-            return (
-              <button
-                key={cp.id}
-                type="button"
-                onClick={() => setSelectedId(cp.id)}
-                style={{
-                  width: '100%',
-                  height: rowH,
-                  padding: '0 9px',
-                  borderRadius: 10,
-                  background: isSel ? 'var(--workspace-control-hover, #F3F3F6)' : 'transparent',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  textAlign: 'left',
-                }}
-              >
-                <span style={{ color: 'var(--workspace-subtle, #71717A)', flexShrink: 0 }}>
-                  {cp.kind === 'edit' ? (
-                    <FileCode2 size={13} />
-                  ) : cp.kind === 'tool' ? (
-                    <Terminal size={13} />
-                  ) : (
-                    <MessageSquare size={13} />
-                  )}
-                </span>
-                <span
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    fontSize: 12.2,
-                    fontWeight: isSel ? 600 : 450,
-                    color: 'var(--workspace-control-ink, #18181B)',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                  }}
-                >
-                  {cp.label}
-                </span>
-                <span style={{ fontSize: 10.5, color: 'var(--workspace-subtle, #9A9AA3)', flexShrink: 0 }}>
-                  {new Date(cp.at).toLocaleTimeString('zh-CN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {activeCp && (
-        <div
-          style={{
-            border: '1px solid var(--workspace-border, #EFEFF2)',
-            borderRadius: 15,
-            background: 'var(--workspace-control, #FFFFFF)',
-            padding: 13,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <strong style={{ fontSize: 12.8, color: 'var(--workspace-control-ink, #18181B)' }}>
-              {activeCp.speaker ||
-                (activeCp.kind === 'edit'
-                  ? '文件改动'
-                  : activeCp.kind === 'tool'
-                    ? '工具调用'
-                    : '检查点详情')}
-            </strong>
-            <span style={{ fontSize: 11, color: 'var(--workspace-subtle, #9A9AA3)' }}>
-              {new Date(activeCp.at).toLocaleTimeString('zh-CN', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
-            </span>
-          </div>
-          <p style={{ margin: 0, fontSize: 12.2, color: 'var(--workspace-subtle, #52525B)', lineHeight: 1.55 }}>
-            {activeCp.text}
-          </p>
-          {activeCp.files && activeCp.files.length > 0 && (
-            <div style={{ fontSize: 11.2, color: 'var(--workspace-subtle, #71717A)', fontFamily: 'SF Mono, ui-monospace, monospace' }}>
-              {activeCp.files.join(' · ')}
-            </div>
-          )}
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.97 }}
-            onClick={() => onForkFromCheckpoint(activeCp)}
-            style={{
-              height: 32,
-              borderRadius: 999,
-              background: 'var(--roppo-active, #18181B)',
-              color: 'var(--roppo-on-active, #FFFFFF)',
-              fontSize: 12,
-              fontWeight: 500,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
-          >
-            <RotateCcw size={12.5} />
-            从这里继续
-          </motion.button>
-        </div>
-      )}
     </div>
   );
 };

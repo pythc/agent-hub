@@ -227,7 +227,18 @@ export interface TeamUsage {
   activity: string;
 }
 export interface Checkpoints {
-  records: Array<Omit<CheckpointRecord, 'kind'> & { kind: CheckpointRecord['kind'] | 'handoff' }>;
+  records: Array<Omit<CheckpointRecord, 'label' | 'branches'> & { label?: string }>;
   branches: Array<{ id: string; title: string; parent: string; at: number }>;
   before?: string;
 }
+
+export interface CheckpointOrigin {
+  conversation: string;
+  title: string;
+  sourceDeleted: boolean;
+  fileSelection?: {point: string; version: string; onto?: {point: string; version: string}; count?: number};
+  truncated: boolean;
+  records: Checkpoints['records'];
+}
+
+export interface CheckpointTarget { conversation: string; point: string }

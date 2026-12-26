@@ -11,7 +11,7 @@ import { NewAssistantModal } from './components/NewAssistantModal';
 import { InspectorTabId, RightInspector } from './components/RightInspector';
 import { WorkspaceModals, type ConversationModalTarget, type SidebarModalKind } from './components/WorkspaceModals';
 import { agentDisplayName, type BotProfile, type ChoiceOption } from './data/bots';
-import type { AttachedFileItem, ChatSkillItem, CheckpointRecord, DirectProject, QuotedMessageRef } from './data/harness';
+import type { AttachedFileItem, ChatSkillItem, DirectProject, QuotedMessageRef } from './data/harness';
 import { clearChatDrafts, read, workerDiffStorageKey, write } from '../../shared/chat-preference-storage';
 import { parseSendShortcut, sendModifier, sendShortcutStorageKey, type SendShortcut } from '../../shared/send-shortcut';
 import type { RoppoBotState } from './engine/roppo-player.js';
@@ -24,6 +24,8 @@ import { useRoppoRooms } from './live/useRoppoRooms';
 import { withPrivateChatNotices } from './live/private-chat';
 import { workspaceLayout } from './workspace-layout';
 import { WorkspaceData } from './live/WorkspaceData';
+import type { CheckpointTarget } from './live/contracts';
+import type { ForkFromCheckpoint } from './live/checkpoint-history';
 
 const SettingsDialog = lazy(async () => ({
   default: (await import('./components/settings/SettingsDialog')).SettingsDialog,
@@ -180,7 +182,7 @@ export const App: React.FC = () => {
     !workspace.modelCatalog.some(item => item.id === backendId);
   const modelId = missingConnection ? '请重新选择模型' : workspace.selectedRow?.model ?? workspace.modelCatalog[0]?.defaultModel ?? '';
   const effort = missingConnection ? null : workspace.effort;
-  const { approvalMode, attachments, checkpoints: currentCheckpoints, usage: currentUsage, schedules, connectors } = workspace;
+  const { approvalMode, attachments, usage: currentUsage, schedules, connectors } = workspace;
   const isStreaming = workspace.isRunning;
   const requesting = workspace.requestingConversations.has(activeBot.id);
   const currentMascotState = useMascotState(chatReady ? workspace.current : undefined, isStreaming, composerListening, requesting);
@@ -236,7 +238,17 @@ export const App: React.FC = () => {
     setInspectorTabs(next);
     setInspectorActiveTab(value => value === tab ? next[Math.min(inspectorTabs.indexOf(tab), next.length - 1)] : value);
   }, [inspectorTabs]);
-  const loadInspector = workspace.loadInspector;
+  const [checkpointTarget, setCheckpointTarget] = useState<CheckpointTarget>();
+  const openCheckpoint = (target: CheckpointTarget) => {
+    if (target.conversation !== selected || separateRoom) return;
+    setCheckpointTarget(target);
+    openInspectorTab('checkpoints');
+  };
+  const selectCheckpointBranch = (id: string, point?: string) => {
+    const parent = workspace.selectedRow?.forkedFrom;
+    selectBot(id);
+    if (point && parent?.conversation === id && parent.point === point) setCheckpointTarget(parent);
+  };
   const openWorkflow = (id?: string) => {
     setCanvas({ id: id ?? 'workflow-' + crypto.randomUUID(), fresh: !id, conversation: selected, openKey: crypto.randomUUID() });
     openInspectorTab('workflow');
@@ -246,10 +258,11 @@ export const App: React.FC = () => {
     .map(item => item.id), [workspace.current?.assistants]);
   const lastAssistant = useRef<{ conversation: string; run?: string; ids: Set<string> }>();
   useEffect(() => {
-    if (inspectorOpen && inspectorActiveTab === 'checkpoints') {
-      void loadInspector('checkpoints').catch(report);
-    }
-  }, [inspectorActiveTab, inspectorOpen, loadInspector, report, selected, runId]);
+    if (!checkpointTarget) return;
+    if (checkpointTarget.conversation !== selected || inspectorActiveTab !== 'checkpoints' || separateRoom)
+      setCheckpointTarget(undefined);
+    else if (compact) setDrawer('right');
+  }, [checkpointTarget, selected, inspectorActiveTab, separateRoom, compact]);
   const snapshotReady = !!workspace.current;
   useEffect(() => {
     if (!snapshotReady) return;
@@ -295,8 +308,11 @@ export const App: React.FC = () => {
       report(error);
     }
   };
-  const handleForkFromCheckpoint = (point: CheckpointRecord) => {
-    void workspace.fork(point.id).then(() => { setDrawer(null); setRightMaximized(false); }).catch(report);
+  const handleForkFromCheckpoint: ForkFromCheckpoint = async (point, files, signal) => {
+    if (await workspace.fork(selected, point, files, signal)) {
+      setDrawer(null);
+      setRightMaximized(false);
+    }
   };
   const handleCompactContext = () => {
     void workspace.loadInspector('context').then(() => showToast('已刷新上下文用量。')).catch(report);
@@ -311,7 +327,7 @@ export const App: React.FC = () => {
   const handleResetChoiceOption = () => showToast('已提交的回复可在当前会话继续补充。');
 
   return (
-    <WorkspaceData.Provider value={{ ...workspace, openSettings }}>
+    <WorkspaceData.Provider value={{ ...workspace, openSettings, openCheckpoint }}>
     <MotionConfig reducedMotion={appearance.motion === 'on' ? 'always' : 'user'}>
       <div
         className="workspace-shell"
@@ -481,9 +497,9 @@ export const App: React.FC = () => {
           }}
           usage={currentUsage}
           onCompactContext={handleCompactContext}
-          checkpoints={currentCheckpoints}
+          checkpointTarget={checkpointTarget?.conversation === selected ? checkpointTarget : undefined}
           onForkFromCheckpoint={handleForkFromCheckpoint}
-          onSelectAssistant={selectBot}
+          onSelectAssistant={selectCheckpointBranch}
           onInsertReference={(text) => {
             setDraft((prev) => (prev ? `${prev} ${text}` : text));
             setRightMaximized(false);

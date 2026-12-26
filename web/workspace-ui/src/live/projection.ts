@@ -251,19 +251,15 @@ export function contextUsage(usage: Usage | undefined, team: TeamUsage[] | undef
   };
 }
 
-export function checkpoints(page: Checkpoints | undefined, conversations: readonly Conversation[]): CheckpointRecord[] {
-  const byId = new Map(conversations.map(row => [row.id, row]));
+export function checkpoints(page?: Checkpoints): CheckpointRecord[] {
   const byPoint = new Map<string, NonNullable<CheckpointRecord['branches']>>();
   for (const branch of page?.branches ?? []) {
-    const row = byId.get(branch.id);
-    if (!row) continue;
     const siblings = byPoint.get(branch.parent) ?? [];
-    siblings.push({ threadId: row.id, title: title(row.title), at: branch.at });
+    siblings.push({ threadId: branch.id, title: title(branch.title), at: branch.at });
     byPoint.set(branch.parent, siblings);
   }
   return (page?.records ?? []).map(point => ({
-    ...point, kind: point.kind === 'handoff' ? 'assistant' : point.kind,
-    label: point.label || point.text.slice(0, 80), branches: byPoint.get(point.id),
+    ...point, label: point.label || point.text.slice(0, 120), branches: byPoint.get(point.id),
   }));
 }
 

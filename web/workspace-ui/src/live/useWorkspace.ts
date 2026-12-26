@@ -1,4 +1,6 @@
 import { useConversationDrafts } from './conversation-drafts';
+import { checkpointSender } from './checkpoint-history';
+import type { CheckpointWorkspace } from './checkpoint-compare';
 import { messageAttempt, uncertainDelivery, type MessageAttempt } from './message-attempt';
 import { questionCommand, type QuestionCard } from './request-cards';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -10,8 +12,8 @@ import type { ChoiceOption } from '../data/bots';
 import { requestIndicatorMs } from '../data/roppo-request';
 import { readTeamFile, savedDraftTeam, saveDraftTeam, teamDraftError, type TeamDraft } from '../../../shared/team-template-draft';
 import { chat, command, preferences, request, threadPath, visibleEvents, WorkspaceRequestError } from './api';
-import type { Attachment, Bootstrap, Checkpoints, Conversation, Effort, SkillEntry, Snapshot, TeamUsage, Usage } from './contracts';
-import { bot, checkpoints, contextUsage, modelDefaults, schedulesFor, title, working } from './projection';
+import type { Attachment, Bootstrap, Conversation, Effort, SkillEntry, Snapshot, TeamUsage, Usage } from './contracts';
+import { bot, contextUsage, modelDefaults, schedulesFor, title, working } from './projection';
 import { useContextReading } from './useContextReading';
 import { collaborationTimeline } from './timeline';
 
@@ -72,7 +74,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const [readingTeam, setReadingTeam] = useState(false);
   const teamDrafts = useRef(new Map<string, TeamDraft | null>());
   const [snapshot, setSnapshot] = useState<Snapshot>();
-  const [points, setPoints] = useState<Checkpoints>();
+  const [sendFork] = useState(checkpointSender);
   const [skills, setSkills] = useState<ChatSkillItem[]>([]);
   const [modelCatalog, setModelCatalog] = useState<ModelConnection[]>([]);
   const [approvalMode, setApproval] = useState<ApprovalMode>('ask');
@@ -199,7 +201,6 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     chooseTimeline(undefined);
     setHasEarlier(true);
     setAttachments([]);
-    setPoints(undefined);
     if (hash) history.replaceState(null, '', id ? '/chat#conversation/' + id : '/chat');
   }, [restoreTeam]);
   const refresh = useCallback(async (id = selection.current, signal?: AbortSignal) => {
@@ -621,22 +622,18 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     await command(threadPath(id, '/planning'), { messageId, action: 'confirm' });
     await refresh(id);
   }, [refresh]);
-  const loadInspector = useCallback(async (target: 'context' | 'checkpoints') => {
-    const id = selection.current;
-    if (!id) return;
-    if (target === 'context') {
-      await Promise.all([refreshUsage(), refreshTeam()]);
-    } else {
-      const data = await request<Checkpoints>(threadPath(id, '/checkpoints'));
-      if (selection.current === id) setPoints(data);
-    }
+  const loadInspector = useCallback(async (_target: 'context') => {
+    if (selection.current) await Promise.all([refreshUsage(), refreshTeam()]);
   }, [refreshUsage, refreshTeam]);
-  const fork = useCallback(async (point: string) => {
-    const id = selection.current;
-    const branch = await command<Conversation>(threadPath(id, '/checkpoints'), { point, operationId: crypto.randomUUID() });
+  const fork = useCallback(async (conversation: string, point: string, workspace: CheckpointWorkspace | undefined, signal: AbortSignal) => {
+    if (signal.aborted || selection.current !== conversation) return false;
+    const branch = await sendFork(conversation, point, workspace);
     upsert(branch);
+    // Navigating away detaches the UI, never attempts to cancel a committed write.
+    if (signal.aborted || selection.current !== conversation) return false;
     select(branch.id);
-  }, [select, upsert]);
+    return true;
+  }, [select, upsert, sendFork]);
   const loadOlder = useCallback(async () => {
     const oldest = earlier[0] ?? current?.messages[0];
     if (!oldest || loadingEarlier || !hasEarlier || (earlier.length === 0 && !current?.hasMore)) return;
@@ -683,7 +680,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     removeTeamDraft: () => saveTeam(selection.current, null),
     attachments, upload, removeAttachment, uploading: uploading > 0,
     create, ensureThread, rename, remove, chooseModel, setModelLock, changeApproval, send, discardRetry, stop, answerApproval, answerQuestion, answerChoice, confirmPlan, cancelPlan, refresh,
-    applyVariant, usage: contextUsage(usage, team, current, initialModel?.selected?.contextWindow ?? undefined), checkpoints: checkpoints(points, conversations), loadInspector, fork, loadOlder,
+    applyVariant, usage: contextUsage(usage, team, current, initialModel?.selected?.contextWindow ?? undefined), loadInspector, fork, loadOlder,
     timeline, timelineRound, chooseTimeline,
     canLoadOlder: hasEarlier && (!!earlier.length || !!current?.hasMore), loadingEarlier,
     schedules: schedulesFor(current), changeSchedule, report,

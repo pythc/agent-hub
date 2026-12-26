@@ -1,4 +1,7 @@
 import { useUiText } from '../live/interfaceText';
+import type { CheckpointTarget } from '../live/contracts';
+import type { ForkFromCheckpoint } from '../live/checkpoint-history';
+import { RoppoCheckpointsView } from './CheckpointRail';
 import { agentDisplayName } from '../data/bots';
 import { timelineAssistants, timelineCalls } from '../live/projection';
 import { useWorkspaceData } from '../live/WorkspaceData';
@@ -23,13 +26,11 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import {
-  CheckpointRecord,
   ContextUsageSnapshot,
   FileDiffSummary,
 } from '../data/harness';
 import {
   RoppoBrowserView,
-  RoppoCheckpointsView,
   RoppoCollabTimelineView,
   RoppoCommitTrailView,
   RoppoContextUsageView,
@@ -73,9 +74,9 @@ interface RightInspectorProps {
   onToggleOpen: () => void;
   usage: ContextUsageSnapshot;
   onCompactContext: () => void;
-  checkpoints: CheckpointRecord[];
-  onForkFromCheckpoint: (cp: CheckpointRecord) => void;
-  onSelectAssistant?: (id: string) => void;
+  checkpointTarget?: CheckpointTarget;
+  onForkFromCheckpoint: ForkFromCheckpoint;
+  onSelectAssistant: (id: string, point?: string) => void;
   diffs?: FileDiffSummary[];
   onInsertReference: (text: string) => void;
 }
@@ -138,7 +139,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onToggleOpen,
   usage,
   onCompactContext,
-  checkpoints,
+  checkpointTarget,
   onForkFromCheckpoint,
   onSelectAssistant,
   diffs: suppliedDiffs,
@@ -549,7 +550,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               )}
               {activeTab === 'checkpoints' && (
                 <RoppoCheckpointsView
-                  checkpoints={checkpoints}
+                  key={live?.selected + ':' + (checkpointTarget?.point ?? '')}
+                  target={checkpointTarget}
                   onForkFromCheckpoint={onForkFromCheckpoint}
                   onSelectAssistant={onSelectAssistant}
                 />
