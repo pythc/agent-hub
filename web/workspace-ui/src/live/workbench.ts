@@ -16,11 +16,12 @@ export function useFileIndex(conversation: string | undefined, enabled: boolean)
     const controller = new AbortController();
     setProblem('');
     request<FileIndex>(threadPath(conversation, '/workbench/files'), { signal: controller.signal })
-      .then(value => setIndex({ conversation, files: value.files }))
+      .then(value => { if (!controller.signal.aborted) setIndex({ conversation, files: value.files }); })
       .catch(error => { if (!controller.signal.aborted) setProblem(error.message); });
     return () => controller.abort();
   }, [conversation, enabled]);
-  return { files: index?.conversation === conversation ? index?.files ?? noFiles : noFiles, problem };
+  return { files: index?.conversation === conversation ? index?.files ?? noFiles : noFiles, problem,
+    loading: enabled && !!conversation && index?.conversation !== conversation && !problem };
 }
 
 export function useWorkspaceFile(conversation?: string, path?: string | null) {

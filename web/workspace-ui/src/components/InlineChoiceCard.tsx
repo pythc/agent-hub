@@ -23,8 +23,9 @@ export const InlineChoiceCard: React.FC<InlineChoiceCardProps> = ({
   useEffect(() => {
     if (card.selectedKey !== null || !isLatestUnanswered) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.defaultPrevented || e.repeat || e.isComposing || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
+        e.target.closest('input, textarea, select, [role=textbox], #workspace-right-inspector'))) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const key = e.key.toUpperCase();
       const matched = card.options.find((o) => o.key === key);

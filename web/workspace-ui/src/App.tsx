@@ -239,7 +239,7 @@ export const App: React.FC = () => {
     const remaining = inspectorTabs.filter(item => item !== tab);
     const next = remaining.length ? remaining : ['home'] as InspectorTabId[];
     setInspectorTabs(next);
-    setInspectorActiveTab(value => value === tab ? next[next.length - 1] : value);
+    setInspectorActiveTab(value => value === tab ? next[Math.min(inspectorTabs.indexOf(tab), next.length - 1)] : value);
   }, [inspectorTabs]);
   const loadInspector = workspace.loadInspector;
   const openWorkflow = (id?: string) => {

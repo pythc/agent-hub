@@ -92,9 +92,7 @@ function ReviewWindow({ trail, close, pop, renderPage }: {
   return <dialog className="work-dialog review-window" aria-modal="true" ref={dialog} aria-labelledby={titleId}
     data-reduced={!!reduced}
     onCancel={e => { if (e.target === e.currentTarget) { e.preventDefault(); back(); } }}
-    onKeyDown={e => {
-      if (e.key === 'Escape' || (e.key === ',' && (e.metaKey || e.ctrlKey))) e.stopPropagation();
-    }}>
+    onKeyDown={e => e.stopPropagation()}>
     <motion.div className="work-backdrop" initial={reduced ? false : { opacity: 0 }}
       animate={closing ? 'closed' : 'open'} variants={{ open: { opacity: 1 }, closed: { opacity: 0, pointerEvents: 'none' } }}
       transition={{ duration: .15 }} onAnimationComplete={state => { if (state === 'closed') close(); }}

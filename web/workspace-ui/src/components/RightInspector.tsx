@@ -4,8 +4,8 @@ import { timelineAssistants, timelineCalls } from '../live/projection';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { RoppoSelect } from './ui/RoppoPrimitives';
 import { snapshotDiffs, useFileIndex } from '../live/workbench';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotionConfig } from 'framer-motion';
 import {
   ChevronRight,
   CircleGauge,
@@ -15,8 +15,6 @@ import {
   GitCompareArrows,
   GitFork,
   Globe,
-  Maximize2,
-  Minimize2,
   Plus,
   Search,
   TerminalSquare,
@@ -41,6 +39,7 @@ import {
 } from './RightWorkbenchTools';
 import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
 import { RIGHT_PANEL_MIN_WIDTH as MIN_WIDTH } from '../workspace-layout';
+import { InspectorTabs } from './InspectorTabs';
 import { SidebarToggle } from './SidebarToggle';
 
 export type InspectorTabId =
@@ -108,6 +107,18 @@ const LAUNCHER_TILES: InspectorTabId[] = [
 ];
 
 const MAX_WIDTH = 680;
+const SEARCH_HINTS: Record<string, string> = {
+  files: 'files workspace folder 目录',
+  diff: 'diff changes patch 修改 差异 比较 版本',
+  terminal: 'terminal shell 命令',
+  browser: 'browser web 网页',
+  checkpoints: 'checkpoints restore fork 恢复 分支 快照',
+  context: 'context usage tokens performance 性能 耗时',
+  commits: 'commits git 交付',
+  branches: 'timeline calls tools trace 调用 工具 执行',
+  workflow: 'workflows automation 自动化',
+  station: 'remote devices peers pairing 连接 远程 设备 配对',
+};
 
 export const RightInspector: React.FC<RightInspectorProps> = ({
   workflowLibrary,
@@ -142,31 +153,36 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const liveCalls = useMemo(() => timelineCalls(round?.calls), [round?.calls]);
   const leadWindow = live?.timeline?.windows.find(reading => reading.role === 'direct');
   const diffs = useMemo(() => suppliedDiffs ?? (live ? snapshotDiffs(live.current) : []), [suppliedDiffs, live?.current, !!live]);
-  const [initialFile, setInitialFile] = useState<string>();
+  const [initialFile, setInitialFile] = useState<{ conversation?: string; path: string }>();
+  useEffect(() => { setInitialFile(undefined); setLauncherQuery(''); }, [live?.selected]);
   const index = useFileIndex(live?.selected, open && activeTab === 'home' && !!launcherQuery.trim());
   const files = index.files;
   const [resizing, setResizing] = useState(false);
   const [handleHover, setHandleHover] = useState(false);
   const dragStartRef = useRef<{ x: number; startW: number } | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
-  const tabStripRef = useRef<HTMLDivElement>(null);
+  const tabGroup = useId();
+  const reduced = useReducedMotionConfig();
+
+  const query = launcherQuery.trim().toLowerCase();
+  const tools = query ? LAUNCHER_TILES.filter(id => {
+    const label = TAB_META[id].label;
+    return [label, t(label), id, SEARCH_HINTS[id]].join(' ').toLowerCase().includes(query);
+  }) : [];
+  const launch = (id: InspectorTabId) => {
+    setLauncherQuery('');
+    onOpenTab(id === 'workflow' ? 'workflowLibrary' : id);
+  };
+  const selectFile = (path: string) => {
+    setInitialFile({ conversation: live?.selected, path });
+    launch('files');
+  };
 
   const filteredFiles = useMemo(() => {
     const q = launcherQuery.trim().toLowerCase();
     if (!q) return [];
     return files.filter((f) => f.path.toLowerCase().includes(q));
   }, [files, launcherQuery]);
-
-  // Reveal the active tab only when it actually changes, not on every render
-  useEffect(() => {
-    const strip = tabStripRef.current;
-    const el = strip?.querySelector<HTMLElement>('[data-active-tab="true"]');
-    el?.scrollIntoView({
-      inline: 'nearest',
-      block: 'nearest',
-      behavior: 'smooth',
-    });
-  }, [activeTab, tabs.length]);
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (maximized) return;
@@ -225,15 +241,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         <motion.aside
           key="roppo-right-workbench"
           id="workspace-right-inspector"
-          initial={maximized ? { opacity: 0 } : { width: 0, opacity: 0 }}
+          initial={maximized || reduced ? { opacity: 0 } : { width: 0, opacity: 0 }}
           animate={
             maximized
               ? { width: '100%', opacity: 1 }
               : { width, opacity: 1 }
           }
-          exit={maximized ? { opacity: 0 } : { width: 0, opacity: 0 }}
+          exit={maximized || reduced ? { opacity: 0 } : { width: 0, opacity: 0 }}
           transition={
-            resizing
+            resizing || reduced
               ? { duration: 0 }
               : { type: 'spring', stiffness: 420, damping: 36, mass: 0.85 }
           }
@@ -251,12 +267,20 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           }}
         >
           {/* Left-Edge Draggable Resize Handle (disabled when maximized) */}
-          {!maximized && (
+          {!maximized && onToggleMaximize && (
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="拖动调整右侧栏宽度"
-              title="拖动调整宽度，双击恢复默认"
+              aria-label={t('拖动调整右侧栏宽度')}
+              title={t('拖动调整宽度，双击恢复默认')}
+              tabIndex={0} aria-valuemin={MIN_WIDTH} aria-valuemax={Math.max(MAX_WIDTH, width)} aria-valuenow={Math.round(width)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') onResetWidth();
+                else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+                  onWidthChange(Math.min(Math.max(width, MAX_WIDTH), Math.max(MIN_WIDTH, width + (e.key === 'ArrowLeft' ? 20 : -20))));
+                else return;
+                e.preventDefault();
+              }}
               onPointerDown={startResize}
               onDoubleClick={onResetWidth}
               onMouseEnter={() => setHandleHover(true)}
@@ -298,154 +322,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               overflow: 'hidden',
             }}
           >
-            {/* Pure Roppo Pill Multi-Tab Strip (NO 小 Roppo tab here!) */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: reserveLeftToggle ? '10px 46px 8px 46px' : '10px 46px 8px 12px',
-                gap: 6,
-                borderBottom: '1px solid rgba(0, 0, 0, 0.045)',
-              }}
-            >
-              <div
-                ref={tabStripRef}
-                className="clean-scroll"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  overflowX: 'auto',
-                  flex: 1,
-                  minWidth: 0,
-                }}
-              >
-                {tabs.map((tabId) => {
-                  const meta = TAB_META[tabId];
-                  const Icon = meta.Icon;
-                  const active = activeTab === tabId;
-                  return (
-                    <div
-                      key={tabId}
-                      data-active-tab={active ? 'true' : undefined}
-                      onClick={() => onSelectTab(tabId)}
-                      style={{
-                        position: 'relative',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4.5,
-                        height: 28,
-                        padding: tabs.length > 1 ? '0 7px 0 10px' : '0 11px',
-                        borderRadius: 999,
-                        color: active ? 'var(--workspace-control-ink, #18181B)' : 'var(--workspace-subtle, #7A7A84)',
-                        fontSize: 12,
-                        fontWeight: active ? 600 : 500,
-                        flexShrink: 0,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="roppo-right-active-tab"
-                          transition={{
-                            type: 'spring',
-                            stiffness: 480,
-                            damping: 34,
-                          }}
-                          style={{
-                            position: 'absolute',
-                            inset: 0,
-                            borderRadius: 999,
-                            background: 'var(--workspace-control-hover, #EFEFF1)',
-                            zIndex: 0,
-                          }}
-                        />
-                      )}
-                      <Icon
-                        size={12.5}
-                        color={active ? 'var(--workspace-control-ink, #18181B)' : 'var(--workspace-subtle, #8E8E95)'}
-                        style={{ position: 'relative', zIndex: 1 }}
-                      />
-                      <span style={{ position: 'relative', zIndex: 1 }}>
-                        {t(meta.label)}
-                      </span>
-                      {tabs.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onCloseTab(tabId);
-                          }}
-                          style={{
-                            position: 'relative',
-                            zIndex: 1,
-                            width: 15,
-                            height: 15,
-                            borderRadius: 999,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            color: 'var(--workspace-subtle, #9A9AA3)',
-                          }}
-                        >
-                          <X size={11} />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+            <InspectorTabs prefix={tabGroup} labels={TAB_META} tabs={tabs} selected={activeTab}
+              onActivate={onSelectTab} onClose={onCloseTab} onNew={() => onOpenTab('home')}
+              maximized={maximized} reserveLeft={reserveLeftToggle} onMaximize={onToggleMaximize} />
 
-                <motion.button
-                  type="button"
-                  whileHover={{ backgroundColor: 'var(--workspace-control-hover, #EFEFF1)', color: 'var(--workspace-control-ink, #18181B)' }}
-                  whileTap={{ scale: 0.9 }}
-                  onClick={() => onOpenTab('home')}
-                  title="打开新标签页"
-                  style={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: 999,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: 'var(--workspace-subtle, #7A7A84)',
-                    flexShrink: 0,
-                  }}
-                >
-                  <Plus size={14} />
-                </motion.button>
-              </div>
-
-              {onToggleMaximize && <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-                <motion.button
-                  type="button"
-                  whileHover={{ backgroundColor: 'var(--workspace-control-hover, #F3F3F5)', color: 'var(--workspace-control-ink, #18181B)' }}
-                  whileTap={{ scale: 0.92 }}
-                  onClick={onToggleMaximize}
-                  title={maximized ? '退出全屏并恢复对话' : '放大占据整个 Chat 页'}
-                  style={{
-                    width: 27,
-                    height: 27,
-                    borderRadius: 999,
-                    background: maximized ? 'var(--workspace-control-hover, #EFEFF2)' : 'transparent',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: maximized ? 'var(--workspace-control-ink, #18181B)' : 'var(--workspace-subtle, #6E6E76)',
-                  }}
-                >
-                  {maximized ? (
-                    <Minimize2 size={13.5} />
-                  ) : (
-                    <Maximize2 size={13.5} />
-                  )}
-                </motion.button>
-              </div>}
-            </div>
-
-            {/* Active Tab Body */}
-            <div
+            <div role="tabpanel" id={tabGroup + '-panel'} aria-labelledby={tabGroup + '-' + activeTab} tabIndex={0}
               className="clean-scroll"
               style={{
                 flex: 1,
@@ -453,7 +334,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 padding: activeTab === 'workflow' ? 0 : activeTab === 'home' ? '20px 18px 24px' : '14px 16px 24px',
               }}
             >
-              {/* Initial Page: Branch Search + 8 Tool Cards + Recent Changes (Pure Roppo Style) */}
               {workflowCanvas && <div hidden={activeTab !== 'workflow'} style={{ height: '100%' }}>
                 {workflowCanvas}
               </div>}
@@ -485,13 +365,23 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     <input
                       value={launcherQuery}
                       onChange={(e) => setLauncherQuery(e.target.value)}
-                      placeholder={t('搜索工作区文件，或点击下方工具卡片打开...')}
-                      style={{ flex: 1, fontSize: 12.5, color: 'var(--workspace-control-ink, #18181B)' }}
+                      onKeyDown={e => {
+                        if (e.nativeEvent.isComposing) return;
+                        if (e.key === 'Escape' && launcherQuery) {
+                          e.preventDefault();
+                          setLauncherQuery('');
+                        }
+                        if (e.key !== 'Enter' || !query || e.repeat) return;
+                        if (tools.length) launch(tools[0]);
+                        else if (filteredFiles.length) selectFile(filteredFiles[0].path);
+                      }}
+                      placeholder={t('搜索工具或工作区文件')} aria-label={t('搜索工具或工作区文件')}
+                      style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: 'var(--workspace-control-ink, #18181B)' }}
                     />
                     {launcherQuery && (
                       <button
                         type="button"
-                        onClick={() => setLauncherQuery('')}
+                        title={t('清除搜索')} onClick={() => setLauncherQuery('')}
                         style={{ color: 'var(--workspace-subtle, #8E8E95)', display: 'inline-flex' }}
                       >
                         <X size={13} />
@@ -501,12 +391,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
                   {launcherQuery.trim() ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {tools.map(id => {
+                        const { label, Icon } = TAB_META[id];
+                        return <button type="button" key={id} className="inspector-match" onClick={() => launch(id)}>
+                          <Icon size={15} aria-hidden /><span>{t(label)}</span><ChevronRight size={13} aria-hidden />
+                        </button>;
+                      })}
                       {filteredFiles.length > 0 ? (
                         filteredFiles.map((f) => (
                           <button
                             key={f.path}
                             type="button"
-                            onClick={() => { setInitialFile(f.path); onOpenTab('files'); }}
+                            onClick={() => selectFile(f.path)}
                             style={{
                               padding: '9px 12px',
                               borderRadius: 13,
@@ -519,16 +415,16 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                               color: 'var(--workspace-control-ink, #18181B)',
                             }}
                           >
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, textAlign: 'left', overflowWrap: 'anywhere' }}>
                               <FileCode2 size={14} color="var(--workspace-subtle, #52525B)" />
                               {f.path}
                             </span>
                             <ChevronRight size={13} color="var(--workspace-subtle, #A1A1AA)" />
                           </button>
                         ))
-                      ) : (
-                        <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--workspace-subtle, #8E8E95)' }}>
-                          {index.problem || '未找到匹配文件'}
+                      ) : tools.length && !index.problem ? null : (
+                        <div role="status" style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--workspace-subtle, #8E8E95)' }}>
+                          {index.problem || (index.loading ? t('正在加载…') : t('未找到匹配的工具或文件'))}
                         </div>
                       )}
                     </div>
@@ -538,8 +434,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         style={{
                           display: 'grid',
                           gridTemplateColumns: maximized
-                            ? 'repeat(4, minmax(0, 1fr))'
-                            : 'repeat(3, minmax(0, 1fr))',
+                            ? 'repeat(3, minmax(0, 1fr))'
+                            : 'repeat(' + (width < 326 ? 2 : 3) + ', minmax(0, 1fr))',
                           gap: 10,
                         }}
                       >
@@ -550,15 +446,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                               key={tileId}
                               type="button"
                               whileHover={{
-                                y: -1.5,
+                                y: reduced ? 0 : -1.5,
                                 borderColor: 'var(--workspace-border-strong, #DCDCE4)',
                                 boxShadow: '0 6px 18px rgba(0, 0, 0, 0.045)',
                               }}
-                              whileTap={{ scale: 0.965 }}
+                              whileTap={reduced ? undefined : { scale: 0.965 }}
                               transition={ROPPO_SPRING_SNAPPY}
-                              onClick={() => onOpenTab(tileId === 'workflow' ? 'workflowLibrary' : tileId)}
+                              onClick={() => launch(tileId)}
                               style={{
-                                padding: '13px 11px 12px',
+                                padding: '13px 11px 12px', overflowWrap: 'anywhere', minWidth: 0,
                                 borderRadius: 16,
                                 background: 'var(--workspace-control, #FFFFFF)',
                                 border: '1px solid var(--workspace-border, #EFEFF2)',
@@ -635,7 +531,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 <RoppoFileManagerView
                   key={live?.selected}
                   wide={isWide}
-                  initialFile={initialFile}
+                  initialFile={initialFile?.conversation === live?.selected ? initialFile?.path : undefined}
                   onInsertReference={onInsertReference}
                 />
               )}
