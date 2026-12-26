@@ -19,6 +19,7 @@ import {
   GitCompareArrows,
   GitFork,
   Globe,
+  MonitorSmartphone,
   Plus,
   Search,
   TerminalSquare,
@@ -55,9 +56,11 @@ export type InspectorTabId =
   | 'commits'
   | 'workflowLibrary'
   | 'workflow'
-  | 'branches';
+  | 'branches'
+  | 'station';
 
 interface RightInspectorProps {
+  station?: React.ReactNode;
   workflowLibrary: React.ReactNode;
   workflowCanvas: React.ReactNode;
   open: boolean;
@@ -94,6 +97,7 @@ const TAB_META: Record<InspectorTabId, { label: string; Icon: LucideIcon }> = {
   branches: { label: '协作时间线', Icon: Workflow },
   workflowLibrary: { label: '工作流列表', Icon: Workflow },
   workflow: { label: '工作流画布', Icon: Workflow },
+  station: { label: '远程 Roppo', Icon: MonitorSmartphone },
 };
 
 const LAUNCHER_TILES: InspectorTabId[] = [
@@ -106,6 +110,7 @@ const LAUNCHER_TILES: InspectorTabId[] = [
   'commits',
   'workflow',
   'branches',
+  'station',
 ];
 
 const MAX_WIDTH = 680;
@@ -125,6 +130,7 @@ const SEARCH_HINTS: Record<string, string> = {
 export const RightInspector: React.FC<RightInspectorProps> = ({
   workflowLibrary,
   workflowCanvas,
+  station,
   open,
   width,
   onWidthChange,
@@ -336,9 +342,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               style={{
                 flex: 1,
                 overflowY: 'auto',
-                padding: activeTab === 'workflow' ? 0 : activeTab === 'home' ? '20px 18px 24px' : '14px 16px 24px',
+                padding: activeTab === 'workflow' || activeTab === 'station' ? 0 : activeTab === 'home' ? '20px 18px 24px' : '14px 16px 24px',
               }}
             >
+              {station && <div hidden={activeTab !== 'station'} style={{ height: '100%' }}>{station}</div>}
               {workflowCanvas && <div hidden={activeTab !== 'workflow'} style={{ height: '100%' }}>
                 {workflowCanvas}
               </div>}
@@ -468,6 +475,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                                 alignItems: 'flex-start',
                                 gap: 10,
                                 textAlign: 'left',
+                                ...(tileId === 'station' && {
+                                  gridColumn: '1 / -1', flexDirection: 'row', alignItems: 'center', paddingBlock: 9,
+                                }),
                               }}
                             >
                               <span
@@ -487,6 +497,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                               <span style={{ fontSize: 12.2, fontWeight: 550, color: 'var(--workspace-control-ink, #1C1C20)' }}>
                                 {t(label)}
                               </span>
+                              {tileId === 'station' && <ChevronRight size={15} style={{ marginLeft: 'auto', color: 'var(--text-secondary)' }} />}
                             </motion.button>
                           );
                         })}

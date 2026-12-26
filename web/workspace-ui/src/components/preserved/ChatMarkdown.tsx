@@ -61,18 +61,20 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   files,
   openReference,
   reviewLinks,
+  inertReferences,
 }: {
   text: string;
   files?: Attachments;
   openReference?: OpenWorkspaceReference;
   reviewLinks?: boolean;
+  inertReferences?: boolean;
 }) {
   return (
     <div className="roppo-markdown">
       <Markdown
         remarkPlugins={[remarkGfm, remarkMath, remarkDisplayMath]}
         rehypePlugins={[[rehypeKatex, { trust: false, strict: 'ignore', maxExpand: 1000 }]]}
-        urlTransform={(url, key) => markdownUrl(url, key, files)}
+        urlTransform={(url, key) => inertReferences ? '' : markdownUrl(url, key, files)}
         components={{
           a: ({ href, children }) => (
             <InlineLink href={href} openReference={openReference} reviewLinks={reviewLinks}>{children}</InlineLink>

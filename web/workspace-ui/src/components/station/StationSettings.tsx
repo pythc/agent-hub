@@ -1,0 +1,247 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowRight, ChevronRight, Laptop, MonitorSmartphone, RefreshCw, Share2 } from 'lucide-react';
+import { DeviceSettings, type DeviceEditorHeader } from '../../../../shared/device-settings';
+import { useInterfacePreferences } from '../../live/interfacePreferences';
+import { useUiText } from '../../live/interfaceText';
+import { peerChatName, peerMarker, peerState, peerStates, type PeerDevice, type PeerGrant, type PeerInventory } from '../../live/station';
+import { actOnPeer, readPeers, usePeerAction, usePeerRead, usePeerTime } from '../../live/useStation';
+import { ConnectStation, GrantConversation } from './PairForms';
+import { CopyInvitation, DevicesGlyph, PeerProblem, PermissionSummary, ReceiptHistory, useStationDate, Verification } from './StationParts';
+
+type Page = { kind: 'home' | 'invite' | 'connect' }
+  | { kind: 'grant'; id: string; invitation?: string }
+  | { kind: 'peer'; id: string };
+type DevicesProps = { onSafety: () => void; onEditorHeader: (header?: DeviceEditorHeader) => void; onOpen?: (id: string) => void };
+
+// Keep both settings flows at the existing device editor level, never in a nested dialog.
+export function StationSettings({ onEditorHeader, onOpen, onSafety }: DevicesProps) {
+  const { language } = useInterfacePreferences();
+  const [ssh, setSsh] = useState<DeviceEditorHeader>();
+  const [page, setPage] = useState<Page>({ kind: 'home' });
+  const editing = page.kind !== 'home';
+  useLayoutEffect(() => {
+    if (!editing) onEditorHeader(ssh);
+    return () => { if (!editing) onEditorHeader(); };
+  }, [editing, onEditorHeader, ssh]);
+  return <>
+    {!ssh && <Peers {...{ onEditorHeader, onOpen, onSafety, page, setPage }} />}
+    {!editing && <DeviceSettings embedded onEditorHeader={setSsh} L={(en, zh) => language === 'en' ? en : zh} />}
+  </>;
+}
+
+function Peers({ page, setPage, onEditorHeader, onOpen, onSafety }: DevicesProps & { page: Page; setPage: (page: Page) => void }) {
+  const t = useUiText();
+  const node = useRef<HTMLElement>(null);
+  const previous = useRef<Page['kind']>('home');
+  const action = usePeerAction();
+  const home = page.kind === 'home';
+  const inventory = usePeerRead('inventory', readPeers, view =>
+    (home || page.kind === 'grant') && view.grants.some(grant => grant.state === 'invited' || grant.state === 'pending')
+      ? 2800 : undefined);
+  const { value: view, reload } = inventory;
+  const title = page.kind === 'home' ? '' : t({
+    invite: '共享本机会话', connect: '连接远程 Roppo', grant: '本机授权', peer: '远程设备',
+  }[page.kind]);
+  const clear = action.clear;
+  const back = useCallback(() => {
+    clear();
+    setPage({ kind: 'home' });
+    reload();
+  }, [clear, reload, setPage]);
+  useLayoutEffect(() => {
+    if (home) return;
+    onEditorHeader({ title, busy: !!action.busy, back });
+    return () => onEditorHeader();
+  }, [title, back, action.busy, home, onEditorHeader]);
+  useLayoutEffect(() => {
+    const pane = node.current;
+    const scroller = pane?.closest('.settings-scroll');
+    if (scroller) scroller.scrollTop = 0;
+    if (!home) pane?.focus({ preventScroll: true });
+    else if (previous.current !== 'home') {
+      const grant = previous.current === 'grant' || previous.current === 'invite';
+      pane?.querySelectorAll<HTMLButtonElement>('.station-links button')[grant ? 1 : 0]?.focus({ preventScroll: true });
+    }
+    previous.current = page.kind;
+  }, [page.kind, home]);
+  const grant = page.kind === 'grant' ? view?.grants.find(item => item.id === page.id) : undefined;
+  const peer = page.kind === 'peer' ? view?.peers.find(item => item.id === page.id) : undefined;
+  const missing = (page.kind === 'grant' && !grant) || (page.kind === 'peer' && !peer);
+  useLayoutEffect(() => {
+    if (page.kind === 'grant' && page.invitation && grant && grant.state !== 'invited')
+      setPage({ kind: 'grant', id: page.id });
+  }, [grant, page, setPage]);
+
+  return <div className="device-embedded">
+    <article ref={node} tabIndex={-1} className="device-settings station-settings" data-editing={!home || undefined}>
+      {home && <div className="device-heading">
+        <h3>{t('Roppo 互联')}</h3>
+        <button type="button" className="station-reload" aria-label={t('刷新配对状态')} disabled={inventory.loading} onClick={reload}>
+          <RefreshCw size={14} className={inventory.loading ? 'station-spin' : undefined} />
+        </button>
+      </div>}
+      <PeerProblem code={inventory.problem} retry={reload} />
+      {!view && inventory.loading && <p className="device-note" role="status">{t('正在读取设备…')}</p>}
+      {view && <>
+        {!view.network && <>
+          <PeerProblem code="peer_network_disabled" />
+          {home && <button type="button" className="station-safety" onClick={onSafety}>{t('打开安全与边界')}</button>}
+        </>}
+        {missing && (inventory.loading
+          ? <p className="device-note" role="status">{t('正在读取设备…')}</p>
+          : <PeerProblem code="peer_unavailable" retry={reload} />)}
+        {home && <StationList {...{ view, setPage, onOpen }} />}
+        {page.kind === 'invite' && <GrantConversation view={view} action={action} cancel={back} done={(item, invitation) => {
+          setPage({ kind: 'grant', id: item.id, invitation });
+          reload();
+        }} />}
+        {page.kind === 'connect' && <ConnectStation view={view} action={action} cancel={back} reload={reload} done={item => {
+          setPage({ kind: 'peer', id: item.id });
+          reload();
+        }} />}
+        {page.kind === 'grant' && grant && <StationAccess key={grant.id} entry={grant} invitation={page.invitation}
+          {...{ view, action, back, reload }} />}
+        {peer && <StationAccess key={peer.id} entry={peer} {...{ view, action, back, reload, onOpen }} />}
+      </>}
+    </article>
+  </div>;
+}
+
+function StationList({ view, onOpen, setPage }: {
+  view: PeerInventory; setPage: (page: Page) => void; onOpen?: (id: string) => void;
+}) {
+  const t = useUiText();
+  const date = useStationDate();
+  const now = usePeerTime(2000);
+  const active = (entry: PeerGrant) => ['active', 'invited', 'pending'].includes(peerState(entry, now));
+  const entries = [...view.grants.filter(active), ...view.peers].sort((a, b) =>
+    Number(b.state === 'pending') - Number(a.state === 'pending') || b.expiresAt - a.expiresAt);
+  const ended = view.grants.filter(entry => !active(entry));
+  function renderEntry(entry: PeerDevice | PeerGrant) {
+    const grant = 'conversations' in entry;
+    const state = peerState(entry, now);
+    const name = grant ? entry.controller || entry.name : entry.name;
+    const needsSync = !grant && state === 'pending' && now >= entry.connectBy;
+    const deadline = (state === 'pending' && !needsSync) || state === 'invited' ? entry.connectBy : entry.expiresAt;
+    const status = needsSync ? '待同步' : !grant && entry.issue && state === 'active' ? '上次连接失败' : peerStates[state];
+    const marker = peerMarker(grant ? entry.controllerFingerprint ?? entry.fingerprint : entry.fingerprint);
+    return <li key={(grant ? 'in:' : 'out:') + entry.id}>
+      <button type="button" onClick={() => setPage({ kind: grant ? 'grant' : 'peer', id: entry.id })}>
+        <Laptop size={17} /><span><bdi>{name}</bdi>
+          <small>{grant ? t('访问本机') : t('远程设备')} · <code>{marker}</code> · {date(deadline)}</small>
+        </span>
+        <span data-state={state}>{t(status)}</span><ChevronRight size={15} />
+      </button>
+      {!grant && state === 'active' && onOpen && <button type="button" className="station-open" disabled={!view.network}
+        onClick={() => onOpen(entry.id)}>{t('打开')}<ArrowRight size={13} /></button>}
+    </li>;
+  }
+  return <>
+    <div className="station-links station-enter">
+      <button type="button" disabled={!view.network} onClick={() => setPage({ kind: 'connect' })}>
+        <MonitorSmartphone size={17} /><span>{t('连接远程 Roppo')}<small>{t('使用另一台电脑生成的配对码')}</small></span>
+        <ChevronRight size={15} />
+      </button>
+      <button type="button" disabled={!view.network} onClick={() => setPage({ kind: 'invite' })}>
+        <Share2 size={16} /><span>{t('共享本机会话')}<small>{t('选择会话和权限，生成一次性配对码')}</small></span>
+        <ChevronRight size={15} />
+      </button>
+    </div>
+    {!!entries.length && <ul className="station-links station-pairs">{entries.map(renderEntry)}</ul>}
+    {!!ended.length && <details className="station-history station-archive">
+      <summary>{t('过去的授权')} · {ended.length}</summary>
+      <ul className="station-links station-pairs">{ended.map(renderEntry)}</ul>
+    </details>}
+  </>;
+}
+
+type AccessProps = {
+  entry: PeerDevice | PeerGrant; view: PeerInventory; invitation?: string; action: ReturnType<typeof usePeerAction>;
+  back: () => void; reload: () => void; onOpen?: (id: string) => void;
+};
+
+function StationAccess({ entry, view, invitation, action, back, reload, onOpen }: AccessProps) {
+  const t = useUiText();
+  const date = useStationDate();
+  const [confirm, setConfirm] = useState(false);
+  const now = usePeerTime(1000);
+  const incoming = 'conversations' in entry;
+  // Pending invitations only contact the other host when the operator explicitly opens this pairing.
+  const request = usePeerRead(!incoming && view.network && peerState(entry, now) === 'pending' ? entry.id : undefined,
+    signal => actOnPeer({ action: 'refresh', id: entry.id }, signal),
+    snapshot => peerState(snapshot.peer, Date.now()) === 'pending' ? 3400 : undefined);
+  useLayoutEffect(() => {
+    if (request.value && request.value.peer.state !== entry.state) reload();
+  }, [request.value, entry.state, reload]);
+  const value = request.value?.peer ?? entry;
+  const state = peerState(value, now);
+  const pending = state === 'pending';
+  const checking = !incoming && pending && (now >= value.connectBy || !value.verification);
+  const active = state === 'active';
+  const invited = state === 'invited';
+  const name = incoming ? entry.controller ?? entry.name : entry.name;
+  const chats = incoming ? view.conversations.filter(chat => entry.conversations.includes(chat.id)) : request.value?.conversations;
+  const disabled = !!action.busy;
+  const routeLabel = incoming ? undefined : 'localPort' in entry.route ? t('本机端口') + ' ' + entry.route.localPort
+    : 'SSH · ' + (view.devices.find(device => 'deviceId' in entry.route && device.id === entry.route.deviceId)?.label || entry.route.deviceId);
+  function decide(accept: boolean) {
+    if (incoming && value.verification && pending && (!accept || view.network)) {
+      void action.run({ action: 'decide', id: entry.id, verification: value.verification, accept }, () => reload());
+    }
+  }
+  return <div className="device-editor">
+    <div className="station-pair-state station-enter" key={state}>
+      <DevicesGlyph ready={active} />
+      <h3><bdi>{name}</bdi> · <span data-state={state} role="status">{t(checking ? '待同步' : peerStates[state])}</span></h3>
+      {checking && !request.problem && <p role="status">{t('正在核对远端授权状态…')}</p>}
+      {((pending && !checking) || invited) && <p className="device-note">
+        {t('请在 {time} 前完成配对').replace('{time}', date(value.connectBy))}
+      </p>}
+      {invited && <p>{t('在另一台电脑的「设置 → 设备连接」中选择「连接远程 Roppo」。')}</p>}
+      {invited && invitation && <>
+        <div className="station-copy"><CopyInvitation value={invitation} /></div>
+        <p className="device-note">{t('配对码仅在本页显示，请勿发到聊天中。')}</p>
+      </>}
+      {invited && !invitation && <p>{t('配对码无法再次查看。需要新配对码时，请先撤销本次邀请。')}</p>}
+      {pending && !checking && value.verification && <Verification code={value.verification} />}
+      {pending && !checking && <p>{incoming
+        ? t('只在你发起了这次连接且两端数字一致时允许配对。')
+        : t('请在另一台电脑上核对数字并允许配对。')}</p>}
+      {pending && incoming && <div className="station-copy">
+        <button type="button" disabled={disabled} onClick={() => decide(false)}>{t('拒绝配对')}</button>
+        <button type="button" className="device-primary" disabled={!view.network || disabled || !value.verification}
+          onClick={() => decide(true)}>{t('数字一致，允许配对')}</button>
+      </div>}
+      {active && !incoming && onOpen && <button type="button" className="device-primary" disabled={!view.network || disabled}
+        onClick={() => onOpen(entry.id)}>{t('打开远程会话')}<ArrowRight size={15} /></button>}
+      {!incoming && <PeerProblem code={request.problem} retry={request.reload} />}
+    </div>
+    <section className="device-section">
+      <h3>{t('授权范围')}</h3>
+      <PermissionSummary offer={value} agent={'agent' in value ? value.agent : undefined} />
+      {incoming && !!chats?.length && <ul className="station-scope-chats">{chats.map(chat =>
+        <li key={chat.id}><bdi>{peerChatName(chat)}</bdi><code>{chat.id.slice(0, 6)}</code></li>)}</ul>}
+      <p className="device-note">{t('如需更改权限，请重新配对。')}</p>
+      {routeLabel && <p className="device-note">{t('连接方式')} <bdi>{routeLabel}</bdi></p>}
+      <p className="device-note">{t(incoming && !entry.controllerFingerprint ? '本机指纹' : '对方指纹')} <bdi>
+        {incoming ? entry.controllerFingerprint ?? entry.fingerprint : entry.fingerprint}</bdi></p>
+      {entry.lastSeen && <p className="device-note">{t('上次联系')} {date(entry.lastSeen)}</p>}
+    </section>
+    <ReceiptHistory receipts={(incoming ? view.received : view.receipts).filter(row => row.id === entry.id)} chats={chats} />
+    <div className="device-actions station-actions">
+      <PeerProblem code={action.problem} />
+      {confirm && <p className="station-notice station-enter" role="status">{incoming
+        ? t('撤销后对方无法再访问。已启动的任务可能继续运行。')
+        : t('本机会移除连接。请在另一台电脑上撤销授权。已启动的任务可能继续运行。')}</p>}
+      {incoming && !active && !invited && !pending ? <span /> : !confirm
+        ? <button type="button" className="device-danger" disabled={disabled} onClick={() => setConfirm(true)}>
+          {t(incoming ? '撤销授权' : '移除连接')}</button>
+        : <button type="button" className="device-danger" disabled={disabled} onClick={() => {
+          if (incoming) void action.run({ action: 'revoke', id: entry.id }, back);
+          else void action.run({ action: 'forget', id: entry.id }, back);
+        }}>{t(incoming ? '确认撤销' : '确认移除')}</button>}
+      <button type="button" disabled={disabled} onClick={() => confirm ? setConfirm(false) : back}>
+        {t(confirm ? '取消' : '返回设备列表')}</button>
+    </div>
+  </div>;
+}

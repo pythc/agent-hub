@@ -4,10 +4,12 @@ import { traceText } from './trace-text';
 import { diffText } from './diff-text';
 import { compareText } from './compare-text';
 import { checkpointText } from './checkpoints-text';
+import { stationEnglish } from './station-text';
 import { useInterfacePreferences } from './interfacePreferences';
 
 // Translate static interface labels only. Model IDs, server messages and user data remain verbatim.
 const english: Record<string, string> = {
+  ...stationEnglish,
   ...checkpointText,
   ...tasksText,
   ...evidenceUiEnglish,

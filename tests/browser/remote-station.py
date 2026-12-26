@@ -1,0 +1,279 @@
+"""Two real loopback Roppo hosts, independent accounts, signed approvals and a fixture model.
+
+Build the workspace UI first. Run with Python Playwright and optional CHROME_PATH
+and CHAT_SCREENSHOTS. Never takes a host address, password or invitation as input.
+"""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+API = '/api/settings/roppo-peers'
+
+
+@contextmanager
+def host(root):
+    home, temp = root / 'home', root / 'tmp'
+    home.mkdir(parents=True, mode=0o700)
+    temp.mkdir(mode=0o700)
+    env = dict(PATH=os.environ['PATH'], LANG='en_US.UTF-8', CI='true', HOME=str(home), TMPDIR=str(temp))
+    run = root / 'run'
+    process = subprocess.Popen(
+        ['node', '--import', 'tsx', 'tests/fixtures/workbench-review.ts', '--peers', str(run)],
+        cwd=ROOT, env=env, stdout=subprocess.DEVNULL,
+    )
+    try:
+        started = time.monotonic()
+        info = run / 'fixture.json'
+        while not info.exists():
+            if process.poll() is not None:
+                raise RuntimeError('Workbench host exited before setup')
+            if time.monotonic() - started > 100:
+                raise RuntimeError('Timed out waiting for workbench host')
+            time.sleep(.1)
+        fixture = json.loads(info.read_text())
+        assert urlsplit(fixture['url']).hostname == '127.0.0.1'
+        yield fixture
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+def capture(page, name):
+    if 'CHAT_SCREENSHOTS' not in os.environ:
+        return
+    folder = Path(os.environ['CHAT_SCREENSHOTS'])
+    folder.mkdir(exist_ok=True, parents=True, mode=0o700)
+    page.evaluate("() => Promise.allSettled(document.getAnimations().filter(a => "
+                  "a.effect.getTiming().iterations !== Infinity).map(a => a.finished))")
+    page.screenshot(path=folder / (name + '.png'),
+                    mask=[page.locator('.station-verify strong, .station-invitation, input[type=password]')])
+
+
+def button(page, name):
+    return page.get_by_role('button', name=name, exact=True)
+
+
+def devices(page, mobile=False):
+    if mobile:
+        page.locator('button.sidebar-edge-toggle[data-side="left"]').click()
+    page.locator('button[title="通用设置"]').click()
+    page.locator('.settings-nav button').filter(has_text='设备连接').click()
+    page.locator('.station-links button').first.wait_for()
+
+
+class Station:
+    def __init__(self, browser, fixture, mobile):
+        self.fixture = fixture
+        self.calls = []
+        self.dropped = False
+        self.pair_dropped = False
+        self.external = False
+        self.errors = []
+        self.context = browser.new_context(
+            viewport={'width': 390 if mobile else 1440, 'height': 844 if mobile else 940},
+            color_scheme='dark' if mobile else 'light', is_mobile=mobile, has_touch=mobile,
+            reduced_motion='reduce' if mobile else 'no-preference',
+        )
+        name, value = fixture['cookie'].split('=', 1)
+        self.context.add_cookies([dict(name=name, value=value, url=fixture['url'])])
+        page = self.page = self.context.new_page()
+        page.set_default_timeout(14000)
+        page.on('pageerror', lambda err: self.errors.append(type(err).__name__))
+        page.route('**/*', self.route)
+        page.goto(fixture['url'] + '/chat#conversation/' + fixture['direct'])
+        assert not self.calls
+        devices(page, mobile)
+        assert self.calls and set(self.calls) == {'inventory'}
+
+    def route(self, route):
+        req = route.request
+        if not req.url.startswith(self.fixture['url'] + '/'):
+            self.external = True
+            return route.abort()
+        if urlsplit(req.url).path == API:
+            action = 'inventory' if req.method == 'GET' else req.post_data_json['action']
+            self.calls.append(action)
+            if action == 'pair' and self.calls.count('pair') == 2:
+                response = route.fetch()
+                self.pair_dropped = response.status == 200 and response.json()['state'] == 'pending'
+                return route.abort('failed')
+            if action == 'send' and not self.dropped:
+                # Discard a *real accepted* response. The only permissible retry is receipt lookup.
+                response = route.fetch()
+                self.dropped = response.status == 200 and response.json()['state'] == 'accepted'
+                return route.abort('failed')
+        route.continue_()
+
+    def assert_private(self, value):
+        persisted = self.page.evaluate("""needle => [location.href, JSON.stringify(localStorage),
+            JSON.stringify(sessionStorage)].some(source => source.includes(needle))""", value)
+        assert not persisted, 'A remote secret or message was persisted in the browser'
+
+
+def pair(target, operator, read_only=False):
+    b, a = target.page, operator.page
+    pick = b.locator('.station-links button').filter(has_text='共享本机会话')
+    pick.click()
+    b.locator('.station-settings .device-field input').first.fill('工作室主机')
+    for session in (['direct'] if read_only else ['direct', 'approval']):
+        b.locator('.station-chats label').filter(has_text=target.fixture[session][:6]).click()
+    assert b.locator('.station-settings input[role=switch]:checked').count() == 0
+    if read_only:
+        b.get_by_role('switch', name='查看历史消息').click()
+    else:
+        b.get_by_role('switch', name='发送消息').click()
+        expect(b.locator('.station-notice')).to_contain_text('请先备份')
+        for label in ('访问工作区文件', '停止任务', '允许对方助理访问'):
+            b.get_by_role('switch', name=label).click()
+        capture(b, 'station-permissions')
+    button(b, '生成配对码').click()
+    button(b, '手动复制').click()
+    invitation = b.locator('.station-invitation').input_value()
+    assert invitation
+    target.assert_private(invitation)
+    button(b, '隐藏配对码').click()
+    a.locator('.station-links button').filter(has_text='连接远程 Roppo').click()
+    code = a.locator('.station-settings input[type=password]')
+    code.wait_for()
+    try:
+        code.fill(invitation)
+    except Exception:
+        raise RuntimeError('Could not fill invitation') from None
+    contacts = operator.calls.count('pair')
+    button(a, '查看授权').click()
+    expect(a.locator('.station-settings .station-facts')).to_contain_text('含历史消息' if read_only else '仅新消息')
+    a.locator('.station-settings .device-field input').first.fill('外出笔记本')
+    a.locator('input[placeholder="1024 – 65535"]').fill(str(urlsplit(target.fixture['url']).port))
+    if not read_only:
+        expect(a.get_by_role('switch', name='允许本机助理访问')).not_to_be_checked()
+        capture(a, 'station-preview')
+    assert operator.calls.count('pair') == contacts
+    assert b.locator('.station-verify').count() == 0
+    button(a, '请求配对').click()
+    if read_only:
+        button(a, '查看配对状态').click()
+        assert operator.pair_dropped
+    a.locator('.station-verify strong').wait_for()
+    b.locator('.station-verify strong').wait_for()
+    challenge = a.locator('.station-verify strong').inner_text()
+    assert re.fullmatch(r'\d{6}', challenge) and b.locator('.station-verify strong').inner_text() == challenge
+    assert not b.locator('.station-invitation').count()
+    assert not button(a, '打开远程会话').count()
+    operator.assert_private(invitation)
+    target.assert_private(invitation)
+    if not read_only:
+        capture(b, 'station-verify')
+    button(b, '数字一致，允许配对').click()
+    b.locator('.station-pair-state [data-state=active]').wait_for()
+    button(a, '打开远程会话').click()
+    expect(a.locator('.station .station-item')).to_have_count(1 if read_only else 2)
+    for excluded in ('history', 'edges'):
+        assert not a.locator('.station .station-item').filter(has_text=target.fixture[excluded][:6]).count()
+    a.locator('.station .station-item').filter(has_text=target.fixture['direct'][:6]).click()
+    a.locator('.station-transcript').wait_for()
+    a.locator('.station-identity').click()
+    expect(a.locator('.station-identity-info')).to_contain_text('外出笔记本')
+    expect(a.locator('.station-identity-info')).to_contain_text('工作室主机')
+    expect(a.locator('.station-identity-info')).not_to_contain_text('允许助理访问')
+    a.locator('.station-identity').click()
+
+
+def revoke(target, operator):
+    b, a = target.page, operator.page
+    button(b, '撤销授权').click()
+    button(b, '确认撤销').click()
+    b.locator('.station-links button').first.wait_for()
+    a.locator('.station-header button[aria-label=刷新]').click()
+    expect(a.locator('.station-problem')).to_contain_text('撤销')
+    assert not a.locator('.station-transcript, .station textarea').count()
+    a.locator('.station-header button[aria-label=管理设备]').click()
+    a.locator('.station-pairs button').filter(has_text='工作室主机').click()
+    button(a, '移除连接').click()
+    button(a, '确认移除').click()
+    a.locator('.station-links button').first.wait_for()
+    expect(a.locator('.station-pairs')).to_have_count(0)
+
+
+def exercise(target, operator):
+    pair(target, operator)
+    a = operator.page
+    expect(a.locator('.station-transcript')).to_contain_text('只显示配对后发起的任务')
+    assert not a.locator('.station-transcript article').count()
+    composer = a.locator('.station textarea')
+    send = button(a, '发送到远端')
+    composer.fill('x' * 12001)
+    expect(composer).to_have_attribute('aria-invalid', 'true')
+    expect(send).to_be_disabled()
+    text = '验证远程任务仅接收一次。'
+    composer.fill(text)
+    send.click()
+    button(a, '核对操作结果').wait_for()
+    assert operator.dropped
+    expect(send).to_be_disabled()
+    capture(a, 'station-receipt')
+    a.locator('.station-header button[aria-label=返回]').click()
+    a.locator('.station .station-item').filter(has_text=target.fixture['direct'][:6]).click()
+    expect(composer).to_have_value(text)
+    expect(send).to_be_disabled()
+    button(a, '核对操作结果').click()
+    expect(composer).to_have_value('')
+    expect(a.locator('.station-transcript')).to_contain_text('已收到本地演示消息。', timeout=22000)
+    expect(a.locator('.station-transcript article').filter(has_text=text)).to_have_count(1)
+    expect(a.locator('.station-sender')).to_have_text('远程操作员 · 外出笔记本')
+    expect(a.locator('.station-transcript')).not_to_contain_text('[Remote operator')
+    assert operator.calls.count('send') == operator.calls.count('receipt') == 1
+    operator.assert_private(text)
+    capture(a, 'station-thread')
+    a.locator('.station-header button[aria-label=返回]').click()
+    a.locator('.station .station-item').filter(has_text=target.fixture['approval'][:6]).click()
+    expect(a.locator('.station-attention')).to_contain_text('请在该设备上处理')
+    composer.fill('等待本机处理')
+    expect(send).to_be_disabled()
+    button(a, '停止任务').click()
+    capture(a, 'station-stop')
+    button(a, '确认停止').click()
+    a.locator('.station-run [data-state=cancelled]').wait_for(timeout=22000)
+    assert operator.calls.count('stop') == 1
+    revoke(target, operator)
+    assert target.calls.count('decide') == target.calls.count('revoke') == 1
+    pair(target, operator, read_only=True)
+    expect(a.locator('.station-transcript article').filter(has_text=text)).to_have_count(1)
+    assert not a.locator('.station textarea').count()
+    assert not button(a, '停止任务').count()
+    capture(a, 'station-history')
+    revoke(target, operator)
+    assert target.calls.count('decide') == target.calls.count('revoke') == 2
+    assert operator.calls.count('pair') == operator.calls.count('forget') == 2
+    assert operator.calls.count('send') == operator.calls.count('stop') == 1
+    for side in (target, operator):
+        assert not side.errors and not side.external
+        assert side.page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+
+
+if __name__ == '__main__':
+    expect.set_options(timeout=14000)
+    with tempfile.TemporaryDirectory(prefix='roppo-station-') as temporary:
+        with host(Path(temporary) / 'B') as target, host(Path(temporary) / 'A') as operator:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=os.getenv('CHROME_PATH'))
+                try:
+                    exercise(Station(browser, target, False), Station(browser, operator, True))
+                finally:
+                    for context in browser.contexts:
+                        context.close()
+                    browser.close()
+    print('Remote Roppo browser verification passed')

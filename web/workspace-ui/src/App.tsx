@@ -28,6 +28,11 @@ import { WorkspaceData } from './live/WorkspaceData';
 import type { CheckpointTarget } from './live/contracts';
 import type { ForkFromCheckpoint } from './live/checkpoint-history';
 import { DiffNavigationProvider } from './live/diff-navigation';
+import type { StationDrafts, StationTarget } from './live/station';
+
+const RemoteStation = lazy(async () => ({
+  default: (await import('./components/station/RemoteStation')).RemoteStation,
+}));
 
 const SettingsDialog = lazy(async () => ({
   default: (await import('./components/settings/SettingsDialog')).SettingsDialog,
@@ -82,7 +87,9 @@ export const App: React.FC = () => {
   const [inspectorActiveTab, setInspectorActiveTab] = useState<InspectorTabId>('home');
   const [companionOpen, setCompanionOpen] = useState(false);
   const [settingsState, setSettingsState] = useState<'idle' | 'open' | 'closed'>('idle');
-  const [settingsTab, setSettingsTab] = useState<'general' | 'models' | 'connectors'>('general');
+  const [settingsTab, setSettingsTab] = useState<'general' | 'models' | 'connectors' | 'devices'>('general');
+  const stationDrafts = useRef<StationDrafts>(new Map());
+  const [stationTarget, setStationTarget] = useState<StationTarget>({});
   const openSettings = (tab: typeof settingsTab) => {
     setSettingsTab(tab);
     setSettingsState('open');
@@ -145,6 +152,9 @@ export const App: React.FC = () => {
   const clearWorkspaceDraft = () => {
     clearChatDrafts();
     workspace.clearComposer();
+    for (const sessions of stationDrafts.current.values()) {
+      for (const [id, draft] of sessions) sessions.set(id, { ...draft, text: '' });
+    }
   };
   const {
     text: draft, setText: setDraft, skill: activeSkill, setSkill: setActiveSkill, planMode, setPlanMode,
@@ -246,6 +256,7 @@ export const App: React.FC = () => {
   }, [compact]);
   const closeInspectorTab = useCallback((tab: InspectorTabId) => {
     if (tab === 'workflow') setCanvas(undefined);
+    if (tab === 'station') setStationTarget({});
     const remaining = inspectorTabs.filter(item => item !== tab);
     const next = remaining.length ? remaining : ['home'] as InspectorTabId[];
     setInspectorTabs(next);
@@ -283,14 +294,14 @@ export const App: React.FC = () => {
     if (assistantIds.length && (workspace.isRunning || previous?.conversation === selected) &&
         (previous?.conversation !== selected || previous.run !== runId || assistantIds.some(id => !previous.ids.has(id)))) {
       // Background activity must not cover a pending question on a small screen.
-      if (!compact) openInspectorTab('branches');
-      else if (!drawer) {
+      if (!compact && inspectorActiveTab !== 'station') openInspectorTab('branches');
+      else if (compact && !drawer) {
         setInspectorTabs(prev => prev.includes('branches') ? prev : [...prev, 'branches']);
         setInspectorActiveTab('branches');
       }
     }
     lastAssistant.current = { conversation: selected, run: runId, ids: new Set(assistantIds) };
-  }, [runId, assistantIds, snapshotReady, selected, workspace.isRunning, openInspectorTab, compact, drawer]);
+  }, [runId, assistantIds, snapshotReady, selected, workspace.isRunning, openInspectorTab, compact, drawer, inspectorActiveTab]);
 
   const handleSendMessage = (payload: {
     steering?: { runId: string; expectedTurnId: string };
@@ -477,6 +488,10 @@ export const App: React.FC = () => {
           activeTab={inspectorActiveTab === 'workflow' && !currentCanvas ? 'home' : inspectorActiveTab}
           onSelectTab={setInspectorActiveTab}
           onOpenTab={openInspectorTab}
+          station={inspectorTabs.includes('station') && <Suspense fallback={null}>
+            <RemoteStation active={inspectorOpen && inspectorActiveTab === 'station' && settingsState !== 'open'}
+              drafts={stationDrafts.current} target={stationTarget} navigate={setStationTarget} manage={() => openSettings('devices')} sendShortcut={sendShortcut} />
+          </Suspense>}
           workflowLibrary={
             <Suspense fallback={null}>
               <WorkflowSettings key={selected} onOpen={openWorkflow} onBuild={buildWorkflow} />
@@ -528,7 +543,11 @@ export const App: React.FC = () => {
 
         {settingsState !== 'idle' && (
           <Suspense fallback={null}>
-            <SettingsDialog initialTab={settingsTab} onOpenWorkflow={openWorkflow} onBuildWorkflow={buildWorkflow} onOpenContext={workspace.selected && !separateRoom ? () => {
+            <SettingsDialog initialTab={settingsTab} onOpenStation={separateRoom ? undefined : id => {
+              setSettingsState('closed');
+              setStationTarget({ peer: id });
+              openInspectorTab('station');
+            }} onOpenWorkflow={openWorkflow} onBuildWorkflow={buildWorkflow} onOpenContext={workspace.selected && !separateRoom ? () => {
               setSettingsState('closed');
               openInspectorTab('context');
             } : undefined} open={settingsState === 'open'} onClose={() => setSettingsState('closed')}

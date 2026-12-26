@@ -9,7 +9,8 @@ import { useWorkspaceData } from '../../live/WorkspaceData';
 import { ROPPO_SPRING_GLIDE, ROPPO_SPRING_SNAPPY } from '../ui/RoppoPrimitives';
 import { AccountSettings, GeneralSettings, type GeneralPreferences } from './GeneralSettings';
 import { ConnectorSettings } from './ConnectorSettings';
-import { DeviceSettings, type DeviceEditorHeader } from '../../../../shared/device-settings';
+import type { DeviceEditorHeader } from '../../../../shared/device-settings';
+import { StationSettings } from '../station/StationSettings';
 import { useInterfacePreferences } from '../../live/interfacePreferences';
 import { McpSettings } from './McpSettings';
 import { ModelSettings } from './ModelSettings';
@@ -27,7 +28,7 @@ const groups = [
   { id: 'git', title: 'Git 与交付', description: '分支前缀、Worktree 隔离、提交规范与 PR 合并策略', terms: '分支 worktree 提交 commit 合并 pr squash rebase', Icon: GitBranch },
   { id: 'memory', title: '记忆与规则', description: '长期偏好记忆与对所有助理生效的全局行为规则', terms: '记忆 学习 提示词 规则 markdown', Icon: Brain },
   { id: 'connectors', title: '连接器', description: '内置浏览器、网页检索与外部应用和会话渠道授权', terms: '浏览器 网页 检索 github gitlab slack 飞书 钉钉 企业微信 微信 wechat qq notion linear huggingface hugging face hf 数据集 论文 spaces kaggle 竞赛 比赛 notebook 排行榜', Icon: Plug },
-  { id: 'devices', title: '设备连接', description: '通过 SSH 连接远程机器，AI 可以按用途和标签查找已授权的设备', terms: '设备 远程 主机 服务器 用户名 端口 ssh gpu remote server tags', Icon: Server },
+  { id: 'devices', title: '设备连接', description: '连接其他设备上的 Roppo，或管理 SSH 设备', terms: '设备 远程 主机 配对 授权 共享 会话 互联 服务器 用户名 端口 ssh gpu remote server tags pair invite roppo', Icon: Server },
   { id: 'mcp', title: 'MCP 服务', description: 'Model Context Protocol 扩展服务器管理与单工具授权', terms: 'mcp stdio http sse 插件 服务 授权 工具', Icon: Blocks },
   { id: 'workflows', title: '工作流', description: '管理已保存的工作流和历史版本', terms: '画布 workflow 流程 自动化 版本 验证', Icon: Workflow },
   { id: 'usage', title: '用量', description: 'Token 活动热力图、连续活跃统计、调用趋势与模型分布', terms: 'token 缓存 统计 消耗 调用 用量', Icon: BarChart3 },
@@ -41,6 +42,7 @@ interface SettingsProps extends GeneralPreferences {
   onOpenWorkflow: (id?: string) => void;
   onBuildWorkflow: (prompt: string) => Promise<void>;
   onOpenContext?: () => void;
+  onOpenStation?: (id: string) => void;
   onClose: () => void;
   onProfileChange: (displayName: string) => void;
   onClearDrafts: () => void;
@@ -58,7 +60,7 @@ export function SettingsDialog({ open, ...props }: SettingsProps & { open: boole
   );
 }
 
-function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileChange, onClearDrafts, onOpenContext, onOpenWorkflow, onBuildWorkflow, ...preferences }: SettingsProps & {
+function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileChange, onClearDrafts, onOpenContext, onOpenStation, onOpenWorkflow, onBuildWorkflow, ...preferences }: SettingsProps & {
   open: boolean; onExitComplete: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -102,7 +104,7 @@ function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileCh
     git: <GitSettings />,
     memory: <MemorySettings />,
     connectors: <ConnectorSettings openMcp={add => { setAddSearch(add); setQuery(''); select('mcp'); }} />,
-    devices: <DeviceSettings embedded onEditorHeader={setDeviceEditor} L={(en, zh) => language === 'en' ? en : zh} />,
+    devices: <StationSettings onEditorHeader={setDeviceEditor} onOpen={onOpenStation} onSafety={() => select('safety')} />,
     mcp: <McpSettings addSearch={addSearch} />,
     workflows: <WorkflowSettings onOpen={id => { onClose(); onOpenWorkflow(id); }}
       onBuild={async prompt => { await onBuildWorkflow(prompt); onClose(); }} />,
