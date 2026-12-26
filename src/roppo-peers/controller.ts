@@ -212,7 +212,10 @@ export class PeerController {
     }
     if (command.action === 'receipt') {
       pending = this.receipts.lookup('sent', owner, id, command.operationId, !!agent)
-      if (pending.state !== 'unknown') return pending
+      if (pending.state !== 'unknown') {
+        if (!agent) this.host.permissions.confirmRemoteEffect(owner, row.generation, pending)
+        return pending
+      }
     }
     let dispatched = false
     let refused = false
@@ -234,7 +237,9 @@ export class PeerController {
       }
       const parsed = peerReceipt.safeParse(reply.data)
       requirePeer(parsed.success && pending, 'peer_unverified')
-      return this.receipts.acknowledge(owner, pending, parsed.data)
+      const receipt = this.receipts.acknowledge(owner, pending, parsed.data)
+      if (!agent && command.action === 'receipt') this.host.permissions.confirmRemoteEffect(owner, row.generation, receipt)
+      return receipt
     } catch (error) {
       const code = issue(error)
       this.recordIssue(row, code, refused)
