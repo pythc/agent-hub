@@ -1,6 +1,7 @@
 import {TransientModelError,type ModelRequest} from '../model.ts'
 import {ApiFailure} from './api-failure.ts'
 import {providerError} from './stream-failure.ts'
+import { modelToolCalls } from '../execution-limits.ts'
 type Output=ModelRequest['onOutput']
 type Usage=(value:any)=>void
 const responseTailTimeoutMs = 350
@@ -67,7 +68,8 @@ export function finishResponsesCommentary(output:any[],onOutput?:Output,finished
   }
 }
 
-export async function readResponsesStream(reader:ReadableStreamDefaultReader<Uint8Array>,maxBytes:number,signal:AbortSignal,onOutput?:Output,onUsage?:Usage){
+export async function readResponsesStream(reader:ReadableStreamDefaultReader<Uint8Array>,maxBytes:number,signal:AbortSignal,onOutput?:Output,onUsage?:Usage,
+  arrivals?: Map<string, number>){
   const commentary=new Set<string>(),started=new Set<string>(),finished=new Set<string>()
   const withPhase=(item:any)=>item?.type==='message'&&item.phase==null&&commentary.has(item.id)?{...item,phase:'commentary'}:item
   let completed=false
@@ -78,6 +80,10 @@ export async function readResponsesStream(reader:ReadableStreamDefaultReader<Uin
     if(['response.failed','response.incomplete'].includes(value.type))throw Error('Responses stream '+value.type)
     if(value.type==='response.output_item.added'||value.type==='response.output_item.done'){
       const item=value.item
+      // Observe only. The final, accepted response still owns all validation and dispatch.
+      if (arrivals && value.type==='response.output_item.done' && item?.type==='function_call' &&
+          typeof item.call_id==='string' && arrivals.size < modelToolCalls.max && !arrivals.has(item.call_id))
+        arrivals.set(item.call_id, performance.now())
       if(item?.type==='message'&&item.phase==='commentary'&&typeof item.id==='string')commentary.add(item.id)
       if(value.type==='response.output_item.done')finishResponsesCommentary([withPhase(item)],onOutput,finished)
     }

@@ -47,6 +47,7 @@ export interface Registered {
   spec: ToolDefinition
   fileOperation?: FileOperation
   effect: HarnessTool['effect']
+  planParallelRead?: HarnessTool['planParallelRead']
   execute: HarnessTool['execute']
   validate: ValidateFunction
 }
@@ -119,6 +120,7 @@ export function register(
       spec,
       fileOperation: fileOperation(tool),
       effect: tool.effect,
+      planParallelRead: tool.planParallelRead?.bind(tool),
       execute: tool.execute.bind(tool),
       validate: compile(spec.inputSchema),
     })

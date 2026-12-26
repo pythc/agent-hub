@@ -32,6 +32,8 @@ import {directResponsesHistoryBytes} from './responses-window.ts'
 import {providerUsage} from '../model-usage.ts'
 import {ApiOutputLimitError,ApiResponseError,apiResponseError,imageInputRejected,retryableInferenceStatus} from './api-errors.ts'
 import {isParallelRead} from '../tool-dispatch.ts'
+import { connectorReadPlan } from '../direct-connector-read.ts'
+import { withDirectMcpRead } from '../direct-tool-results.ts'
 export {readResponsesStream} from './stream.ts'
 
 import {localOpenCode} from './opencode.ts'
@@ -90,7 +92,9 @@ export class ApiModel implements Model {
    readonly backgroundCompactions=new BackgroundCompactions()){}
  describe():BackendDescription{return {id:this.id,kind:this.definition.kind,model:this.definition.model,nativeTakeover:false,images:this.definition.baseUrl!==localOpenCode&&this.imageSupport!==false,resume:true,tools:true,steering:true,promptRefresh:true}}
  private endpoint(path:string){return this.definition.baseUrl.replace(/\/+$/,'')+'/'+path}
- private async http(path:string,signal:AbortSignal,body?:string,onOutput?:ModelRequest['onOutput'],onUsage?:(value:any)=>void,onHeaders?:(headers:Headers)=>void,sessionId?:string):Promise<any>{
+ private async http(path:string,signal:AbortSignal,body?:string,onOutput?:ModelRequest['onOutput'],onUsage?:(value:any)=>void,onHeaders?:(headers:Headers)=>void,sessionId?:string,
+   arrivals?: Map<string, number>):Promise<any>{
+  arrivals?.clear() // A retried request may reuse the abandoned stream's call IDs.
   const d=this.definition,credential=this.credential?await this.credential():d.apiKeyEnv?process.env[d.apiKeyEnv]:undefined
   if(d.apiKeyEnv&&!credential?.trim())throw Error('Backend '+this.id+' requires environment variable '+d.apiKeyEnv)
   const headers=apiHeaders(d,credential)
@@ -130,7 +134,7 @@ export class ApiModel implements Model {
    }
    const reader=response.body?.getReader();if(!reader)throw Error('Backend response is empty')
    try{
-    if(eventStream)return await (d.kind==='anthropic'?readAnthropicStream(reader,d.maxContextBytes,requestSignal,onOutput,'anthropic',onUsage):d.kind==='openai-chat'?readChatStream(reader,d.maxContextBytes,requestSignal,onOutput,'chat',onUsage):readResponsesStream(reader,d.maxContextBytes,requestSignal,onOutput,onUsage))
+    if(eventStream)return await (d.kind==='anthropic'?readAnthropicStream(reader,d.maxContextBytes,requestSignal,onOutput,'anthropic',onUsage):d.kind==='openai-chat'?readChatStream(reader,d.maxContextBytes,requestSignal,onOutput,'chat',onUsage):readResponsesStream(reader,d.maxContextBytes,requestSignal,onOutput,onUsage,arrivals))
     const chunks:Uint8Array[]=[];let bytes=0
     const abort=()=>{void reader.cancel().catch(()=>{})};requestSignal.addEventListener('abort',abort,{once:true})
     try{for(;;){
@@ -323,6 +327,7 @@ export class ApiModel implements Model {
     onUsage: (value: any) => void,
     hasToolReceipts: boolean,
     sessionId?: string,
+    arrivals?: Map<string, number>,
   ) {
     // Tools only run after an accepted response. Retry this body without replaying any receipt.
     const delays = hasToolReceipts ? checkpointRetryDelaysMs : inferenceRetryDelaysMs
@@ -342,7 +347,7 @@ export class ApiModel implements Model {
         return await this.http(path, signal, body, publish, recordUsage, headers => {
           const id = headers.get('x-request-id') || headers.get('request-id')
           if (id) requestIdHash = hash(id).slice(0,16)
-        }, sessionId)
+        }, sessionId, arrivals)
       } catch (error) {
         signal.throwIfAborted()
         // Retry only this inference. Prior tool calls have durable receipts and
@@ -475,13 +480,15 @@ export class ApiModel implements Model {
         }
     }
     const wire = JSON.stringify(body)
+    const arrivals = path === 'responses' ? new Map<string, number>() : undefined
     const response = d.subscription || r.directTurn
       ? await this.retryInference(path, t.id, usageId, signal, wire, r.onOutput, onUsage,
-          Object.values(t.effects).some(effect => effect.state === 'completed'), this.cacheSession(t,r))
-      : await this.http(path, signal, wire, r.onOutput, onUsage)
+          Object.values(t.effects).some(effect => effect.state === 'completed'), this.cacheSession(t,r), arrivals)
+      : await this.http(path, signal, wire, r.onOutput, onUsage, undefined, undefined, arrivals)
     if (typeof response.model === 'string') r.onModel?.(response.model)
     return {
       ...this.accept(response, t),
+      arrivals,
       usage,
       providerModel: typeof response.model === 'string' ? response.model : undefined,
     }
@@ -755,6 +762,7 @@ export class ApiModel implements Model {
           return result
         })
         this.appendResults(t, t.pending, results)
+        for (const call of t.pending) ledger.timings.handoff(call.id)
         delete t.pending
         persist()
         if (budgetError) throw budgetError
@@ -768,6 +776,7 @@ export class ApiModel implements Model {
         inputSchema: (r.directTurn && spec.name==='direct_delegate'
           ? delegationValidationSchema(spec.inputSchema) : spec.inputSchema) as JsonObject,
         effect: spec.effect ?? (isParallelRead(spec.name) ? 'read' : 'write'),
+        planParallelRead: connectorReadPlan(r, spec),
         ...(spec.unmeteredInference ? {unmeteredInference:true} : {}),
         execute: async (args, context) => {
           const call = calls.get(context.callId!)
@@ -809,7 +818,9 @@ export class ApiModel implements Model {
           } else if (!r.onTool || call.name !== spec.name) result = failure('Tool is not in this activation capability set')
           else {
             r.onProgress?.('backend/tool/' + call.name)
-            result = await r.onTool(call.name, args, call.id)
+            const invoke = () => r.onTool!(call.name, args, call.id)
+            result = await ledger.timings.invoke(call.id, () =>
+              context.parallelReadRevision ? withDirectMcpRead(invoke, context.parallelReadRevision) : invoke())
           }
           for (const item of result.contentItems) if (item.type === 'inputImage') image(item.imageUrl!)
           record(call, result)
@@ -1034,6 +1045,7 @@ export class ApiModel implements Model {
                 if(present) r.onWakeInput(usageId,false)
               }
               const output = request.onOutput
+              ledger.timings.nextInference()
               if (!output || !onText) return this.infer(t, request, admitted, activeSignal, usageId)
               return this.infer(t, { ...request, onOutput(event) {
                 if (event.type === 'delta' && event.phase === 'answer' && event.text) onText(event.text)
@@ -1052,6 +1064,7 @@ export class ApiModel implements Model {
               persist()
               return infer()
             })
+            const responseAt = performance.now()
             const seen = new Set<string>()
             if(projected) {
               wakeAccepted=true
@@ -1167,6 +1180,8 @@ export class ApiModel implements Model {
             } else
               checkBudget(this.body(t, instructions, r), r.contextBudget, 'api-wire', 'complete', r.onBudget)
             persist()
+            const arrivals = 'arrivals' in accepted ? accepted.arrivals : undefined
+            for (const call of accepted.calls) ledger.timings.queue(call.id, arrivals?.get(call.id), responseAt)
             return {
               text: accepted.text,
               usage: accepted.usage,

@@ -1,5 +1,6 @@
 import { checkQuestionAnswer } from '#roppo-harness'
 import { randomUUID } from 'node:crypto'
+import { ToolTimings, type ToolTiming } from './tool-timing.ts'
 import type { ModelRequest, ToolContent } from '../model.ts'
 import type { ToolDefinition, ApprovalDecision, EventInput, ExecutionJournal, HarnessTaskRef, JsonObject, RunEvent, RunRecord, RunStatus, RunStore, UserQuestionDecision } from '#roppo-harness'
 
@@ -53,6 +54,7 @@ export interface HarnessTurnAudit {
   runId: string
   status: RunStatus
   events: (RunEvent & { observedAt: number })[]
+  toolTimings?: ToolTiming[]
   /** Durable journal checkpoints (approval/question requests and decisions) for this turn. */
   journal?: Record<string, JsonObject>
   /** A host restart found an open turn before the core had recorded a terminal event. */
@@ -100,6 +102,7 @@ function metadata({ type, data }: EventInput): JsonObject {
 
 /** One host turn owns its audit, transcript and tool effects under the same history/deletion boundary. */
 export class HarnessTurnStore implements RunStore {
+  readonly timings = new ToolTimings()
   private record?: RunRecord
   private fingerprint?: string
   private audit?: HarnessTurnAudit
@@ -241,6 +244,10 @@ export class HarnessTurnStore implements RunStore {
   }
   private commit(event: EventInput) {
     const audit = this.audit!
+    if (this.timings.rows.length) {
+      this.timings.observe(event)
+      audit.toolTimings = this.timings.rows
+    }
     audit.events.push({
       sequence: audit.events.length + 1,
       taskId: event.taskId,

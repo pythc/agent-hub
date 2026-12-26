@@ -84,7 +84,7 @@ import { BrowserError } from './browser-contract.ts'
 import { directBrowserInput, directBrowserTool, directDesktopInput, directDesktopTool } from './direct-ui-tools.ts'
 import { actionFacts, permissionActionId, workerRisk } from './chat-permissions.ts'
 import { connectorToolDefinitions, directConnectionCatalogInput, connectionCallInput } from './connector-tool-contract.ts'
-import { collectDirectAccess, directAccess, directCallSignal, directResourceInput, requiresDirectMcpRead, receiptInput, runDetachedDirectWork } from './direct-tool-results.ts'
+import { collectDirectAccess, directAccess, directCallSignal, directResourceInput, checkDirectMcpRead, receiptInput, runDetachedDirectWork } from './direct-tool-results.ts'
 import type { connectorJournal } from './connector-records.ts'
 import type { ConnectorAccess } from './direct-mcp.ts'
 import { visibleWorkbenchPath } from './chat-workbench-files.ts'
@@ -3413,7 +3413,7 @@ export class DirectHarness {
           if (input.connection.startsWith('app:')) {
             const connectors=this.active.get(owner.assignmentId)!.connectors!
             const {app,readOnly,revision}=connectors.apps.prepare(input.connection,input.tool)
-            if (requiresDirectMcpRead() && !readOnly) throw new ToolNotExecutedError('The queued read grant changed')
+            checkDirectMcpRead(readOnly, revision)
             const call=(id:string)=>connectors.callApp(owner,{...input,requestId:id},revision,signal)
             if(readOnly) return await call(input.requestId)
             let invoked=false
@@ -3437,7 +3437,7 @@ export class DirectHarness {
             throw Error('MCP connection was not granted')
           const connectors = this.active.get(owner.assignmentId)!.connectors!
           const info = await connectors.mcp.prepare(input.connection, input.tool, signal)
-          if (requiresDirectMcpRead() && !info.readOnly) throw new ToolNotExecutedError('The queued read grant changed')
+          checkDirectMcpRead(info.readOnly, stableDigest([info.config, info.env]))
           const perform = (id: string) => {
             if (!info.session.isCurrent()) throw new ToolNotExecutedError('The MCP binding changed before dispatch')
             return connectors.callMcp(owner, { ...input, requestId: id }, info.revision, signal)
@@ -4605,6 +4605,15 @@ export class DirectHarness {
           grant()
           return result
         },
+        connectorReadRevision: this.host.config.execution.direct?.parallelConnectorReads === false ? undefined :
+          (connection, tool) => {
+            if (!this.toolAllowed(owner, 'connector_tool_call')) return
+            if (connection.startsWith('app:')) {
+              const binding = active.connectors!.apps.prepare(connection, tool)
+              return binding.readOnly ? binding.revision : undefined
+            }
+            return active.connectors!.mcp.readBinding(connection, tool)
+          },
         isReadOnlyTool: (name, args) => {
           if(name===goalTool.name)return this.toolAllowed(owner,name)&&['list','inspect'].includes(String((args as {action?:string})?.action))
           if(name===roppoTool.name)return this.toolAllowed(owner,name)&&roppoReadOnly(args)

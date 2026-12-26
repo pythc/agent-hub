@@ -131,6 +131,12 @@ export class DirectMcp {
       throw new ToolNotExecutedError('MCP connection was not granted')
     return config
   }
+  /** Same identity as the session pool, available without opening a transport. */
+  readBinding(id: string, tool: string) {
+    const config = this.configuration(id)
+    if (config.allowedTools.includes(tool) && config.readOnlyTools?.includes(tool))
+      return stableDigest([config, connectionEnvironment(config)])
+  }
   private async session(id: string, signal: AbortSignal) {
     const config = this.configuration(id)
     const key = stableDigest([config, connectionEnvironment(config)])

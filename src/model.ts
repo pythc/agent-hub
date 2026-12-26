@@ -106,6 +106,8 @@ export interface ModelRequest {
   teamAdmission?:(steps:number,calls:number,maxSteps:number,maxToolCalls:number)=>void
   /** Host classification for calls whose failure cannot leave an unknown write. */
   isReadOnlyTool?:(name:string,args?:unknown)=>boolean
+  /** Direct host only. Pin the current connector binding before sharing an SDK queue slot. */
+  connectorReadRevision?:(connection:string,tool:string)=>string | undefined
   workerMcp?:{command:string;args:string[]}
   /** A regular host Router turn can use the managed harness and compose authorized host tools. */
   coordinationTurn?:boolean

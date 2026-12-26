@@ -1,4 +1,5 @@
 import {InvalidReplyError} from './backends/plugin-contract.ts'
+import { markHostToolStart } from './backends/tool-timing.ts'
 import {workerPhaseInput,phaseInputs} from './worker-phase.ts'
 import {inquiryInventory,inquiryInventoryBytes,statusQuestion} from './router-inquiry-context.ts'
 import {begin as beginWorkerAttempt,observe as observeWorkerEvent,isCurrent as currentWorkerAttempt,isDeliverable as deliverableWorkerEvent,type WorkerAttempt,type WorkerEventReceipt} from './async-worker-inbox.ts'
@@ -22,7 +23,7 @@ import {chatOpeningSchema,chatOpeningTool,chatStatusTool,firstReplyInstructions,
 import {codeTool,ToolSearchCache} from '#roppo-harness'
 import {withCodeMode} from './code-mode.ts'
 import { defaultDirectToolBudget, withDirectToolSurface } from './direct-tool-surface.ts'
-import { checkDirectProgram, directAccess, withDirectMcpRead } from './direct-tool-results.ts'
+import { checkDirectMcpRead, checkDirectProgram, directAccess, withDirectMcpRead } from './direct-tool-results.ts'
 import {withProgressiveTools} from './progressive-tools.ts'
 import {isParallelRead,isReadOnlyOperation,ToolDispatch} from './tool-dispatch.ts'
 import {ChatToolTurn} from './chat-tool-turn.ts'
@@ -870,10 +871,12 @@ export class Runtime {
           return {success:false,contentItems:[{type:'inputText',text:'Publish chat_opening before executing this tool, then retry this call.'}]}
         }
         const mcpRead=name==='connector_tool_call'&&directRead?.(name,args)===true
+        if (name==='connector_tool_call' && !mcpRead) checkDirectMcpRead(false)
         const shared=isParallelRead(name)||mcpRead
         return dispatch.run(shared,()=>{
           signal?.throwIfAborted()
           if(request.directTurn)checkDirectProgram()
+          markHostToolStart(id)
           // A checklist patch is serialized with other writes but only changes this turn's
           // local progress. Keep the recovery fence available for the first actual effect.
           const progress = name === chatStatusTool.name || (request.directTurn && name === 'todo_write')

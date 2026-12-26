@@ -16,6 +16,7 @@ import { delegationArguments, delegationRejection } from './delegation-arguments
 import { z } from 'zod'
 import { deepAgentResult } from './backends/deepagents-results.ts'
 import { DirectWebReads } from './direct-web-reuse.ts'
+import { splitWebView } from './direct-connector-read.ts'
 import { shellPreview } from './shell-preview.ts'
 import { webPreview } from './direct-web-results.ts'
 import { webReadTools } from './connector-read-grants.ts'
@@ -323,13 +324,8 @@ export function withDirectToolSurface(
         })),
     onTool: (name, args, id) =>
       collectDirectAccess(async () => {
-        let view: 'compact' | 'full' | undefined
-        if (webViewTools.has(name) && args && typeof args === 'object' && 'webView' in args &&
-            (args.webView === 'compact' || args.webView === 'full')) {
-          const { webView, ...input } = args
-          view = webView
-          args = input
-        }
+        const { args: input, view } = webViewTools.has(name) ? splitWebView(args) : { args, view: undefined }
+        args = input
         if (name === 'direct_delegate') args = delegationArguments(args)
         const call = () => surface.call(name, args, id)
         if (webViewTools.has(name)) {

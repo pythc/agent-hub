@@ -4899,6 +4899,111 @@ it('sends only the batch answer over the Direct model API and keeps both MCP cal
   expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('Checked both records')
 })
 
+it('rejects a queued Direct read after rebinding or losing read access without turning it into a write', async () => {
+  const { withDirectMcpRead } = await import('../src/direct-tool-results.ts')
+  const key = 'ROPPO_READ_PLAN_CREDENTIAL'
+  const old = process.env[key]
+  process.env[key] = 'first-credential'
+  cleanup.push(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old })
+  const f = fixture(async request => {
+    const args = { connection:'docs', tool:'echo', requestId:'read', arguments:{text:'value'} }
+    const revision = request.connectorReadRevision!('docs','echo')
+    expect(revision).toBeTruthy()
+    const invoke = () => withDirectMcpRead(() => request.onTool!('connector_tool_call', args, 'test-read'), revision)
+    process.env[key] = 'replacement-credential'
+    const rebound = await invoke()
+    expect(rebound.success).toBe(false)
+    expect(JSON.stringify(rebound)).toContain('queued read grant changed')
+    f.h.config.toolConnections.docs!.readOnlyTools = []
+    await expect(invoke()).rejects.toThrow('queued read grant changed')
+    return 'not dispatched'
+  }, cwd => mcpSettings(cwd, ['echo'], {FIXTURE_CREDENTIAL:key}))
+  await f.settle(f.send('read a record'))
+  expect(existsSync(join(f.source, 'connector-log'))).toBe(false)
+  expect(f.h.store.list('tool-receipt')).toHaveLength(0)
+  expect(f.h.permissions.forChat(f.c.id)).toHaveLength(0)
+})
+
+it.each([
+  {parallel:true, restart:false}, {parallel:false, restart:false}, {parallel:true, restart:true},
+])('schedules flat MCP reads, preserving ordered receipts and the read-only checkpoint (parallel=$parallel, restart=$restart)', async ({parallel, restart}) => {
+  const ids = ['one', 'two', 'three']
+  const calls = ids.map((id, i) => ({
+    type: 'function_call', call_id: id, name: 'connector_tool_call',
+    arguments: JSON.stringify({connection:'docs', tool:'slow_read', requestId:id, arguments:{text:'record-'+id},
+      ...(i === 1 && {webView:'compact'})}),
+  }))
+  const bodies: any[] = []
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const part of req) body += part
+    bodies.push(JSON.parse(body))
+    if (restart && bodies.length === 2) return // Interrupt inference after the host saved the three receipts.
+    const output = bodies.length === 1 ? calls :
+      [{type:'message', role:'assistant', content:[{type:'output_text', text:'Read all records'}]}]
+    const messages = [
+      ...output.map((item, output_index) => ({type:'response.output_item.done', item, output_index})),
+      { type:'response.completed', response:{status:'completed', output} },
+    ]
+    res.writeHead(200, {'content-type':'text/event-stream'})
+    res.end(messages.map(value=>'data: '+JSON.stringify(value)+'\n\n').join(''))
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  cleanup.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }))
+  const {port} = server.address() as {port:number}
+  const f = fixture(undefined, cwd => ({
+    ...mcpSettings(cwd, ['slow_read']),
+    backends:{api:{kind:'openai-responses',baseUrl:'http://127.0.0.1:'+port+'/v1',model:'fixture'}},
+    execution:{backend:'api',direct:{toolConnections:['docs'],tools:['connector_tool_call'],
+      ...(!parallel && {parallelConnectorReads:false})},workers:[]},
+  }))
+  const log = join(f.source, 'connector-log')
+  const run = f.send('Read three records')
+  try {
+    await f.wait(() => existsSync(log) && readFileSync(log, 'utf8').trim().split('\n').length === (parallel ? 3 : 1))
+    const checkpoint = f.h.store.get<import('../src/chat.ts').ChatRun>('chat-run',run)?.directCheckpoint
+    expect(checkpoint).toBeDefined()
+    expect(checkpoint!.effect).toBeUndefined()
+    expect(f.h.store.list<{state:string}>('tool-receipt').filter(r => r.state === 'running')).toHaveLength(parallel ? 3 : 1)
+  } finally {
+    writeFileSync(log+'.release', '')
+  }
+  if (restart) {
+    await f.wait(() => bodies.length === 2)
+    await f.close()
+    const next = new Runtime(f.h.config)
+    cleanup.push(() => next.close())
+    await next.tick()
+    await expect.poll(() => next.store.db.prepare('SELECT state FROM jobs WHERE id=?').get('direct:'+run)?.state).toBe('done')
+    expect(bodies).toHaveLength(3)
+    const outputs = (i:number) => bodies[i].input.filter((x:any) => x.type==='function_call_output')
+    expect(outputs(2).map((x:any) => x.call_id)).toEqual(ids)
+    expect(outputs(2)).toEqual(outputs(1))
+    expect(readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(3)
+    expect(next.store.list<{state:string}>('tool-receipt').map(r => r.state)).toEqual(ids.map(()=>'complete'))
+    return
+  }
+  await f.settle(run)
+  expect(bodies).toHaveLength(2)
+  const outputs = bodies[1].input.filter((x:any) => x.type==='function_call_output')
+  expect(outputs.map((x:any) => x.call_id)).toEqual(ids)
+  for (const [i,id] of ids.entries()) expect(JSON.stringify(outputs[i].output)).toContain('record-'+id)
+  expect(f.h.store.list<{state:string}>('tool-receipt').map(r => r.state)).toEqual(ids.map(()=>'complete'))
+  const audit = f.h.store.list<any>('backend-thread')[0].turns[0].harnessAudit
+  expect(audit.events.filter((e:any) => e.type==='tool.started').map((e:any) => e.data.effect)).toEqual(ids.map(()=>'write'))
+  const rows = audit.toolTimings
+  expect(rows.map((r:any) => r.callId)).toEqual(ids)
+  for (const r of rows) {
+    const offsets = [r.arrivedAtMs,r.responseAtMs,r.queuedAtMs,r.admittedAtMs,r.invokedAtMs,
+      r.hostStartAtMs,r.returnedAtMs,r.receiptAtMs,r.handoffAtMs,r.nextInferenceAtMs]
+    expect(offsets.every(Number.isFinite)).toBe(true)
+    expect(offsets).toEqual([...offsets].sort((a,b)=>a-b))
+  }
+  if (!parallel) expect(rows[1].admittedAtMs).toBeGreaterThanOrEqual(rows[0].receiptAtMs)
+  expect(JSON.stringify(audit.toolTimings)).not.toContain('record-')
+  expect(JSON.stringify(bodies)).not.toContain('parallelReadRevision')
+})
+
 it('runs declared MCP reads in parallel inside a program and preserves read-only recovery', async () => {
   const args = {connection:'docs',tool:'slow_read',arguments:{text:'same'},requestId:'one'}
   const f = fixture(async request => {

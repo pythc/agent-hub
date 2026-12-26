@@ -94,12 +94,17 @@ export interface ToolContext {
   attemptId?: string
   grantDigest?: string
   callId?: string
+  /** Host binding pinned for a read sharing the I/O queue. Never a grant or a replay policy. */
+  parallelReadRevision?: string
   signal: AbortSignal
 }
 
 export interface HarnessTool extends ToolDefinition {
   unmeteredInference?: true
   effect: 'read' | 'write'
+  /** Host-only scheduling hook for mixed-effect root tools. Equal keys must not overlap.
+   * Pure, synchronous, and rechecked after queueing. Enforce the pinned revision at use. */
+  planParallelRead?: (args: JsonObject) => { key: string; revision: string } | undefined
   /** Validate arguments before performing any effect. */
   execute(args: JsonObject, context: ToolContext): Promise<Json>
 }

@@ -5,7 +5,11 @@ import { expect, it, vi } from 'vitest'
 import { runHarness, type ToolContext } from '#roppo-harness'
 import { HarnessTurnStore } from '../src/backends/harness-turn-store.ts'
 import { CodexModel } from '../plugins/backend-codex/model.ts'
+import { withDirectToolSurface } from '../src/direct-tool-surface.ts'
 import { runCodexDirect } from '../src/backends/codex-direct.ts'
+import { connectionCallInput, connectorToolDefinitions } from '../src/connector-tool-contract.ts'
+import { checkDirectMcpRead } from '../src/direct-tool-results.ts'
+import type { HarnessTurnAudit } from '../src/backends/harness-turn-store.ts'
 import { BackendRegistry } from '../src/backends/registry.ts'
 import { configSchema } from '../src/config.ts'
 import type { ModelRequest } from '../src/model.ts'
@@ -60,6 +64,55 @@ it('runs native Direct calls through SDK validation, preserves full tool results
     expect(receipt.harnessAudit).toMatchObject({...hosted,status:'completed',scope:'model-turn'})
     expect(receipt.harnessAudit!.events.every(event=>event.taskId===hosted.taskId)).toBe(true)
   } finally { transport.mockRestore(); store.close(); rmSync(cwd, {recursive:true, force:true}) }
+})
+
+it('overlaps bound native connector reads within a batch, fences writes and reports only observable timing', async () => {
+  const name = 'connector_tool_call'
+  const spec = connectorToolDefinitions.find(t => t.name === name)!
+  const starts: string[] = [], ends: string[] = []
+  let release!: () => void, audit: HarnessTurnAudit | undefined
+  const both = new Promise<void>(ok => { release = ok })
+  const request = withDirectToolSurface({
+    cwd:tmpdir(), instructions:'', input:'inspect', schema:{}, directTurn:true,
+    tools:[{type:'function', name, description:spec.description, inputSchema:spec.schema}],
+    isReadOnlyTool:(_name,args) => connectionCallInput.parse(args).tool === 'read',
+    connectorReadRevision:() => 'private-binding',
+    onConfiguration(value){ audit = value.harnessAudit },
+    async onTool(_name,args,id) {
+      const input = connectionCallInput.parse(args)
+      starts.push(id)
+      if (id==='a') await both
+      if (id==='b') release()
+      if (id==='write') expect(ends).toEqual(['b','a'])
+      if (id==='after') expect(ends.at(-1)).toBe('write')
+      if (input.tool==='read') expect(() => checkDirectMcpRead(true,'changed')).toThrow('grant changed')
+      else checkDirectMcpRead(false)
+      ends.push(id)
+      return {success:true,contentItems:[{type:'inputText',text:id}]}
+    },
+  })
+  const ids = ['a','b','write','after']
+  await runCodexDirect({async run(r) {
+    r.onConfiguration?.({requested:{},sent:{}})
+    const results = await Promise.all(ids.map(id=>r.onTool!(name, {
+      connection:'docs',tool:id==='write'?'write':'read',arguments:{text:'private-input'},
+      requestId:id,...(id==='b' && {webView:'full'}),
+    },id)))
+    expect(results.map(r=>r.contentItems[0]?.text)).toEqual(ids)
+    return {threadId:'native',turnId:'turn',text:'done'}
+  }},request,'codex')
+  expect(starts).toEqual(ids)
+  expect(ends).toEqual(['b','a','write','after'])
+  expect(audit?.toolTimings?.map(r=>r.callId)).toEqual(ids)
+  for (const row of audit!.toolTimings!) {
+    expect(row.arrivedAtMs).toBeLessThanOrEqual(row.queuedAtMs)
+    expect(row.receiptAtMs).toBeLessThanOrEqual(row.handoffAtMs!)
+    expect(row.nextInferenceAtMs).toBeUndefined()
+    expect(row.responseAtMs).toBeUndefined()
+  }
+  // The recovery journal already contains provider input. Neither projection may copy it.
+  expect(JSON.stringify([audit!.toolTimings, audit!.events])).not.toContain('private-input')
+  expect(JSON.stringify(audit)).not.toContain('private-binding')
 })
 
 it('interrupts a waiting native transport and closes the SDK run when Direct is cancelled', async () => {

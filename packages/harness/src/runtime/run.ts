@@ -468,7 +468,25 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
 
   class UnknownToolEffect extends Error {}
 
-  async function callTool(task: Task, call: ToolCall, withheld?: string, programOperation?: { id: string; parent: string }, signal=task.signal): Promise<ToolReceipt> {
+  type ReadPlan = ReturnType<NonNullable<Registered['planParallelRead']>>
+
+  function planRead(task: Task, call: ToolCall, tool: Registered): ReadPlan {
+    if (!tool.planParallelRead || options.resume || task.depth || task.workspace || tool.fileOperation ||
+        approvalTools.includes(call.name) || (task.offered && !task.offered.has(call.name))) return
+    try {
+      const args = parseArgs(call)
+      if (!tool.validate(args)) return
+      const plan = tool.planParallelRead(args)
+      if (plan?.key && plan.revision) return plan
+    } catch {
+      // Classification cannot admit a malformed call. Normal validation still owns its receipt.
+      return
+    }
+  }
+
+  async function callTool(task: Task, call: ToolCall, withheld?: string, readPlan?: ReadPlan,
+    programOperation?: { id: string; parent: string; signal: AbortSignal }): Promise<ToolReceipt> {
+    const signal = programOperation?.signal ?? task.signal
     // Provider call IDs may restart in a later activation of the same hosted task.
     const op = programOperation?.id ?? (claim.run.taskId
       ? stableId(runId, task.id, requestId, call.id)
@@ -504,6 +522,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
       grantDigest: effectiveGrant,
       operationId: op,
       callId: call.id,
+      ...(readPlan && { parallelReadRevision: readPlan.revision }),
       signal: signal,
     }
     const digest = createHash('sha256').update(call.arguments).digest('hex')
@@ -668,6 +687,13 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
         : undefined
     const execute = async () => {
       signal.throwIfAborted()
+      if (readPlan) {
+        const current = planRead(task, call, tool!)
+        if (current?.key !== readPlan.key || current.revision !== readPlan.revision) {
+          const rejection = { error: 'The queued read grant changed', executed: false }
+          return done(JSON.stringify(rejection), 'tool.rejected', rejection)
+        }
+      }
       if (approval && (!approval.allowed || Date.now() >= approval.expiresAt)) {
         const error = 'Approval denied or expired'
         return done(JSON.stringify({ error, executed: false }), 'tool.rejected', { error })
@@ -802,7 +828,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
     }
     return delegating || coordination || program
       ? execute()
-      : io.run(effect === 'read', execute)
+      : io.run(effect === 'read' || !!readPlan, execute)
   }
 
   async function appendResults(task: Task, calls: ToolCall[], messages: Message[], progress: TaskProgress, withheld?: string) {
@@ -856,12 +882,23 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
     while (index < calls.length) {
       task.signal.throwIfAborted()
       const first = index
-      // A program may stage edits. Keep its workspace checkpoint in transcript order.
-      while (index < calls.length && task.tools.get(calls[index]!.name)?.effect === 'read' &&
-        !(task.workspace && options.codeMode && calls[index]!.name === codeTool.name)) index++
+      const plans: ReadPlan[] = []
+      const keys = new Set<string>()
+      while (index < calls.length) {
+        const call = calls[index]!, tool = task.tools.get(call.name)
+        // A program may stage edits. Keep its workspace checkpoint in transcript order.
+        if (!tool || (task.workspace && options.codeMode && call.name === codeTool.name)) break
+        if (tool.effect !== 'read') {
+          const plan = call.name !== withheld && planRead(task, call, tool)
+          if (!plan || keys.has(plan.key)) break
+          keys.add(plan.key)
+          plans[index - first] = plan
+        }
+        index++
+      }
       if (index > first) {
         const reads = calls.slice(first, index)
-        const results = await Promise.allSettled(reads.map((call) => callTool(task, call, withheld)))
+        const results = await Promise.allSettled(reads.map((call, i) => callTool(task, call, withheld, plans[i])))
         for (const [i, r] of results.entries()) {
           if (r.status === 'rejected') throw r.reason
           append(reads[i]!, r.value)
@@ -927,7 +964,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
           isPageRead: (name) => task.tools.get(name)?.fileOperation === 'page-read',
           connected: (name) => !!task.connectors?.has(name),
           charge: (child) => meter.programCall(child),
-          call: (call, child, signal) => callTool(task, call, undefined, { id: child, parent: ctx.operationId }, signal),
+          call: (call, child, signal) => callTool(task, call, undefined, undefined, { id: child, parent: ctx.operationId, signal }),
           observe: (name, content) => surface.observe(name, content),
         })
       },

@@ -406,6 +406,37 @@ it('loads Router and Worker built-in definitions on demand through ordinary Chat
  expect(host.activity.list().some(call=>call.name==='tool_describe')).toBe(false)
 })
 
+it('discards unaccepted Responses stream timings and runs only the final accepted call', async () => {
+ const saved=memory()
+ const call={type:'function_call',call_id:'same-id',name:'read_marker',arguments:'{"path":"accepted"}'}
+ let n=0
+ const s=createServer(async(req,res)=>{
+   for await (const _ of req) { /* drain */ }
+   n++
+   res.writeHead(200,{'content-type':'text/event-stream'})
+   if(n===1){
+     const event={type:'response.output_item.done',item:{...call,arguments:'{"path":"abandoned"}'}}
+     res.end('data: '+JSON.stringify(event)+'\n\n')
+     return
+   }
+   const response=n===2 ? {status:'completed',output:[call]} : output('openai-responses','done')
+   res.end('data: '+JSON.stringify({type:'response.completed',response})+'\n\n')
+ })
+ servers.push(s)
+ await new Promise<void>(ok=>s.listen(0,'127.0.0.1',ok))
+ const url='http://127.0.0.1:'+(s.address() as {port:number}).port
+ const model=new ApiModel('test',definition('openai-responses',url),saved,10000)
+ const invoked:unknown[]=[]
+ const result=await model.run(request({directTurn:true, schema:{}, onOutput:()=>{},
+   onTool:async (_name,args)=>{invoked.push(args);return {success:true,contentItems:[]}}}))
+ expect(n).toBe(3)
+ expect(invoked).toEqual([{path:'accepted'}])
+ const audit=saved.get<any>('backend-thread',result.threadId).turns[0].harnessAudit
+ expect(audit.toolTimings).toEqual([expect.objectContaining({callId:'same-id',nextInferenceAtMs:expect.any(Number)})])
+ expect(audit.toolTimings[0].arrivedAtMs).toBeUndefined()
+ expect(JSON.stringify(audit.toolTimings)).not.toMatch(/abandoned|accepted/)
+})
+
 it('admits up to 32 independent reads and preserves write order and provider result pairing',async()=>{
  const calls=[...Array.from({length:33},(_,i)=>({id:'read-'+i,name:'router_read',args:{path:'read-'+i}})),
   {id:'write',name:'write_marker',args:{path:'write'}},{id:'last',name:'router_read',args:{path:'last'}}]

@@ -12,6 +12,26 @@ Connector Manager 与 Harness 运行时边界独立，随同一个 npm 包交付
 | `src/host-mcp-sessions.ts` | 管理界面检查连接、账号设置及宿主托管调用，共用 Harness 的 MCP 协议实现 |
 | `plugins/feishu/feishu.ts` | 已准入消息、原会话目标检查、回复幂等键及服务商回执 |
 
+## 普通会话的连接器调度
+
+Direct API 和原生 Codex 在同一批调用中，默认允许相邻、独立的 `connector_tool_call` 读取共享执行位置。MCP 工具必须在当前授权连接的 `allowedTools` 和 `readOnlyTools` 中。MCP 服务端的 `readOnlyHint` 不能代替宿主授权。已连接应用沿用宿主的动作定义和授权版本。仅为可独立执行的读取授予相应权限。
+
+SDK 在分组和排队后复核资格。执行时宿主继续检查授权、连接绑定、实际工具契约和参数。绑定变化时拒绝原先排队的读取。重复的 `requestId` 分组执行，写入、审批和 `arguments.watch === true` 保留原有顺序。SDK 的 `effect`、回执和中断重放策略仍分别由原有契约决定。并发成功不代表可以在故障后自动重放。
+
+将 `execution.direct.parallelConnectorReads` 设为 `false` 并重新加载实例，可恢复普通连接器调用的原有调度。`code_mode` 内部调度和审计计时保持可用。回退到不识别此配置的旧版本前，请删除该字段。
+
+### 分段计时
+
+在 `harnessAudit.toolTimings` 中按 `callId` 查看顶层调用。时间是相对本次激活起点的单调毫秒偏移，只在同一次激活内相减。计时行仅包含调用 ID 和时间。未经过或无法观测的阶段会缺省，进程中断可能丢失尚未保存的末尾时间。
+
+| 字段 | 观测点 |
+| --- | --- |
+| `arrivedAtMs`、`responseAtMs` | Responses 流中同 ID 的完整调用到达、API 接受模型响应。原生路径只记录回调到达。未接纳的响应不会启动工具 |
+| `queuedAtMs`、`admittedAtMs` | 适配器向 SDK 提交该批调用、SDK 记录工具开始事件。间隔包括前序屏障和校验 |
+| `invokedAtMs`、`hostStartAtMs`、`returnedAtMs` | 调用宿主回调、进入 Runtime 执行位置、宿主回调返回或抛错 |
+| `receiptAtMs`、`handoffAtMs` | 审计收到 SDK 终态事件、结果写入 API 请求历史或交回原生回调。前者不测量磁盘刷写完成时刻 |
+| `nextInferenceAtMs` | API 适配器准备发起下一次主推理。原生模型的下一次网络请求不可见 |
+
 ## 本地复现
 
 从仓库根目录运行。第一项测试覆盖连接、授权和子任务隔离，第二项使用确定性数据比较读取策略。

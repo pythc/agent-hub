@@ -5,12 +5,15 @@ import { runHarness, type HarnessTool, type JsonObject, type ModelProvider } fro
 import { maxWireBytes, modelSteps, modelToolCalls, toolParallelism } from '../execution-limits.ts'
 import type { Model, ModelRequest, ModelResult } from '../model.ts'
 import { isParallelRead } from '../tool-dispatch.ts'
+import { connectorReadPlan } from '../direct-connector-read.ts'
+import { withDirectMcpRead } from '../direct-tool-results.ts'
 import { HarnessTurnStore, questionPolicy, withQuestionTool, hostArtifactBindings, type HarnessTurnAudit } from './harness-turn-store.ts'
 
 type ToolResult = Awaited<ReturnType<NonNullable<ModelRequest['onTool']>>>
 type Configuration = Parameters<NonNullable<ModelRequest['onConfiguration']>>[0]
 type PendingCall = {
   id: string
+  arrived: number
   name: string
   arguments: string
   reply: (result: ToolResult) => void
@@ -43,11 +46,14 @@ export async function runCodexDirect(model: Model, request: ModelRequest, backen
   const tools: HarnessTool[] = (request.tools ?? []).map(spec => ({
     name: aliases.get(spec.name) ?? spec.name, description: spec.description, inputSchema: spec.inputSchema as JsonObject,
     effect: isParallelRead(spec.name) ? 'read' : 'write',
+    planParallelRead: connectorReadPlan(request, spec),
     async execute(args, context) {
       context.signal.throwIfAborted()
       const call = pending.get(context.callId!)
       if (!call || call.name !== spec.name || !request.onTool) return { success: false }
-      call.result = await request.onTool(spec.name, args, call.id)
+      const invoke = () => request.onTool!(spec.name, args, call.id)
+      call.result = await store.timings.invoke(call.id, () =>
+        context.parallelReadRevision ? withDirectMcpRead(invoke, context.parallelReadRevision) : invoke())
       // Native history retains the full multimodal result. The core records only the acknowledgement.
       return { success: call.result.success }
     },
@@ -58,6 +64,7 @@ export async function runCodexDirect(model: Model, request: ModelRequest, backen
       for (const call of delivered) {
         const receipt = messages.findLast(item => item.role === 'tool' && item.callId === call.id)
         if (!receipt) throw Error('Missing harness tool receipt for ' + call.id)
+        store.timings.handoff(call.id)
         call.reply(call.result ?? store.sdkReceipt(call, delegationReceipt(call,receipt.content,request.tools?.find(t=>t.name===call.name)?.inputSchema)))
         pending.delete(call.id)
       }
@@ -69,7 +76,7 @@ export async function runCodexDirect(model: Model, request: ModelRequest, backen
           signal.throwIfAborted()
           if (pending.has(id)) return failed('Duplicate in-flight tool call')
           return new Promise<ToolResult>(reply => {
-            const call: PendingCall = { id, name, arguments: JSON.stringify(args), reply }
+            const call: PendingCall = { id, name, arrived: performance.now(), arguments: JSON.stringify(args), reply }
             pending.set(id, call)
             queued.push(call)
             wake.emit('ready')
@@ -84,6 +91,7 @@ export async function runCodexDirect(model: Model, request: ModelRequest, backen
         return { text: outcome.result.text, calls: [] }
       }
       delivered = queued.splice(0)
+      for (const call of delivered) store.timings.queue(call.id, call.arrived)
       return { text: '', calls: delivered.map(call => ({
         id: call.id, name: aliases.get(call.name) ?? call.name, arguments: call.arguments,
       })) }

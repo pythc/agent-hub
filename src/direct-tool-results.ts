@@ -1,4 +1,4 @@
-import { ToolOutcomeUnknownError } from '#roppo-harness'
+import { ToolNotExecutedError, ToolOutcomeUnknownError } from '#roppo-harness'
 import type { ToolResult } from './chat-permissions.ts'
 import { z } from 'zod'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -21,12 +21,16 @@ export async function collectDirectAccess<T>(run: () => Promise<T>): Promise<T> 
   }
 }
 
-const invocation = new AsyncLocalStorage<{ signal?: AbortSignal; mcpRead?: true }>()
+const invocation = new AsyncLocalStorage<{ signal?: AbortSignal; mcpRead?: true | string }>()
 export const withDirectSignal = <T>(signal: AbortSignal | undefined, call: () => Promise<T>) =>
   signal ? invocation.run({ ...invocation.getStore(), signal }, call) : call()
-export const withDirectMcpRead = <T>(call: () => T) =>
-  invocation.run({ ...invocation.getStore(), mcpRead: true }, call)
-export const requiresDirectMcpRead = () => invocation.getStore()?.mcpRead === true
+export const withDirectMcpRead = <T>(call: () => T, revision?: string) =>
+  invocation.run({ ...invocation.getStore(), mcpRead: revision ?? invocation.getStore()?.mcpRead ?? true }, call)
+export function checkDirectMcpRead(readOnly: boolean, revision?: string) {
+  const required = invocation.getStore()?.mcpRead
+  if (required && (!readOnly || (typeof required === 'string' && required !== revision)))
+    throw new ToolNotExecutedError('The queued read grant changed')
+}
 
 /** An admitted job owns its cancellation and evidence, independently of the dispatching tool. */
 export function runDetachedDirectWork<T>(run: () => Promise<T>) {
