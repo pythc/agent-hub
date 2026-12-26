@@ -8,7 +8,7 @@ type Observation = Pick<CallDetail, 'id' | 'state' | 'permission' | 'reported' |
 };
 export type Outcome = 'partial' | CallDetail['state'] | NonNullable<CallDetail['permission']>;
 export const outcomeLabels: Record<Outcome, string> = {
-  completed: '成功', partial: '部分失败', failed: '失败', interrupted: '已中断', denied: '已拒绝',
+  completed: '成功', partial: '部分完成', failed: '失败', interrupted: '已中断', denied: '已拒绝',
   uncertain: '结果未知', pending: '待审批', running: '进行中', cancelled: '已取消',
 };
 

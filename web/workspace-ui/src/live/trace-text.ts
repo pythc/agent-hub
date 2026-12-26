@@ -5,7 +5,7 @@ export const traceText: Record<string, string> = {
   '所选调用不在当前列表中。': 'The selected call is outside this list.',
   '仅显示有起止记录的阶段。': 'Only measured phases are shown.',
   搜索: 'Search', 主助理: 'Lead', 模型: 'Model', 等待中: 'Waiting', 任务清单: 'Task list',
-  成功: 'Succeeded', 部分失败: 'Partial failure', 失败: 'Failed', 已中断: 'Interrupted', 已拒绝: 'Denied',
+  成功: 'Succeeded', 部分完成: 'Mixed', 失败: 'Failed', 已中断: 'Interrupted', 已拒绝: 'Denied',
   结果未知: 'Unknown outcome', 待审批: 'Pending approval', 需留意: 'Needs attention',
   秒: 's', 分: 'min', 小时: 'hr', '1 次调用': '1 call', '{n} 次调用': '{n} calls',
   '并行组 · {n}': 'Parallel groups · {n}', '并行调用 {n} 次': '{n} parallel calls', 执行过程: 'Activity', 正在思考: 'Thinking',

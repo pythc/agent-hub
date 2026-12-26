@@ -35,17 +35,19 @@ export function useCallRecord(conversationId: string, id: string | undefined, ac
   useRefresh(active && !!path && value?.status !== 'loading', value?.data?.call.state === 'running', refresh);
   // The sheet stays mounted on Back and while reviewing a linked delivery.
   // A command needs a fresh owner check before the detail is shown again.
-  const command = !!value?.data?.call.shellCommand;
+  const commandKey = loaded?.data?.call.shellCommand ? loaded.key : undefined;
   useEffect(() => {
-    if (!command) return;
+    if (!commandKey) return;
     const conceal = () => {
-      if (!active || document.hidden) setLoaded(prev => prev?.key === path ? undefined : prev);
+      if (!active || commandKey !== path || document.hidden) {
+        setLoaded(prev => prev?.key === commandKey ? undefined : prev);
+      }
     };
     conceal();
-    if (!active) return;
+    if (!active || commandKey !== path) return;
     document.addEventListener('visibilitychange', conceal);
     return () => document.removeEventListener('visibilitychange', conceal);
-  }, [active, command, path]);
+  }, [active, commandKey, path]);
   useEffect(() => {
     if (!active || !path) return;
     const controller = new AbortController();
