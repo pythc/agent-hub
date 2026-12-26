@@ -34,10 +34,8 @@ function publish(row: ToolTiming) {
   if (!observer) return
   observers.delete(row)
   const {callId: _, ...timing} = row
-  // Never block a handoff on a diagnostic write or fail a successful action when storage closes.
-  queueMicrotask(() => {
-    try { observer(timing) } catch { /* Optional measurement unavailable. */ }
-  })
+  // The observer only schedules a batch. Storage failures must not affect a handoff.
+  try { observer(timing) } catch { /* Optional measurement unavailable. */ }
 }
 
 /** One instance per activation. Never add timing fields to the wire, journal or replay inputs. */

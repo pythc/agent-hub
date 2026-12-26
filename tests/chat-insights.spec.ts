@@ -251,3 +251,50 @@ it('excludes system conversations, deleted turns, hidden usage records and missi
     expect(() => inspect(id)).toThrow()
   }
 })
+
+it('returns approved shell commands only by exact detail opt-in and only while the same job and actor are visible', () => {
+  const {host,conversationId,runId,add,inspect} = fixture()
+  const jobId = randomUUID()
+  const job = {id:jobId,kind:'shell',ticketId:'direct:'+runId,assignmentId:runId,agentId:'lead',command:'echo authorized'}
+  const shell = {name:'workspace_shell',agentId:'lead',receipt:{kind:'shell' as const,jobId}}
+  const id = add(shell)
+  const command = (call: string) =>
+    (host.chat.inspectCalls(conversationId,'owner',{call,toolCommands:'1'}) as CallRecord).call.shellCommand
+  host.store.put('work',jobId,job)
+  expect(command(id)).toBe('echo authorized')
+  expect(inspect(id).call.shellCommand).toBeUndefined()
+  expect(JSON.stringify(host.chat.inspectCalls(conversationId,'owner',{run:runId}))).not.toContain('echo authorized')
+  expect(command(add({...shell,agentId:'other'}))).toBeUndefined()
+  expect(command(add({...shell,permission:'pending'}))).toBeUndefined()
+  host.store.put('work',jobId,{...job,assignmentId:'other'})
+  expect(command(id)).toBeUndefined()
+  host.store.put('work',jobId,job)
+  vi.spyOn(host.memory.cleanup,'blocked').mockImplementation((kind,key) => kind === 'work' && key === jobId)
+  expect(command(id)).toBeUndefined()
+})
+
+it('defers parallel timing writes into a single transaction and skips deleted activities', async () => {
+  const {host,runId,inspect} = fixture()
+  const clock = new ToolTimings()
+  const parent = host.activity.begin('direct','direct',{triggerId:runId})
+  const ids = await Promise.all(['one','two','three'].map(async providerId => {
+    clock.queue(providerId)
+    const id = await clock.invoke(providerId, async () => {
+      markHostToolStart(providerId,parent,'direct_read')
+      const id = host.activity.begin('tool','direct_read',{triggerId:runId},parent)
+      host.activity.finish(id,'completed')
+      return id
+    })
+    clock.handoff(providerId)
+    return id
+  }))
+  const atomic = vi.spyOn(host.store,'atomic')
+  clock.nextInference()
+  expect(atomic).not.toHaveBeenCalled()
+  host.store.db.prepare("DELETE FROM records WHERE kind='chat-call' AND id=?").run(ids[2]!)
+  await Promise.resolve()
+  expect(atomic).toHaveBeenCalledOnce()
+  expect(inspect(ids[0]!).timing?.nextInferenceAtMs).toBeDefined()
+  expect(inspect(ids[1]!).timing?.nextInferenceAtMs).toBeDefined()
+  expect(host.store.get('chat-call',ids[2]!)).toBeUndefined()
+})

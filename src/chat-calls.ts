@@ -38,12 +38,28 @@ export function callTiming(source?: CallTiming) {
   return timing
 }
 
+// A parallel batch normally reaches handoff together. Keep optional writes off the
+// inference path and use one transaction for that batch instead of one per call.
+const writes = new WeakMap<Runtime, (() => void)[]>()
+function enqueueTiming(host: Runtime, write: () => void) {
+  const pending = writes.get(host)
+  if (pending) { pending.push(write); return }
+  const batch = [write]
+  writes.set(host, batch)
+  queueMicrotask(() => {
+    writes.delete(host)
+    try {
+      host.store.atomic(() => { for (const save of batch) save() })
+    } catch { /* The runtime can close before the measurements are saved. */ }
+  })
+}
+
 /** Attach numeric measurements to a retained call in place, under its existing deletion
  * fence. Late callbacks cannot recreate a call, revive a deleted conversation or move it. */
 export function captureToolTiming(host: Runtime, call: StoredCall) {
   const {id, name, parentId, runId, conversationId, startedAt} = call
   if (!parentId || internalChatTools.has(name)) return
-  watchHostTiming(parentId, name, raw => {
+  watchHostTiming(parentId, name, raw => enqueueTiming(host, () => {
     const timing = callTiming(raw)
     if (!timing) return
     const stored = host.store.get<StoredCall>('chat-call', id)
@@ -54,7 +70,7 @@ export function captureToolTiming(host: Runtime, call: StoredCall) {
     if (!conversation || conversation.deletedAt !== undefined || !visibleRun(host, conversationId, runId) ||
         host.memory.cleanup.blocked('chat-conversation', conversationId, conversation)) return
     host.store.put('chat-call', id, {...stored, toolTiming: timing})
-  })
+  }))
 }
 
 export function visibleRun(host: Runtime, conversationId: string, runId: string) {
