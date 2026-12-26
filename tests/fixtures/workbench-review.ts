@@ -12,6 +12,7 @@ import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import type { HarnessTurnAudit } from '../../src/backends/harness-turn-store.ts'
+import type { ChatConversation } from '../../src/chat.ts'
 import { configSchema } from '../../src/config.ts'
 import { fileDigest } from '../../src/direct-files.ts'
 import { Runtime } from '../../src/runtime.ts'
@@ -158,26 +159,51 @@ async function seed() {
   assert.equal(readFileSync(join(workspace,'notes.md'),'utf8'), initial)
   assert.equal(readFileSync(join(await runtime.chat.prepareWorkbench(direct,owner),'notes.md'),'utf8'), second)
 
-  // Synthetic tied timestamps exercise paging without running 136 additional turns.
-  const history = create(), at = Date.now()-300000
-  runtime.store.atomic(()=>{
-    for(let seq=1;seq<=136;seq++){
-      const id='review-point-'+seq
-      runtime.store.put('chat-message',id,{id,sequence:seq,conversationId:history,runId:'history',createdAt:at,
-        text:'归档记录 '+String(seq).padStart(3,'0'),role:'user',status:'complete'})
+  async function complete(conversation:string) {
+    const until = Date.now()+60000
+    while(runtime.chat.view(conversation,owner).run?.state!=='completed') {
+      assert(Date.now()<until,'Could not complete the example conversation')
+      await delay(40)
     }
-  })
+  }
+
+  // Tied timestamps exercise old-history ordering without hundreds of model invocations.
+  function appendRows(conversationId:string, count:number, prefix:string, label:string) {
+    const createdAt = Date.now()
+    runtime.store.atomic(()=>{
+      const conversation=runtime.store.get<ChatConversation>('chat-conversation',conversationId)!
+      for(let i=1;i<=count;i++){
+        const id=prefix+i
+        runtime.store.put('chat-message',id,{id,sequence:conversation.sequence+i,conversationId,runId:prefix,createdAt,
+          text:label+' '+String(i).padStart(3,'0'),role:'user',status:'complete'})
+      }
+      runtime.store.put('chat-conversation',conversationId,
+        {...conversation,sequence:conversation.sequence+count,updatedAt:createdAt})
+    })
+  }
+
+  const history = create()
+  appendRows(history,136,'review-point-','归档记录')
   runtime.chat.update(history,owner,{title:'长会话检查点'})
+
+  // Hide one real completed turn beyond two pages, so opening it must reveal a history gap.
+  const archive = create()
+  replies = [[deliver('archive-initial')], '已交付归档记录的原始版本。']
+  send(archive,'交付最早的记录')
+  await complete(archive)
+  const archived=runtime.chat.view(archive,owner).messages.flatMap(m=>m.deliveries??[])
+  assert.equal(archived.length,1)
+  assert.equal(Buffer.from(runtime.chat.delivery(archive,owner,archived[0]!.id).bytes).toString(),initial)
+  appendRows(archive,240,'archive-point-','后续消息')
+  const latest=runtime.chat.view(archive,owner)
+  assert(latest.hasMore && latest.messages.at(-1)?.text==='后续消息 240')
+  assert(!latest.messages.some(m=>m.deliveries?.length))
 
   // The command runner normally disables rename detection. Keep uncommon Git formats
   // and a write/revert pair on their own clearly labelled synthetic conversation.
   const edges = create()
   const example = send(edges,'补丁格式示例')
-  const until = Date.now()+20000
-  while(runtime.chat.view(edges,owner).run?.state!=='completed') {
-    assert(Date.now()<until,'Could not create the example conversation')
-    await delay(40)
-  }
+  await complete(edges)
   const record = (id:string, raw:string) => runtime.chat.recordWorkerPatch('direct:'+example,id,raw)
   const header = 'diff --git a/revert.txt b/revert.txt\n--- a/revert.txt\n+++ b/revert.txt\n@@ -1 +1 @@\n'
   record('add', header+'-before\n+after\n')
@@ -197,7 +223,7 @@ async function seed() {
     assert(Date.now()<deadline,'Expected a second conversation with a pending review')
     await delay(40)
   }
-  writeFileSync(join(root,'fixture.json'),JSON.stringify({url,cookie,direct,run,history,approval,edges}),{mode:0o600})
+  writeFileSync(join(root,'fixture.json'),JSON.stringify({url,cookie,direct,run,history,approval,edges,archive}),{mode:0o600})
   console.log('Ready',root)
 }
 try { await seed() } catch(error) {
