@@ -92,7 +92,16 @@ function ReviewWindow({ trail, close, pop, renderPage }: {
   return <dialog className="work-dialog review-window" aria-modal="true" ref={dialog} aria-labelledby={titleId}
     data-reduced={!!reduced}
     onCancel={e => { if (e.target === e.currentTarget) { e.preventDefault(); back(); } }}
-    onKeyDown={e => e.stopPropagation()}>
+    onClose={e => { if (e.target === e.currentTarget && !e.currentTarget.open) close(); }}
+    onKeyDown={e => {
+      e.stopPropagation();
+      // Repeated native close requests can be non-cancelable. Consume a real
+      // Escape here, leaving platform back gestures to the dialog cancel event.
+      if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing ||
+          !(e.target instanceof Element) || e.target.closest('dialog') !== e.currentTarget) return;
+      e.preventDefault();
+      if (!e.repeat) back();
+    }}>
     <motion.div className="work-backdrop" initial={reduced ? false : { opacity: 0 }}
       animate={closing ? 'closed' : 'open'} variants={{ open: { opacity: 1 }, closed: { opacity: 0, pointerEvents: 'none' } }}
       transition={{ duration: .15 }} onAnimationComplete={state => { if (state === 'closed') close(); }}
