@@ -58,7 +58,9 @@
 .task-content, .task-index { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .task-content { outline: none; }
 .task-index { background: var(--bg-sidebar); border-inline-end: 1px solid var(--work-line); }
-.task-find { display: grid; gap: 7px; padding: 16px 16px 10px; }
+/* Native selects measure their longest option even while "All chats" is
+   selected. Keep that intrinsic width out of the shared search column. */
+.task-find { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 16px 16px 10px; }
 .task-find label {
   display: flex;
   align-items: center;
@@ -73,7 +75,7 @@
 }
 .task-find label:focus-within { border-color: var(--work-focus); }
 .task-find input { flex: 1; min-width: 0; outline: none; color: var(--text-primary); font-size: 13px; }
-.task-scopes { display: flex; justify-content: space-between; gap: 12px; }
+.task-scopes { display: flex; min-width: 0; justify-content: space-between; gap: 12px; }
 .task-scopes select {
   min-width: 0;
   max-width: 100%;
@@ -249,7 +251,7 @@
 }
 @media (max-width: 700px) {
   .task-toolbar { padding-inline: 18px 10px; }
-  .task-views { gap: clamp(8px, 3.3vw, 18px); }
+  .task-views { gap: clamp(8px, 6vw - 11px, 18px); }
   .task-views button, .task-find input, .task-scopes select { font-size: 14px; }
   .task-refresh { width: 40px; height: 40px; }
   .task-columns { display: flex; }
@@ -273,7 +275,7 @@
 @media (max-height: 430px) {
   .task-find { display: flex; padding: 8px 12px; }
   .task-find label { flex: 1; }
-  .task-scopes { min-width: 0; max-width: 55%; gap: 4px; }
+  .task-scopes { max-width: 55%; gap: 4px; }
   .task-views button { min-height: 34px; }
   .task-detail { padding-block-start: 6px; }
 }
@@ -286,13 +288,13 @@
   .review-window[data-reduced=false] .task-views button::after { transition: transform .16s ease-out, opacity .16s; }
 }
 
-@media (max-width: 495px) {
+@media (max-width: 540px) {
   .task-views[data-language=en] {
     display: grid;
     flex: 1;
     grid-template-columns: repeat(3, auto);
     justify-content: space-between;
-    column-gap: 7px;
+    gap: 0 7px;
   }
   .task-views[data-language=en] button { font-size: 13px; min-height: 38px; }
 }
