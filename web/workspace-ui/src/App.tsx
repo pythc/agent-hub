@@ -114,10 +114,6 @@ export const App: React.FC = () => {
     write(workerDiffStorageKey, enabled ? 'on' : 'off');
     setAutoExpandDiff(enabled);
   };
-  const [draft, setDraft] = useState('');
-  const [activeSkill, setActiveSkill] = useState<ChatSkillItem | null>(null);
-  const [planMode, setPlanMode] = useState(false);
-  const [quotedMessage, setQuotedMessage] = useState<QuotedMessageRef | null>(null);
   const [openModal, setOpenModal] = useState<SidebarModalKind>(null);
   const [renameTarget, setRenameTarget] = useState<ConversationModalTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ConversationModalTarget | null>(null);
@@ -144,11 +140,12 @@ export const App: React.FC = () => {
   useWorkspaceReminders(workspace.current);
   const clearWorkspaceDraft = () => {
     clearChatDrafts();
-    setDraft('');
-    setQuotedMessage(null);
-    setActiveSkill(null);
-    setPlanMode(false);
+    workspace.clearComposer();
   };
+  const {
+    text: draft, setText: setDraft, skill: activeSkill, setSkill: setActiveSkill, planMode, setPlanMode,
+    quote: quotedMessage, setQuote: setQuotedMessage,
+  } = workspace.composer;
   const defaultVariant = roppoVariantFor(workspace.personalization?.preferences?.appearance ?? 'classic');
   const rooms = useRoppoRooms(workspace.roppoRoomsEnabled, workspace.beginDirectorySync, report);
   const teamInput = useRef<HTMLInputElement>(null);
@@ -197,8 +194,6 @@ export const App: React.FC = () => {
     if (id !== draftBot.id) workspace.select(id);
     setRightMaximized(false);
     setCompanionOpen(false);
-    setQuotedMessage(null);
-    setDraft('');
   };
   const selectRoom = (id: string) => {
     setDrawer(null);
@@ -279,15 +274,7 @@ export const App: React.FC = () => {
     quote: QuotedMessageRef | null;
     attachments: AttachedFileItem[];
   }) => {
-    void workspace.send(payload).then(current => {
-      if (!current) return;
-      setActiveSkill(null);
-      setQuotedMessage(null);
-      setPlanMode(false);
-    }).catch(error => {
-      setDraft(value => value || payload.text);
-      report(error);
-    });
+    void workspace.submit(payload).catch(report);
   };
   const handleNewAssistant = (options: { project?: DirectProject; name?: string; variant?: MascotVariant }) => {
     return workspace.create(options).then(row => {
@@ -295,8 +282,6 @@ export const App: React.FC = () => {
       setNewAssistantDraft(null);
       setRightMaximized(false);
       setCompanionOpen(false);
-      setDraft('');
-      setQuotedMessage(null);
       return row;
     });
   };
@@ -305,15 +290,13 @@ export const App: React.FC = () => {
     const text = '帮我构建并保存一个工作流。' + request;
     try {
       await workspace.send({ text, skill: null, planMode: false, quote: null, attachments: [] }, row.id);
-      setActiveSkill(null);
-      setPlanMode(false);
     } catch (error) {
-      setDraft(text);
+      setDraft(previous => previous || text, row.id);
       report(error);
     }
   };
   const handleForkFromCheckpoint = (point: CheckpointRecord) => {
-    void workspace.fork(point.id).then(() => { setDrawer(null); setRightMaximized(false); setQuotedMessage(null); }).catch(report);
+    void workspace.fork(point.id).then(() => { setDrawer(null); setRightMaximized(false); }).catch(report);
   };
   const handleCompactContext = () => {
     void workspace.loadInspector('context').then(() => showToast('已刷新上下文用量。')).catch(report);

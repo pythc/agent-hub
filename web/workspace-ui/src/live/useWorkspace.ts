@@ -1,3 +1,4 @@
+import { useConversationDrafts } from './conversation-drafts';
 import { messageAttempt, uncertainDelivery, type MessageAttempt } from './message-attempt';
 import { questionCommand, type QuestionCard } from './request-cards';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -64,6 +65,8 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const latestConversations = useRef(conversations);
   latestConversations.current = conversations;
   const [selected, setSelected] = useState(fromLocation);
+  const composer = useConversationDrafts(selected);
+  const { adopt, remove: removeDraft, settle } = composer;
   const [primary, setPrimary] = useState('');
   const [teamDraft, setTeamDraft] = useState(() => savedDraftTeam(selected || null));
   const [readingTeam, setReadingTeam] = useState(false);
@@ -90,8 +93,8 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const pendingCreation = useRef<Promise<Conversation> | undefined>();
   const activeSend = useRef<{ id: string; clientMessageId: string } | undefined>();
   const submitting = useRef(false);
-  const retry = useRef<MessageAttempt>();
-  const discardRetry = useCallback(() => { retry.current = undefined; }, []);
+  const retries = useRef(new Map<string, MessageAttempt>());
+  const discardRetry = useCallback(() => { retries.current.delete(selected); }, [selected]);
   const current = snapshot?.conversation.id === selected ? snapshot : undefined;
   const selectedRow = current?.conversation ?? conversations.find(item => item.id === selected);
   const rootCall = current?.contextActivity ?? current?.calls.filter(call => call.kind === 'direct' || call.kind === 'router').at(-1);
@@ -188,7 +191,6 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   }, []);
   const select = useCallback((id: string, hash = true) => {
     if (selection.current === id) return;
-    retry.current = undefined;
     selection.current = id;
     setSelected(id);
     setTeamDraft(restoreTeam(id));
@@ -438,11 +440,12 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     try {
       const row = await running;
       moveDraftTeam(row.id);
+      adopt(row.id);
       return row.id;
     } finally {
       if (pendingCreation.current === running) pendingCreation.current = undefined;
     }
-  }, [create, moveDraftTeam]);
+  }, [create, moveDraftTeam, adopt]);
   const rename = useCallback(async (id: string, heading: string) => {
     const row = await command<Conversation>(threadPath(id), { title: heading }, 'PATCH');
     upsert(row);
@@ -453,11 +456,13 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const remove = useCallback(async (id: string) => {
     await request(threadPath(id), { method: 'DELETE' });
     if (restoreTeam(id)) saveTeam(id, null);
+    removeDraft(id);
+    retries.current.delete(id);
     const remaining = conversations.filter(item => item.id !== id);
     setConversations(list => list.filter(item => item.id !== id));
     setPrimary(prev => prev === id ? (remaining.find(item => !item.forkedFrom) ?? remaining[0])?.id ?? '' : prev);
     if (selection.current === id) select(remaining[0]?.id ?? '');
-  }, [conversations, restoreTeam, saveTeam, select]);
+  }, [conversations, restoreTeam, saveTeam, select, removeDraft]);
   const chooseModel = useCallback(async (backendId: string, model: string, effort: ReasoningEffort | null, tokens?: number) => {
     if (effort === 'budget' && !tokens) return;
     const reasoningControl = effort === 'enabled' ? true : effort === 'budget' ? tokens : undefined;
@@ -506,18 +511,20 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     await request(threadPath(target, '/attachments/' + encodeURIComponent(id)), { method: 'DELETE' });
     if (selection.current === target) setAttachments(list => list.filter(file => file.id !== id));
   }, []);
-  const send = useCallback(async (draft: Draft, newAssistantId?: string) => {
+  const send = useCallback(async (draft: Draft, newAssistantId?: string, onTarget?: (id: string) => void) => {
     const team = newAssistantId ? undefined : teamDraft;
     if (uploading) throw new Error('附件仍在上传。');
     if (readingTeam) throw new Error('正在读取团队模板。');
     if (team && draft.planMode) throw new Error(teamError('team_template_requires_direct'));
     if (submitting.current) throw new Error('消息正在提交。');
     submitting.current = true;
-    const previous = retry.current;
-    retry.current = undefined;
-    let id = selection.current;
+    let id = newAssistantId ?? selection.current;
+    // Capture a retry before the composer clears its input in the same event.
+    const previous = retries.current.get(id);
+    retries.current.delete(id);
     try {
       id = newAssistantId ?? await ensureThread();
+      onTarget?.(id);
       const fields = {
         ...(draft.steering && {steering: draft.steering}),
         text: draft.text,
@@ -541,7 +548,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
         }
         if (selection.current === id) chooseTimeline(undefined);
       } catch (error) {
-        if (selection.current === id && uncertainDelivery(error)) retry.current = attempt;
+        if (uncertainDelivery(error)) retries.current.set(id, attempt);
         throw error;
       }
       const savedTeam = restoreTeam(id);
@@ -550,7 +557,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
       await refresh(id).catch(error => fail(report, error));
       return selection.current === id;
     } catch (error) {
-      if (selection.current !== id) { fail(report, error); return false; }
+      if (!onTarget && selection.current !== id) { fail(report, error); return false; }
       const reason = error instanceof WorkspaceRequestError ? teamError(error.code) : undefined;
       if (reason) throw new Error(reason);
       throw error;
@@ -560,6 +567,16 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
       setSending('');
     }
   }, [canLoadTeam, current, ensureThread, readingTeam, refresh, report, restoreTeam, saveTeam, showRequest, teamDraft, uploading]);
+  const submit = useCallback(async (draft: Draft) => {
+    let id = selection.current;
+    try {
+      await send(draft, undefined, target => { id = target; });
+      settle(id, draft, true);
+    } catch (error) {
+      settle(id, draft, false);
+      throw error;
+    }
+  }, [send, settle]);
   const stop = useCallback(async (target = selection.current) => {
     if (!target) return;
     const sending = activeSend.current;
@@ -651,6 +668,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
 
   return {
     roppoRoomsEnabled: startup?.roppoRooms === true, beginDirectorySync,
+    composer, submit, clearComposer: () => { composer.clear(); retries.current.clear(); },
     bots, selected, select, selectedRow, current, skills, modelCatalog, loadCapabilities, reloadModels, reloadWorkspace, approvalMode,
     personalization: startup?.personalization, setPersonalization,
     projects: (startup?.projects ?? []).map(item => ({ id: item.id, label: item.label ?? item.cwd.split('/').at(-1) ?? item.id,
