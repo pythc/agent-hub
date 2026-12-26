@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { roppoVariantFor, type MascotVariant } from './components/BlobMascot';
+import { ReviewLinks } from './components/ReviewLinks';
 import { ChatStage } from './components/ChatStage';
 import type { WorkflowCanvasFrame } from '../../chat/workflows/canvas-frame';
 import { ComputerPreviewModal } from './components/ComputerPreviewModal';
@@ -341,6 +342,7 @@ export const App: React.FC = () => {
           position: 'relative',
         }}
       >
+        <ReviewLinks center={center} select={selectBot}>
         <input
           ref={teamInput}
           type="file"
@@ -615,6 +617,7 @@ export const App: React.FC = () => {
             </motion.div>
           )}
         </AnimatePresence>
+        </ReviewLinks>
       </div>
     </MotionConfig>
     </WorkspaceData.Provider>

@@ -1,3 +1,4 @@
+import { useConversationHistory } from './useConversationHistory';
 import { useConversationDrafts } from './conversation-drafts';
 import { checkpointSender } from './checkpoint-history';
 import type { CheckpointWorkspace } from './checkpoint-compare';
@@ -86,11 +87,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const [sending, setSending] = useState('');
   const [requesting, setRequesting] = useState<ReadonlySet<string>>(() => new Set());
   const requestTimers = useRef(new Map<string, number>());
-  const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const [earlier, setEarlier] = useState<Snapshot['messages']>([]);
-  const [earlierCalls, setEarlierCalls] = useState<Snapshot['calls']>([]);
   const [timelineChoice, chooseTimeline] = useState<string>();
-  const [hasEarlier, setHasEarlier] = useState(true);
   const selection = useRef(selected);
   const pendingCreation = useRef<Promise<Conversation> | undefined>();
   const activeSend = useRef<{ id: string; clientMessageId: string } | undefined>();
@@ -98,6 +95,8 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const retries = useRef(new Map<string, MessageAttempt>());
   const discardRetry = useCallback(() => { retries.current.delete(selected); }, [selected]);
   const current = snapshot?.conversation.id === selected ? snapshot : undefined;
+  const { reset: resetHistory, earlier, earlierCalls, canLoadOlder, loadingEarlier, loadOlder,
+    locateMessage, gapAfter, loadGap } = useConversationHistory(selected, current);
   const selectedRow = current?.conversation ?? conversations.find(item => item.id === selected);
   const rootCall = current?.contextActivity ?? current?.calls.filter(call => call.kind === 'direct' || call.kind === 'router').at(-1);
   const initialModel = !selected ? startup?.models.find(entry => entry.selected) : undefined;
@@ -196,13 +195,11 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     selection.current = id;
     setSelected(id);
     setTeamDraft(restoreTeam(id));
-    setEarlier([]);
-    setEarlierCalls([]);
+    resetHistory();
     chooseTimeline(undefined);
-    setHasEarlier(true);
     setAttachments([]);
     if (hash) history.replaceState(null, '', id ? '/chat#conversation/' + id : '/chat');
-  }, [restoreTeam]);
+  }, [restoreTeam, resetHistory]);
   const refresh = useCallback(async (id = selection.current, signal?: AbortSignal) => {
     if (!id) return;
     const view = await request<Snapshot>(threadPath(id) + '?withPending=1&workspacePreview=1&toolCommands=1', { signal });
@@ -634,20 +631,6 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     select(branch.id);
     return true;
   }, [select, upsert, sendFork]);
-  const loadOlder = useCallback(async () => {
-    const oldest = earlier[0] ?? current?.messages[0];
-    if (!oldest || loadingEarlier || !hasEarlier || (earlier.length === 0 && !current?.hasMore)) return;
-    setLoadingEarlier(true);
-    try {
-      const data = await request<Snapshot>(threadPath(selected) + '?toolCommands=1&before=' + oldest.sequence);
-      if (selection.current === selected) {
-        setEarlier(prev => [...data.messages, ...prev.filter(item => !data.messages.some(value => value.id === item.id))]);
-        setEarlierCalls(prev => [...new Map([...data.calls, ...prev].map(call => [call.id, call])).values()]);
-        setHasEarlier(data.hasMore);
-      }
-    } finally { setLoadingEarlier(false); }
-  }, [current, earlier, hasEarlier, loadingEarlier, selected]);
-
   const changeSchedule = useCallback(async (id: string, action: 'toggle' | 'run') => {
     const target = selection.current;
     const schedule = current?.schedules?.find(item => item.id === id);
@@ -682,7 +665,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     create, ensureThread, rename, remove, chooseModel, setModelLock, changeApproval, send, discardRetry, stop, answerApproval, answerQuestion, answerChoice, confirmPlan, cancelPlan, refresh,
     applyVariant, usage: contextUsage(usage, team, current, initialModel?.selected?.contextWindow ?? undefined), loadInspector, fork, loadOlder,
     timeline, timelineRound, chooseTimeline,
-    canLoadOlder: hasEarlier && (!!earlier.length || !!current?.hasMore), loadingEarlier,
+    canLoadOlder, loadingEarlier, locateMessage, gapAfter, loadGap,
     schedules: schedulesFor(current), changeSchedule, report,
   };
 }
