@@ -1,0 +1,4 @@
+interface:
+  display_name: "科研可视化"
+  short_description: "对照论文原图，比较不同构图，按成稿栏宽复核可读性和数据"
+  default_prompt: "用 $research-figures 根据研究问题和数据制作论文图。查看同类原图，比较两套布局，按成稿栏宽检查并交付更合适的一版。"

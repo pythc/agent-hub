@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="296.64pt" height="171.36pt" viewBox="0 0 296.64 171.36" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 171.36
+L 296.64 171.36
+L 296.64 0
+L 0 0
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 12.957235 102.318713
+L 65.355725 102.318713
+L 65.355725 74.696167
+L 12.957235 74.696167
+z
+" clip-path="url(#p8091ecb84c)" style="fill: #f3f6f8; stroke: #566a78; stroke-width: 0.76; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 97.558963 102.318713
+L 149.957453 102.318713
+L 149.957453 74.696167
+L 97.558963 74.696167
+z
+" clip-path="url(#p8091ecb84c)" style="fill: #d4ede7; stroke: #087568; stroke-width: 0.76; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 212.180659 69.607803
+L 264.579149 69.607803
+L 264.579149 41.985256
+L 212.180659 41.985256
+z
+" clip-path="url(#p8091ecb84c)" style="fill: #f3f6f8; stroke: #566a78; stroke-width: 0.76; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 212.180659 135.029624
+L 264.579149 135.029624
+L 264.579149 107.407077
+L 212.180659 107.407077
+z
+" clip-path="url(#p8091ecb84c)" style="fill: #f3f6f8; stroke: #566a78; stroke-width: 0.76; stroke-linejoin: miter"/>
+   </g>
+   <g id="text_1">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #233847" x="39.15648" y="90.585877" transform="rotate(-0 39.15648 90.585877)">Signal</text>
+   </g>
+   <g id="text_2">
+    <text style="font-weight: 700; font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #233847" x="123.758208" y="90.585877" transform="rotate(-0 123.758208 90.585877)">Encoder</text>
+   </g>
+   <g id="text_3">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #233847" x="238.379904" y="57.874967" transform="rotate(-0 238.379904 57.874967)">Level</text>
+   </g>
+   <g id="text_4">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #233847" x="238.379904" y="123.296788" transform="rotate(-0 238.379904 123.296788)">Trend</text>
+   </g>
+   <g id="patch_6">
+    <path d="M 67.356634 88.50744
+Q 81.45683 88.50744 94.438993 88.50744
+" style="fill: none; stroke: #233847; stroke-linecap: round"/>
+    <path d="M 91.238993 86.90744
+L 94.438993 88.50744
+L 91.238993 90.10744
+" style="fill: none; stroke: #233847; stroke-linecap: round"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 151.731027 87.575067
+Q 181.072195 72.150335 209.423745 57.245847
+" style="fill: none; stroke: #233847; stroke-linecap: round"/>
+    <path d="M 205.846777 57.318649
+L 209.423745 57.245847
+L 207.335806 60.151103
+" style="fill: none; stroke: #233847; stroke-linecap: round"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 151.731027 89.439813
+Q 181.072195 104.864545 209.423745 119.769033
+" style="fill: none; stroke: #233847; stroke-linecap: round"/>
+    <path d="M 207.335806 116.863777
+L 209.423745 119.769033
+L 205.846777 119.696231
+" style="fill: none; stroke: #233847; stroke-linecap: round"/>
+   </g>
+   <g id="text_5">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #087568" x="123.758208" y="120.006835" transform="rotate(-0 123.758208 120.006835)">Shared weights</text>
+   </g>
+  </g>
+  <g id="text_6">
+   <text style="font-size: 6.2px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #566a78" x="287.7408" y="12.421747" transform="rotate(-0 287.7408 12.421747)">SYNTHETIC DATA   /   LAYOUT STUDY</text>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p8091ecb84c">
+   <rect x="11.8656" y="27.93168" width="272.9088" height="121.15152"/>
+  </clipPath>
+ </defs>
+</svg>

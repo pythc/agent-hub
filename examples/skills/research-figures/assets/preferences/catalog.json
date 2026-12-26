@@ -1,0 +1,314 @@
+[
+  {
+    "id": "bike-layout",
+    "topic": "bike",
+    "task": "时序峰谷",
+    "source": "Capital Bikeshare",
+    "url": "https://archive.ics.uci.edu/dataset/275/bike+sharing+dataset",
+    "sha256": "e03de4ee4ef4dc376ac6e04bf829673c6269e8eba5c60fa121640fa2f829504f",
+    "title": "通勤高峰",
+    "question": "工作日和非工作日，两类骑行者分别在什么时候达到高峰？",
+    "axis": "layout",
+    "width": 174,
+    "options": [
+      {
+        "image": "e3ebd65cb3732bab6510c7e03050380bd77c1ab0866006ba0c7411aaba3248c2",
+        "pdf": "8685983c1343231691d1b311a47a1f09bb3caec5ad7d24f6c44cdc0f9aabdaad",
+        "feature": "stack",
+        "label": "上下对齐，沿同一时刻比较"
+      },
+      {
+        "image": "1d7adc1afead34d6fd174dffe3b714e2258bb8ba6d4c77f9528995dde66beaeb",
+        "pdf": "d1acbb021c3adaae104f983dec998439d1b02720d06e0605aafd91b0a763a178",
+        "feature": "row",
+        "label": "左右并排，分别看日内走势"
+      }
+    ]
+  },
+  {
+    "id": "penguins-layout",
+    "topic": "penguins",
+    "task": "独立组分布",
+    "source": "Palmer Penguins",
+    "url": "https://allisonhorst.github.io/palmerpenguins/reference/penguins.html",
+    "sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93",
+    "title": "企鹅体重分布",
+    "question": "三个物种的雌雄体重相差多少，个体分布有多大重叠？",
+    "axis": "layout",
+    "width": 174,
+    "options": [
+      {
+        "image": "a8039566c5a016de4277d7c6248db6c3ca94b4b044fb774fde9a7f20e048e565",
+        "pdf": "bf8a39ce792cff53d4e495f5f8de2632b137333bad710ad0b27fb22cbb6c5a68",
+        "feature": "triptych",
+        "label": "按组分成三幅并排小图"
+      },
+      {
+        "image": "f8ff5618eb6d8c871f585b49c7925e9e940aa2a5e475f046b7b2e33f49e84edf",
+        "pdf": "d406db4401e362275fc131cfa4962712f9a170c31d3ebbd412f3680e39343654",
+        "feature": "row",
+        "label": "分布与差值分成两幅图"
+      }
+    ]
+  },
+  {
+    "id": "sleep-layout",
+    "topic": "sleep",
+    "task": "配对变化",
+    "source": "Sleepstudy",
+    "url": "https://lme4.github.io/lme4/reference/sleepstudy.html",
+    "sha256": "20922ddc87d538bf2344f73d49000eeb2d7e14934b6191a3e071fefc329942c4",
+    "title": "个体反应时间",
+    "question": "从第 2 天到第 9 天，哪些人的变化方向与平均值相反？",
+    "axis": "layout",
+    "width": 174,
+    "options": [
+      {
+        "image": "07cfd4f77737bd9a0c08c4ee3741617f21222708ebafb01589bd6d0f24e050d2",
+        "pdf": "f51c75e3ea9fc8f8f9a04045ac7ba958514154d374f270afee15a2ecbd9936c8",
+        "feature": "row",
+        "label": "配对轨迹和变化量并排"
+      },
+      {
+        "image": "b69bcae951f5700a08599000ef2509596f7fc146c4bb4f57861b62ed106e2cf5",
+        "pdf": "b46495d5ea5d161b2bc656026ef9288a81f4beb44c9632364ec12e9172dd33d8",
+        "feature": "one",
+        "label": "集中在一幅图里比较变化量"
+      }
+    ]
+  },
+  {
+    "id": "models-layout",
+    "topic": "models",
+    "task": "成本与性能",
+    "source": "TorchVision · ImageNet-1K",
+    "url": "https://docs.pytorch.org/vision/stable/models.html#table-of-all-available-classification-weights",
+    "sha256": "c339b58d01758e053227f9f1acff0e93fb1cc1931868e892ffb88a827e23cf26",
+    "title": "计算预算与精度",
+    "question": "每张图像的计算量不超过 5 GFLOPS 时，哪组权重的准确率最高？",
+    "axis": "layout",
+    "width": 174,
+    "options": [
+      {
+        "image": "1e52ac2a48132874201d5200ec4d644b5a3dfa370c54ed5973c70c0d6cf355d4",
+        "pdf": "e23b22db0a2c76d9883d6e859207217fa0a528731c42f897e8d446e501b297f8",
+        "feature": "row",
+        "label": "全局和预算范围分开展示"
+      },
+      {
+        "image": "7d29caca1ddbc742676c4687bda997f4ec051ebd37f65d23b683b977547c1178",
+        "pdf": "7dffd94189306f5c0962dca9c98190e8af85dfd4d34bb49cd3c5ce6fe8c5b0fe",
+        "feature": "one",
+        "label": "在一幅全景图中标出预算范围"
+      }
+    ]
+  },
+  {
+    "id": "penguins-grid",
+    "topic": "penguins",
+    "task": "独立组分布",
+    "source": "Palmer Penguins",
+    "url": "https://allisonhorst.github.io/palmerpenguins/reference/penguins.html",
+    "sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93",
+    "title": "体重与中位数",
+    "question": "比较雌雄体重的中位数时，你更喜欢哪种背景？",
+    "axis": "grid",
+    "width": 174,
+    "options": [
+      {
+        "image": "89d06ce95abfa7435957b15a02c631b27c14f6750b5bee2403b2bbe7863c105c",
+        "pdf": "56883f2de471fab62948b753abfc6863137b7a5440d1883cd092280dfe736559",
+        "feature": "on",
+        "label": "保留浅色网格"
+      },
+      {
+        "image": "466c3130bdc366091f74ea838f89812cfa193825d82b4b9c7fcc3dee3ad87161",
+        "pdf": "990f9f79a9d6c3944e4a582ef934689f3027ef3c5e0f8b3e9505a772f7d10756",
+        "feature": "off",
+        "label": "只保留坐标轴"
+      }
+    ]
+  },
+  {
+    "id": "sleep-tone",
+    "topic": "sleep",
+    "task": "时序峰谷",
+    "source": "Sleepstudy",
+    "url": "https://lme4.github.io/lme4/reference/sleepstudy.html",
+    "sha256": "20922ddc87d538bf2344f73d49000eeb2d7e14934b6191a3e071fefc329942c4",
+    "title": "平均轨迹",
+    "question": "在 18 条个人轨迹里，哪种颜色更适合突出均值？",
+    "axis": "tone",
+    "width": 174,
+    "options": [
+      {
+        "image": "561cd99864770cd24e810bd5175477b96adb99d37d8009815c8da3630f05f6f5",
+        "pdf": "a4dcc539aa34fe22c8a16eafe2eee0b3c4ce366cf731c3a4632d473c96ff0a9f",
+        "feature": "warm",
+        "label": "暖色强调"
+      },
+      {
+        "image": "12cb1261055f0769c5bb8d31d26005ad3cb07df7a0e6801fc1f4b267eceefcdf",
+        "pdf": "b00f7501dfc7371d1511052db941af93b3cc9374c2dee0313b20521f6687bc14",
+        "feature": "cool",
+        "label": "冷色强调"
+      }
+    ]
+  },
+  {
+    "id": "bike-markers",
+    "topic": "bike",
+    "task": "时序峰谷",
+    "source": "Capital Bikeshare",
+    "url": "https://archive.ics.uci.edu/dataset/275/bike+sharing+dataset",
+    "sha256": "e03de4ee4ef4dc376ac6e04bf829673c6269e8eba5c60fa121640fa2f829504f",
+    "title": "工作日骑行量",
+    "question": "阅读逐小时的租车量时，你希望怎样呈现观测点？",
+    "axis": "markers",
+    "width": 174,
+    "options": [
+      {
+        "image": "e1aeb9d4ae70c2a4836338cfc95fcfadea04bcda0a2c6edfd8298b717bf11996",
+        "pdf": "1215c2403b5210c96b690ed16ef1eb11788f39f660dab89bd40188c039a102f8",
+        "feature": "on",
+        "label": "折线上标出观测点"
+      },
+      {
+        "image": "86447019ee7b793630e20de4aee45e3f858fc5146ee9d273a1bd7d4589bae1c4",
+        "pdf": "bd0b3de1278c3586c0777d3c2c64a6445a50f7cc28163fc60de18503f99559d2",
+        "feature": "off",
+        "label": "只画连续折线"
+      }
+    ]
+  },
+  {
+    "id": "penguins-font",
+    "topic": "penguins",
+    "task": "独立组分布",
+    "source": "Palmer Penguins",
+    "url": "https://allisonhorst.github.io/palmerpenguins/reference/penguins.html",
+    "sha256": "f204db2c753b0937caac3cb35258562c14f073e4bbc76be24b4c51ce22767a93",
+    "title": "喙长与喙深",
+    "question": "阅读坐标和物种名称时，你更喜欢哪套字体？",
+    "axis": "font",
+    "width": 174,
+    "options": [
+      {
+        "image": "c63bf5e54d59f40ec4a274ff9fc69de27fb10ec0668b777523d212fcd4330e27",
+        "pdf": "c56ec2b606b8487b7b2579327382fc2ef30e52a99e25cc216e7969acaf44d44f",
+        "feature": "serif",
+        "label": "衬线字体"
+      },
+      {
+        "image": "6be67d4447f9f93b5568587c2b119f675510919f7af061cdcf52106fa96527d6",
+        "pdf": "2fdd4d8c7cfeca5e133f732ec57989a79e2d147299c8c21559821b42aeb61ae2",
+        "feature": "sans",
+        "label": "无衬线字体"
+      }
+    ]
+  },
+  {
+    "id": "models-grid",
+    "topic": "models",
+    "task": "成本与性能",
+    "source": "TorchVision · ImageNet-1K",
+    "url": "https://docs.pytorch.org/vision/stable/models.html#table-of-all-available-classification-weights",
+    "sha256": "c339b58d01758e053227f9f1acff0e93fb1cc1931868e892ffb88a827e23cf26",
+    "title": "参数量与精度",
+    "question": "估读模型准确率时，你更习惯哪种参考线处理？",
+    "axis": "grid",
+    "width": 174,
+    "options": [
+      {
+        "image": "c3a1291a442936e040e95c262b09d828824692387dfc54d6d65d41970b62625a",
+        "pdf": "ceda5c0157c52d33ddb208e8cc18b7bd7bd915847aea3c1efd3625fe41ebed10",
+        "feature": "on",
+        "label": "保留浅色网格"
+      },
+      {
+        "image": "8a42e7806e62dbc632bbf493419545d0df5f3063849bd6aa78bf76e787ba1ebb",
+        "pdf": "eb3d9206588195fac21ccaaf83e718c3b3e17efdf2cda788d8048faaadd346cf",
+        "feature": "off",
+        "label": "只保留坐标轴"
+      }
+    ]
+  },
+  {
+    "id": "sleep-markers",
+    "topic": "sleep",
+    "task": "时序峰谷",
+    "source": "Sleepstudy",
+    "url": "https://lme4.github.io/lme4/reference/sleepstudy.html",
+    "sha256": "20922ddc87d538bf2344f73d49000eeb2d7e14934b6191a3e071fefc329942c4",
+    "title": "逐日反应时间",
+    "question": "比较连续几天的均值时，你更喜欢哪种线条？",
+    "axis": "markers",
+    "width": 174,
+    "options": [
+      {
+        "image": "b2d59b61f4854989c9a08212631c304cfc9766a12309a5c4109f68dba45eec58",
+        "pdf": "b70fdab22b067c2ba7b5e414b020ed7664f3f1560f5238b171a5eb1d9bb84f34",
+        "feature": "on",
+        "label": "折线上标出观测点"
+      },
+      {
+        "image": "438ce7937bb380c562491e4487c754aed5b90faa9aed0676870950031ce8f954",
+        "pdf": "dfa9ecbc3abfd462fcb2560608bba959fa03e8ba1b1a687edc040e32018f65bc",
+        "feature": "off",
+        "label": "只画连续折线"
+      }
+    ]
+  },
+  {
+    "id": "bike-font",
+    "topic": "bike",
+    "task": "时序峰谷",
+    "source": "Capital Bikeshare",
+    "url": "https://archive.ics.uci.edu/dataset/275/bike+sharing+dataset",
+    "sha256": "e03de4ee4ef4dc376ac6e04bf829673c6269e8eba5c60fa121640fa2f829504f",
+    "title": "两类日期的骑行量",
+    "question": "阅读图例、时间和租车量时，你更喜欢哪套字体？",
+    "axis": "font",
+    "width": 174,
+    "options": [
+      {
+        "image": "ff98c45ff7722536067af0b2d9b8012794e91ebd700cf616e6791a98928f316f",
+        "pdf": "ecf100d236ac9e8eccb582a3038b81ed9b61b211f55c1c12e35d74d4a2d15506",
+        "feature": "serif",
+        "label": "衬线字体"
+      },
+      {
+        "image": "fa61407e0da7e59fd5406403c94e5ea8679a2305216b6acac9f496cb479a35c2",
+        "pdf": "d803f2ca4d97d3abe3c4812c3a375e4013433ed575fdebaf747a166188060c2e",
+        "feature": "sans",
+        "label": "无衬线字体"
+      }
+    ]
+  },
+  {
+    "id": "models-tone",
+    "topic": "models",
+    "task": "成本与性能",
+    "source": "TorchVision · ImageNet-1K",
+    "url": "https://docs.pytorch.org/vision/stable/models.html#table-of-all-available-classification-weights",
+    "sha256": "c339b58d01758e053227f9f1acff0e93fb1cc1931868e892ffb88a827e23cf26",
+    "title": "模型性能分布",
+    "question": "比较不同计算量下的准确率时，你更喜欢哪种主色？",
+    "axis": "tone",
+    "width": 174,
+    "options": [
+      {
+        "image": "d0a374da0488e7895b8d2ebf239ff7883a36f0bae263aa21feb2d537cc1bc25c",
+        "pdf": "e0e0a9a4078d55d5833c94df598b179d587e971b097bd5191d19dc9a6172001d",
+        "feature": "warm",
+        "label": "暖色强调"
+      },
+      {
+        "image": "98a089789611b254233dab62cbbe66f020b60f67d861c50bb361de09adcc530d",
+        "pdf": "bfe3431d35fa01273c91e5261e556baa447dc15db81ef5366eb99813b51c3e1b",
+        "feature": "cool",
+        "label": "冷色强调"
+      }
+    ]
+  }
+]

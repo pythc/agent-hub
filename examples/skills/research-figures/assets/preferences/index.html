@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>个人选图偏好 · Research Figures</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" href="/mark.svg">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="prev" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></symbol>
+  <symbol id="forward" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M15 4h5v5M4 15v5h5M20 4l-6 6M4 20l6-6"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5"/></symbol>
+  <symbol id="undo" viewBox="0 0 24 24"><path d="M4 5v6h6m-6 0A8 8 0 1 1 7 19"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.6"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/></symbol>
+  <symbol id="open" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+</svg>
+<header class="wrap">
+ <div class="brand"><span class="symbol" aria-hidden="true"><i></i><i></i><i></i></span><span>RESEARCH FIGURES</span></div>
+ <nav aria-label="切换页面"><a id="back" href="#compare">选图</a><a id="my" href="#profile">我的偏好</a></nav>
+ <div class="bar"><span class="status" role="status" id="sync">正在连接本机…</span><button class="quiet" id="help"><svg><use href="#info"/></svg><span>如何使用</span></button></div>
+</header>
+<div id="alert" role="alert" class="wrap" hidden><span></span><button id="retry">重新加载</button></div>
+<main id="view" class="wrap" aria-busy="true"><div class="waiting">正在加载图稿…</div></main>
+<dialog id="details" aria-labelledby="help-title">
+<div class="between"><h2 id="help-title">你的选择如何影响选图</h2><button class="dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+<p>先按直觉选你愿意放进论文的图。点图片可放大，同一组按相同宽度预览。A 和 B 隐去了版本，位置由本机随机分配后固定。</p>
+<h3>前 4 组看整体，后 8 组看细节</h3>
+<p>整体对照取自 Muse 的历史作品，可能有多处差异。只把构图当作相近栏宽、同类任务的线索。其余对照用相同的公开数据重绘，每组只变一个设计因素。两份不同数据上的选择一致，才会跨任务参考这项细节。</p>
+<h3>随时可以改选</h3>
+<p>每次选择立即写入本机。点“无偏好”或“都不喜欢”只记下这次判断。跳过不写入。取消勾选“用于同类图”后，仅在这两份原稿再次出现时参考这次选择。</p>
+<h3>下一次候选评选</h3>
+<p>本机新版 research-figures 会在读图效果相当时参考这些偏好。数据、遮挡检查和读者的修订意见优先。独立评审包中不会包含你的选择。关掉页面后偏好仍然有效。</p>
+</dialog>
+<dialog id="zoom" aria-label="放大查看图稿">
+<div class="between zoomtop"><div class="switch"><button data-show="0">A</button><button data-show="1">B</button></div><span id="zoomtitle"></span><div class="bar"><button id="scale" class="quiet">原始尺寸</button><button class="dismiss" aria-label="关闭放大"><svg><use href="#close"/></svg></button></div></div>
+<div class="pan"></div>
+</dialog>
+</body>
+</html>
