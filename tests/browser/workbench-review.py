@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 
 from playwright.sync_api import Page, expect, sync_playwright
 
-from workbench_activity import evidence, insights, original, tasks, timeline
+from workbench_activity import check_task_filters, evidence, insights, original, tasks, timeline
 from workbench_files import attachments, comparison, history, revisions
 from workbench_host import Workbench, button, local_host, open_pane, press
 
@@ -246,6 +246,8 @@ def approval(app: Workbench):
         if button(page, '本会话始终允许').is_visible():
             expect(button(page, '本会话始终允许')).to_be_disabled()
         expect(button(page, '拒绝请求')).to_be_enabled()
+        expect(page.locator('.process-sheen')).to_have_count(0)
+        expect(button(page, '终止当前生成')).to_be_enabled()
         expect(page.locator('.edit-approval-change [data-edit=add]')).to_contain_text('REVIEW-PENDING')
         app.frame(page, 'permission-pending')
         with page.expect_response(lambda r: r.url == app.base + path and r.request.method == 'POST') as response:
@@ -272,6 +274,7 @@ def approval(app: Workbench):
         expect(button(center, '拒绝请求')).to_have_count(0)
         assert decisions == [{'id': pending[0]['id'], 'value': 'decline'}]
         app.frame(page, 'task-denied')
+        check_task_filters(center)
 
 
 SUITES = {

@@ -136,6 +136,7 @@ class Workbench:
                 'approval': '复核待批准的记录',
                 'edges': '补丁格式示例',
                 'history': '归档记录 136',
+                'archive': '后续消息 240',
             }[key], exact=True).last).to_be_visible(timeout=15000)
             yield page
             assert not errors, errors

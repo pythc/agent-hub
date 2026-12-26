@@ -153,6 +153,21 @@ def insights(app: Workbench):
         expect(turn.locator('.rpi-tokens')).to_contain_text('17,019')
 
 
+def check_task_filters(center: Locator):
+    """Long native option labels must not expand the search controls across the detail panel."""
+    sidebar = center.locator('.task-index')
+    expect(sidebar).to_be_visible()
+    expect(sidebar.locator('.task-find select')).to_have_count(2)
+    overflow = sidebar.evaluate("""panel => {
+        const bounds = panel.getBoundingClientRect()
+        return [...panel.querySelectorAll('.task-find :is(label, input, select)')].map(control => {
+            const box = control.getBoundingClientRect()
+            return Math.max(bounds.left - box.left, box.right - bounds.right, 0)
+        })
+    }""")
+    assert max(overflow) <= 1, f'Task filters cross their column by {max(overflow):.1f}px'
+
+
 def tasks(app: Workbench):
     """Navigation and filtering never respond to another conversation's approval."""
     with app.workspace() as page:
@@ -180,13 +195,30 @@ def tasks(app: Workbench):
         expect(detail.locator('.task-facts dd')).to_have_text(['已同意', '已完成'])
         expect(button(detail, '允许一次')).to_have_count(0)
         app.frame(page, 'task-history')
+        check_task_filters(center)
         dismiss(page, opener)
         assert not requests
         assert [a['state'] for a in app.api(page, 'approval').json()['approvals']] == ['pending']
 
+    with app.workspace(width=390) as page:
+        button(page, '展开左侧栏').tap()
+        page.locator('.sidebar-search__tasks').tap()
+        center = review(page, 'tasks').locator('.task-center')
+        button(center, '审批记录').tap()
+        approved = center.locator('button.task-row[data-kind="decision"]')
+        expect(approved).to_have_count(2)
+        check_task_filters(center)
+        center.get_by_label('审批结果').select_option('denied')
+        expect(center.locator('.task-rows').get_by_role('status')).to_have_text('没有符合条件的记录')
+        button(center, '清除筛选').tap()
+        expect(approved).to_have_count(2)
+        app.frame(page, 'task-history')
+
 
 def original(app: Workbench):
     """Opening a 240-message-old request must keep the unloaded range explicit."""
+    with app.workspace('archive') as page:
+        expect(page.locator('button.process-heading')).to_have_count(0)
     with app.workspace() as page:
         queries = []
         path = '/api/chat/conversations/' + app.fixture['archive']

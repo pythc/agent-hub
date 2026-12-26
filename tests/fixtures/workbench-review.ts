@@ -195,6 +195,8 @@ async function seed() {
   assert.equal(archived.length,1)
   assert.equal(Buffer.from(runtime.chat.delivery(archive,owner,archived[0]!.id).bytes).toString(),initial)
   appendRows(archive,240,'archive-point-','后续消息')
+  // The native conversation filter must fit its column even with a long option.
+  runtime.chat.update(archive,owner,{title:'交付最早的记录并核对长会话中保留的工作区文件与完整执行历史'})
   const latest=runtime.chat.view(archive,owner)
   assert(latest.hasMore && latest.messages.at(-1)?.text==='后续消息 240')
   assert(!latest.messages.some(m=>m.deliveries?.length))
