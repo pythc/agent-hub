@@ -62,13 +62,15 @@ it('shows scoped call links and sample count from the visible turn, then drops t
   vi.mocked(useWorkspaceData).mockReturnValue({selected:'chat',current} as ReturnType<typeof useWorkspaceData>)
   const usage = {model:'model',inputTokens:30,capacity:500,cachedInputTokens:0}
   const data = {runId:'run',elapsedMs:800,usage:{inputTokens:100,outputTokens:30,cachedInputTokens:20,
-    cachePercent:20,totalTokens:130,steps:2,models:[{activityId:'a',model:'model',role:'direct',promptSteps:2,
+    cachePercent:20,totalTokens:130,steps:2,models:[{activityId:'a',model:'model',role:'direct',promptSteps:2,retries:1,
       samples:[{step:1,input:40,cached:20},{step:2,input:60,cached:0}]}]},
-    tools:{count:2,failed:1,activeMs:120,parallelMs:20,groups:[{name:'read',count:2,activeMs:120}],
+    tools:{count:2,failed:1,activeMs:120,parallelMs:20,groups:[{name:'read',count:2,measured:1,activeMs:120}],
       longest:{name:'read',callId:'tool-id',ms:80},phases:[]}}
   vi.mocked(useRunInsights).mockReturnValue({key:'key',value:data} as ReturnType<typeof useRunInsights>)
   const summary = render(usage)
   expect(useRunInsights).toHaveBeenCalledWith('chat','run',expect.any(String),0)
+  expect(summary).toContain('模型重试 1 次')
+  expect(summary).toContain('计时覆盖 1/2')
   expect(summary).toContain('上一次推理')
   expect(summary).toContain('下一次推理')
   expect(summary).toContain('查看调用')

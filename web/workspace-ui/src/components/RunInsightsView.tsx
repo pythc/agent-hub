@@ -18,7 +18,8 @@ const outcomes: Record<ToolOutcome, string> = {
   cancelled: '已取消', pending: '等待确认', unknown: '结果未知',
 };
 const phases: Record<ToolPhase, string> = {
-  queue: '排队', dispatch: '调度', hostQueue: '宿主等待', execution: '工具执行',
+  response: '等待响应完成', enqueue: '进入队列', queue: '等待准入', dispatch: '准备调用',
+  hostQueue: '启动宿主调用', execution: '宿主执行',
   receipt: '记录回执', handoff: '交接结果', nextInference: '等待下一次推理',
 };
 
@@ -124,8 +125,9 @@ function TokenUsage({usage, assistants}: {usage: Usage; assistants: Assistant[]}
             value={model.activityId} onChange={select} />
         </div>}
         <InputChart key={model.activityId} model={model} showName={models.length === 1} />
-        {(model.samples.length < model.promptSteps || model.compactions > 0) && <p className="rpi-note">
-          {[t('最近一次尝试'), t('输入记录 {n} 条', model.samples.length + '/' + model.promptSteps),
+        {(model.samples.length < model.promptSteps || model.compactions > 0 || !!model.retries) && <p className="rpi-note">
+          {[!!model.retries && t('模型重试 {n} 次，仅显示最后一次尝试的输入', model.retries),
+            model.samples.length < model.promptSteps && t('输入记录 {n} 条', model.samples.length + '/' + model.promptSteps),
             model.compactions > 0 && t('已记录 {n} 次摘要请求', model.compactions)].filter(Boolean).join(' · ')}
         </p>}
       </>}
@@ -179,7 +181,10 @@ function ToolUsage({tools, conversationId, runId}: {tools: Tools; conversationId
           <span className="rpi-track" aria-hidden data-missing={row.activeMs === null || undefined}>
             <i style={{transform: 'scaleX(' + (row.activeMs ?? 0) / topDuration + ')'}} />
           </span>
-          <span>{duration(row.activeMs, t)}</span>
+          <span>{duration(row.activeMs, t)}
+            {row.measured !== undefined && row.measured > 0 && row.measured < row.count &&
+              <small>{t('计时覆盖')} {row.measured}/{row.count}</small>}
+          </span>
           <ChevronRight size={13} />
         </button>
       ))}

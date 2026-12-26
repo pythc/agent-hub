@@ -172,7 +172,7 @@ it('accounts for overlaps and every attempt without counting cache twice or mixi
   host.usage.record(model,1,{id:'compaction:summary',inputTokens:800,cachedInputTokens:100,outputTokens:2})
   host.usage.finish(model,'completed')
   expect(contextReading(host.store,host.store.get<UsageRecord>('model-usage',model))).toMatchObject({inputTokens:70,cachedInputTokens:30})
-  const t: CallTiming = {queuedAtMs:3.2,admittedAtMs:7.9,hostStartAtMs:10,returnedAtMs:55}
+  const t: CallTiming = {arrivedAtMs:0,responseAtMs:1.1,queuedAtMs:3.2,admittedAtMs:7.9,hostStartAtMs:10,returnedAtMs:55}
   const first = add({startedAt:100,endedAt:5100,toolTiming:t})
   add({startedAt:100,endedAt:5100,state:'failed'})
   add({startedAt:2500,endedAt:4900})
@@ -181,9 +181,11 @@ it('accounts for overlaps and every attempt without counting cache twice or mixi
   expect(result).toMatchObject({elapsedMs:12000,tools:{count:4,measured:4,completed:2,failed:1,denied:1,
     spanMs:10900,activeMs:7000,parallelMs:5000,partial:false},
     usage:{steps:4,inputTokens:1430,outputTokens:10,totalTokens:1440,cachedInputTokens:560}})
-  expect(result.tools.groups).toContainEqual({name:'direct_read',count:3,failed:1,activeMs:5000})
+  expect(result.tools.groups).toContainEqual({name:'direct_read',count:3,failed:1,measured:3,activeMs:5000})
+  expect(result.tools.phases).toContainEqual({phase:'response',count:1,longest:{ms:1.1,callId:first,name:'direct_read'}})
+  expect(result.tools.phases).toContainEqual({phase:'enqueue',count:1,longest:{ms:2.1,callId:first,name:'direct_read'}})
   expect(result.tools.phases).toContainEqual({phase:'queue',count:1,longest:{ms:4.7,callId:first,name:'direct_read'}})
-  expect(result.usage.models[0]).toMatchObject({compactions:1,promptSteps:2,
+  expect(result.usage.models[0]).toMatchObject({compactions:1,retries:1,promptSteps:2,
     samples:[{step:1,input:60,cached:30},{step:2,input:70,cached:30}]})
   expect(JSON.stringify(result)).not.toContain('compaction:summary')
 })
@@ -206,7 +208,9 @@ it('keeps missing, interrupted and in-progress values distinct from measured zer
     usage:{inputTokens:0,cachedInputTokens:null,cachePercent:null,partial:true}})
   expect(initial.usage.models[0]?.samples).toEqual([{step:1,input:130,preflight:true},{step:2,input:0,cached:undefined}])
   add({startedAt:100,endedAt:100})
-  expect(runInsights(host,conversationId,'owner').tools).toMatchObject({measured:1,activeMs:0,parallelMs:0})
+  const measured = runInsights(host,conversationId,'owner').tools
+  expect(measured).toMatchObject({measured:1,activeMs:0,parallelMs:0})
+  expect(measured.groups.find(group=>group.name==='direct_read')).toMatchObject({count:4,measured:1,activeMs:0})
 })
 
 it('retains provider preflight readings separately from charged tokens and bounds the chart to the last attempt', () => {

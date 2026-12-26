@@ -45,7 +45,7 @@ export interface CallRecord {
 export interface CallPage {calls: CallDetail[]; before?: string}
 
 export type ToolOutcome = 'mixed' | 'completed' | 'failed' | 'running' | 'pending' | 'denied' | 'cancelled' | 'unknown'
-export type ToolPhase = 'queue' | 'dispatch' | 'hostQueue' | 'execution' | 'receipt' | 'handoff' | 'nextInference'
+export type ToolPhase = 'response' | 'enqueue' | 'queue' | 'dispatch' | 'hostQueue' | 'execution' | 'receipt' | 'handoff' | 'nextInference'
 export interface ToolMetric {
   measured?: number
   name: string

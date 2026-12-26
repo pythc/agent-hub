@@ -10,6 +10,8 @@ type Period = [start: number, end: number]
 type Tools = RunInsights['tools']
 type Usage = RunInsights['usage']
 const phaseKeys: [ToolPhase, keyof CallTiming, keyof CallTiming][] = [
+  ['response', 'arrivedAtMs', 'responseAtMs'],
+  ['enqueue', 'responseAtMs', 'queuedAtMs'],
   ['queue', 'queuedAtMs', 'admittedAtMs'],
   ['dispatch', 'admittedAtMs', 'invokedAtMs'],
   ['hostQueue', 'invokedAtMs', 'hostStartAtMs'],

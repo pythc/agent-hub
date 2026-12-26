@@ -63,7 +63,7 @@ const english: Record<string, string> = {
   '下一次推理': 'Next inference',
   '第 {n} 次': 'Step {n}',
   '较上次': 'Change',
-  '最近一次尝试': 'Latest attempt',
+  '模型重试 {n} 次，仅显示最后一次尝试的输入': 'Model retries {n} · Showing inputs for the latest attempt only',
   '可查看最近 24 次模型调用。': 'Showing the latest 24 model calls.',
   '已记录 {n} 次摘要请求': '{n} summary requests recorded',
   '输入记录 {n} 条': '{n} input records',
@@ -91,13 +91,6 @@ const english: Record<string, string> = {
   '仅列出活跃时间最长的 24 种工具。': 'Showing the top 24 tools by active time.',
   '各阶段最长耗时': 'Longest by phase',
   '每行取单次最大值，可能来自不同调用。执行时间可能包含授权等待。': 'Each row shows the longest single phase, possibly from different calls. Execution can include approval waits.',
-  '排队': 'Queue',
-  '调度': 'Dispatch',
-  '宿主等待': 'Host wait',
-  '工具执行': 'Execution',
-  '记录回执': 'Record receipt',
-  '交接结果': 'Handoff',
-  '等待下一次推理': 'Next inference',
   '毫秒': 'ms', '秒': 's', '分': 'min', '时': 'h',
 };
 
