@@ -8,7 +8,7 @@ import './patch-body.css';
 function LongLine({ value }: { value: string }) {
   const [full, setFull] = useState(false);
   const t = useUiText();
-  if (full) return <>{value}</>;
+  if (full) return value.length > 16_384 ? <span className="rp-patch__wide" tabIndex={0}>{value}</span> : <>{value}</>;
   return <>{value.slice(0, 4096)}… <button type="button" className="rp-patch__more"
     onClick={() => setFull(true)}>{t('展开长行')}</button></>;
 }
@@ -16,13 +16,14 @@ function LongLine({ value }: { value: string }) {
 type Annotate = (line: PatchLine) => void;
 type Translate = ReturnType<typeof useUiText>;
 
-function Cell({ cell, side, onLine, first, t }: { cell?: PatchCell; side?: PatchLine['side'];
-  onLine?: Annotate; first: boolean; t: Translate }) {
+function Cell({ cell, side, onLine, first, t, highlight }: { cell?: PatchCell; side?: PatchLine['side'];
+  onLine?: Annotate; first: boolean; t: Translate; highlight?: PatchLine }) {
   if (!cell) return <span className="rp-patch__blank" aria-hidden />;
   function number(side: PatchLine['side'], n?: number) {
     if (!onLine || n == null) return <span className="rp-patch__number">{n}</span>;
     const label = t(side === 'old' ? '批注原文第 {n} 行' : '批注改后第 {n} 行').replace('{n}', String(n));
     return <button type="button" className="rp-patch__number" data-side={side} data-line={n}
+      aria-current={highlight?.side === side && highlight.number === n ? 'location' : undefined}
       aria-label={label} title={label} tabIndex={first && (side === 'old' || cell?.old == null) ? 0 : -1}
       onClick={() => onLine({ side, number: n })}>{n}</button>;
   }
@@ -52,7 +53,9 @@ function moveLine(event: KeyboardEvent<HTMLDivElement>) {
   if (target) { event.preventDefault(); target.focus(); }
 }
 
-function Lines({ rows, split, onLine }: { rows: ReturnType<typeof patchRows>['rows']; split: boolean; onLine?: Annotate }) {
+function Lines({ rows, split, onLine, highlight }: {
+  rows: ReturnType<typeof patchRows>['rows']; split: boolean; onLine?: Annotate; highlight?: PatchLine;
+}) {
   const t = useUiText();
   const digits = rows.reduce((max, [a, b]) => Math.max(max, a?.old ?? 0, a?.next ?? 0, b?.next ?? 0), 1);
   const gutter = Math.max(3.5, String(digits).length + .75) + 'ch';
@@ -60,8 +63,8 @@ function Lines({ rows, split, onLine }: { rows: ReturnType<typeof patchRows>['ro
     onKeyDown={onLine ? moveLine : undefined}>
     {rows.map(([left, right], index) => (
       <div className="rp-patch__row" key={index}>
-        <Cell cell={left} side={split ? 'old' : undefined} first={!index} onLine={onLine} t={t} />
-        {split && <Cell cell={right} side="next" first={!index && !left} onLine={onLine} t={t} />}
+        <Cell cell={left} side={split ? 'old' : undefined} first={!index} onLine={onLine} t={t} highlight={highlight} />
+        {split && <Cell cell={right} side="next" first={!index && !left} onLine={onLine} t={t} highlight={highlight} />}
       </div>
     ))}
   </div>;
@@ -133,7 +136,7 @@ export function PatchBody({ text, split = false, onReference, position }: {
     {pager}
     {pages[current].map(({ hunk, index, rows, offset }) => (
       <div key={index + '-' + offset} className="rp-patch__group" data-hunk={index} tabIndex={-1}>
-        <div className="rp-patch__header">
+        <div className="rp-patch__header" data-referenced={position?.hunk === index && !position.line || undefined}>
           <code title={hunk.header}>{offset ? t('续')+' ' : ''}{hunk.header}</code>
           {positions.length > 1 && <>
             <span className="rp-patch__counter">{index + 1}/{positions.length}</span>
@@ -147,7 +150,8 @@ export function PatchBody({ text, split = false, onReference, position }: {
             <MessageSquarePlus size={14} />
           </button>}
         </div>
-        <Lines rows={rows} split={split} onLine={onReference && (line => onReference(hunk, index, line))} />
+        <Lines rows={rows} split={split} highlight={position?.hunk === index ? position.line : undefined}
+          onLine={onReference && (line => onReference(hunk, index, line))} />
       </div>
     ))}
     {pager}

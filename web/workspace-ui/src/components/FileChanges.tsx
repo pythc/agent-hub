@@ -19,7 +19,8 @@ import './file-changes.css';
 type Translator = ReturnType<typeof useUiText>;
 const stamp = (at: number) => {
   const d = new Date(at);
-  return d.getMonth()+1 + '/' + d.getDate() + ' ' + d.toTimeString().slice(0, 8);
+  const year = d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '/';
+  return year + (d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.toTimeString().slice(0, 8);
 };
 const labels = { added: '新增文件', removed: '已删除文件', renamed: '已重命名', copied: '已复制文件', mode: '权限变化' };
 const versionsLabel = (t: Translator, n: number) => n === 1 ? t('1 次编辑') : t('{n} 次编辑').replace('{n}', String(n));
@@ -49,6 +50,9 @@ export function InlineChanges({ changes, runId, expanded }: {
   const inspect = (file: WorkerFilePatch) => open(file.id ? { patchId: file.id } : { path: file.path, runId });
   const files = new Set(changes.map(change => change.path));
   const latest = changes.at(-1)!;
+  const view = shown && changes.length === 1 && latest.truncated !== false
+    ? (latest.hunkCount ?? 0) > 1 ? t('查看全部 {n} 处').replace('{n}', String(latest.hunkCount)) : t('查看完整改动')
+    : t('查看');
   return <div className="rp-inline-changes">
     <div className="rp-inline-changes__header">
       <button type="button" aria-expanded={shown} onClick={() => setShown(!shown)}>
@@ -60,7 +64,7 @@ export function InlineChanges({ changes, runId, expanded }: {
       </button>
       <button type="button" title={t('查看完整改动')} aria-label={t('查看完整改动')}
         onClick={() => files.size === 1 ? inspect(latest) : open({ runId })}>
-        {shown && changes.length === 1 && latest.truncated !== false ? t('查看完整改动') : t('查看')} <ArrowUpRight size={13} />
+        {view} <ArrowUpRight size={13} />
       </button>
     </div>
     {shown && <div className="rp-inline-changes__body">
@@ -93,7 +97,7 @@ function VersionPicker({ versions, selected, onPick }: {
 }) {
   const t = useUiText(), i = versions.indexOf(selected);
   const label = (v: PatchVersion, index: number) =>
-    (versions.length > 1 ? (versions.length-index)+' / '+versions.length+'  ' : '') + stamp(v.at) + (v.author ? ' · '+v.author : '');
+    (versions.length > 1 ? (versions.length-index)+' / '+versions.length+' · ' : '') + stamp(v.at) + (v.author ? ' · '+v.author : '');
   if (versions.length === 1) return <span className="rp-changes__time" title={label(selected, i)}>{label(selected, i)}</span>;
   return <div className="rp-changes__versions">
     <button type="button" aria-label={t('上一版本')} title={t('上一版本')} disabled={i === versions.length - 1}
@@ -127,7 +131,7 @@ function VersionBody({ conversation, selected, versions, onPick, net, through, p
     missing: '原补丁已不可用。',
   };
   return <div className="rp-change-file__body">
-    <div className="rp-change-file__tools">
+    <div className="rp-change-file__tools" data-net={net || undefined}>
       {net ? <>
         <span className="rp-changes__time">{detail && detail.state !== 'error' && detail.count
           ? versionsLabel(t, detail.count) : t('本轮净变化')}</span>
@@ -203,6 +207,14 @@ function History({ conversation, latest, target, insert }: {
   const rows = useMemo(() => patchGroups(through ? state.items.filter(item => item.id === focus)
     : !unread || net ? state.items : state.items.filter(item => !viewed.has(item.id))),
     [state.items, unread, net, viewed, through, focus]);
+  const duplicates = useMemo(() => {
+    const seen = new Set<string>(), repeated = new Set<string>();
+    for (const { versions: [file] } of rows) {
+      if (seen.has(file.path)) repeated.add(file.path);
+      seen.add(file.path);
+    }
+    return repeated;
+  }, [rows]);
   const requested = focus && rows.find(row => row.versions.some(item => item.id === focus));
   const active = opened === undefined ? (requested ? requested.key : state.focusMissing ? null : rows[0]?.key) : opened;
   const selectedIn = (row: typeof rows[number]) => net ? row.versions[0]
@@ -281,35 +293,35 @@ function History({ conversation, latest, target, insert }: {
         }} />
     </label>}
     <div className="rp-changes__overview">
-    <div className="rp-changes__scope">
-      {through ? <span>{t('引用时的净变化')}{rows[0] ? ' · '+stamp(rows[0].versions[0].at) : ''}</span> :
-      <Picker value={run} label={t('选择轮次')} display={runText} onPick={value => {
-        setRun(value); setFocus(undefined); setOpened(undefined);
-        if (!value) setNet(false);
-      }}>
-        <option value="">{t('全部轮次')}</option>
-        {run && !runs.has(run) && <option value={run}>{runText}</option>}
-        {[...runs.entries()].sort((a, b) => b[1] - a[1]).map(([id, at]) =>
-          <option key={id} value={id}>{stamp(at)} · {id.slice(-8)}</option>)}
-      </Picker>}
-      {path && <button className="rp-changes__link" type="button" onClick={() => { setPath(undefined); setOpened(undefined); }}>
-        <bdi>{path}</bdi><X size={12} /></button>}
-      {state.fresh ? <button type="button" className="rp-changes__link" onClick={() => { reset(); void state.load(); }}>
-        <RefreshCw size={13} />{t('有新改动')}</button> : hasFilter && <button type="button" className="rp-changes__link" onClick={reset}>
-        {t('查看全部')}</button>}
-    </div>
-    {!through && !!state.items.length && <div className="rp-changes__summary">
-      {rows.length > 1 ? <Picker label={t('跳转到文件')} display={listLabel}
-        value={active ?? ''} onPick={choose}>
-        <option value="">{t('收起全部')}</option>
-        {rows.map(({key, versions}) => <option key={key} value={key}>{versions[0].path} · {versions[0].author}</option>)}
-      </Picker> : <span>{listLabel}</span>}
-      <span>·</span><span>{total}{state.before ? ' ('+t('已加载')+')' : ''}</span>
-      {!net && <button type="button" className="rp-changes__link" aria-pressed={unread}
-        title={t('仅显示未看')} aria-label={t('仅显示未看')} onClick={() => { setUnread(!unread); setOpened(undefined); }}>
-        {unread ? t('未看') : t('已看')+' '+viewedCount+'/'+state.items.length}
-      </button>}
-    </div>}
+      <div className="rp-changes__scope">
+        {through ? <span>{t('引用时的净变化')}{rows[0] ? ' · '+stamp(rows[0].versions[0].at) : ''}</span> :
+        <Picker value={run} label={t('选择轮次')} display={runText} onPick={value => {
+          setRun(value); setFocus(undefined); setOpened(undefined);
+          if (!value) setNet(false);
+        }}>
+          <option value="">{t('全部轮次')}</option>
+          {run && !runs.has(run) && <option value={run}>{runText}</option>}
+          {[...runs.entries()].sort((a, b) => b[1] - a[1]).map(([id, at]) =>
+            <option key={id} value={id}>{stamp(at)} · {id.slice(-8)}</option>)}
+        </Picker>}
+        {path && <button className="rp-changes__link" type="button" onClick={() => { setPath(undefined); setOpened(undefined); }}>
+          <bdi>{path}</bdi><X size={12} /></button>}
+        {state.fresh ? <button type="button" className="rp-changes__link" onClick={() => { reset(); void state.load(); }}>
+          <RefreshCw size={13} />{t('有新改动')}</button> : hasFilter && <button type="button" className="rp-changes__link" onClick={reset}>
+          {t('查看全部')}</button>}
+      </div>
+      {!through && !!state.items.length && <div className="rp-changes__summary">
+        {rows.length > 1 ? <Picker label={t('跳转到文件')} display={listLabel}
+          value={active ?? ''} onPick={choose}>
+          <option value="">{t('收起全部')}</option>
+          {rows.map(({key, versions}) => <option key={key} value={key}>{versions[0].path} · {versions[0].author}</option>)}
+        </Picker> : <span>{listLabel}</span>}
+        <span>·</span><span>{total}{state.before ? ' ('+t('已加载')+')' : ''}</span>
+        {!net && <button type="button" className="rp-changes__link" aria-pressed={unread}
+          title={t('仅显示未看')} aria-label={t('仅显示未看')} onClick={() => { setUnread(!unread); setOpened(undefined); }}>
+          {unread ? t('未看') : t('已看')+' '+viewedCount+'/'+state.items.length}
+        </button>}
+      </div>}
     </div>
     {net && <p className="rp-changes__muted rp-changes__explain">
       {t('仅合并所选轮次已记录的编辑。未记录的工作区变化不在内。')}</p>}
@@ -323,6 +335,8 @@ function History({ conversation, latest, target, insert }: {
           <ChevronRight className="rp-changes__arrow" size={14} />
           <FileDiff size={14} />
           <Path file={selected} />
+          {duplicates.has(selected.path) && <span className="rp-changes__muted rp-changes__source"
+            title={selected.author + ' · ' + selected.scope}>{selected.author || selected.scope.slice(-8)}</span>}
           {!net && <>
             {selected.change && <span className="rp-changes__muted">{t(labels[selected.change])}</span>}
             <Counts change={selected} />

@@ -49,6 +49,14 @@ function render(before:Line[],after:Line[],header:string[],deadline:number):Patc
 export function netRecordedPatches(texts:readonly string[]):PatchNet {
   if (!texts.length) return {state:'unavailable',reason:'missing'}
   if (texts.length>patchNetLimit || texts.reduce((n,t)=>n+Buffer.byteLength(t),0)>patchNetBytes) return large
+  // Count before allocating parsed hunks. A very short line can otherwise turn
+  // even a sub-2 MiB patch into hundreds of thousands of temporary line objects.
+  let lines=0
+  for(const text of texts){
+    for(let i=text.indexOf('\n');i>=0;i=text.indexOf('\n',i+1)){
+      if(++lines>maxLines)return large
+    }
+  }
   const deadline=performance.now()+60
   const original:Line[]=[]
   let current:Line[]=[], endKnown=false, priorBlob:string|undefined
@@ -97,6 +105,7 @@ export function netRecordedPatches(texts:readonly string[]):PatchNet {
       }
       while(at<start)next.push(current[at++]!)
       for(let i=0;i<h.lines.length;i++){
+        if(i%2048===0&&performance.now()>deadline)return large
         const line=h.lines[i]!, prefix=line[0]
         if(prefix!=='-' && prefix!=='+' && prefix!==' ')return inconsistent
         const eof=h.lines[i+1]==='\\ No newline at end of file'

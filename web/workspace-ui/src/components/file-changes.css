@@ -26,6 +26,7 @@
   white-space: nowrap;
   font: 550 var(--changes-size)/1.5 var(--changes-mono);
   letter-spacing: -.02em;
+  direction: rtl;
   text-align: left;
   user-select: text;
 }
@@ -33,6 +34,7 @@
 .rp-changes__counts > :first-child { color: var(--workspace-success, #047355); }
 .rp-changes__counts > :last-child { color: var(--workspace-danger, #b7332a); }
 .rp-changes__muted { color: var(--changes-subtle); font-size: calc(var(--changes-size) - .5px); font-weight: 400; }
+.rp-changes__source { min-width: 0; max-width: 22%; overflow: hidden; text-overflow: ellipsis; }
 .rp-changes__arrow { color: var(--changes-subtle); transition: transform 180ms cubic-bezier(.22,.72,.25,1); }
 [aria-expanded="true"] > .rp-changes__arrow { transform: rotate(90deg); }
 
@@ -162,6 +164,8 @@
 .rp-changes__versions { gap: 0; }
 .rp-changes__versions .rp-changes__picker { color: var(--changes-fg); }
 .rp-change-file__actions { gap: 1px; flex: none; }
+.rp-change-file__tools[data-net] { gap: 10px; }
+.rp-change-file__tools[data-net] .rp-change-file__actions { margin-left: auto; }
 .rp-change-file__actions .rp-change-file__quote {
   color: var(--roppo-on-active, #fff);
   background: var(--roppo-active, #19191b);
@@ -210,7 +214,7 @@
 }
 @container (max-width: 325px) {
   .rp-changes__versions { flex-basis: 100%; }
-  .rp-change-file__tools > .rp-changes__time { flex-basis: 100%; }
+  .rp-change-file__tools:not([data-net]) > .rp-changes__time { flex-basis: 100%; }
   .rp-changes__modes button { font-size: 12px !important; }
 }
 @media (pointer: coarse) {

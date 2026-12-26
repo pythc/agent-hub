@@ -149,7 +149,7 @@ export function patchReference(version: PatchVersion, t: (key: string) => string
   // Quote paths as literal text, including unusual Markdown or direction controls.
   const path = '`' + JSON.stringify(version.path).replace(/[`\u202a-\u202e\u2066-\u2069]/g,
     ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) + '`';
-  const reference = net ? t('本轮净变化，截至补丁') : t('补丁');
+  const reference = net ? t('本轮净变化，截至补丁') + ' ' + version.id.slice(0, 8) : t('补丁');
   const range = hunk?.header?.match(/^@@ .+? @@/)?.[0];
   const anchor = index === undefined ? ''
     : ' · ' + t('第 {n} 处').replace('{n}', String(index + 1)) + (range ? ' ' + range : '');

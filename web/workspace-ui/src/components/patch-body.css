@@ -23,7 +23,8 @@
   padding: 9px 8px;
 }
 .rp-patch__group { outline: none; scroll-margin-top: 10px; }
-.rp-patch__group:focus-visible .rp-patch__header { box-shadow: inset 2px 0 var(--accent-blue); }
+.rp-patch__group:focus .rp-patch__header, .rp-patch__header[data-referenced],
+.rp-patch__cell:has(.rp-patch__number[aria-current]) { box-shadow: inset 2px 0 var(--accent-blue); }
 .rp-patch__header, .rp-patch__pager {
   display: flex;
   align-items: center;
@@ -97,10 +98,11 @@ button.rp-patch__number {
   border-radius: 3px;
   transition: background-color 140ms, color 140ms;
 }
-.rp-patch button.rp-patch__number:is(:hover,:focus-visible) {
+.rp-patch button.rp-patch__number:is(:hover,:focus,[aria-current]) {
   color: var(--accent-blue);
   background: color-mix(in srgb, var(--accent-blue) 11%, transparent);
 }
+.rp-patch__wide { display: block; overflow-x: auto; white-space: pre; }
 .rp-patch__cell code { min-width: 0; font: inherit; overflow-wrap: anywhere; white-space: pre-wrap; }
 .rp-patch__cell small { display: block; font-size: 11px; color: var(--patch-muted); }
 @media (pointer: coarse) {

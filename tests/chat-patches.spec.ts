@@ -71,6 +71,8 @@ it('rejects inconsistent content, blob discontinuities, malformed counts, binary
   expect(netRecordedPatches([one,two.replace(/@@ -.*/, '@@ -11,7 +13,4 @@')])).toMatchObject({state:'unavailable'})
   expect(netRecordedPatches([one,'diff --git a/file.txt b/file.txt\nBinary files differ\n'])).toMatchObject({state:'unavailable',reason:'metadata'})
   expect(netRecordedPatches([one,two.replace(/@@ -.*/, '@@ -99999999,2 +99999999,2 @@')])).toMatchObject({state:'unavailable',reason:'large'})
+  const excessive='diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1,80001 @@\n'+'+\n'.repeat(80001)
+  expect(netRecordedPatches([excessive])).toMatchObject({state:'unavailable',reason:'large'})
   expect(netRecordedPatches(Array.from({length:99},()=>one))).toMatchObject({state:'unavailable',reason:'large'})
 })
 

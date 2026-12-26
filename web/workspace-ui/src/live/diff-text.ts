@@ -17,6 +17,7 @@ export const diffText: Record<string, string> = {
   '本轮净变化': 'Net changes', '本轮改动较大，请逐次查看原补丁。': 'This turn is too large to combine. Review individual patches.',
   '本轮编辑相互抵消，没有净变化。': 'The recorded edits cancel out. No net changes.',
   '权限变化': 'Mode changed', '查看': 'View', '查看全部': 'View all', '查看完整改动': 'View full changes',
+  '查看全部 {n} 处': 'View all {n} hunks',
   '查看本轮全部改动': 'View all changes in this turn', '查看编辑记录': 'View edit history',
   '标记已看': 'Mark as viewed', '正在读取改动…': 'Loading changes…',
   '此版本已不可用，请选择其他记录。': 'This version is no longer available. Select another edit.',
