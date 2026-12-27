@@ -3,7 +3,7 @@ import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { command, threadPath, WorkspaceRequestError } from '../live/api';
 import { visibleProposal } from '../live/edit-approval';
 import { useUiText } from '../live/interfaceText';
-import { useReviewActive } from '../live/review-navigation';
+import { useOpenTasks, useReviewActive } from '../live/review-navigation';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { kindLabels, workError, workKey, workLabel, workTime } from '../live/task-center';
 import { fetchTask, taskDescriptor, type ActionProps, type TaskCommand, type TaskData } from '../live/task-details';
@@ -21,6 +21,7 @@ function Schedule({ entry, data, disabled, submit }: ActionProps & {
   data: Extract<TaskData, { kind: 'goal' | 'schedule' }>;
 }) {
   const t = useUiText();
+  const openTasks = useOpenTasks();
   if (data.kind === 'goal') {
     const goal = data.item;
     const resume = goal.state === 'paused';
@@ -44,7 +45,7 @@ function Schedule({ entry, data, disabled, submit }: ActionProps & {
   }
 
   const plan = data.item;
-  const { timing } = plan;
+  const { timing, lastResult } = plan;
   const weekdays = timing.weekdays?.map(d =>
     new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(new Date(2025, 5, 1 + d)));
   const repeat = timing.kind === 'weekly' ? [t('每周'), weekdays?.join(' '), timing.time]
@@ -59,6 +60,11 @@ function Schedule({ entry, data, disabled, submit }: ActionProps & {
       <dt>{t('上次执行')}</dt><dd>{plan.lastRun
         ? [workTime(plan.lastRun.at), t(workLabel(plan.lastRun.state))].join(' · ') : t('尚未运行')}</dd>
     </dl>
+    {lastResult && <div className="task-links">
+      <button type="button" onClick={() => openTasks({ conversationId: entry.conversationId, runId: lastResult.runId })}>
+        <span>{t('查看最近结果')}</span><small>{workTime(lastResult.at)}</small><ArrowUpRight size={15} aria-hidden />
+      </button>
+    </div>}
     {!plan.closed && <div className="task-actions">
       <RoppoButton variant="outline" size="sm" disabled={disabled} onClick={() =>
         submit('/schedules', { id: entry.id, operationId: crypto.randomUUID(), expectedRevision: plan.revision,
@@ -170,6 +176,7 @@ export function TaskCenterDetail({ entry, revision, source, onComplete, onRefres
     </div> : !data ? <p role="status">{t('正在加载…')}</p> : <>
       <h3>{visibleProposal(title) || t(kindLabels[entry.kind])}</h3>
       <div className="task-detail-meta">
+        {data.kind === 'run' && data.item.schedule && <span title={data.item.schedule.id}>{t('定时执行')}</span>}
         <span>{t(workLabel(state))}</span>{!!at && <time>{workTime(at)}</time>}
       </div>
       {sendingError && <div className="task-action-error">

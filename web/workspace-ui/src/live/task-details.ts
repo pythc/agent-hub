@@ -1,12 +1,14 @@
 import { request, threadPath } from './api';
 import type { Approval } from './request-cards';
+import type { ScheduleOrigin } from '../../../shared/delivery-evidence';
 import type { WorkCheckRound, WorkEntry, WorkResult } from '../../../shared/task-center';
 
 export type RequestRecord =
   | { kind: 'approval'; request: Approval & { runId: string; executionState?: string; answerText?: string } }
   | { kind: 'choice'; decision: { question: string; options: { label: string; detail?: string }[];
       defaultOption?: string; answer?: string; replyRunId?: string } }
-  | { kind: 'file'; name: string; review: { state: string; notice?: string; resolvedAt?: number }; text?: string }
+  | { kind: 'file'; name: string; runId?: string; published?: boolean; schedule?: ScheduleOrigin;
+      review: { fileId: string; state: string; notice?: string; resolvedAt?: number }; text?: string }
   | { kind: 'question'; question: {
       question: string; summary: string; status: string; runId: string; version: string; expiresAt?: number;
       target: { label: string; version: string; amount?: { value: string; currency: string };
@@ -35,6 +37,7 @@ type ScheduleRecord = {
   timing: { kind: string; time?: string; startAt: string; endAt?: string; timezone?: string;
     intervalSeconds?: number; weekdays?: number[] };
   lastRun?: { state: string; at: number };
+  lastResult?: { runId: string; at: number };
 };
 type Goal = {
   objective: string; progress: string; state: string; revision: number; wakeAt?: string;
@@ -74,6 +77,8 @@ export function taskDescriptor(entry: WorkEntry, data: TaskData) {
     case 'schedule': return { state: data.item.closed ?? (data.item.active ? 'scheduled' : 'disabled'), title: data.item.name, at };
     case 'request': case 'decision': {
       const card = data.item;
+      if (data.kind === 'decision' && card.kind === 'file')
+        return { state: card.review.state, title: card.name, at: card.review.resolvedAt ?? at };
       const heading = card.kind === 'choice' ? card.decision.question : card.kind === 'file' ? card.name
         : card.kind === 'question' ? card.question.question : card.request.notice || card.request.facts?.path || title;
       return { state, title: heading, at };

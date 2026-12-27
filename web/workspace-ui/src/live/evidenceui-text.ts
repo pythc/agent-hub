@@ -4,6 +4,7 @@ export const evidenceUiEnglish: Record<string, string> = {
   '正在读取记录…': 'Loading history…', 助理交付: 'Assistant delivery', 成员交付: 'Team delivery',
   文档编辑结果: 'Edited document', 再次交付: 'Shared again', 本轮提供: 'Supplied this turn',
   编辑前版本: 'Before editing', 原始交付: 'Original file', 成员已获取: 'Supplied to team member', 来源任务: 'Source task',
+  查看已批准的文件: 'View approved file', 本次执行: 'View run', 定时执行: 'Scheduled run', 查看最近结果: 'View latest result',
   交付来源: 'Origin', 定位消息: 'Go to message', 来源调用: 'Source call', 本轮调用: 'Calls this turn',
   本轮改动: 'Changes this turn', 本轮任务: 'Task details', 相关文件: 'Related files', 下载原始附件: 'Download original attachment',
   '本轮提供的附件可能只用于参考。': 'Files supplied this turn may have been provided for reference only.',

@@ -76,18 +76,22 @@ function Receipt({ data, target, format, onOpenChanges, onSelectConversation }: 
         {origin.handoffTo && <><ArrowRight size={14} />{origin.handoffTo}</>}
         {origin.call && <code>{origin.call.name}</code>}
       </p>
+      {origin.schedule && <p className="evidence-note" title={origin.schedule.id}>
+        {t('定时执行')} · {origin.schedule.name} · <time>{format(origin.schedule.at)}</time>
+      </p>}
       <div className="evidence-actions">
         <button type="button" className="evidence-action" onClick={() => onSelectConversation(conversationId, origin.messageId)}>
           <MessageSquare size={14} />{t('定位消息')}
         </button>
-        <button type="button" className="evidence-action" onClick={() => calls({ ...turn, callId: origin.call?.id })}>
+        {(!origin.schedule || origin.call) && <button type="button" className="evidence-action"
+          onClick={() => calls({ conversationId, runId: origin.schedule ? undefined : origin.runId, callId: origin.call?.id })}>
           <ListTree size={14} />{t(origin.call ? '来源调用' : '本轮调用')}
-        </button>
+        </button>}
         {origin.changes && <button type="button" className="evidence-action" onClick={() => onOpenChanges(turn)}>
           <FileDiff size={14} />{t('本轮改动')}
         </button>}
         <button type="button" className="evidence-action" onClick={() => tasks({ ...turn, taskId: origin.taskId })}>
-          <ClipboardList size={14} />{t(origin.taskId ? '来源任务' : '本轮任务')}
+          <ClipboardList size={14} />{t(origin.taskId ? '来源任务' : origin.schedule ? '本次执行' : '本轮任务')}
         </button>
       </div>
     </section>

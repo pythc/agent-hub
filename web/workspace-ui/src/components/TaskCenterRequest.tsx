@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, FileText, ShieldCheck } from 'lucide-react';
 import { visibleProposal } from '../live/edit-approval';
 import { useUiText } from '../live/interfaceText';
 import { approvalMessage } from '../live/request-cards';
-import { useOpenCall, useOpenTasks } from '../live/review-navigation';
+import { useOpenCall, useOpenEvidence, useOpenTasks } from '../live/review-navigation';
 import { workLabel, workTime } from '../live/task-center';
 import type { RequestRecord, ActionProps } from '../live/task-details';
 import { EditApprovalPreview } from './EditApprovalPreview';
@@ -68,6 +68,7 @@ export function TaskCenterRequest({ item, entry, disabled, submit }: ActionProps
   const t = useUiText();
   const openCalls = useOpenCall();
   const openTasks = useOpenTasks();
+  const openEvidence = useOpenEvidence();
   const historical = entry.kind === 'decision';
   const approval = item.kind === 'approval' ? item.request : undefined;
   const expiresAt = approval?.expiresAt ?? (item.kind === 'question' ? item.question.expiresAt : undefined);
@@ -78,8 +79,9 @@ export function TaskCenterRequest({ item, entry, disabled, submit }: ActionProps
     return () => window.clearTimeout(timer);
   }, [expiresAt, historical]);
   const { conversationId } = entry;
+  const approvedFile = item.kind === 'file' && item.published && item.review.state === 'approved' ? item : undefined;
   const runId = approval?.runId ?? (item.kind === 'question' ? item.question.runId :
-    item.kind === 'choice' ? item.decision.replyRunId : undefined);
+    item.kind === 'choice' ? item.decision.replyRunId : approvedFile?.runId);
   const projected = approval && approvalMessage(approval);
   const card = projected?.approvalCard;
   const proposal = approval && !card?.edit && approvalMessage({ ...approval, notice: undefined }).approvalCard?.command;
@@ -90,8 +92,13 @@ export function TaskCenterRequest({ item, entry, disabled, submit }: ActionProps
       {expired ? t('请求已过期') : t('截至') + ' ' + workTime(expiresAt)}
     </small>}
     {item.kind === 'file' && <>
+      {item.schedule && <p className="task-text" title={item.schedule.id}>
+        {t('定时执行')} · {item.schedule.name} · {workTime(item.schedule.at)}
+      </p>}
       {item.review.notice && <p className="task-text">{item.review.notice}</p>}
-      {historical ? <p>{t(workLabel(item.review.state))} · {workTime(item.review.resolvedAt)}</p> : <>
+      {historical && item.review.state === 'approved' && !item.published &&
+        <p className="task-text">{t('文件不可用或已无权查看。')}</p>}
+      {!historical && <>
         <pre className="task-proposal">{visibleProposal(item.text ?? '') || t('空文件')}</pre>
         <div className="task-actions">
           <RoppoButton size="sm" disabled={busy || item.text === undefined || item.review.state !== 'pending'}
@@ -134,10 +141,13 @@ export function TaskCenterRequest({ item, entry, disabled, submit }: ActionProps
     {historical && runId && <>
       {execution === 'uncertain' && <p role="alert">{t('执行结果未知。请先核对调用和实际结果，避免重复操作。')}</p>}
       <div className="task-links">
+        {approvedFile && <button type="button" onClick={() => openEvidence({ conversationId, deliveryId: approvedFile.review.fileId })}>
+          <FileText size={16} aria-hidden /><span>{t('查看已批准的文件')}</span><ArrowUpRight size={15} aria-hidden />
+        </button>}
         {approval && <button type="button" onClick={() => openCalls({ conversationId, runId })}>
           {t('查看本轮调用')}<ArrowUpRight size={15} aria-hidden /></button>}
         <button type="button" onClick={() => openTasks({ conversationId, runId })}>
-          {t(item.kind === 'choice' ? '查看答复后的执行' : '查看本轮结果')}<ArrowUpRight size={15} aria-hidden />
+          <span>{t(item.kind === 'choice' ? '查看答复后的执行' : '查看本轮结果')}</span><ArrowUpRight size={15} aria-hidden />
         </button>
       </div>
     </>}

@@ -79,14 +79,14 @@ export function RunResult({ entry, item, onOpenChanges, onSelectConversation, su
           item.state === 'paused' ? '已请求继续。' : '已请求暂停。',
         )}>{t(item.state === 'paused' ? '继续任务' : '暂停任务')}</RoppoButton>
       </div>}
-    <div className="task-links">
+    {!item.schedule && <div className="task-links">
       <RunCalls conversationId={conversationId} runId={runId} revision={revision} />
       {!!changes.edits && <button type="button" onClick={() => onOpenChanges({ conversationId, runId })}>
         <FileDiff size={16} aria-hidden />
         <span>{t('{files} 个文件 · {edits} 次变更').replace('{files}', String(changes.files)).replace('{edits}', String(changes.edits))}</span>
         <ChevronRight size={15} aria-hidden />
       </button>}
-    </div>
+    </div>}
     {!!item.documents.length && <>
       <h4>{t('交付文件')}</h4>
       <div className="task-links">
