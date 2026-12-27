@@ -23,3 +23,20 @@ export interface WorkSearchPage {
   items: WorkSearchHit[]
   next?: string
 }
+
+/** Last issue observed on a failed or interrupted model attempt. */
+export const workSearchIssues: Record<BackendIssue['code'], { zh: string; en: string }> = {
+  auth_required: { zh: '需要登录', en: 'Authentication required' },
+  provider_rejected: { zh: '服务商拒绝请求', en: 'Provider rejected the request' },
+  quota_exhausted: { zh: '额度已用尽', en: 'Quota exhausted' },
+  rate_limited: { zh: '请求频率受限', en: 'Rate limit reached' },
+  transient: { zh: '暂时性故障', en: 'Temporary error' },
+  cancelled: { zh: '已取消', en: 'Cancelled' },
+  invalid_output: { zh: '输出无效', en: 'Invalid output' },
+  unsupported: { zh: '不支持此操作', en: 'Unsupported operation' },
+  process_failed: { zh: '进程失败', en: 'Process failed' },
+  outcome_unknown: { zh: '结果未知', en: 'Unknown outcome' },
+  configuration_invalid: { zh: '配置无效', en: 'Invalid configuration' },
+  context_budget_exceeded: { zh: '上下文超出预算', en: 'Context budget exceeded' },
+  read_loop: { zh: '重复读取', en: 'Repeated reads' },
+}
