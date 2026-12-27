@@ -8,7 +8,7 @@ import {
   type PeerConversation, type PeerDevice, type PeerInventory, type RemoteDraft, type StationDrafts, type StationTarget,
 } from '../../live/station';
 import { actOnPeer, readPeers, usePeerRead, usePeerTime } from '../../live/useStation';
-import { DevicesGlyph, PeerProblem, ScopeLine, StationHeader, useStationDate, Verification } from './StationParts';
+import { DevicesGlyph, GrantLabel, PeerProblem, PermissionSummary, ScopeLine, StationHeader, useStationDate, Verification } from './StationParts';
 import { RemoteThread } from './RemoteThread';
 import { OperationsLabel, ReceiptHistory } from './ReceiptHistory';
 import { deviceReceipts, needsCheck } from '../../live/station-receipts';
@@ -86,7 +86,10 @@ function StationDirectory({ view, loading, reload, navigate, manage, drafts }: P
           onClick={() => available ? navigate({ peer: peer.id }) : manage()}>
           <Laptop size={18} />
           <span><strong><bdi>{peer.name}</bdi> <code>{peerMarker(peer.fingerprint)}</code></strong>
-            <small>{t(peer.issue && available ? '上次连接失败' : peerStates[state])} · {t('访问截止')} {date(peer.expiresAt)}</small>
+            <small className="station-validity">
+              <span><GrantLabel id={peer.id} /> · {t(peer.issue && available ? '上次连接失败' : peerStates[state])}</span>
+              <span>{t('访问截止')} {date(peer.expiresAt)}</span>
+            </small>
             <small><ScopeLine offer={peer} agent={peer.agent} /></small>
             {!!pending.length && <small className="station-pending">{t('{n} 项待核对').replace('{n}', String(pending.length))}</small>}
           </span>
@@ -155,6 +158,7 @@ function StationDevice({ peer, view, target, navigate, sendShortcut, manage, dra
   if (target.conversation && localState === 'active') {
     return <RemoteThread key={target.conversation} id={target.conversation} peer={peer} receipts={receipts}
       initial={drafts.get(peer.id)?.get(target.conversation)} unknown={pending.length}
+      showGrant={view.peers.some(other => other.id !== peer.id && other.fingerprint === peer.fingerprint)}
       {...{ sendShortcut, manage, save, openHistory, trigger, reload }} back={() => navigate({ peer: peer.id })} />;
   }
   return <>
@@ -174,7 +178,7 @@ function StationDevice({ peer, view, target, navigate, sendShortcut, manage, dra
       <OperationsLabel count={pending.length} /><ChevronRight size={14} />
     </button>}
     {state === 'active' && list.value && <div className="station-list clean-scroll station-enter">
-      <p className="station-note"><ScopeLine offer={entry} agent={entry.agent} /><br />{t('访问截止')} {date(entry.expiresAt)}</p>
+      <PermissionSummary offer={entry} agent={entry.agent} />
       {list.value.conversations.length > 5 && <label className="station-search">
         <Search size={14} /><input type="search" value={filter} onChange={e => setFilter(e.target.value)}
           placeholder={t('搜索会话')} aria-label={t('搜索会话')} />

@@ -12,7 +12,7 @@ import {
   type PeerTranscript, type RemoteDraft,
 } from '../../live/station';
 import { actOnPeer, usePeerAction, usePeerRead } from '../../live/useStation';
-import { PeerProblem, StationHeader, useStationDate } from './StationParts';
+import { GrantLabel, PeerProblem, StationHeader, useStationDate } from './StationParts';
 import { OperationsLabel } from './ReceiptHistory';
 import { OperationId } from './ReceiptLine';
 
@@ -24,12 +24,12 @@ const invalidatesAccess = (code?: string) => code && [
 type ThreadProps = {
   peer: PeerDevice; id: string; receipts: PeerReceipt[]; back: () => void; manage: () => void;
   openHistory: (chat: PeerConversation) => void; trigger: (button: HTMLButtonElement | null) => void;
-  unknown: number; reload: () => void;
+  unknown: number; showGrant: boolean; reload: () => void;
   sendShortcut: SendShortcut; initial?: RemoteDraft; save: (draft: RemoteDraft) => void;
 };
 
 export function RemoteThread({
-  peer, id, receipts, manage, sendShortcut, back, initial, save, openHistory, trigger, unknown, reload,
+  peer, id, receipts, manage, sendShortcut, back, initial, save, openHistory, trigger, unknown, showGrant, reload,
 }: ThreadProps) {
   const t = useUiText();
   const date = useStationDate();
@@ -147,7 +147,7 @@ export function RemoteThread({
   const submit = () => { if (canSend) dispatch({ operationId: crypto.randomUUID(), action: 'send', ownText: true }); };
   const sendLabel = t('发送到远端');
   return <>
-    <StationHeader peer={peer} title={chat ? peerChatName(chat.conversation) : peer.name} loading={page.loading} back={back} manage={manage}
+    <StationHeader peer={peer} conversation={chat?.conversation.id} title={chat ? peerChatName(chat.conversation) : peer.name} loading={page.loading} back={back} manage={manage}
       refresh={() => { page.reload(); reload(); }} sub={<bdi>{peer.name}</bdi>} />
     {!chat && page.loading && <p role="status" className="station-note">{t('正在读取远程会话…')}</p>}
     <PeerProblem code={page.problem} retry={page.reload} />
@@ -226,7 +226,8 @@ export function RemoteThread({
               if (!e.repeat) submit();
             }} />
           <div className="chat-composer-toolbar">
-            <small>{reason && !chat.pending ? t(reason) : <bdi>{peer.name}</bdi>}
+            <small>{reason && !chat.pending ? t(reason)
+              : showGrant ? <GrantLabel id={peer.id} /> : <bdi>{peer.name}</bdi>}
               {draft.text.trim().length >= maxPeerText - 200 && <span data-over={draft.text.trim().length > maxPeerText || undefined}>
                 {' · '}{draft.text.trim().length} / {maxPeerText}</span>}</small>
             <button className="chat-composer-send" type="button" disabled={!canSend} onClick={submit}

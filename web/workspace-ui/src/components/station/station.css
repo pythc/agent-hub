@@ -35,6 +35,8 @@
 }
 .station-links button > span:first-of-type { flex: 1; }
 .station-links small { display: block; margin-top: 1px; }
+.station-grant-label { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.station-links .station-grant-label { color: var(--station-muted); font-size: .92em; font-weight: 400; }
 .station-links button > svg:last-child { color: var(--station-muted); }
 .station-links > * + * { position: relative; }
 .station-links > * + *::before {
@@ -103,6 +105,8 @@
 .station-copy { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-block: 5px; }
 .station-facts { color: var(--station-muted); line-height: 1.65; }
 .station-facts p:first-child { color: var(--station-ink); }
+.station-list .station-facts { margin-block: 9px; font-size: .94em; }
+.station-validity { display: flex; flex-wrap: wrap; column-gap: 12px; }
 .station-verify { margin-block: 6px; color: var(--station-muted); }
 .station-verify strong {
   display: block; padding-left: .27em; margin-top: 3px;
@@ -190,7 +194,7 @@
 }
 .station-header h3 { font-size: 1.05em; font-weight: 570; }
 .station-header .station-identity {
-  display: grid; justify-items: start; flex: 1; min-width: 0; max-width: 100%;
+  display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; flex: 1; min-width: 0; max-width: 100%;
   text-align: start; font: inherit; line-height: inherit; color: inherit; border-radius: 6px;
 }
 .station-identity :is(strong, small) { display: flex; align-items: center; max-width: 100%; gap: 4px; }
@@ -202,7 +206,9 @@
   flex: none; padding: 9px var(--station-space); max-height: 32%; overflow-y: auto;
   border-bottom: 1px solid var(--station-rule); font-size: .95em; color: var(--station-muted);
 }
-.station-item code, .station-identity code { color: var(--station-muted); font-size: .9em; font-weight: 400; }
+.station-item code, .station-identity code { flex: none; color: var(--station-muted); font-size: .9em; font-weight: 400; }
+.station-identity strong code { font-size: .8em; }
+.station-identity-info .station-facts { line-height: 1.5; }
 .station-header button:not(.station-identity) {
   display: grid; place-items: center; width: 30px; height: 30px;
   color: var(--station-muted); border-radius: 50%; flex: none;
@@ -254,12 +260,12 @@
   padding: 4px 10px; font-size: inherit; font-weight: 520; color: var(--station-ink);
 }
 .station-confirm button + button { color: var(--station-danger); }
-.station:has(.station-recovery) { overflow-y: auto; }
+.station:has(.station-transcript) { overflow-y: auto; overscroll-behavior-y: contain; }
 .station-recovery > .station-operation { flex: 1 1 100%; justify-content: space-between; }
 .station-recovery .station-operation .station-copy-id { border: 0; padding: 0; }
 .station-attention { flex-wrap: nowrap; }
 .station-transcript {
-  flex: 1 0 136px; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain;
+  flex: 1 1 136px; min-height: clamp(56px, 14dvh, 136px); overflow-y: auto; overflow-anchor: none;
   padding: 8px var(--station-space); font-size: 1.05em;
 }
 .station-earlier { display: block; }
@@ -278,6 +284,19 @@
 .station-transcript footer :is(button,.copy-button) { display: grid; place-items: center; min-width: 24px; height: 24px; }
 .station-composer.chat-composer { padding: 8px var(--station-space) var(--station-space); max-width: none; }
 .station-composer .chat-composer-frame { padding: 9px 10px 6px 14px; border-radius: 22px; }
+/* A long draft and expanded device details must leave the action bar reachable. */
+@media (max-height: 620px) {
+  .station-header { padding-block: 7px; }
+  .station .station-run { padding-block: 3px; row-gap: 2px; }
+  .station-transcript { min-height: 56px; }
+  .station-composer.chat-composer { padding-block: 4px 10px; }
+  .station-composer .chat-composer-input { max-height: calc(3lh + 3px); }
+}
+@media (max-height: 470px) {
+  .station-identity-info { max-height: 20dvh; }
+  .station-composer .chat-composer-input { max-height: calc(2lh + 3px); }
+  .station-transcript { min-height: 44px; }
+}
 .station-composer .chat-composer-toolbar small { font-size: .9em; flex: 1; }
 .station-composer .chat-composer-send { flex: none; }
 .station-composer [data-over] { color: var(--station-danger); }

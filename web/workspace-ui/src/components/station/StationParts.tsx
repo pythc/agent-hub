@@ -37,12 +37,21 @@ export function ScopeLine({ offer, agent }: { offer: PeerOffer; agent?: boolean 
   return <>{t('{n} 个会话').replace('{n}', String(offer.count))} · {peerScopes(offer.scopes, agent).map(t).join(' · ')}</>;
 }
 
+// One device can hold multiple independent grants. Match the short identifier
+// already shown in the receipt archive. Actions always use the full grant ID.
+export function GrantLabel({ id }: { id: string }) {
+  const t = useUiText();
+  return <span className="station-grant-label" dir="ltr" title={id}>{t('授权号 {id}').replace('{id}', id.slice(0, 8))}</span>;
+}
+
 export function PermissionSummary({ offer, agent }: { offer: PeerOffer; agent?: boolean }) {
   const t = useUiText();
   const date = useStationDate();
   return <div className="station-facts">
     <p><ScopeLine offer={offer} agent={agent} /></p>
-    <p>{t('访问截止')} <time dateTime={new Date(offer.expiresAt).toISOString()}>{date(offer.expiresAt)}</time></p>
+    <p className="station-validity"><GrantLabel id={offer.id} />
+      <span>{t('访问截止')} <time dateTime={new Date(offer.expiresAt).toISOString()}>{date(offer.expiresAt)}</time></span>
+    </p>
   </div>;
 }
 
@@ -77,8 +86,8 @@ export function Verification({ code }: { code: string }) {
   </div>;
 }
 
-export function StationHeader({ title, sub, back, manage, loading, refresh, peer, onEscape }: {
-  onEscape?: () => void;
+export function StationHeader({ title, sub, back, manage, loading, refresh, peer, conversation, onEscape }: {
+  onEscape?: () => void; conversation?: string;
   title: string; sub?: ReactNode; back?: () => void; manage: () => void; loading?: boolean; refresh?: () => void; peer?: PeerDevice;
 }) {
   const t = useUiText();
@@ -94,7 +103,9 @@ export function StationHeader({ title, sub, back, manage, loading, refresh, peer
       {back && <button type="button" onClick={back} aria-label={t('返回')} title={t('返回')}><ChevronLeft size={18} /></button>}
       {peer ? <button type="button" className="station-identity" aria-expanded={expanded}
         title={t('设备与权限')} onClick={() => setExpanded(!expanded)}>
-        <strong><bdi>{title}</bdi><ChevronDown size={13} /></strong>
+        <strong><bdi>{title}</bdi>
+          {conversation && peer.count > 1 && <code title={t('会话 {id}').replace('{id}', conversation)}>{conversation.slice(0, 6)}</code>}
+          <ChevronDown size={13} /></strong>
         <small><span>{sub}</span> · <code>{peerMarker(peer.fingerprint)}</code></small>
       </button> : <div><h3>{title}</h3>{sub && <small>{sub}</small>}</div>}
       {refresh && <button type="button" disabled={loading} aria-label={t('刷新')} title={t('刷新')} onClick={refresh}>
@@ -102,7 +113,9 @@ export function StationHeader({ title, sub, back, manage, loading, refresh, peer
       <button type="button" onClick={manage} aria-label={t('管理设备')} title={t('管理设备')}><Settings2 size={16} /></button>
     </header>
     {peer && expanded && <section className="station-identity-info clean-scroll station-enter" aria-label={t('设备与权限')}>
-      {title !== peer.name && <strong><bdi>{title}</bdi></strong>}
+      {conversation
+        ? <strong><bdi>{title}</bdi> · {t('会话 {id}').replace('{id}', conversation.slice(0, 6))}</strong>
+        : title !== peer.name && <strong><bdi>{title}</bdi></strong>}
       <p><bdi>{peer.controller}</bdi> → <bdi>{peer.name}</bdi></p>
       <p>{t('设备指纹')} <bdi>{peer.fingerprint}</bdi></p>
       <PermissionSummary offer={peer} agent={peer.agent} />

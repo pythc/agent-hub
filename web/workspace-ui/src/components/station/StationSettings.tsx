@@ -9,7 +9,7 @@ import { ReceiptHistory } from './ReceiptHistory';
 import { OfflineReceipts } from './OfflineReceipts';
 import { deviceReceipts, needsCheck, validOperationId } from '../../live/station-receipts';
 import { ConnectStation, GrantConversation } from './PairForms';
-import { CopyInvitation, DevicesGlyph, PeerProblem, PermissionSummary, useStationDate, Verification } from './StationParts';
+import { CopyInvitation, DevicesGlyph, GrantLabel, PeerProblem, PermissionSummary, useStationDate, Verification } from './StationParts';
 
 type Page = { kind: 'home' | 'invite' | 'connect' }
   | { kind: 'receipts'; target?: ReceiptTarget }
@@ -159,16 +159,17 @@ function StationList({ view, onOpen, setPage, drafts }: {
     const deadline = (state === 'pending' && !needsSync) || state === 'invited' ? entry.connectBy : entry.expiresAt;
     const status = needsSync ? '待同步' : !grant && entry.issue && state === 'active' ? '上次连接失败' : peerStates[state];
     const unknown = grant ? 0 : deviceReceipts(view.receipts, entry.id, drafts).filter(row => needsCheck(row, drafts)).length;
-    const marker = peerMarker(grant ? entry.controllerFingerprint ?? entry.fingerprint : entry.fingerprint);
+    const fingerprint = grant ? entry.controllerFingerprint : entry.fingerprint;
     return <li key={(grant ? 'in:' : 'out:') + entry.id}>
       <button type="button" onClick={() => setPage({ kind: grant ? 'grant' : 'peer', id: entry.id })}>
-        <Laptop size={17} /><span><bdi>{name}</bdi>
-          <small>{grant ? t('访问本机') : t('远程设备')} · <code>{marker}</code> · {date(deadline)}</small>
+        <Laptop size={17} /><span><bdi>{name}</bdi> <GrantLabel id={entry.id} />
+          <small>{grant ? t('访问本机') : t('远程设备')}{fingerprint && <> · <code>{peerMarker(fingerprint)}</code></>} · {date(deadline)}</small>
           {!!unknown && <small className="station-pending">{t('{n} 项待核对').replace('{n}', String(unknown))}</small>}
         </span>
         <span data-state={state}>{t(status)}</span><ChevronRight size={15} />
       </button>
       {!grant && state === 'active' && onOpen && <button type="button" className="station-open" disabled={!view.network}
+        aria-label={[t('打开'), name, t('授权号 {id}').replace('{id}', entry.id.slice(0, 8))].join(' · ')}
         onClick={() => onOpen(entry.id)}>{t('打开')}<ArrowRight size={13} /></button>}
     </li>;
   }
@@ -221,6 +222,12 @@ function StationAccess({ inactive, entry, view, invitation, action, back, reload
   const disabled = !!action.busy;
   const routeLabel = incoming ? undefined : 'localPort' in entry.route ? t('本机端口') + ' ' + entry.route.localPort
     : 'SSH · ' + (view.devices.find(device => 'deviceId' in entry.route && device.id === entry.route.deviceId)?.label || entry.route.deviceId);
+  // Local removal leaves the issuer's grant unchanged.
+  const warning = incoming
+    ? '仅撤销授权 {id}。对方仍可通过其他有效授权访问，已启动的任务可能继续运行。'
+    : ['denied', 'expired', 'revoked'].includes(state)
+      ? '仅在本机移除连接 {id}，其他连接不受影响。'
+      : '仅在本机移除连接 {id}，其他连接不受影响。请在对方设备撤销对应授权。已启动的任务可能继续运行。';
   function decide(accept: boolean) {
     if (incoming && value.verification && pending && (!accept || view.network)) {
       void action.run({ action: 'decide', id: entry.id, verification: value.verification, accept }, () => reload());
@@ -270,9 +277,7 @@ function StationAccess({ inactive, entry, view, invitation, action, back, reload
     <ReceiptHistory {...{ entry, view, now, chats, drafts, reload }} disabled={inactive || disabled || confirm} />
     <div className="device-actions station-actions">
       <PeerProblem code={action.problem} />
-      {confirm && <p className="station-notice station-enter" role="status">{incoming
-        ? t('撤销后对方无法再访问。已启动的任务可能继续运行。')
-        : t('本机会移除连接。请在另一台电脑上撤销授权。已启动的任务可能继续运行。')}</p>}
+      {confirm && <p className="station-notice station-enter" role="status">{t(warning).replace('{id}', entry.id.slice(0, 8))}</p>}
       {incoming && !active && !invited && !pending && state !== 'unavailable' ? <span /> : !confirm
         ? <button type="button" className="device-danger" disabled={disabled} onClick={() => setConfirm(true)}>
           {t(incoming ? '撤销授权' : '移除连接')}</button>
