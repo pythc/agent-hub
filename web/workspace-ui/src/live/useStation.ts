@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
-import { request, WorkspaceRequestError } from './api';
-import type { PeerCommand, PeerDevice, PeerGrant, PeerInventory, PeerOffer, PeerReceipt, PeerReceiptPage, PeerSnapshot, PeerTranscript } from './station';
+import { request, WorkspaceRequestError } from './api.ts';
+import type { PeerCommand, PeerDevice, PeerGrant, PeerInventory, PeerOffer, PeerReceipt, PeerReceiptPage, PeerSnapshot, PeerTranscript } from './station.ts';
 
-const endpoint = '/api/settings/roppo-peers';
 type PeerResponse<C extends PeerCommand> =
   C extends { action: 'invite' } ? { grant: PeerGrant; invitation: string } :
   C extends { action: 'preview' } ? PeerOffer :
@@ -14,11 +13,16 @@ type PeerResponse<C extends PeerCommand> =
   C extends { action: 'export_receipt' } ? { proof: string } :
   C extends { action: 'view' } ? PeerTranscript : PeerReceipt;
 
-// The browser only contacts the signed-in local Roppo. Never put a pairing secret in a URL.
 function localRequest<T>(signal: AbortSignal, cmd?: PeerCommand) {
-  return request<T>(endpoint, {
+  // Firefox sends Origin: null on same-origin mode POSTs under no-referrer.
+  // CORS mode keeps the Origin header. Pin all requests to this host,
+  // reject redirects and keep pairing data in the body.
+  const endpoint = new URL('/api/settings/roppo-peers', location.origin);
+  if (endpoint.origin !== location.origin) throw new Error('Expected a local Roppo endpoint');
+  return request<T>(endpoint.href, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-    cache: 'no-store', redirect: 'error', mode: 'same-origin',
+    cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+    credentials: 'same-origin', mode: cmd ? 'cors' : 'same-origin',
     ...(cmd && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) }),
   });
 }

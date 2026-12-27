@@ -2,6 +2,7 @@
 
 Build the workspace UI first. Run with Python Playwright and optional CHROME_PATH
 and CHAT_SCREENSHOTS. Never takes a host address, password or invitation as input.
+Use --browser firefox to check Firefox's handling of the no-referrer policy.
 Pass --approval to check the original assistant permission, or --approval lost for a dropped receipt.
 """
 import argparse
@@ -167,7 +168,12 @@ def pair(target, operator, read_only=False, *, assistant=False):
             for label in ('访问工作区文件', '停止任务'):
                 b.get_by_role('switch', name=label).click()
             capture(b, 'station-permissions')
-    button(b, '生成配对码').click()
+    with b.expect_response(lambda r: r.url == target.fixture['url'] + API and r.request.method == 'POST') as invite:
+        button(b, '生成配对码').click()
+    response = invite.value
+    assert response.request.header_value('origin') == target.fixture['url'], 'Invitation lost its local Origin'
+    assert not response.request.header_value('referer'), 'Invitation disclosed the current page URL'
+    assert response.ok, ('Invitation failed', response.status)
     button(b, '手动复制').click()
     invitation = b.locator('.station-invitation').input_value()
     assert invitation
@@ -491,6 +497,8 @@ def exercise(target, operator):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--browser', choices=['chromium', 'firefox', 'webkit'], default='chromium')
+    parser.add_argument('--executable-path')
     parser.add_argument('--approval', nargs='?', const='normal', choices=['normal', 'lost'])
     args = parser.parse_args()
     expect.set_options(timeout=14000)
@@ -501,7 +509,8 @@ if __name__ == '__main__':
         options = ['--approval-target', target['direct']] if args.approval else []
         with host(Path(temporary) / 'A', *options) as operator:
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(executable_path=os.getenv('CHROME_PATH'))
+                executable = args.executable_path or (os.getenv('CHROME_PATH') if args.browser == 'chromium' else None)
+                browser = getattr(playwright, args.browser).launch(executable_path=executable)
                 try:
                     if args.approval:
                         exercise_approval(browser, Station(browser, target, False), Station(browser, operator, False), lost=lost)
