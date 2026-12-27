@@ -6,7 +6,7 @@ export interface ResultSnapshot {
   messages: {
     id: string; runId: string; role: string; text: string; status?: string;
     speaker?: { kind: string }; recipient?: object; opening?: boolean; commentary?: boolean; imageShare?: string;
-    fileChanges?: unknown[]; deliveries?: unknown[]; decision?: object;
+    fileChanges?: unknown[]; deliveries?: unknown[]; decision?: object; steeringState?: 'received' | 'entered';
   }[];
   calls: ObservedCall[];
   reply?: { runId: string; state: string } | null;
@@ -44,6 +44,7 @@ export function resultLinks(view?: ResultSnapshot | null) {
   for (const plan of view.publicPlans ?? []) if (plan.steps.length) mark(plan.runId);
   const last = new Map<string, string>();
   for (const m of view.messages) {
+    if (m.role === 'user' && m.steeringState) mark(m.runId);
     if (m.role !== 'assistant' || m.commentary || m.opening || m.status !== 'complete') continue;
     if (m.fileChanges?.length) mark(m.runId).changed = true;
     if (m.recipient) continue;

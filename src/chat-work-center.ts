@@ -13,6 +13,7 @@ import { permissionCard, type PermissionAction } from './chat-permissions.ts'
 import { dispatchedReceipt } from './roppo-peers/journal.ts'
 import { storedToolIdentity } from './tool-names.ts'
 import { ChatError } from './chat-errors.ts'
+import { localDirectInput, type TurnOrigin } from './chat-steering.ts'
 import { visibleRun } from './chat-calls.ts'
 import { runInsights } from './chat-insights.ts'
 import { comparisonModels } from './comparison-models.ts'
@@ -289,7 +290,7 @@ export function requestEntries(c: ChatConversation, cards: Notice[], harness: Vi
   return items
 }
 
-type ResultRun = Pick<ChatRun, 'id' | 'triggerId' | 'createdAt' | 'cancelled' | 'cancelRequested' | 'recovery'>
+type ResultRun = TurnOrigin & Pick<ChatRun, 'id' | 'triggerId' | 'createdAt' | 'cancelled' | 'cancelRequested' | 'recovery'>
 type ScheduledView = { deliveries: View['deliveries']; schedule: NonNullable<WorkResult['schedule']>; state: string }
 
 type TurnResult = Omit<WorkResult, 'tasks' | 'workflows' | 'commits' | 'checklist'>
@@ -307,6 +308,9 @@ function turnResult(host: Runtime, c: ChatConversation, run: ResultRun, view: Vi
   const files: string[] = []
   const titleLimit = compare ? 16_000 : 600, replyLimit = compare ? 16_000 : 1800
   let steered: true | undefined
+  // Keep private text out of comparison projections and cross-device runs.
+  const detail = !compare && localDirectInput(run)
+  const updates: NonNullable<WorkResult['updates']> = { total: 0, messages: [] }
   let title = '', titleTruncated = false, messageId: string | undefined, reply: WorkResult['reply']
   // Use the whole turn, not the current 100-message transcript window.
   for (const row of store.db.prepare(`SELECT body FROM records WHERE kind='chat-message'
@@ -320,6 +324,12 @@ function turnResult(host: Runtime, c: ChatConversation, run: ResultRun, view: Vi
     if (!visible('chat-message', m.id, m)) continue
     if (m.role === 'user') {
       if (compare && m.steeringTurnId) steered = true
+      if (detail && m.steeringTurnId && !m.remotePeer && !m.recipient) {
+        const excerpt = sidebarPreviewText(transcriptText(m.id, m.text))
+        updates.total++
+        updates.messages.push({ id: m.id, excerpt, entered: m.steeringState === 'entered' })
+        if (updates.messages.length > 24) updates.messages.shift()
+      }
       if (!messageId && !m.steeringTurnId && !m.recipient) {
         messageId = m.id
         title = m.text.slice(0, titleLimit)
@@ -365,7 +375,7 @@ function turnResult(host: Runtime, c: ChatConversation, run: ResultRun, view: Vi
             (SELECT 1 FROM jobs WHERE kind='router-batch' AND json_extract(payload,'$.batchId')=b.id AND state='pending'))
         LIMIT 1`).get(c.discussion,run.triggerId)) state = 'recorded'
   return {files, steered, result: {...summary, title, ...(titleTruncated && {titleTruncated}), messageId, state,
-    pendingWork: view.run?.beforeWork, background: view.backgroundRuns.find(r => r.id === run.id)?.jobs}}
+    ...(updates.total && { updates }), pendingWork: view.run?.beforeWork, background: view.backgroundRuns.find(r => r.id === run.id)?.jobs}}
 }
 
 export function resultForRun(host: Runtime, c: ChatConversation, run: ResultRun, view: View | ScheduledView,

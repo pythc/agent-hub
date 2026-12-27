@@ -34,6 +34,7 @@ export interface WorkResult {
   schedule?: ScheduleOrigin
   title: string
   titleTruncated?: true
+  updates?: { total: number; messages: { id: string; excerpt: string; entered: boolean }[] }
   messageId?: string
   startedAt: number
   state: string

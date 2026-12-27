@@ -128,6 +128,21 @@ export function RunResult({ entry, item, onOpenChanges, onSelectConversation, su
           {commit.check && ' · ' + t(commit.check === 'passed' ? '检查通过' : '检查失败')}</small>
       </p>)}
     </>}
+    {item.updates && <details className="turn-updates" open={item.updates.total <= 3}>
+      <summary>{t('补充指令')}<small>{item.updates.total === item.updates.messages.length
+        ? item.updates.total : t('共 {total} 条，显示最近 {n} 条')
+          .replace('{total}', String(item.updates.total)).replace('{n}', String(item.updates.messages.length))}</small></summary>
+      <div className="task-links">
+        {item.updates.messages.map(update => <button type="button" key={update.id}
+          title={t('定位原消息')} onClick={() => onSelectConversation(conversationId, update.id)}>
+          <span>{update.excerpt}</span>
+          <small>{t(update.entered ? '已加入上下文' : '已接收补充')}</small>
+          <ArrowUpRight size={14} aria-hidden />
+        </button>)}
+      </div>
+      <small>{t(item.updates.messages.some(update => update.entered)
+        ? '加入上下文表示已写入本轮输入历史。是否采用请核对回复。' : '仅确认后端已接收。是否采用请核对回复。')}</small>
+    </details>}
     {reply && <>
       <h4>{t('助理回复')}</h4>
       <p className="task-text">{reply.text}{reply.truncated && '…'}</p>

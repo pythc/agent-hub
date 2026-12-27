@@ -723,6 +723,65 @@ it.each(kinds)('%s acknowledges source steering only when it enters the next per
  expect(consumed).toBe(0);release()
  expect(JSON.parse((await running).text).answer).toBe('new');expect(consumed).toBe(1);expect(calls).toBe(2)
 })
+it.each([...kinds,'gemini'] as const)('%s preserves operator prompts and dispatch order with Direct receipts',async kind=>{
+ const run=async (observe:boolean)=>{
+  const history=memory(), events:string[]=[], dispatched:string[]=[]
+  let control!:Parameters<NonNullable<ModelRequest['onActive']>>[0],step=0,thread=''
+  const wire=await server(async()=>{
+   if(++step===1){
+    for(const id of ['first','second']){
+     if(observe)await control.steerOperator!('same words',()=>{
+      const messages=history.get<any>('backend-thread',thread).messages
+      events.push(id+':'+messages.filter((m:any)=>m.content==='Operator steering within the existing mandate: same words').length)
+     })
+     else await control.steer('same words')
+    }
+    await control.steer('other source',()=>events.push('source'))
+    events.push('queued')
+   }
+   // The earlier proposal is obsolete while input waits. Only the next
+   // proposal should run, once, with the same identity and arguments.
+   const id=step===1?'stale':'allowed',call={id,name:'read_marker',args:{path:id}}
+   if(kind==='gemini')return {candidates:[{finishReason:'STOP',content:{role:'model',
+    parts:[step<3?{functionCall:call}:{text:'done'}]}}]}
+   const reply=output(kind,step<3?'':'done',step<3?[call]:[])
+   if(kind==='openai-responses')reply.output[0].id='rs-'+step
+   return reply
+  })
+  const def=backendDefinition.parse({kind,baseUrl:wire.url+'/v1',model:'fixture-model'}) as ApiDefinition
+  const result=await new ApiModel('test',def,history,10000).run(request({directTurn:true,schema:{},
+   onActive:c=>{control=c},onThread:id=>{thread=id},
+   onTool:async(name,args,id)=>{dispatched.push(JSON.stringify([name,args,id]));return {success:true,contentItems:[]}},
+  }))
+  expect(events).toEqual(observe?['queued','first:2','second:2','source']:['queued','source'])
+  expect(dispatched).toEqual([JSON.stringify(['read_marker',{path:'allowed'},'allowed'])])
+  expect(result.text).toBe('done')
+  expect(wire.requests).toHaveLength(3)
+  expect(JSON.stringify(wire.requests[1].body)).toContain('Source input within the existing mandate: other source')
+  await expect(control.steerOperator!('too late',()=>events.push('stale'))).rejects.toThrow(/no longer accepts/)
+  expect(events).not.toContain('stale')
+  return wire.requests.map(({body,path})=>({body,path}))
+ }
+ const baseline=await run(false)
+ expect(await run(true)).toEqual(baseline)
+})
+
+it.each(['over budget','provider refused'])('keeps operator receipts tied to input history when %s',async failure=>{
+ const blocked=failure==='over budget'
+ let control!:Parameters<NonNullable<ModelRequest['onActive']>>[0],entered=0,step=0
+ const wire=await server(async()=>{
+  if(++step>1)throw Error('provider refused')
+  await control.steerOperator!('correction'.repeat(blocked?2000:1),()=>{entered++})
+  return output('openai-chat','obsolete')
+ })
+ const model=new ApiModel('test',definition('openai-chat',wire.url),memory(),10000)
+ const run=model.run(request({directTurn:true,schema:{},contextBudget:scopeBudget(8000),onActive:c=>{control=c}}))
+ if(blocked)await expect(run).rejects.toBeInstanceOf(ContextBudgetExceeded)
+ else await expect(run).rejects.toMatchObject({status:400})
+ expect(wire.requests).toHaveLength(blocked?1:2)
+ expect(entered).toBe(blocked?0:1)
+})
+
 it('rejects steering received after output acceptance, even before the host run promise resolves',async()=>{
  const f=await server(()=>output('openai-chat','{"answer":"done"}'))
  const backing=memory()

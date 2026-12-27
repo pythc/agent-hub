@@ -70,6 +70,7 @@ import type {UsageRecord} from './usage-ledger.ts'
 import type {BudgetReceipt} from './context-budget.ts'
 import {ChatError} from './chat-errors.ts'
 import {chatRunControl} from './chat-run-control.ts'
+import {localDirectInput,operatorReceipt} from './chat-steering.ts'
 import {messageText,normalizeExcerpt,isReaction,chatReactionSchema,type AgentReaction,type ChatQuote,type ChatQuoteView} from './chat-interactions.ts'
 import {comparisonPage,intakeProfile,type ComparisonQuery,type IntakeProfile} from './run-comparison.ts'
 import {workSearchPage,type WorkSearchQuery} from './chat-work-search.ts'
@@ -128,6 +129,7 @@ export interface FileReview {fileId:string;resolvedAt?:number;notice?:string;sta
 interface Message {
   remotePeer?:true
   steeringTurnId?:string
+  steeringState?:'received'|'entered'
   methodReceipt?:{status:'saved';count:number}|{status:'not_saved'|'withdrawn'}
   checkpointAt?: number
   timelineAt?: number
@@ -1329,6 +1331,7 @@ export class ChatSessions {
     const sequence=latest.sequence+1,at=Date.now()
     this.host.store.put('chat-message',m.id,{...m,conversationId:c.id,sequence,createdAt:at,...(m.status!=='streaming'?{checkpointAt:checkpointNow()}:{})})
     this.host.store.put('chat-conversation',c.id,{...latest,sequence,updatedAt:at,...(!latest.title&&m.role==='user'?{title:m.text.replace(/\s+/g,' ').slice(0,70)}:{})})
+    return sequence
   }
   private router(triggerId:string):Speaker {
     const run=this.host.store.get<ChatRun>('chat-run',triggerId)
@@ -2621,11 +2624,15 @@ export class ChatSessions {
     const turn=this.host.direct.steeringTurn(id,runId)
     if(run.cancelled||run.cancelRequested||!turn||turn.turnId!==expectedTurnId)
       throw new ChatError('turn_changed','原轮次已结束或发生变化，请确认当前任务后再发送。')
-    const delivery=turn.send(text).then(()=>{
-      this.host.store.atomic(()=>{
-        this.message(this.get(id,owner),{id:key,runId,role:'user',text,clientMessageId,steeringTurnId:expectedTurnId})
+    const receipt=localDirectInput(run)?operatorReceipt(this.host,run,key,expectedTurnId,text,()=>this.get(id,owner)):undefined
+    const delivery=turn.send(text,receipt?.onHistory).then(()=>{
+      const sequence=this.host.store.atomic(()=>{
+        const written=this.message(this.get(id,owner),{id:key,runId,role:'user',text,clientMessageId,steeringTurnId:expectedTurnId,
+          ...(receipt?.entered()&&{steeringState:'entered' as const})})
         this.changed(id)
+        return written
       })
+      receipt?.commit(sequence)
     })
     this.steeringRequests.set(key,{text:signature,delivery})
     try {
@@ -3411,7 +3418,23 @@ export class ChatSessions {
       ORDER BY json_extract(body,'$.sequence') DESC LIMIT 101`).all(id,JSON.stringify(runtimeRecoveryQuestions),before??Number.MAX_SAFE_INTEGER,runId??null,runId??null,participant??null,participant??null,participant??null).map(r=>JSON.parse(String(r.body)) as Message).reverse()
     const closedRuns=new Set(runs.filter(run=>run.cancelled||run.cancelRequested).map(run=>run.id))
     const replyRunIds=[...new Set(replyJobs.map(job=>String(job.runId)))].filter(runId=>!closedRuns.has(runId))
+    // Only show actual pending work behind a foreground turn. A held,
+    // cancelled, resumed or background turn must never look queued.
+    const localTurns=replyJobs.length>1||messages.some(m=>m.steeringTurnId)
+      ?new Map(runs.filter(localDirectInput).map(run=>[run.id,run])):undefined
+    const waitingTurns=replyJobs.slice(1).flatMap(job=>{
+      const run=localTurns?.get(String(job.runId))
+      return job.state==='pending'&&run&&!closedRuns.has(run.id)&&!run.recovery&&
+        !this.host.memory.cleanup.blocked('chat-run',run.id,run)?[run.id]:[]
+    })
     for(const message of messages){
+      if(message.steeringTurnId||message.steeringState){
+        const run=localTurns?.get(message.runId)
+        if(run&&message.steeringTurnId&&message.role==='user'&&!message.remotePeer&&!message.recipient&&
+          !this.host.memory.cleanup.blocked('chat-run',run.id,run)&&!this.host.memory.cleanup.blocked('chat-message',message.id,message))
+          message.steeringState??='received'
+        else delete message.steeringState
+      }
       if(message.decision&&!message.decision.replyRunId&&closedRuns.has(message.runId))
         message.decision={...message.decision,closed:true}
     }
@@ -3583,7 +3606,7 @@ export class ChatSessions {
         if (messageId) (workflowResults[messageId] ??= []).push(workflowResult(run, id))
       }
     }
-    const result={workflowPreviews,workflowResults,backgroundRuns:backgroundTasks,wordPreviews,pausedTasks,handoffs,pendingCards,approvals,plans,publicPlans,sessionRouterPlans,conversation:this.publicConversation(c),messages:page.map(m=>({...m,...(m.role==='user' && !m.steeringTurnId && assistantsByRun.has(m.runId) ? {assistants:assistantsByRun.get(m.runId)} : {}),text:transcriptText(m.id,m.text),quote:m.quote?this.resolveQuote(c,m.quote):undefined,agentReactions:m.agentReactions?.map(r=>({...r,actor:{...r.actor,label:displaySpeaker(r.actor).label}})),...(m.speaker?{speaker:displaySpeaker(m.speaker)}:{}),...(m.recipient?{recipient:displaySpeaker(m.recipient)}:{})})),hasMore:messages.length>100,hasLater:!!before&&before<=c.sequence,run:last?{id:last.id,state,...directRun,...(pendingWork?{beforeWork:true as const}:{}),...(state==='waiting'&&currentTasks.some(t=>t.state==='waiting')?{waitingOnTask:true as const}:{}),...(heldTargets?.size?{questionTicketIds:runGoals.filter(g=>heldTargets.has(g.id)).flatMap(g=>g.taskIds)}:{}),createdAt:last.createdAt,...(last.recovery?{recovery:last.recovery}:{})}:null,workers,calls,contextActivity,routerId:router.id,participants:agents,readiness:this.readiness(c.executionMode,c.directModel)}
+    const result={...(waitingTurns.length&&{waitingTurns}),workflowPreviews,workflowResults,backgroundRuns:backgroundTasks,wordPreviews,pausedTasks,handoffs,pendingCards,approvals,plans,publicPlans,sessionRouterPlans,conversation:this.publicConversation(c),messages:page.map(m=>({...m,...(m.role==='user' && !m.steeringTurnId && assistantsByRun.has(m.runId) ? {assistants:assistantsByRun.get(m.runId)} : {}),text:transcriptText(m.id,m.text),quote:m.quote?this.resolveQuote(c,m.quote):undefined,agentReactions:m.agentReactions?.map(r=>({...r,actor:{...r.actor,label:displaySpeaker(r.actor).label}})),...(m.speaker?{speaker:displaySpeaker(m.speaker)}:{}),...(m.recipient?{recipient:displaySpeaker(m.recipient)}:{})})),hasMore:messages.length>100,hasLater:!!before&&before<=c.sequence,run:last?{id:last.id,state,...directRun,...(pendingWork?{beforeWork:true as const}:{}),...(state==='waiting'&&currentTasks.some(t=>t.state==='waiting')?{waitingOnTask:true as const}:{}),...(heldTargets?.size?{questionTicketIds:runGoals.filter(g=>heldTargets.has(g.id)).flatMap(g=>g.taskIds)}:{}),createdAt:last.createdAt,...(last.recovery?{recovery:last.recovery}:{})}:null,workers,calls,contextActivity,routerId:router.id,participants:agents,readiness:this.readiness(c.executionMode,c.directModel)}
     const captures=this.host.browser.screenshots(id)
     const processImages=captures.flatMap(file=>{
       if(!file.runId||!pageRuns.has(file.runId)||!file.mimeType.startsWith('image/')||

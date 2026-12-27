@@ -179,6 +179,9 @@ export function transcript(snapshot: Snapshot) {
     } });
   };
   const messages = snapshot.messages.filter(value => !value.commentary && !value.opening);
+  // Queue membership must come from the fresh snapshot, even if the
+  // message itself is from a previous transcript page.
+  const waiting = new Set(snapshot.waitingTurns);
   const deliveredNames = new Map<string, Set<string>>();
   for (const value of messages) {
     if (!value.deliveries?.length) continue;
@@ -189,6 +192,10 @@ export function transcript(snapshot: Snapshot) {
   for (const { key, message: value, shares } of imageReplyGroups(messages)) {
     if (value.role !== 'user') appendActivity(value.runId);
     const item = message(value, snapshot.conversation.id);
+    if (snapshot.conversation.executionMode === 'direct' && value.role === 'user' && !value.remotePeer) {
+      const state = value.steeringState ?? (waiting.has(value.runId) ? 'queued' : undefined);
+      if (state) item.turnInput = { runId: value.runId, state };
+    }
     // Keep adjacent patch receipts compact. Preserve the exact versions, actor
     // and message order instead of collapsing the same path into its last edit.
     const previous = result.at(-1);

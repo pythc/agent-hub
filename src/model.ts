@@ -6,6 +6,8 @@ export interface NativeControl {
   supportsSteering?:boolean
   /** onRead acknowledges a durable source input only once it enters model history. */
   steer(text:string,onRead?:()=>void):Promise<void>
+  /** Optional Direct receipt for operators. Never classify these as source inputs. */
+  steerOperator?(text:string,onHistory:()=>void):Promise<void>
   interrupt():Promise<void>
   refresh?(instructions:string):Promise<void>
 }

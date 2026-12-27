@@ -305,3 +305,32 @@
     pointer-events: auto;
   }
 }
+
+.conversation-stage .turn-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  min-height: 26px;
+  padding-inline: 4px 1px;
+  margin-bottom: 5px;
+  color: var(--text-secondary);
+  font-size: calc(11.5px + var(--workspace-font-delta, 0px));
+  line-height: 1.45;
+  text-align: end;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.turn-input svg { flex: none; }
+.conversation-stage .turn-input:hover { color: var(--text-primary); }
+.conversation-stage .turn-input:focus-visible { outline: 2px solid var(--workspace-focus, var(--accent-blue)); border-radius: 5px; }
+@media (pointer: coarse) {
+  .conversation-stage .turn-input { min-height: 34px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-settings-reduced-motion]) .turn-input { transition: color 140ms; }
+  :root:not([data-settings-reduced-motion]) .turn-input span { animation: turn-input-in 160ms ease-out; }
+}
+@keyframes turn-input-in {
+  from { opacity: .3; transform: translateY(2px); }
+}

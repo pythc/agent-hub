@@ -221,6 +221,7 @@ export function ConversationStage({
                 const isUser = msg.role === 'user';
                 const imageOnly = msg.imageShares?.[0]?.id === msg.id;
                 const text = imageOnly ? '' : messageText(msg);
+                const input = isUser && actions?.live ? msg.turnInput : undefined;
                 const sender = peerMessageLabel(text, isUser && msg.remotePeer);
                 const deliveryLabel = !!msg.attachments?.length && msg.attachments.every(file => file.delivery)
                   && text === msg.attachments.map(file => file.name).join(', ');
@@ -354,7 +355,7 @@ export function ConversationStage({
                           position: 'relative',
                           minWidth: 0,
                           maxWidth: 'min(76%, 100% - 72px)',
-                          marginBottom: 12,
+                          marginBottom: input ? 0 : 12,
                           padding: '9px 15px',
                           borderRadius: '19px 19px 6px 19px',
                           background: 'var(--bg-user-bubble)',
@@ -377,6 +378,12 @@ export function ConversationStage({
                       </div>
                     )}
 
+                    {input && <button type="button" className="turn-input" data-state={input.state} aria-live="polite" aria-atomic="true"
+                      title={t('查看本轮结果')} onClick={() => openTasks({ conversationId: id, runId: input.runId })}>
+                      <span key={input.state}>{t(input.state === 'queued' ? '等待后续轮次'
+                        : input.state === 'entered' ? '本轮补充 · 已加入上下文' : '本轮补充 · 已接收')}</span>
+                      <ChevronRight size={12} aria-hidden />
+                    </button>}
                     {afterMessage?.(msg.id)}
                     {msg.deliveryStatus && (
                       <div className="conversation-stage__delivery">

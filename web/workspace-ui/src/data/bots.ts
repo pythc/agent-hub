@@ -36,6 +36,7 @@ export interface ChatMessageAttachment {
 
 import type { WorkflowResult } from '../live/contracts';
 export interface ChatMessageItem {
+  turnInput?: { runId: string; state: 'queued' | 'received' | 'entered' };
   methodReceipt?: import('../live/contracts').MethodReceipt;
   workflowPreviews?: { id: string; name: string }[];
   workflowResults?: WorkflowResult[];

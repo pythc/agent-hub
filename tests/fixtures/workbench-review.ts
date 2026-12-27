@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { Socket } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
@@ -22,11 +22,12 @@ import { serve } from '../../src/server.ts'
 
 const { values, positionals } = parseArgs({
   options: { help: { type: 'boolean' }, peers: { type: 'boolean' }, comparison: { type: 'boolean' }, 'draft-patches': { type: 'boolean' },
-    'approval-target': { type: 'string' }, 'drop-ack': { type: 'boolean' } },
+    steering: { type: 'boolean' }, 'approval-target': { type: 'string' }, 'drop-ack': { type: 'boolean' } },
   allowPositionals: true,
 })
 if (values.help) {
-  console.log('node --import tsx tests/fixtures/workbench-review.ts [--peers] [--comparison] [--draft-patches] [fresh-private-directory]')
+  console.log('node --import tsx tests/fixtures/workbench-review.ts [--peers] [--comparison] [--draft-patches] [--steering] [fresh-private-directory]')
+  console.log('Use --steering to wait for the test driver between local model steps.')
   console.log('Use --draft-patches to propose a third edit of notes.md on the next local turn.')
   console.log('Use --peers only to exercise pairing between two local fixtures with work.network enabled.')
   console.log('Use --peers --approval-target <fixture conversation UUID> to arm one fixed remote approval.')
@@ -36,6 +37,7 @@ if (values.help) {
 assert(positionals.length <= 1, 'Expected one optional private directory')
 const target = values['approval-target']
 if (target !== undefined) assert(values.peers && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(target))
+if (values.steering) assert(!values.peers && !values.comparison && !values['draft-patches'])
 if (values['draft-patches']) assert(!values.peers && !values.comparison)
 if (values['drop-ack']) assert(values.peers && !target)
 const requested = positionals[0] && resolve(positionals[0])
@@ -70,6 +72,7 @@ const review = [
 let replies: (ReturnType<typeof call>[] | string)[] = []
 let remoteApproval: (() => ReturnType<typeof call>[]) | undefined
 let count = 0
+let steeringStep: number | undefined
 const model = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json')
   if (req.method === 'GET' && req.url === '/v1/models') {
@@ -82,6 +85,15 @@ const model = createServer(async (req, res) => {
   }
   // No generic model behavior, external APIs or arbitrary user-issued tools.
   for await (const _ of req) { /* discard prompt */ }
+  if (steeringStep !== undefined) {
+    // Only the test driver releases these fixed mock responses. Exercise
+    // the ordinary admission queue and transport without a timing race.
+    const gate = join(root,'step-' + ++steeringStep)
+    const deadline = Date.now() + 60_000
+    while (!res.destroyed && Date.now() < deadline && !existsSync(gate)) await delay(35)
+    if (res.destroyed) return
+    if (!existsSync(gate)) { res.writeHead(503).end(); return }
+  }
   const response = replies.shift() ?? remoteApproval?.() ?? '已收到本地演示消息。'
   const calling = typeof response !== 'string'
   const message = calling
@@ -275,6 +287,10 @@ async function seed() {
       { oldText: 'REVISION-B\n', newText: 'REVISION-D\n' },
     ],
   })]]
+  if (values.steering) {
+    steeringStep = 0
+    replies = ['初稿', '按最新要求整理完毕。', '后续任务已完成。']
+  }
   // Resolve only the locally approved pairing, once, after both hosts have finished setup.
   if (target) {
     runtime.chat.update(direct,owner,{title:'核对工作室消息'})
@@ -287,7 +303,7 @@ async function seed() {
         conversation:target, text:'请确认收到这条远程验收消息。' })]
     }
   }
-  writeFileSync(join(root,'fixture.json'),JSON.stringify({url,cookie,direct,run,history,approval,edges,archive}),{mode:0o600})
+  writeFileSync(join(root,'fixture.json'),JSON.stringify({url,cookie,direct,run,history,approval,edges,archive,...(values.steering && {gates:root})}),{mode:0o600})
   console.log('Ready',root)
 }
 try { await seed() } catch(error) {

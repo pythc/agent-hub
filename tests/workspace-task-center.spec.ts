@@ -73,3 +73,16 @@ it('keeps multilingual file names readable while exposing directional controls i
   expect(visibleProposal(original)).toBe('检查/\\u202etxt.exe\\u2069\n\tA\\u000dB')
   expect(visibleProposal('مستند.txt')).toBe('مستند.txt')
 })
+
+it('links a completed text-only answer to its own turn updates, never an adjacent queued question', () => {
+  const snapshot: ResultSnapshot = { calls: [], messages: [
+    {id:'question',role:'user',runId:'one',text:'question'},
+    {id:'future',role:'user',runId:'two',text:'question'},
+    {id:'update',role:'user',runId:'one',text:'question',steeringState:'received'},
+    {id:'answer',role:'assistant',runId:'one',text:'done',status:'complete'},
+    {id:'other',role:'assistant',runId:'two',text:'done',status:'complete'},
+  ] }
+  expect(Array.from(resultLinks(snapshot).keys())).toEqual(['answer'])
+  expect(resultLinks({...snapshot,reply:{runId:'one',state:'running'}}).size).toBe(0)
+  expect(resultLinks({...snapshot,reply:{runId:'two',state:'running'}}).get('answer')?.runId).toBe('one')
+})

@@ -378,7 +378,7 @@ function assistantResultPage(result: unknown, id: string, full: boolean, offset:
   }
 }
 type Active = {
-  steering?: { turnId: string; send(text: string): Promise<void> }
+  steering?: { turnId: string; send(text: string, onHistory?: () => void): Promise<void> }
   anchors: ReadAnchors
   restrictions?: Restriction[]
   resources?: DirectSkillResources
@@ -5024,8 +5024,9 @@ export class DirectHarness {
             onActive: control => {
               next.onActive?.(control)
               if (!turnId || control.supportsSteering === false) return
-              active.steering = { turnId, send: text => {
+              active.steering = { turnId, send: (text, onHistory) => {
                 grant()
+                if (onHistory && control.steerOperator) return control.steerOperator(text, onHistory)
                 return control.steer(text)
               }}
               this.host.chat.changed(conversationId)

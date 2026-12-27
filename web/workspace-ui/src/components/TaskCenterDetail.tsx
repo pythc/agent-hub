@@ -132,6 +132,15 @@ export function TaskCenterDetail({ entry, revision, source, onComplete, onRefres
   const [reload, setReload] = useState(0);
   const key = workKey(entry);
   const { conversationId } = entry;
+  // Re-read the open result on a queue transition or input receipt. Ordinary
+  // streaming deltas and updates to other runs should leave this panel alone.
+  const view = live?.current;
+  const turn = entry.kind === 'run' && view?.conversation.id === conversationId &&
+    view.conversation.executionMode === 'direct' ? view : undefined;
+  const turnInputs = turn && JSON.stringify([
+    !!turn.waitingTurns?.includes(entry.id), turn.reply?.runId === entry.id,
+    ...turn.messages.filter(m => m.runId === entry.id && m.steeringState).map(m => [m.id, m.steeringState]),
+  ]);
   const latestEntry = useRef(entry);
   useLayoutEffect(() => { latestEntry.current = entry; });
   useLayoutEffect(() => {
@@ -160,7 +169,7 @@ export function TaskCenterDetail({ entry, revision, source, onComplete, onRefres
     };
     void read();
     return () => controller.abort();
-  }, [active, revision, key, reload]);
+  }, [active, revision, key, reload, turnInputs]);
 
   const disabled = !active || loading || saving || !!sendingError;
   const submit: TaskCommand = async (path, body, message, method) => {

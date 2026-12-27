@@ -110,3 +110,30 @@ it('keeps the shared system access card transient and separate from model messag
   delete snapshot.systemPermissions
   expect(transcript(snapshot)).toEqual([])
 })
+
+it('shows only local receipt evidence and uses live queue membership for older messages', () => {
+  const user = (id: string, runId: string, sequence: number): Message => ({
+    id, runId, sequence, createdAt: sequence, role: 'user', text: 'exactly the same text',
+  })
+  const state: Snapshot = {
+    conversation: { id: 'chat', title: 'Input', executionMode: 'direct', sequence: 5, createdAt: 1, updatedAt: 5 },
+    messages: [
+      user('original','one',1),
+      { ...user('first','one',2),steeringState:'entered' },
+      user('later','two',3),
+      { ...user('second','one',4),steeringState:'received' },
+      { ...user('remote','three',5),remotePeer:true },
+    ],
+    calls: [], reply:{runId:'one',state:'running'}, waitingTurns:['two','three'],
+    run: { id: 'two', state: 'queued', createdAt: 3 },
+    hasMore: true, assistants: [], harnessCards: [], approvals: [], schedules: [], deliveries: [],
+  }
+  const read = () => transcript(state).filter(item => item.role === 'user')
+  expect(read().map(item=>item.turnInput)).toEqual([undefined, {runId:'one',state:'entered'},
+    {runId:'two',state:'queued'}, {runId:'one',state:'received'}, undefined])
+  state.waitingTurns = undefined
+  expect(read()[2]!.turnInput).toBeUndefined()
+  expect(read().map(item=>item.text)).toEqual(state.messages.map(m=>m.text))
+  state.conversation.executionMode = 'team'
+  expect(read().every(item=>!item.turnInput)).toBe(true)
+})

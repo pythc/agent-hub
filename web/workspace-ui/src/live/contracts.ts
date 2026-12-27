@@ -126,6 +126,7 @@ export type MethodReceipt = { status: 'saved'; count: number } | { status: 'not_
 export interface Message extends PlanMessage {
   clientMessageId?: string;
   remotePeer?: true;
+  steeringState?: 'received' | 'entered';
   methodReceipt?: MethodReceipt;
   runId: string;
   role: 'user' | 'assistant' | 'bot';
@@ -204,6 +205,7 @@ export interface Snapshot {
   run: Run | null;
   contextActivity?: { id: string; runId: string; usageRevision?: number; compaction?: ContextUsageSnapshot['compaction'] };
   reply?: { runId: string; state: string; steeringTurnId?: string } | null;
+  waitingTurns?: string[];
   calls: Call[];
   processImages?: Array<Attachment & { runId: string }>;
   assistants: Assistant[];
