@@ -989,3 +989,69 @@ it('keeps local account login usable and blocks the old link when its epoch cann
   expect((await b.inventory()).grants[0]?.state).toBe('unavailable')
   expect(await a.command({ action: 'view', id, conversation }, 409)).toMatchObject({ code: 'peer_unavailable' })
 }, 45_000)
+
+it('recovers both refusal and acceptance after lost acknowledgements without reauthorizing forgotten peers', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const { id } = await pair(a, b, [conversation], { send:true })
+  const original = b.runtime.peers.receive.bind(b.runtime.peers)
+  const drops = vi.spyOn(b.runtime.peers, 'receive').mockImplementation(async (socket, raw) => {
+    const response = await original(socket, raw)
+    if (response.operation.endsWith('/request/response')) throw Error('ack lost')
+    return response
+  })
+  const first = { id, operationId:randomUUID() }
+  const second = { id, operationId:randomUUID() }
+  const text = 'company draft 742'
+  expect(await a.command({ action:'send', ...first, conversation, text })).toMatchObject({state:'unknown'})
+  const runId = (await b.inventory()).received[0]!.runId!
+  await b.settle(runId)
+  b.runtime.chat.setApprovalMode(b.owner, 'full')
+  expect(await a.command({ action:'send', ...second, conversation, text })).toMatchObject({state:'unknown'})
+  drops.mockRestore()
+  await b.command({ action:'revoke', id })
+  await a.command({ action:'forget', id })
+  await b.restart()
+  await a.restart()
+  a.runtime.config.work.network = b.runtime.config.work.network = false
+
+  const sent = { action:'receipt_history', direction:'sent' }
+  expect(await a.command(sent)).toMatchObject({receipts:[{state:'unknown'}, {state:'unknown'}]})
+  expect(await b.command({ ...sent, direction:'received' })).toMatchObject({
+    receipts:[{state:'rejected', issue:'peer_approval_required'}, {state:'accepted', runId}],
+  })
+  const operation = { action:'export_receipt', ...first }
+  const link = await b.command(operation) as { proof:string }
+  const refused = await b.command({ action:'export_receipt', ...second }) as { proof:string }
+  expect(await b.command({ ...operation, operationId:randomUUID() }, 409)).toEqual({code:'peer_receipt_unknown'})
+  expect(await a.command(operation, 409)).toEqual({code:'peer_receipt_unknown'})
+  expect((await b.request(path, operation, {cookie:''})).status).toBe(401)
+  const [prefix, encoded] = link.proof.split('.')
+  const evidence = JSON.parse(Buffer.from(encoded!, 'base64url').toString('utf8'))
+  expect(Object.keys(evidence).sort()).toEqual(['outcome','signature'])
+  expect(evidence.outcome).toEqual({operationId:first.operationId, state:'accepted', runId})
+  const input = { action:'import_receipt', ...first, ...link }
+  expect(await a.command({ ...input, proof:'invalid' }, 400)).toEqual({code:'peer_invalid'})
+  expect(await a.command({ ...input, ...second }, 409)).toEqual({code:'peer_operation_conflict'})
+  expect((await a.request(path, input, {origin:b.host.url})).status).toBe(403)
+  const different = { ...evidence, outcome:{...evidence.outcome, runId:'another-run'} }
+  const altered = prefix + '.' + Buffer.from(JSON.stringify(different)).toString('base64url')
+  expect(await a.command({ ...input, proof:altered }, 409)).toEqual({code:'peer_unverified'})
+  expect(await a.command(sent)).toMatchObject({receipts:[{state:'unknown'}, {state:'unknown'}]})
+
+  const receive = vi.spyOn(b.runtime.peers, 'receive')
+  const settled = await a.command(input)
+  expect(settled).toMatchObject({ ...first, state:'accepted', runId })
+  expect(await a.command(input)).toEqual(settled)
+  expect(await a.command({ action:'import_receipt', ...second, ...refused })).toMatchObject({
+    ...second, state:'rejected', issue:'peer_approval_required',
+  })
+  expect(receive).not.toHaveBeenCalled()
+  await a.restart()
+  const inventory = await a.inventory()
+  expect(inventory.peers).toEqual([])
+  expect(inventory.receipts).toMatchObject([{state:'rejected'}, {state:'accepted', runId}])
+  expect(JSON.stringify(await a.command(sent))).not.toMatch(/company draft|publicKey|privateKey|signature|responder|digest/)
+  expect((await b.inventory()).grants[0]?.state).toBe('revoked')
+  expect(b.calls).toHaveLength(1)
+  expect(a.calls).toHaveLength(0)
+}, 60_000)
