@@ -10,9 +10,9 @@ export type WorkSearchHit = {
   runId: string
   at: number
 } & (
-  | { kind: 'patch'; patchId: string; messageId: string; path: string; previousPath?: string }
-  | { kind: 'upload'; attachmentId: string; messageId: string; name: string }
-  | { kind: 'delivery'; deliveryId: string; messageId: string; name: string }
+  | { kind: 'patch'; patchId: string; messageId: string; path: string; previousPath?: string; added?: number; removed?: number }
+  | { kind: 'upload'; attachmentId: string; messageId: string; name: string; size?: number }
+  | { kind: 'delivery'; deliveryId: string; messageId: string; name: string; size?: number }
   | { kind: 'call'; callId: string; name: string; action?: string; subject?: string; outcome: CallOutcome }
   /** The host activity identifies a model attempt. Only the owning run has a detail page. */
   | { kind: 'model'; callId: string; name: string; outcome: 'failed' | 'interrupted'; issue?: BackendIssue }
