@@ -121,6 +121,22 @@ it.each(['id','operationId','revision','owner','digest','direction','agent','run
   },
 )
 
+it.each(['missing-issue','uncertain','unsent','contradictory-run','dispatch-type'])(
+  'does not settle a dispatched approval from an incomplete or inconsistent refusal (%s)', problem => {
+    const f = claim()
+    const pending = f.reserve()
+    f.begin()
+    const row = f.store.get<Row>(kind, f.receiptKey)!
+    const receipt: PeerReceipt = { ...pending, state:'rejected', issue:'peer_approval_required' }
+    if (problem === 'missing-issue') delete receipt.issue
+    if (problem === 'uncertain') receipt.issue = 'peer_receipt_unknown'
+    if (problem === 'unsent') receipt.issue = 'peer_not_sent'
+    if (problem === 'contradictory-run') receipt.runId = randomUUID()
+    f.store.put(kind, f.receiptKey, { ...row, receipt, dispatched:problem === 'dispatch-type' ? 'false' : true })
+    expect(f.reopen().action.phase).toBe('uncertain')
+  },
+)
+
 it('advances the schema-30 rollback guard only together with possible effects, outside connector and plugin status', () => {
   const f = claim()
   const head = () => f.store.get<ProductConnectorReceipt>('tool-receipt', peerCheckpointId)

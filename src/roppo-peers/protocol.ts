@@ -19,6 +19,7 @@ const key = publicIdentitySchema.extend({ id: z.string().uuid() }).refine(value 
     return k.asymmetricKeyType === 'ed25519' && k.export({ type: 'spki', format: 'pem' }) === value.publicKey
   } catch { return false }
 })
+export { key as peerPublicIdentity }
 const descriptor = z.strictObject({
   offer: peerOffer, target: key, ipv6: z.boolean(), code: z.string().regex(/^[a-f0-9]{64}$/),
 })
