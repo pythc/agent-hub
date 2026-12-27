@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  appendNewer, canSendRemoteText, matchesOperation, matchesPeerChat, peerChatName, peerMarker, peerProblem, peerScopes,
-  peerState, prependOlder, remoteControls, restoreRemoteDraft, type PeerDevice, type PeerReceipt, type PeerRunState,
-  type PeerTranscript,
+  appendNewer, canSendRemoteText, finishRemoteDraft, matchesOperation, matchesPeerChat, peerChatName, peerMarker, peerProblem, peerScopes,
+  peerState, prependOlder, reconcileDraft, remoteControls, restoreRemoteDraft, type PeerDevice, type PeerReceipt, type PeerRunState,
+  type PeerTranscript, type StationDrafts,
 } from '../src/live/station.ts'
+import { deviceReceipts, needsCheck, sameReceipt, validOperationId } from '../src/live/station-receipts.ts'
 import { peerMessageLabel } from '../src/live/peer-label.ts'
 import { actOnPeer, readPeers } from '../src/live/useStation.ts'
 
@@ -157,5 +158,88 @@ describe('Remote Roppo requests and recovery', () => {
     expect(prependOlder(first, different, 3)).toBe(first)
     expect(appendNewer(first, different)).toBe(different)
     expect(appendNewer(first, chat)).toBe(chat)
+  })
+})
+
+describe('Remote operation history', () => {
+  const operationId = '17558828-101f-476a-924f-c62feefd7882'
+  const accepted: PeerReceipt = { ...receipt, operationId, state: 'accepted', runId: 'r' }
+  const own = { action: 'send' as const, operationId, ownText: true, at: 2 }
+
+  it('respects authoritative admission hints even when the latest turn already completed', () => {
+    const completed = { ...chat, run: { ...active, state: 'completed' as const } }
+    expect(remoteControls(peer, completed, 1500).reason).toBeUndefined()
+    for (const issue of ['peer_busy', 'peer_input_pending', 'peer_scope', 'peer_approval_required'] as const) {
+      expect(remoteControls(peer, { ...completed, canSend: false, sendIssue: issue }, 1500).reason).toBe(peerProblem(issue))
+    }
+    expect(remoteControls(peer, { ...completed, canSend: false }, 1500).reason).toBeTruthy()
+    expect(remoteControls(peer, { ...chat, canSend: true, approval: 'full' }, 1500).reason).toBeTruthy()
+    expect(remoteControls(peer, { ...chat, canSend: true, pending: 1 }, 1500).reason).toBeTruthy()
+    expect(remoteControls(peer, { ...chat, canSend: false, sendIssue: 'peer_busy', run: active }, 1500).canStop).toBe(true)
+    expect(remoteControls({ ...peer, state: 'revoked' }, { ...chat, canSend: true }, 1500).reason).toBeTruthy()
+  })
+
+  it('checks every outstanding manual operation in turn and keeps other actors and devices separate', () => {
+    const second = { ...receipt, operationId: 'second', action: 'stop' as const, runId: 'run2', at: 3 }
+    const assistant = { ...receipt, operationId: 'assistant', agent: true, at: 2 }
+    const otherDevice = Array.from({ length: 50 }, (_, i) => ({ ...accepted, id: 'other', operationId: String(i) }))
+    const records = deviceReceipts([...otherDevice, receipt, second, assistant], peer.id)
+    expect(records.map(row => row.operationId)).toEqual(['second', 'assistant', 'attempt'])
+    const draft = restoreRemoteDraft({ text: 'next' }, records, peer.id, conversation.id)
+    expect(draft.pending?.operationId).toBe('second')
+    expect(draft.pending?.runId).toBe('run2')
+    expect(matchesOperation({ ...second, state: 'stopped', runId: 'other' }, peer.id, conversation.id, draft.pending!)).toBe(false)
+    const next = restoreRemoteDraft(finishRemoteDraft(draft, draft.pending!, false), records, peer.id, conversation.id)
+    expect(next.pending?.operationId).toBe('attempt')
+    const done = finishRemoteDraft(next, next.pending!, true)
+    expect(restoreRemoteDraft(done, records, peer.id, conversation.id)).toEqual(done)
+    expect(done.text).toBe('next')
+    expect(records.every(row => needsCheck(row))).toBe(true)
+  })
+
+  it('keeps the reserved ID without copying message text and only releases its matching manual draft', () => {
+    const drafts: StationDrafts = new Map([[peer.id, new Map([[conversation.id, { text: 'private', pending: own }]])]])
+    const rows = deviceReceipts([], peer.id, drafts)
+    expect(rows).toMatchObject([{ operationId, state: 'unknown', agent: false }])
+    expect(JSON.stringify(rows)).not.toContain('private')
+    expect(deviceReceipts([], 'another', drafts)).toEqual([])
+    expect(needsCheck(accepted, drafts)).toBe(true)
+    for (const wrong of [{ ...accepted, agent: true }, { ...accepted, id: 'other' },
+      { ...accepted, conversation: 'other' }, { ...accepted, operationId: 'other' }, ...rows]) {
+      reconcileDraft(drafts, wrong)
+      expect(drafts.get(peer.id)?.get(conversation.id)?.text).toBe('private')
+      expect(drafts.get(peer.id)?.get(conversation.id)?.pending).toEqual(own)
+    }
+    reconcileDraft(drafts, accepted)
+    expect(needsCheck(accepted, drafts)).toBe(false)
+    expect(drafts.get(peer.id)?.get(conversation.id)?.text).toBe('')
+    expect(deviceReceipts([], peer.id, drafts)).toEqual([])
+  })
+
+  it('checks exact sent actor, grant, action and stop run before accepting any older result', () => {
+    expect(validOperationId(operationId)).toBe(true)
+    for (const id of ['', 'attempt', 'a'.repeat(36), operationId.replace('-476a-', '-f76a-'), operationId + 'x', 'https://example.org/' + operationId]) {
+      expect(validOperationId(id)).toBe(false)
+    }
+    const expected: PeerReceipt = { ...accepted, action: 'stop', agent: true, state: 'unknown' }
+    const stopped: PeerReceipt = { ...expected, state: 'stopped' }
+    expect(sameReceipt(stopped, peer.id, operationId)).toBe(true)
+    expect(sameReceipt(stopped, peer.id, operationId, expected)).toBe(true)
+    expect(sameReceipt(expected, peer.id, operationId, stopped)).toBe(false)
+    for (const changes of [{ agent: false }, { id: 'other' }, { operationId: 'other' }, { conversation: 'other' },
+      { action: 'send' as const }, { runId: 'other' }, { state: 'accepted' as const }, { at: Infinity }]) {
+      expect(sameReceipt({ ...stopped, ...changes }, peer.id, operationId, expected)).toBe(false)
+    }
+  })
+
+  it('sends exactly one receipt request without an operator command, run, message, or identity override', async () => {
+    const send = vi.fn(async (_path: string, _init: RequestInit) => Response.json({ ...accepted, agent: true }))
+    vi.stubGlobal('fetch', send)
+    const request = { action: 'receipt' as const, id: peer.id, operationId }
+    const result = await actOnPeer(request, new AbortController().signal)
+    expect(send).toHaveBeenCalledOnce()
+    expect(send.mock.calls[0]?.[0]).toBe('/api/settings/roppo-peers')
+    expect(send.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify(request), cache: 'no-store' })
+    expect(result.agent).toBe(true)
   })
 })

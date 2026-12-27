@@ -113,10 +113,53 @@
 .station-history summary { cursor: pointer; padding-block: 12px; }
 .station-settings .station-archive { margin-top: 9px; border-top: 0; color: var(--station-muted); }
 .station-archive .station-links { padding: 0; border: 0; }
-.station-record { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-block: 8px; }
-.station-record small { display: block; }
-.station-record span { flex: 0 0 auto; max-width: 36%; }
-.station-record span[data-issue] { color: var(--station-warn); }
+.station-history summary span, .station-operations {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; vertical-align: middle;
+}
+.station-operations {
+  flex: none; font-weight: 510; text-align: start; padding: 9px 0; margin-inline: var(--station-space);
+  border-bottom: 1px solid var(--station-rule); min-height: 40px;
+}
+.station-operations > svg:last-child { margin-inline-start: auto; color: var(--station-muted); }
+.station-ledger:focus { outline: none; }
+.station-settings .station-pending, .station .station-pending { color: var(--station-warn); }
+.station-records { line-height: 1.55; min-width: 0; }
+.station-records > p { color: var(--station-muted); margin-block: 10px; }
+.station-records .station-problem { color: var(--station-danger); margin: 6px 0; }
+.station-records h4 { font-weight: 530; margin-top: 18px; margin-bottom: 3px; }
+.station-records ul { list-style: none; padding: 0; margin: 0; }
+.station-record {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; column-gap: 8px;
+  min-width: 0; padding-block: 10px;
+}
+.station-record > *, .station-verify-row > span { grid-column: 1 / -1; }
+.station-record-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.station-record-heading bdi { font-weight: 510; }
+.station-record-heading span { flex: none; font-size: .95em; color: var(--station-success); max-width: 53%; }
+.station-record-heading span[data-issue] { color: var(--station-warn); }
+.station-records .station-verify-row { display: contents; }
+.station-verify-row > span { display: flex; align-items: center; gap: 5px; color: var(--station-muted); }
+.station-records .station-verify-row button { grid-column: 2; grid-row: 3; font-weight: 530; }
+.station-operation { display: flex; align-items: center; gap: 4px; color: var(--station-muted); min-width: 0; }
+.station-operation code { font-size: 11.5px; user-select: all; line-height: 1.4; }
+.station-record:has(.station-verify-row) .station-operation { grid-column: 1; grid-row: 3; }
+.station-records :is(.station-verify-row, .station-receipt-form) button, .station-operation .station-copy-id {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px;
+  font: inherit; border: 0; border-radius: 8px; padding: 4px 7px; background: none; flex: none;
+}
+.station-operation .station-copy-id { width: 30px; padding: 0; color: var(--station-muted); }
+.station-receipt-form { display: flex; gap: 6px; align-items: center; }
+.station-receipt-form input {
+  min-height: 37px; min-width: 0; flex: 1; padding-inline: 10px; border: 1px solid var(--station-rule);
+  border-radius: 9px; background: var(--station-subtle); color: var(--station-ink);
+}
+.station-receipt-form input[aria-invalid] { border-color: var(--station-danger); }
+.station-receipt-form input:focus-visible { outline: 2px solid var(--workspace-focus, var(--accent-blue)); outline-offset: -2px; }
+.station-records .station-receipt-form button {
+  min-height: 37px; padding: 5px 11px; color: var(--station-on-action); background: var(--station-action);
+}
+.station-records button:is(:disabled, [aria-disabled=true]) { opacity: .55; cursor: default; }
+.station-records .station-receipt-form button:enabled:hover { background: var(--station-action); opacity: .88; }
 
 /* The operator stays inside the existing resizable inspector. The title and target survive transcript scrolling. */
 .station {
@@ -193,6 +236,8 @@
   display: inline-flex; gap: 6px; align-items: center; margin-inline-start: auto;
   font-size: inherit; color: var(--station-danger); min-height: 26px; padding: 3px 7px; border-radius: 8px;
 }
+.station-run .station-run-history { color: var(--station-muted); }
+.station-run-history + button { margin-inline-start: 0; }
 .station-run [data-state='running'] { color: var(--station-success); }
 .station-run [data-state='failed'] { color: var(--station-danger); }
 .station-confirm, .station-attention {
@@ -209,6 +254,9 @@
   padding: 4px 10px; font-size: inherit; font-weight: 520; color: var(--station-ink);
 }
 .station-confirm button + button { color: var(--station-danger); }
+.station:has(.station-recovery) { overflow-y: auto; }
+.station-recovery > .station-operation { flex: 1 1 100%; justify-content: space-between; }
+.station-recovery .station-operation .station-copy-id { border: 0; padding: 0; }
 .station-attention { flex-wrap: nowrap; }
 .station-transcript {
   flex: 1 0 136px; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain;
@@ -235,6 +283,7 @@
 .station-composer [data-over] { color: var(--station-danger); }
 .station-transcript article > div { min-width: 0; max-width: 100%; }
 @media (hover: hover) {
+  .station-operations:hover, .station-operation button:hover, .station-verify-row button:hover,
   .station-header button:hover, .station-item:hover, .station-run button:hover, .station-confirm button:hover {
     background: var(--station-subtle);
   }
@@ -250,7 +299,9 @@
 }
 @media (max-width: 800px), (pointer: coarse) {
   .station-header button:not(.station-identity), .station-composer .chat-composer-send { width: 36px; height: 36px; }
-  .station-composer .chat-composer-input, .station-search input { font-size: 16px; }
+  .station-composer .chat-composer-input, .station-search input, .station-receipt-form input { font-size: 16px; }
+  .station-records .station-receipt-form button, .station-records .station-verify-row button,
+  .station-operation .station-copy-id, .station-receipt-form input { min-height: 40px; min-width: 40px; }
   .station-chats label, .station-confirm button, .station-run button { min-height: 38px; }
 }
 @media (prefers-reduced-motion: no-preference) {

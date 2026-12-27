@@ -8,8 +8,8 @@ export type {
 } from '../../../../src/roppo-peers/contract.ts';
 
 export type StationTarget = { peer?: string; conversation?: string };
-export type InFlight = Pick<PeerReceipt, 'operationId' | 'action'> & { ownText?: boolean };
-export type RemoteDraft = { text: string; pending?: InFlight; checked?: string };
+export type InFlight = Pick<PeerReceipt, 'operationId' | 'action' | 'runId'> & { ownText?: boolean; at?: number };
+export type RemoteDraft = { text: string; pending?: InFlight; checked?: string | ReadonlySet<string> };
 export type StationDrafts = Map<string, Map<string, RemoteDraft>>;
 export const maxPeerText = 12_000;
 
@@ -58,7 +58,7 @@ export function peerScopes(scopes: PeerScopes, agent = scopes.agent) {
 export const peerCanStop = (state?: PeerRunState) =>
   !!state && ['running', 'queued', 'paused', 'blocked', 'waiting'].includes(state);
 
-export function remoteControls(peer: PeerDevice, chat: PeerTranscript, now: number) {
+export function remoteControls(peer: PeerDevice, chat: PeerTranscript & { canSend?: boolean; sendIssue?: string }, now: number) {
   const state = chat.run?.state;
   const writable = peerState(peer, now) === 'active';
   // A send starts a new turn. No remote steering, enqueueing or approval overrides.
@@ -67,22 +67,55 @@ export function remoteControls(peer: PeerDevice, chat: PeerTranscript, now: numb
     : !peer.scopes.send ? '当前授权不能发送消息'
     : chat.approval !== 'ask' ? '请先在远端切换为「请求批准」。'
     : chat.pending ? '请先在远端处理待确认事项。'
+    // A terminal visible turn can still have queued or background work.
+    // Older peers only expose the run state and pending count.
+    : chat.sendIssue ? peerProblem(chat.sendIssue)
+    : chat.canSend === false ? '远端暂时不能接收消息，请刷新后核对。'
     : state && !['completed', 'failed', 'cancelled'].includes(state) ? '本轮结束后可以发送消息。' : undefined;
   return { reason, canStop: writable && peer.scopes.stop && peerCanStop(state) };
 }
 
 export function restoreRemoteDraft(initial: RemoteDraft | undefined, receipts: PeerReceipt[], id: string, conversation: string): RemoteDraft {
   if (initial?.pending) return initial;
-  const unknown = receipts.find(row => !row.agent && row.id === id && row.conversation === conversation && row.state === 'unknown');
-  if (!unknown || unknown.operationId === initial?.checked) return initial ?? { text: '' };
-  return { text: initial?.text ?? '', pending: { operationId: unknown.operationId, action: unknown.action } };
+  const checked = checkedIds(initial);
+  const unknown = receipts.find(row => !row.agent && row.id === id && row.conversation === conversation &&
+    row.state === 'unknown' && !checked.has(row.operationId));
+  if (!unknown) return initial ?? { text: '' };
+  return { ...initial, text: initial?.text ?? '', pending: {
+    operationId: unknown.operationId, action: unknown.action, ...(unknown.runId && { runId: unknown.runId }),
+  } };
+}
+
+export function manualReceipt(result: PeerReceipt, id: string, conversation: string, operation: InFlight) {
+  return result?.agent === false && result.id === id && result.operationId === operation.operationId &&
+    result.conversation === conversation && result.action === operation.action &&
+    (operation.action !== 'stop' || !operation.runId || operation.runId === result.runId);
 }
 
 // Only an authoritative, matching receipt may clear a reservation. Never accept an unknown state.
 export function matchesOperation(result: PeerReceipt, id: string, conversation: string, operation: InFlight) {
-  if (result.agent || result.id !== id || result.operationId !== operation.operationId ||
-      result.conversation !== conversation || result.action !== operation.action) return false;
-  return result.state === 'rejected' || result.state === (operation.action === 'send' ? 'accepted' : 'stopped');
+  return manualReceipt(result, id, conversation, operation) &&
+    (result.state === 'rejected' || result.state === (operation.action === 'send' ? 'accepted' : 'stopped'));
+}
+
+function checkedIds(draft?: RemoteDraft) {
+  return new Set(typeof draft?.checked === 'string' ? [draft.checked] : draft?.checked);
+}
+
+// An acknowledgement releases only its own composer reservation. Dismissing
+// a reminder locally never changes the server's unknown receipt.
+export function finishRemoteDraft(draft: RemoteDraft, operation: InFlight, discard: boolean): RemoteDraft {
+  const checked = checkedIds(draft);
+  checked.add(operation.operationId);
+  return { text: discard && operation.ownText ? '' : draft.text, checked };
+}
+
+export function reconcileDraft(drafts: StationDrafts | undefined, receipt: PeerReceipt) {
+  const chats = drafts?.get(receipt.id);
+  const draft = chats?.get(receipt.conversation);
+  if (chats && draft?.pending && matchesOperation(receipt, receipt.id, receipt.conversation, draft.pending)) {
+    chats.set(receipt.conversation, finishRemoteDraft(draft, draft.pending, receipt.state === 'accepted'));
+  }
 }
 
 export function canSendRemoteText(text: string) {

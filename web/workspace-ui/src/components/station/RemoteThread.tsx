@@ -7,12 +7,13 @@ import { CopyButton } from '../preserved/CopyButton';
 import { useUiText } from '../../live/interfaceText';
 import { peerMessageLabel } from '../../live/peer-label';
 import {
-  appendNewer, canSendRemoteText, matchesOperation, maxPeerText, peerCanStop, peerChatName, peerProblem, prependOlder,
-  receiptStates, remoteControls, restoreRemoteDraft, runStates, type InFlight, type PeerDevice, type PeerReceipt,
+  appendNewer, canSendRemoteText, finishRemoteDraft, manualReceipt, matchesOperation, maxPeerText, peerCanStop, peerChatName, peerProblem, prependOlder,
+  receiptStates, remoteControls, restoreRemoteDraft, runStates, type InFlight, type PeerConversation, type PeerDevice, type PeerReceipt,
   type PeerTranscript, type RemoteDraft,
 } from '../../live/station';
 import { actOnPeer, usePeerAction, usePeerRead } from '../../live/useStation';
 import { PeerProblem, StationHeader, useStationDate } from './StationParts';
+import { OperationId, OperationsLabel } from './ReceiptHistory';
 
 const invalidatesAccess = (code?: string) => code && [
   'peer_expired', 'peer_revoked', 'peer_denied', 'peer_unavailable', 'peer_route_changed', 'peer_unverified',
@@ -21,26 +22,34 @@ const invalidatesAccess = (code?: string) => code && [
 
 type ThreadProps = {
   peer: PeerDevice; id: string; receipts: PeerReceipt[]; back: () => void; manage: () => void;
+  openHistory: (chat: PeerConversation) => void; trigger: (button: HTMLButtonElement | null) => void;
+  unknown: number; reload: () => void;
   sendShortcut: SendShortcut; initial?: RemoteDraft; save: (draft: RemoteDraft) => void;
 };
 
-export function RemoteThread({ peer, id, receipts, manage, sendShortcut, back, initial, save }: ThreadProps) {
+export function RemoteThread({
+  peer, id, receipts, manage, sendShortcut, back, initial, save, openHistory, trigger, unknown, reload,
+}: ThreadProps) {
   const t = useUiText();
   const date = useStationDate();
   const page = usePeerRead(peer.id + '/' + id,
     signal => actOnPeer({ action: 'view', id: peer.id, conversation: id }, signal),
-    current => peerCanStop(current.run?.state) || current.run?.state === 'cancel_requested' ? 4000 : 14000);
+    current => peerCanStop(current.run?.state) || current.run?.state === 'cancel_requested' ||
+      ('sendIssue' in current && current.sendIssue === 'peer_busy') ? 4000 : 14000);
   const [history, setHistory] = useState<PeerTranscript>();
   const [away, setAway] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   const prepend = useRef<number>();
   const older = usePeerAction();
   const write = usePeerAction();
-  const [draft, setDraft] = useState(() => restoreRemoteDraft(initial, receipts, peer.id, id));
+  const dispatching = useRef(false);
+  const [saved, setDraft] = useState(initial);
+  const draft = restoreRemoteDraft(saved, receipts, peer.id, id);
   const [outcome, setOutcome] = useState<string>();
   const [confirmStop, setConfirmStop] = useState<string>();
-  const [checked, setChecked] = useState(false);
+  const [checked, setChecked] = useState<string>();
   const pending = draft.pending;
+  const stillUnknown = pending && checked === pending.operationId && outcome === peerProblem('peer_receipt_unknown');
   const chat = page.value ? history ?? page.value : undefined;
   const controls = chat && remoteControls(peer, chat, Date.now());
   const reason = controls?.reason;
@@ -93,11 +102,14 @@ export function RemoteThread({ peer, id, receipts, manage, sendShortcut, back, i
 
   // Reserve the operation id before dispatch so a tab switch can only reconcile, never replay.
   function dispatch(operation: InFlight, lookup = false) {
-    if (write.busy) return;
+    if (dispatching.current || write.busy || Date.now() >= peer.expiresAt) return;
+    if (lookup && pending?.operationId !== operation.operationId) return;
     if (!lookup) {
-      if (pending || Date.now() >= peer.expiresAt || page.loading) return;
+      if (pending || page.loading) return;
       if (operation.action === 'send' ? !canSend : !canStop || confirmStop !== run?.id) return;
+      operation = { ...operation, at: Date.now(), ...(operation.action === 'stop' && { runId: run!.id }) };
     }
+    dispatching.current = true;
     const address = { id: peer.id, operationId: operation.operationId };
     const cmd = lookup ? { ...address, action: 'receipt' as const }
       : operation.action === 'send'
@@ -107,12 +119,15 @@ export function RemoteThread({ peer, id, receipts, manage, sendShortcut, back, i
     update(pendingDraft);
     setConfirmStop(undefined);
     setOutcome(undefined);
-    setChecked(lookup);
+    setChecked(lookup ? operation.operationId : undefined);
     void write.run(cmd, result => {
       if (!matchesOperation(result, peer.id, id, operation)) {
-        if (lookup) setOutcome(peerProblem('peer_receipt_unknown'));
+        if (result?.state !== 'unknown' || !manualReceipt(result, peer.id, id, operation)) {
+          setChecked(undefined);
+          setOutcome(peerProblem('peer_operation_conflict'));
+        } else if (lookup) setOutcome(peerProblem('peer_receipt_unknown'));
       } else {
-        update({ text: result.state === 'accepted' && operation.ownText ? '' : draft.text, checked: operation.operationId });
+        update(finishRemoteDraft(draft, operation, result.state === 'accepted'));
         setOutcome(result.issue ? peerProblem(result.issue) : receiptStates[result.state]);
         if (result.state === 'accepted') setAway(false);
       }
@@ -125,20 +140,23 @@ export function RemoteThread({ peer, id, receipts, manage, sendShortcut, back, i
       if (lookup || code !== 'peer_connection') setOutcome(peerProblem(code));
       if (invalidatesAccess(code)) page.reset();
       else page.reload();
-    });
+    }).finally(() => { dispatching.current = false; reload(); });
   }
 
   const submit = () => { if (canSend) dispatch({ operationId: crypto.randomUUID(), action: 'send', ownText: true }); };
   const sendLabel = t('发送到远端');
   return <>
     <StationHeader peer={peer} title={chat ? peerChatName(chat.conversation) : peer.name} loading={page.loading} back={back} manage={manage}
-      refresh={page.reload} sub={<bdi>{peer.name}</bdi>} />
+      refresh={() => { page.reload(); reload(); }} sub={<bdi>{peer.name}</bdi>} />
     {!chat && page.loading && <p role="status" className="station-note">{t('正在读取远程会话…')}</p>}
     <PeerProblem code={page.problem} retry={page.reload} />
     {!!chat && <>
       <div className="station-run">
         <span role="status" data-state={run?.state}>{run ? t(runStates[run.state]) : t('空闲')}</span>
         {page.checked && <small>{t('更新于')} {date(page.checked, true)}</small>}
+        <button type="button" className="station-run-history" ref={trigger} onClick={() => openHistory(chat.conversation)}>
+          <OperationsLabel count={Math.max(unknown, pending ? 1 : 0)} />
+        </button>
         {canStop && <button type="button" aria-expanded={!!confirmStop} disabled={!!write.busy || page.loading}
           onClick={() => setConfirmStop(confirmStop ? undefined : run!.id)}>
           <Square size={11} fill="currentColor" />{t('停止任务')}
@@ -183,13 +201,15 @@ export function RemoteThread({ peer, id, receipts, manage, sendShortcut, back, i
         <ArrowDown size={13} />{t('最新消息')}</button>}
       {chat.pending > 0 && <p className="station-attention" role="status"><ShieldCheck size={15} />
         {t('远端有 {n} 项待确认，请在该设备上处理。').replace('{n}', String(chat.pending))}</p>}
-      {(outcome || write.busy) && <p role="status" className="station-note">
+      {((outcome && !stillUnknown) || write.busy) && <p role="status" className="station-note">
         {t(write.busy ? '处理中…' : outcome!)}</p>}
-      {pending && !write.busy && <div className="station-confirm station-enter">
-        <p>{t('上次操作结果未知。请先查看远端会话，避免重复执行。')}</p>
+      {pending && !write.busy && <div key={pending.operationId} className="station-confirm station-recovery station-enter">
+        <p role="status">{t(stillUnknown ? '仍待核对，请查看远端会话。' : pending.action === 'send'
+          ? '消息送达情况待核对，请先查看远端会话。' : '停止请求待核对，请先查看远端会话。')}</p>
+        <OperationId id={pending.operationId} />
         <button type="button" onClick={() => dispatch(pending, true)}>{t('核对操作结果')}</button>
-        {checked && <button type="button" onClick={() => {
-          update({ text: pending.ownText ? '' : draft.text, checked: pending.operationId });
+        {checked === pending.operationId && <button type="button" onClick={() => {
+          update(finishRemoteDraft(draft, pending, true));
           setOutcome(undefined);
         }}>{t(pending.ownText ? '已在远端核对，丢弃草稿' : '已在远端核对，清除提醒')}</button>}
       </div>}

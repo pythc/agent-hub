@@ -3,18 +3,20 @@ import { ArrowRight, ChevronRight, Laptop, MonitorSmartphone, RefreshCw, Share2 
 import { DeviceSettings, type DeviceEditorHeader } from '../../../../shared/device-settings';
 import { useInterfacePreferences } from '../../live/interfacePreferences';
 import { useUiText } from '../../live/interfaceText';
-import { peerChatName, peerMarker, peerState, peerStates, type PeerDevice, type PeerGrant, type PeerInventory } from '../../live/station';
+import { peerChatName, peerMarker, peerState, peerStates, type PeerDevice, type PeerGrant, type PeerInventory, type StationDrafts } from '../../live/station';
 import { actOnPeer, readPeers, usePeerAction, usePeerRead, usePeerTime } from '../../live/useStation';
+import { ReceiptHistory } from './ReceiptHistory';
+import { deviceReceipts, needsCheck } from '../../live/station-receipts';
 import { ConnectStation, GrantConversation } from './PairForms';
-import { CopyInvitation, DevicesGlyph, PeerProblem, PermissionSummary, ReceiptHistory, useStationDate, Verification } from './StationParts';
+import { CopyInvitation, DevicesGlyph, PeerProblem, PermissionSummary, useStationDate, Verification } from './StationParts';
 
 type Page = { kind: 'home' | 'invite' | 'connect' }
   | { kind: 'grant'; id: string; invitation?: string }
   | { kind: 'peer'; id: string };
-type DevicesProps = { onSafety: () => void; onEditorHeader: (header?: DeviceEditorHeader) => void; onOpen?: (id: string) => void };
+type DevicesProps = { drafts?: StationDrafts; onSafety: () => void; onEditorHeader: (header?: DeviceEditorHeader) => void; onOpen?: (id: string) => void };
 
 // Keep both settings flows at the existing device editor level, never in a nested dialog.
-export function StationSettings({ onEditorHeader, onOpen, onSafety }: DevicesProps) {
+export function StationSettings({ drafts, onEditorHeader, onOpen, onSafety }: DevicesProps) {
   const { language } = useInterfacePreferences();
   const [ssh, setSsh] = useState<DeviceEditorHeader>();
   const [page, setPage] = useState<Page>({ kind: 'home' });
@@ -24,12 +26,12 @@ export function StationSettings({ onEditorHeader, onOpen, onSafety }: DevicesPro
     return () => { if (!editing) onEditorHeader(); };
   }, [editing, onEditorHeader, ssh]);
   return <>
-    {!ssh && <Peers {...{ onEditorHeader, onOpen, onSafety, page, setPage }} />}
+    {!ssh && <Peers {...{ drafts, onEditorHeader, onOpen, onSafety, page, setPage }} />}
     {!editing && <DeviceSettings embedded onEditorHeader={setSsh} L={(en, zh) => language === 'en' ? en : zh} />}
   </>;
 }
 
-function Peers({ page, setPage, onEditorHeader, onOpen, onSafety }: DevicesProps & { page: Page; setPage: (page: Page) => void }) {
+function Peers({ drafts, page, setPage, onEditorHeader, onOpen, onSafety }: DevicesProps & { page: Page; setPage: (page: Page) => void }) {
   const t = useUiText();
   const node = useRef<HTMLElement>(null);
   const previous = useRef<Page['kind']>('home');
@@ -90,7 +92,7 @@ function Peers({ page, setPage, onEditorHeader, onOpen, onSafety }: DevicesProps
         {missing && (inventory.loading
           ? <p className="device-note" role="status">{t('正在读取设备…')}</p>
           : <PeerProblem code="peer_unavailable" retry={reload} />)}
-        {home && <StationList {...{ view, setPage, onOpen }} />}
+        {home && <StationList {...{ view, setPage, onOpen, drafts }} />}
         {page.kind === 'invite' && <GrantConversation view={view} action={action} cancel={back} done={(item, invitation) => {
           setPage({ kind: 'grant', id: item.id, invitation });
           reload();
@@ -101,13 +103,14 @@ function Peers({ page, setPage, onEditorHeader, onOpen, onSafety }: DevicesProps
         }} />}
         {page.kind === 'grant' && grant && <StationAccess key={grant.id} entry={grant} invitation={page.invitation}
           {...{ view, action, back, reload }} />}
-        {peer && <StationAccess key={peer.id} entry={peer} {...{ view, action, back, reload, onOpen }} />}
+        {peer && <StationAccess key={peer.id} entry={peer} {...{ view, action, back, reload, onOpen, drafts }} />}
       </>}
     </article>
   </div>;
 }
 
-function StationList({ view, onOpen, setPage }: {
+function StationList({ view, onOpen, setPage, drafts }: {
+  drafts?: StationDrafts;
   view: PeerInventory; setPage: (page: Page) => void; onOpen?: (id: string) => void;
 }) {
   const t = useUiText();
@@ -124,11 +127,13 @@ function StationList({ view, onOpen, setPage }: {
     const needsSync = !grant && state === 'pending' && now >= entry.connectBy;
     const deadline = (state === 'pending' && !needsSync) || state === 'invited' ? entry.connectBy : entry.expiresAt;
     const status = needsSync ? '待同步' : !grant && entry.issue && state === 'active' ? '上次连接失败' : peerStates[state];
+    const unknown = grant ? 0 : deviceReceipts(view.receipts, entry.id, drafts).filter(row => needsCheck(row, drafts)).length;
     const marker = peerMarker(grant ? entry.controllerFingerprint ?? entry.fingerprint : entry.fingerprint);
     return <li key={(grant ? 'in:' : 'out:') + entry.id}>
       <button type="button" onClick={() => setPage({ kind: grant ? 'grant' : 'peer', id: entry.id })}>
         <Laptop size={17} /><span><bdi>{name}</bdi>
           <small>{grant ? t('访问本机') : t('远程设备')} · <code>{marker}</code> · {date(deadline)}</small>
+          {!!unknown && <small className="station-pending">{t('{n} 项待核对').replace('{n}', String(unknown))}</small>}
         </span>
         <span data-state={state}>{t(status)}</span><ChevronRight size={15} />
       </button>
@@ -156,11 +161,12 @@ function StationList({ view, onOpen, setPage }: {
 }
 
 type AccessProps = {
+  drafts?: StationDrafts;
   entry: PeerDevice | PeerGrant; view: PeerInventory; invitation?: string; action: ReturnType<typeof usePeerAction>;
   back: () => void; reload: () => void; onOpen?: (id: string) => void;
 };
 
-function StationAccess({ entry, view, invitation, action, back, reload, onOpen }: AccessProps) {
+function StationAccess({ entry, view, invitation, action, back, reload, onOpen, drafts }: AccessProps) {
   const t = useUiText();
   const date = useStationDate();
   const [confirm, setConfirm] = useState(false);
@@ -227,7 +233,7 @@ function StationAccess({ entry, view, invitation, action, back, reload, onOpen }
         {incoming ? entry.controllerFingerprint ?? entry.fingerprint : entry.fingerprint}</bdi></p>
       {entry.lastSeen && <p className="device-note">{t('上次联系')} {date(entry.lastSeen)}</p>}
     </section>
-    <ReceiptHistory receipts={(incoming ? view.received : view.receipts).filter(row => row.id === entry.id)} chats={chats} />
+    <ReceiptHistory {...{ entry, view, now, chats, drafts, reload }} disabled={disabled || confirm} />
     <div className="device-actions station-actions">
       <PeerProblem code={action.problem} />
       {confirm && <p className="station-notice station-enter" role="status">{incoming
@@ -240,7 +246,7 @@ function StationAccess({ entry, view, invitation, action, back, reload, onOpen }
           if (incoming) void action.run({ action: 'revoke', id: entry.id }, back);
           else void action.run({ action: 'forget', id: entry.id }, back);
         }}>{t(incoming ? '确认撤销' : '确认移除')}</button>}
-      <button type="button" disabled={disabled} onClick={() => confirm ? setConfirm(false) : back}>
+      <button type="button" disabled={disabled} onClick={() => confirm ? setConfirm(false) : back()}>
         {t(confirm ? '取消' : '返回设备列表')}</button>
     </div>
   </div>;

@@ -192,7 +192,7 @@ def pair(target, operator, read_only=False):
     a.locator('.station-identity').click()
 
 
-def revoke(target, operator):
+def revoke(target, operator, operation=None):
     b, a = target.page, operator.page
     button(b, '撤销授权').click()
     button(b, '确认撤销').click()
@@ -202,6 +202,16 @@ def revoke(target, operator):
     assert not a.locator('.station-transcript, .station textarea').count()
     a.locator('.station-header button[aria-label=管理设备]').click()
     a.locator('.station-pairs button').filter(has_text='工作室主机').click()
+    history = a.locator('.station-history:not(.station-archive)')
+    expect(history).to_have_count(1 if operation else 0)
+    if operation:
+        history.locator('summary').press('Enter')
+        expect(history).to_contain_text('授权不可用')
+        expect(history.locator('.station-operation code')).to_have_count(2)
+        expect(history.locator('.station-operation code').filter(has_text=operation)).to_be_visible()
+        expect(history.locator('.station-receipt-form, .station-verify-row')).to_have_count(0)
+        button(a.locator('.station-settings'), '返回设备列表').press('Enter')
+        a.locator('.station-pairs button').filter(has_text='工作室主机').click()
     button(a, '移除连接').click()
     button(a, '确认移除').click()
     a.locator('.station-links button').first.wait_for()
@@ -245,6 +255,50 @@ def exercise(target, operator):
     assert operator.calls.count('send') == operator.calls.count('receipt') == 1
     operator.assert_private(text)
     capture(a, 'station-thread')
+
+    # A manually requested check uses the exact original ID, even after a
+    # message is visible. It must never submit the message a second time.
+    history = a.locator('.station-run-history')
+    history.press('Enter')
+    ledger = a.locator('.station-ledger')
+    operation = ledger.locator('.station-operation code').first.inner_text()
+    lookup = ledger.get_by_role('textbox', name='操作 ID')
+    lookup.fill(operation + 'x')
+    lookup.press('Enter')
+    expect(lookup).to_have_attribute('aria-invalid', 'true')
+    assert operator.calls.count('receipt') == 1
+    lookup.fill(operation)
+    lookup.press('Enter')
+    expect(ledger.get_by_role('status')).to_contain_text('已接收')
+    expect(ledger.get_by_role('status')).to_contain_text('手动')
+    operator.assert_private(operation)
+    assert operator.calls.count('receipt') == 2 and operator.calls.count('send') == 1
+    capture(a, 'station-operation')
+    lookup.press('Escape')
+    expect(lookup).to_have_value('')
+    lookup.press('Escape')
+    expect(history).to_be_focused()
+    history.press('Enter')
+    expect(ledger).to_be_focused()
+    identity = a.locator('.station-identity')
+    identity.press('Enter')
+    expect(identity).to_have_attribute('aria-expanded', 'true')
+    identity.press('Escape')
+    expect(identity).to_have_attribute('aria-expanded', 'false')
+    identity.press('Escape')
+    expect(history).to_be_focused()
+    # Esc closes only the native settings dialog, not the mobile inspector
+    # behind it. Re-entering the thread must not replay a checked operation.
+    a.locator('.station-header button[aria-label=管理设备]').press('Enter')
+    a.locator('.station-pairs button').filter(has_text='工作室主机').press('Enter')
+    details = a.locator('.station-history:not(.station-archive)')
+    details.locator('summary').press('Enter')
+    expect(details.locator('.station-operation code')).to_have_text(operation)
+    details.locator('.station-verify-row button').press('Enter')
+    expect(details.get_by_role('status')).to_contain_text('已核对')
+    a.keyboard.press('Escape')
+    expect(composer).to_have_value('')
+    assert operator.calls.count('receipt') == 3 and operator.calls.count('send') == 1
     a.locator('.station-header button[aria-label=返回]').click()
     a.locator('.station .station-item').filter(has_text=target.fixture['approval'][:6]).click()
     expect(a.locator('.station-attention')).to_contain_text('请在该设备上处理')
@@ -255,7 +309,7 @@ def exercise(target, operator):
     button(a, '确认停止').click()
     a.locator('.station-run [data-state=cancelled]').wait_for(timeout=22000)
     assert operator.calls.count('stop') == 1
-    revoke(target, operator)
+    revoke(target, operator, operation)
     assert target.calls.count('decide') == target.calls.count('revoke') == 1
     pair(target, operator, read_only=True)
     expect(a.locator('.station-transcript article').filter(has_text=text)).to_have_count(1)

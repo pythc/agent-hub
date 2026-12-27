@@ -73,7 +73,7 @@ export const App: React.FC = () => {
     const toggle = document.querySelector<HTMLButtonElement>('.sidebar-edge-toggle[data-side="' + drawer + '"]');
     toggle?.focus({ preventScroll: true });
     const close = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], [aria-modal="true"]')) return;
       setDrawer(null);
       toggle?.focus({ preventScroll: true });
     };
@@ -565,7 +565,7 @@ export const App: React.FC = () => {
 
         {settingsState !== 'idle' && (
           <Suspense fallback={null}>
-            <SettingsDialog initialTab={settingsTab} onOpenStation={separateRoom ? undefined : id => {
+            <SettingsDialog initialTab={settingsTab} stationDrafts={stationDrafts.current} onOpenStation={separateRoom ? undefined : id => {
               setSettingsState('closed');
               setStationTarget({ peer: id });
               openInspectorTab('station');

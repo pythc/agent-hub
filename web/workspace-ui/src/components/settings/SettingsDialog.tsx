@@ -11,6 +11,7 @@ import { AccountSettings, GeneralSettings, type GeneralPreferences } from './Gen
 import { ConnectorSettings } from './ConnectorSettings';
 import type { DeviceEditorHeader } from '../../../../shared/device-settings';
 import { StationSettings } from '../station/StationSettings';
+import type { StationDrafts } from '../../live/station';
 import { useInterfacePreferences } from '../../live/interfacePreferences';
 import { McpSettings } from './McpSettings';
 import { ModelSettings } from './ModelSettings';
@@ -44,6 +45,7 @@ interface SettingsProps extends GeneralPreferences {
   onBuildWorkflow: (prompt: string) => Promise<void>;
   onOpenContext?: () => void;
   onOpenStation?: (id: string) => void;
+  stationDrafts?: StationDrafts;
   onClose: () => void;
   onProfileChange: (displayName: string) => void;
   onClearDrafts: () => void;
@@ -61,7 +63,7 @@ export function SettingsDialog({ open, ...props }: SettingsProps & { open: boole
   );
 }
 
-function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileChange, onClearDrafts, onOpenContext, onOpenStation, workflowDestination, onOpenWorkflow, onBuildWorkflow, ...preferences }: SettingsProps & {
+function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileChange, onClearDrafts, onOpenContext, onOpenStation, stationDrafts, workflowDestination, onOpenWorkflow, onBuildWorkflow, ...preferences }: SettingsProps & {
   open: boolean; onExitComplete: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -105,7 +107,7 @@ function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileCh
     git: <GitSettings />,
     memory: <MemorySettings />,
     connectors: <ConnectorSettings openMcp={add => { setAddSearch(add); setQuery(''); select('mcp'); }} />,
-    devices: <StationSettings onEditorHeader={setDeviceEditor} onOpen={onOpenStation} onSafety={() => select('safety')} />,
+    devices: <StationSettings drafts={stationDrafts} onEditorHeader={setDeviceEditor} onOpen={onOpenStation} onSafety={() => select('safety')} />,
     mcp: <McpSettings addSearch={addSearch} />,
     workflows: <WorkflowSettings onOpen={id => { onClose(); onOpenWorkflow(id); }}
       onBuild={async prompt => { await onBuildWorkflow(prompt); onClose(); }} />,

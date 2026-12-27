@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronLeft, Settings2, CircleAlert, Copy, Laptop, 
 import { useUiText } from '../../live/interfaceText';
 import { useInterfacePreferences } from '../../live/interfacePreferences';
 import {
-  peerChatName, peerMarker, peerProblem, peerScopes, receiptStates, type PeerConversation, type PeerDevice, type PeerOffer, type PeerReceipt,
+  peerMarker, peerProblem, peerScopes, type PeerDevice, type PeerOffer,
 } from '../../live/station';
 import './station.css';
 
@@ -77,30 +77,20 @@ export function Verification({ code }: { code: string }) {
   </div>;
 }
 
-export function ReceiptHistory({ receipts, chats }: { receipts: PeerReceipt[]; chats?: PeerConversation[] }) {
-  const t = useUiText();
-  const date = useStationDate();
-  if (!receipts.length) return null;
-  const names = new Map(chats?.map(chat => [chat.id, peerChatName(chat)]));
-  return <details className="station-history">
-    <summary>{t('近期操作')} · {receipts.length}</summary>
-    {receipts.map(row => <div key={row.operationId} className="station-record">
-      <div><bdi>{names.get(row.conversation) || row.conversation.slice(0, 8)}</bdi>
-        <small>{date(row.at)} · {t(row.agent ? '助理' : '手动')} · {t(row.action === 'send' ? '发消息' : '停止任务')}</small>
-        {row.issue && <small>{t(peerProblem(row.issue))}</small>}
-      </div>
-      <span data-issue={row.state === 'unknown' || row.state === 'rejected' || undefined}>{t(receiptStates[row.state])}</span>
-    </div>)}
-  </details>;
-}
-
-export function StationHeader({ title, sub, back, manage, loading, refresh, peer }: {
+export function StationHeader({ title, sub, back, manage, loading, refresh, peer, onEscape }: {
+  onEscape?: () => void;
   title: string; sub?: ReactNode; back?: () => void; manage: () => void; loading?: boolean; refresh?: () => void; peer?: PeerDevice;
 }) {
   const t = useUiText();
   const [expanded, setExpanded] = useState(false);
   return <>
-    <header className="station-header">
+    <header className="station-header" onKeyDown={event => {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing || (!expanded && !onEscape)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (expanded) setExpanded(false);
+      else onEscape?.();
+    }}>
       {back && <button type="button" onClick={back} aria-label={t('返回')} title={t('返回')}><ChevronLeft size={18} /></button>}
       {peer ? <button type="button" className="station-identity" aria-expanded={expanded}
         title={t('设备与权限')} onClick={() => setExpanded(!expanded)}>
