@@ -71,8 +71,8 @@ const english: Record<string, string> = {
     'Only the current final verdict counts for each goal. A run may have multiple goals. A dash means no verdict. File approvals are separate.',
   '结果筛选只影响下方记录。需要关注包括失败、部分成功、未知、拒绝、取消或验收问题。选中工具后只筛选该工具的调用。':
     'Outcome filters apply to the list below. Attention covers failures, mixed or unknown results, denials, cancellations and review issues. Selecting a tool limits the filter to its calls.',
-  '只统计已载入的可见请求，不含已归档会话。按接收时间所在的本地日期统计，最近几天包含今天。':
-    'Includes visible requests loaded from unarchived chats. Ranges use local intake dates and include today.',
+  '只统计已载入的可见请求，不含已归档会话。按接收时间所在的本地日期统计，最近几天包含今天。设置中的「用量」按调用开始日期汇总当前 Roppo 的模型调用，含后台任务。':
+    'Includes visible requests loaded from unarchived chats. Ranges use local intake dates and include today. Usage in Settings counts model calls across this Roppo instance by start date, including background tasks.',
   '耗时从首次已记录的活动到最后一次活动，可能包含审批等待。只用已结束、失败或取消且计时完整的样本计算分布。':
     'Time runs from the first to the last recorded activity and can include waits. Distributions use fully timed closed runs, including failures and cancellations.',
   'P90 使用升序排列的第 90 百分位向上取整。样本较少时，它可能等于最大值。':

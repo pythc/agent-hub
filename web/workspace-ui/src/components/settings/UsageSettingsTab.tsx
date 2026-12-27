@@ -101,7 +101,9 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
       const monthIndex = Number(day.date.slice(5, 7)) - 1;
       const month = en ? MONTHS[monthIndex] : (monthIndex + 1) + '月';
       if (names.at(-1) !== month) names.push(month);
-      if (!heatmap.length || heatmap.at(-1)!.length === 7) heatmap.push([]);
+      // The host already supplies local calendar dates. Read their ISO weekdays
+      // without applying the browser offset a second time.
+      if (!heatmap.length || new Date(day.date).getUTCDay() === 1) heatmap.push([]);
       heatmap.at(-1)!.push({ source: day, dateLabel: day.date, ...summarizeActivity([day]),
         level: Math.ceil(4 * tokens / peak) as HeatmapCell['level'] });
     }
@@ -148,21 +150,23 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
     return { ...sums, date: day.date, calls: day.calls, total: day.tokens ?? 0,
       shortLabel: day.date === overview.activity.at(-1)?.date ? t('今天') : day.date.slice(5).replace('-', '/') };
   }), [overview, period, en]);
-  const { modelRows, assistantRows, legacy, gaps } = useMemo(() => {
+  const { modelRows, assistantRows, legacy, gaps, hasConnection } = useMemo(() => {
     const models = new Map<string, ModelUsageBreakdown>();
     const actors = new Map<string, UsageTotals & {id:string; name:string}>();
-    let legacy = false, gaps = false;
+    let legacy = false, gaps = false, hasConnection = false;
     for (const day of days) {
       if (selectedDate && selectedDate !== day.date) continue;
       for (const detail of overview.breakdown[day.date] ?? []) {
         if (!detail.coverage) legacy = true;
         else if (Object.values(detail.coverage).some(state => state !== 'complete')) gaps = true;
-        const def = detail.backend ? backends[detail.backend] : undefined;
+        const def = detail.backend && Object.hasOwn(backends, detail.backend) ? backends[detail.backend] : undefined;
+        hasConnection ||= !!def;
         const id = JSON.stringify([detail.backend, detail.model]);
         const model = detail.model ?? t('未记录模型');
         const provider = def?.label ?? detail.backend ?? t('未记录连接');
         const row: ModelUsageBreakdown = models.get(id) ?? { id, model, provider, brand: resolveBrandKey(provider + ' ' + model),
-          kind: !def || def.kind === 'plugin' ? undefined : def.subscription ? 'subscription' : def.kind === 'codex' ? 'cli' : 'api',
+          kind: !def || def.kind === 'plugin' ? undefined : def.subscription ? 'subscription'
+            : def.kind === 'codex' || def.baseUrl === 'opencode://local' ? 'cli' : 'api',
           ...emptyUsage() };
         addDetail(row, detail);
         models.set(id, row);
@@ -172,7 +176,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
       }
     }
     return {
-      legacy, gaps,
+      legacy, gaps, hasConnection,
       modelRows: [...models.values()].sort((a, b) => b.total - a.total),
       assistantRows: [...actors.values()].sort((a, b) => b.total - a.total),
     };
@@ -241,7 +245,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
       {/* 1. Five-Metric Overview Strip */}
       <div className="usage-summary">
         {[
-          { label: t('累计 Token 数'), value: noReadings ? t(headlineStats.calls ? '未上报' : '暂无调用') : annualTotal },
+          { label: t('近 365 天 Token 数'), value: noReadings ? t(headlineStats.calls ? '未上报' : '暂无调用') : annualTotal },
           { label: t('峰值 Token 数'), value: noReadings ? '—' : format(headlineStats.peak) },
           {
             label: t('最长主会话调用'),
@@ -360,6 +364,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
+                    justifyContent: wIdx === 0 ? 'flex-end' : 'flex-start',
                     gap: 2.5,
                   }}
                 >
@@ -867,9 +872,14 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             color: 'var(--settings-muted)',
             marginBottom: 8,
             padding: '0 2px',
+            display: 'flex',
+            alignItems: 'baseline',
+            flexWrap: 'wrap',
+            gap: '2px 10px',
           }}
         >
-          {t('按模型与连接方式拆解')}
+          {t('按模型与连接拆解')}
+          {hasConnection && <span style={{ fontSize: 11.5, fontWeight: 400 }}>{t('连接名称和类型来自当前设置')}</span>}
         </div>
         <div
           style={{

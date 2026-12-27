@@ -1,4 +1,5 @@
 import React from 'react';
+import { useInterfacePreferences } from '../../live/interfacePreferences';
 import { Globe, Server, Sparkles, Terminal } from 'lucide-react';
 import anthropicIcon from '../../assets/brands/anthropic.ico';
 import codexIcon from '../../assets/brands/codex.png';
@@ -160,10 +161,11 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
 export const ConnectionTypeBadge: React.FC<{
   kind: 'api' | 'cli' | 'subscription';
 }> = ({ kind }) => {
+  const { language } = useInterfacePreferences();
   const cfg = {
     api: { label: 'API', bg: 'var(--settings-track)', color: 'var(--settings-ink)' },
     cli: { label: 'CLI', bg: 'var(--settings-track)', color: 'var(--settings-ink)' },
-    subscription: { label: '订阅', bg: 'var(--settings-on)', color: 'var(--settings-on-ink)' },
+    subscription: { label: language === 'en' ? 'Subscription' : '订阅', bg: 'var(--settings-on)', color: 'var(--settings-on-ink)' },
   }[kind];
 
   return (

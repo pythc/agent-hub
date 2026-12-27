@@ -1,6 +1,6 @@
 import type { UsageStatistics } from '../../../../../src/usage-contract';
 import { useWorkspaceData } from '../../live/WorkspaceData';
-import { SettingsNotice } from './SettingsControls';
+import { SettingsButton } from './SettingsControls';
 import { useSettingsResource, useConfiguration } from './settings-data';
 import { useUsageText } from '../../live/usage-text';
 import { UsageSettingsTab } from './UsageSettingsTab';
@@ -14,7 +14,11 @@ export function UsageSettings({onOpenContext}: {onOpenContext?: () => void}) {
     days:'30', overview:'year', timeZone,
   }));
   const data = usage.value;
-  if (!data?.overview || !workspace) return <SettingsNotice error={usage.error} reload={usage.reload} loading />;
+  if (usage.refreshing || !workspace) return <p className="settings-loading" role="status">{t('正在加载…')}</p>;
+  if (!data?.overview) return <div className="settings-notice" role="alert">
+    <span>{t(usage.error ?? '用量明细暂不可用。')}</span>
+    <SettingsButton onClick={usage.reload}>重试</SettingsButton>
+  </div>;
   return <>
     <UsageSettingsTab overview={data.overview} backends={config.value?.current.config.backends ?? {}}
       activeBotName={workspace.bots.find(bot => bot.id === workspace.selected)?.name ?? t('尚未选择会话')}
