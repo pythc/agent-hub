@@ -22,29 +22,54 @@ export function command<T>(path: string, data: unknown, method = 'POST'): Promis
 export const chat = '/api/chat';
 export const threadPath = (id: string, route = '') => chat + '/conversations/' + encodeURIComponent(id) + route;
 
+// Only automatic reads use this backoff. Never retry commands or explicit receipt checks.
+export const reconnectDelays = [750, 2000, 5000] as const;
+
 // Idle tabs must not occupy the HTTP/1.1 connections needed by snapshots and settings.
 // These streams carry invalidations only. Each subscriber refreshes its snapshot on open.
 export function visibleEvents(path: string, subscribe: (stream: EventSource) => void) {
   let stream: EventSource | undefined;
+  let retry: number | undefined;
+  let failures = 0;
+  let suspended = false;
   const close = () => {
-    stream?.close();
+    if (retry !== undefined) window.clearTimeout(retry);
+    retry = undefined;
+    failures = 0;
+    const previous = stream;
     stream = undefined;
+    previous?.close();
   };
   const sync = () => {
-    if (document.visibilityState !== 'visible') return close();
-    if (stream) return;
-    stream = new EventSource(path);
-    subscribe(stream);
+    if (suspended || document.visibilityState !== 'visible') return close();
+    if (stream || retry !== undefined) return;
+    const source = new EventSource(path);
+    stream = source;
+    source.addEventListener('open', () => { if (stream === source) failures = 0; });
+    source.addEventListener('error', () => {
+      // CONNECTING already has a browser retry. An HTTP 503 instead leaves
+      // the source permanently CLOSED, even after connectivity returns.
+      if (stream !== source || source.readyState !== EventSource.CLOSED) return;
+      stream = undefined;
+      const delay = reconnectDelays[failures++];
+      if (delay !== undefined) retry = window.setTimeout(() => { retry = undefined; sync(); }, delay);
+    });
+    subscribe(source);
   };
+  const hide = () => { suspended = true; close(); };
+  const show = () => { suspended = false; sync(); };
+  const online = () => { if (!stream) { close(); sync(); } };
   document.addEventListener('visibilitychange', sync);
-  window.addEventListener('pagehide', close);
-  window.addEventListener('pageshow', sync);
+  window.addEventListener('pagehide', hide);
+  window.addEventListener('pageshow', show);
+  window.addEventListener('online', online);
   sync();
   return () => {
     document.removeEventListener('visibilitychange', sync);
-    window.removeEventListener('pagehide', close);
-    window.removeEventListener('pageshow', sync);
-    close();
+    window.removeEventListener('pagehide', hide);
+    window.removeEventListener('pageshow', show);
+    window.removeEventListener('online', online);
+    hide();
   };
 }
 

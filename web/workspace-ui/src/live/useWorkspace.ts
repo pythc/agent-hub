@@ -14,7 +14,7 @@ import type { ApprovalMode, AttachedFileItem, ChatSkillItem, DirectProject, Mode
 import type { ChoiceOption } from '../data/bots';
 import { requestIndicatorMs } from '../data/roppo-request';
 import { readTeamFile, savedDraftTeam, saveDraftTeam, teamDraftError, type TeamDraft } from '../../../shared/team-template-draft';
-import { chat, command, preferences, request, threadPath, visibleEvents, WorkspaceRequestError } from './api';
+import { chat, command, preferences, reconnectDelays, request, threadPath, visibleEvents, WorkspaceRequestError } from './api';
 import type { Attachment, Bootstrap, Conversation, Effort, SkillEntry, Snapshot, TeamUsage, Usage } from './contracts';
 import { bot, contextUsage, modelDefaults, schedulesFor, title, working } from './projection';
 import { useContextReading } from './useContextReading';
@@ -45,6 +45,10 @@ const fail = (report: (message: string) => void, error: unknown) => {
   if (!(error instanceof DOMException && error.name === 'AbortError')) report(error instanceof Error ? error.message : '操作未完成，请稍后重试。');
 };
 
+// Snapshot order belongs to a single visit. Selecting A → B → A must
+// invalidate reads from A's first visit, even when the same ID is reused.
+const snapshotReads = () => ({ started: 0, applied: 0, latest: undefined as Snapshot | undefined });
+
 function waitingForFirstReply(view?: Snapshot) {
   if (!view?.run) return false;
   const run = view.run;
@@ -71,6 +75,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const [readingTeam, setReadingTeam] = useState(false);
   const teamDrafts = useRef(new Map<string, TeamDraft | null>());
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  const reads = useRef(snapshotReads());
   const [sendFork] = useState(checkpointSender);
   const [skills, setSkills] = useState<ChatSkillItem[]>([]);
   const [modelCatalog, setModelCatalog] = useState<ModelConnection[]>([]);
@@ -210,6 +215,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const select = useCallback((id: string, hash = true) => {
     if (selection.current === id) return;
     receiptCheck.current?.abort();
+    reads.current = snapshotReads();
     selection.current = id;
     setSelected(id);
     setTeamDraft(restoreTeam(id));
@@ -218,9 +224,16 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     if (hash) history.replaceState(null, '', id ? '/chat#conversation/' + id : '/chat');
   }, [restoreTeam, resetHistory]);
   const refresh = useCallback(async (id = selection.current, signal?: AbortSignal) => {
-    if (!id) return;
+    if (!id || selection.current !== id) return;
+    const batch = reads.current;
+    const order = ++batch.started;
     const view = await request<Snapshot>(threadPath(id) + '?withPending=1&workspacePreview=1&toolCommands=1', { signal });
-    if (signal?.aborted || selection.current !== id) return;
+    if (signal?.aborted || reads.current !== batch || view.conversation.id !== id) return;
+    // Commands, receipt checks and SSE reads can finish out of order, even
+    // when message sequences tie. Only the newest successful read goes on screen.
+    if (order < batch.applied) return view;
+    batch.applied = order;
+    batch.latest = view;
     setSnapshot(view);
     upsert(view.conversation);
     return view;
@@ -304,18 +317,33 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     let busy = false;
     let dirty = false;
     let timer = 0;
+    let retry = 0;
+    let failures = 0;
     const read = async () => {
       if (controller.signal.aborted) return;
       if (busy) { dirty = true; return; }
+      window.clearTimeout(retry);
       busy = true;
       try {
         await refresh(selected, controller.signal);
+        failures = 0;
       } catch (error) {
         if (controller.signal.aborted || selection.current !== selected) return;
         if (error instanceof WorkspaceRequestError && (error.code === 'conversation_missing' || error.code === 'conversation_reset')) {
+          reads.current = snapshotReads();
           setSnapshot(undefined);
           await reloadWorkspace(controller.signal).catch(reason => fail(report, reason));
-        } else fail(report, error);
+        } else {
+          // SSE only announces changes. A single failed GET can otherwise
+          // leave an idle chat blank until another message arrives.
+          const transient = error instanceof TypeError ||
+            error instanceof WorkspaceRequestError && (error.status === 408 || error.status >= 500);
+          const delay = transient ? reconnectDelays[failures++] : undefined;
+          if (delay === undefined) fail(report, error);
+          else if (!dirty) retry = window.setTimeout(() => {
+            if (document.visibilityState === 'visible') void read();
+          }, delay);
+        }
       } finally {
         busy = false;
         if (dirty && !controller.signal.aborted) { dirty = false; schedule(); }
@@ -342,7 +370,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     });
     // A buffered or unavailable stream must not prevent an ordinary HTTP read.
     if (first) timer = window.setTimeout(() => { first = false; timer = 0; void read(); }, 180);
-    return () => { controller.abort(); unsubscribe(); window.clearTimeout(timer); };
+    return () => { controller.abort(); unsubscribe(); window.clearTimeout(timer); window.clearTimeout(retry); };
   }, [selected, refresh, reloadWorkspace, report]);
 
   const shouldLoadSkills = !!selected || !!startup;
@@ -577,7 +605,11 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     try {
       const view = await refresh(id, AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]));
       if (!view || controller.signal.aborted || !outstanding.current.has(attempt)) return;
-      if (hasMessageReceipt(attempt, view)) { acknowledge(attempt); return true; }
+      // Either snapshot may include a receipt already outside the other's page.
+      if (hasMessageReceipt(attempt, view) || hasMessageReceipt(attempt, reads.current.latest)) {
+        acknowledge(attempt);
+        return true;
+      }
       if (!retry) return false;
       if (submitting.current) throw new Error('消息正在提交。');
       submitting.current = true;
