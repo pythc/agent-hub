@@ -10,6 +10,17 @@ export interface ProductConnectorReceipt extends ConnectorReceipt {
   revision?: string
 }
 
+// The pre-peer offline restore tool checks this ledger even if it cannot
+// open the live schema. This row records the local journal commit only. Its
+// fingerprint carries no address, account, argument or user-facing result.
+export const peerCheckpointId = 'host:roppo-peer-journal'
+export function checkpointPeerLedger(store: Store, fingerprint: string) {
+  store.put('tool-receipt', peerCheckpointId, {
+    id: peerCheckpointId, ticketId: 'host', connection: 'roppo-peer', tool: 'receipt_checkpoint',
+    state:'complete', fingerprint,
+  } satisfies ProductConnectorReceipt)
+}
+
 export function connectorJournal(store: Store) {
   const journal = new ConnectorReceipts<ProductConnectorReceipt>({
     claim: (row) =>
@@ -43,8 +54,8 @@ export function connectorReceiptViews(store: Store, ticketId?: string) {
     "SELECT json_remove(body,'$.result','$.fingerprint') AS metadata FROM records WHERE kind='tool-receipt'"
   const rows =
     ticketId === undefined
-      ? store.db.prepare(sql + ' ORDER BY rowid').all()
-      : store.db.prepare(sql + " AND json_extract(body,'$.ticketId')=? ORDER BY rowid").all(ticketId)
+      ? store.db.prepare(sql + ' AND id<>? ORDER BY rowid').all(peerCheckpointId)
+      : store.db.prepare(sql + " AND id<>? AND json_extract(body,'$.ticketId')=? ORDER BY rowid").all(peerCheckpointId,ticketId)
   return rows.map((row) => {
     const metadata = JSON.parse(String(row.metadata)) as Omit<
       ProductConnectorReceipt,

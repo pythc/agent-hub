@@ -5,10 +5,12 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { ChatPermissions, type PermissionActor } from '../src/chat-permissions.ts'
 import { PeerReceipts } from '../src/roppo-peers/receipts.ts'
-import { key, kind, type Row } from '../src/roppo-peers/journal.ts'
+import { key, kind, recordReceipt, type Row } from '../src/roppo-peers/journal.ts'
 import type { PeerReceipt, PeerWrite } from '../src/roppo-peers/contract.ts'
 import type { Runtime } from '../src/runtime.ts'
 import { Store } from '../src/store.ts'
+import { connectorReceiptViews, peerCheckpointId, type ProductConnectorReceipt } from '../src/connector-records.ts'
+import { marketBlockers } from '../src/plugin-market.ts'
 
 const cleanup: (() => void)[] = []
 afterEach(() => { for (const fn of cleanup.splice(0)) fn() })
@@ -117,3 +119,29 @@ it.each(['id','operationId','revision','owner','digest','direction','agent','run
     expect(f.reopen().action.phase).toBe('uncertain')
   },
 )
+
+it('advances the schema-30 rollback guard only together with possible effects, outside connector and plugin status', () => {
+  const f = claim()
+  const head = () => f.store.get<ProductConnectorReceipt>('tool-receipt', peerCheckpointId)
+  const pending = f.reserve()
+  expect(head()).toBeUndefined()
+  expect(() => f.store.atomic(() => { f.begin(); throw Error('rollback') })).toThrow('rollback')
+  expect(head()).toBeUndefined()
+  f.begin()
+  const dispatched = head()!
+  expect(dispatched.state).toBe('complete')
+  for (const privateValue of [f.owner, f.id, f.command.conversation, f.command.operationId, 'review this draft privately'])
+    expect(JSON.stringify(dispatched)).not.toContain(privateValue)
+  expect(connectorReceiptViews(f.store)).toEqual([])
+  expect(connectorReceiptViews(f.store, 'host')).toEqual([])
+  expect(marketBlockers({ store:f.store })).toEqual([])
+  f.receipts.acknowledge(f.owner, pending, { ...pending, state:'accepted', runId:'remote', issue:undefined })
+  expect(head()?.fingerprint).not.toBe(dispatched.fingerprint)
+  const accepted = head()
+  const incoming = { owner:f.owner, direction:'received' as const, digest:'test', receipt:pending }
+  f.store.atomic(() => recordReceipt(f.store, { ...incoming, receipt:{ ...pending, state:'rejected' } }))
+  expect(head()).toEqual(accepted)
+  f.store.atomic(() => recordReceipt(f.store, { ...incoming, receipt:{ ...pending, action:'stop', runId:'two' } }))
+  expect(head()?.fingerprint).not.toBe(accepted?.fingerprint)
+  expect(f.store.list('tool-receipt')).toHaveLength(1)
+})

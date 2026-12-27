@@ -1,7 +1,7 @@
 import {containsAppAccess,hasAppWork,visibleWork} from './connected-apps/visibility.ts'
 import type {WorkItem} from './work.ts'
 import type {ProductConnectorReceipt} from './connector-records.ts'
-import {connectorReceiptViews} from './connector-records.ts'
+import {connectorReceiptViews,peerCheckpointId} from './connector-records.ts'
 import {ChatHistoryResources,privateChatResources} from './chat-history-resources.ts'
 import {phaseJobs} from './worker-phase.ts'
 import {readDependency} from './goal-supervision.ts'
@@ -286,7 +286,7 @@ export class Resources {
   const continuation=p.ticketId?store.get<TaskContinuation>('task-continuation',p.ticketId):undefined
   if(continuation&&(['asset','prompts'].includes(head!)||head==='tool-call'&&continuation.priorToolCalls.includes(id!)||head==='job'&&continuation.priorJobs.includes(id!)))throw Error('Prior context body is quarantined; inspect effect identities only')
   if(head==='tool-call'){
-   const receipt=store.get<any>('tool-receipt',id!);if(!receipt)throw Error('Unknown tool call')
+   const receipt=store.get<any>('tool-receipt',id!);if(!receipt||id===peerCheckpointId)throw Error('Unknown tool call')
    if(p.ticketId&&receipt.ticketId!==this.ticket(p).id)throw Error('Tool call is outside this worker')
    if(receipt.connection?.startsWith('app:'))return {id:receipt.id,state:receipt.state,connection:receipt.connection,tool:receipt.tool}
    return receipt

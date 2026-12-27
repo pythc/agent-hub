@@ -1,4 +1,5 @@
 import type { Store } from '../store.ts'
+import { checkpointPeerLedger, peerCheckpointId } from '../connector-records.ts'
 import { stableDigest } from '../sources.ts'
 import { peerOperation, peerReceipt, type PeerReceipt } from './contract.ts'
 
@@ -16,10 +17,22 @@ export const kind = 'roppo-peer-receipt'
 export const key = (direction: Direction, owner: string, id: string, operationId: string) =>
   stableDigest([direction, owner, id, operationId])
 
+// Called inside the transaction that can make an effect externally visible.
+// Older offline restore binaries compare tool receipts, but do not recognize
+// peer receipts and do not check whether a live database is too new for them.
+export function recordReceipt(store: Store, row: Row) {
+  const { direction, owner, receipt } = row
+  const record = key(direction, owner, receipt.id, receipt.operationId)
+  store.put(kind, record, row)
+  if (direction === 'sent' ? !row.dispatched : receipt.state === 'rejected') return
+  const previous = store.get<{ fingerprint:string }>('tool-receipt', peerCheckpointId)
+  checkpointPeerLedger(store, stableDigest([previous?.fingerprint, record, receipt.state]))
+}
+
 export function saveReceipt(store: Store, row: Row) {
   const { direction, owner, receipt } = row
   const { id, operationId, action, agent, state, conversation, issue } = receipt
-  store.put(kind, key(direction, owner, id, operationId), row)
+  recordReceipt(store, row)
   store.audit({ event: 'roppo-peer-command', direction, owner, id, operationId, action, agent, state, conversation, issue })
   return receipt
 }
