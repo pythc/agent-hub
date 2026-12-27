@@ -1,7 +1,7 @@
 """Local Direct updates and follow-ups on real workbench DTOs and event streams."""
 import os
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -25,6 +25,12 @@ def exercise(app, width):
     def field(page):
         return page.locator('textarea.chat-composer-input')
 
+    def activate(control):
+        if width < 600:
+            control.tap()
+        else:
+            control.click()
+
     def stop(page, run):
         response = page.request.post(app.base + '/api/chat/conversations/' + app.fixture['direct'] + '/cancel',
                                      headers={'Origin': app.base}, data={'runId': run})
@@ -41,7 +47,7 @@ def exercise(app, width):
         press(button(page, '插入当前轮'))
         expect(phone.locator('.turn-input')).to_have_text('Update received')
         field(phone).fill(future)
-        button(phone, 'Queue for next turn').tap()
+        activate(button(phone, 'Queue for next turn'))
         expect(page.locator('.turn-input[data-state=queued]')).to_have_count(1)
         desktop.fill(dropped)
         expect(button(page, '排到下一轮')).to_be_visible()
@@ -80,10 +86,35 @@ def exercise(app, width):
         expect(phone.locator('.turn-input[data-state=entered]')).to_have_count(2)
         expect(anchor(phone, later).locator('.turn-input')).to_be_visible()
         app.frame(phone, 'in-context')
-        anchor(phone, later).locator('.turn-input').tap()
+        activate(anchor(phone, later).locator('.turn-input'))
         state = phone.locator('.task-detail-meta span')
         expect(state).to_have_text('Queued')
         expect(phone.locator('.turn-updates')).to_have_count(0)
+
+        if os.getenv('STEERING_HANDOFF') == 'queued':
+            # Model a snapshot between the preceding turn finishing and the
+            # scheduler starting this one. Its foreground ID is already the
+            # queued turn's. The actual detail is still queued at this point.
+            path = app.base + '/api/chat/conversations/' + quote(app.fixture['direct'], safe='') + '?*'
+            def foreground(route):
+                response = route.fetch()
+                snapshot = response.json()
+                snapshot['waitingTurns'] = []
+                snapshot['reply'] = {'runId': later['runId'], 'state': 'queued'}
+                if (snapshot.get('run') or {}).get('id') == later['runId']:
+                    snapshot['run']['state'] = 'queued'
+                route.fulfill(response=response, json=snapshot)
+
+            phone.route(path, foreground)
+            detail = '**/work-detail?' + urlencode({'kind': 'run', 'id': later['runId']})
+            with phone.expect_response(detail) as pending:
+                phone.evaluate("""() => {
+                    window.dispatchEvent(new Event('pagehide'))
+                    window.dispatchEvent(new Event('pageshow'))
+                }""")
+            assert pending.value.json()['state'] == 'queued'
+            expect(phone.locator('.task-detail')).to_have_attribute('aria-busy', 'false')
+            phone.unroute(path, foreground)
 
         (gates / 'step-2').touch()
         expect(page.get_by_text('按最新要求整理完毕。', exact=True).last).to_be_visible()
@@ -93,7 +124,7 @@ def exercise(app, width):
         expect(page.get_by_text('后续任务已完成。', exact=True).last).to_be_visible()
         expect(state).to_have_text('Completed')
         expect(phone.locator('.task-detail .task-text')).to_have_text('后续任务已完成。')
-        phone.locator('.task-detail .task-text-action').last.tap()
+        activate(phone.locator('.task-detail .task-text-action').last)
         expect(phone.locator('.task-detail')).not_to_be_visible()
         assert [route for route, _ in writes] == ['messages', 'steer', 'messages', 'messages', 'steer']
         assert len({body['clientMessageId'] for _, body in writes}) == 5
@@ -103,7 +134,7 @@ def exercise(app, width):
 
         press(page.locator('[data-workspace-anchor]').filter(
             has=page.get_by_text('按最新要求整理完毕。', exact=True)).locator('.message-result'))
-        anchor(phone, a).locator('.turn-input').tap()
+        activate(anchor(phone, a).locator('.turn-input'))
         for p in (page, phone):
             detail = p.locator('.turn-updates')
             expect(detail).to_be_visible()
@@ -111,7 +142,7 @@ def exercise(app, width):
             expect(detail).not_to_contain_text(future)
             app.frame(p, 'turn-updates')
         press(page.locator('.turn-updates .task-links button').first)
-        phone.locator('.turn-updates .task-links button').last.tap()
+        activate(phone.locator('.turn-updates .task-links button').last)
         expect(anchor(page, a)).to_be_focused()
         expect(anchor(phone, b)).to_be_focused()
         app.frame(phone, 'return-to-update')

@@ -138,7 +138,10 @@ export function TaskCenterDetail({ entry, revision, source, onComplete, onRefres
   const turn = entry.kind === 'run' && view?.conversation.id === conversationId &&
     view.conversation.executionMode === 'direct' ? view : undefined;
   const turnInputs = turn && JSON.stringify([
-    !!turn.waitingTurns?.includes(entry.id), turn.reply?.runId === entry.id,
+    !!turn.waitingTurns?.includes(entry.id),
+    // Promotion to the foreground can precede dispatch for the same ID.
+    turn.reply?.runId === entry.id ? turn.reply.state : null,
+    turn.run?.id === entry.id ? turn.run.state : null,
     ...turn.messages.filter(m => m.runId === entry.id && m.steeringState).map(m => [m.id, m.steeringState]),
   ]);
   const latestEntry = useRef(entry);
