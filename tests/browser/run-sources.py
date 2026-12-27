@@ -55,6 +55,9 @@ def exercise(app, width, lang):
         toggle.scroll_into_view_if_needed()
         settled(page)
         assert not calls
+        if mobile:
+            # An opaque native tap overlay briefly hides the disclosure label.
+            expect(toggle).to_have_css('-webkit-tap-highlight-color', 'rgba(0, 0, 0, 0)')
         toggle.tap() if mobile else toggle.press('Enter')
         expect(area.locator('code')).to_have_text(version)
         expect(area).to_contain_text('Marked for use' if en else '助理标记采用')

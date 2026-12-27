@@ -4,8 +4,9 @@
   gap: 5px;
   min-height: 40px;
   list-style: none;
-  -webkit-tap-highlight-color: var(--bg-sidebar-hover);
+  -webkit-tap-highlight-color: transparent;
 }
+.run-sources summary:active { background: var(--bg-sidebar-hover); }
 .run-sources summary::-webkit-details-marker { display: none; }
 .run-sources summary svg { color: var(--work-muted); }
 .run-sources[open] summary svg { transform: rotate(90deg); }
