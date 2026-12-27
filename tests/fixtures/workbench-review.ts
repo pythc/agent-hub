@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { Socket } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
@@ -15,19 +16,26 @@ import type { HarnessTurnAudit } from '../../src/backends/harness-turn-store.ts'
 import type { ChatConversation } from '../../src/chat.ts'
 import { configSchema } from '../../src/config.ts'
 import { fileDigest } from '../../src/direct-files.ts'
+import { peerReceipt } from '../../src/roppo-peers/contract.ts'
 import { Runtime } from '../../src/runtime.ts'
 import { serve } from '../../src/server.ts'
 
 const { values, positionals } = parseArgs({
-  options: { help: { type: 'boolean' }, peers: { type: 'boolean' }, comparison: { type: 'boolean' } },
+  options: { help: { type: 'boolean' }, peers: { type: 'boolean' }, comparison: { type: 'boolean' },
+    'approval-target': { type: 'string' }, 'drop-ack': { type: 'boolean' } },
   allowPositionals: true,
 })
 if (values.help) {
   console.log('node --import tsx tests/fixtures/workbench-review.ts [--peers] [--comparison] [fresh-private-directory]')
   console.log('Use --peers only to exercise pairing between two local fixtures with work.network enabled.')
+  console.log('Use --peers --approval-target <fixture conversation UUID> to arm one fixed remote approval.')
+  console.log('Use --peers --drop-ack on the receiving fixture to disconnect after accepting that message.')
   process.exit(0)
 }
 assert(positionals.length <= 1, 'Expected one optional private directory')
+const target = values['approval-target']
+if (target !== undefined) assert(values.peers && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(target))
+if (values['drop-ack']) assert(values.peers && !target)
 const requested = positionals[0] && resolve(positionals[0])
 mkdirSync(requested ? dirname(requested) : '.local', { recursive: true, mode: 0o700 })
 if (requested) mkdirSync(requested, { mode: 0o700 })
@@ -58,6 +66,7 @@ const review = [
   '已交付两版 notes.md。未找到 missing.md，请确认文件名。',
 ]
 let replies: (ReturnType<typeof call>[] | string)[] = []
+let remoteApproval: (() => ReturnType<typeof call>[]) | undefined
 let count = 0
 const model = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json')
@@ -71,7 +80,7 @@ const model = createServer(async (req, res) => {
   }
   // No generic model behavior, external APIs or arbitrary user-issued tools.
   for await (const _ of req) { /* discard prompt */ }
-  const response = replies.shift() ?? '已收到本地演示消息。'
+  const response = replies.shift() ?? remoteApproval?.() ?? '已收到本地演示消息。'
   const calling = typeof response !== 'string'
   const message = calling
     ? { role:'assistant', content:null, tool_calls:response }
@@ -96,6 +105,20 @@ const config = configSchema.parse({
   sources:[{id:'local',kind:'local',cwd:workspace,allowedActors:['operator'],workspace:{mode:'source'}}],
 })
 const runtime = new Runtime(config)
+if (values['drop-ack']) {
+  // Only the first accepted assistant send loses its response. Admission, persistence and lookup stay real.
+  const receive = runtime.peers.receive.bind(runtime.peers)
+  runtime.peers.receive = async (socket, raw) => {
+    const reply = await receive(socket, raw)
+    const receipt = peerReceipt.safeParse((reply.body as {data?: unknown}).data)
+    if (receipt.success && receipt.data.agent && receipt.data.action === 'send' && receipt.data.state === 'accepted') {
+      runtime.peers.receive = receive
+      assert(socket instanceof Socket)
+      socket.destroy()
+    }
+    return reply
+  }
+}
 const host = await serve(runtime, {clientHome:join(root,'client-home')})
 async function stop() {
   host.server.closeAllConnections()
@@ -240,6 +263,18 @@ async function seed() {
   while(!pending(approval).length){
     assert(Date.now()<deadline,'Expected a second conversation with a pending review')
     await delay(40)
+  }
+  // Resolve only the locally approved pairing, once, after both hosts have finished setup.
+  if (target) {
+    runtime.chat.update(direct,owner,{title:'核对工作室消息'})
+    remoteApproval = () => {
+      remoteApproval = undefined
+      const peers = runtime.peers.agentTargets(owner)
+      assert.equal(peers.length, 1)
+      replies.push('请在审批记录中核对远端接收状态。')
+      return [call('remote-approval', 'roppo_remote', { action:'send', peerId:peers[0]!.id,
+        conversation:target, text:'请确认收到这条远程验收消息。' })]
+    }
   }
   writeFileSync(join(root,'fixture.json'),JSON.stringify({url,cookie,direct,run,history,approval,edges,archive}),{mode:0o600})
   console.log('Ready',root)

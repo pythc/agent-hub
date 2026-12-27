@@ -2,7 +2,9 @@
 
 Build the workspace UI first. Run with Python Playwright and optional CHROME_PATH
 and CHAT_SCREENSHOTS. Never takes a host address, password or invitation as input.
+Pass --approval to check the original assistant permission, or --approval lost for a dropped receipt.
 """
+import argparse
 from contextlib import contextmanager
 import json
 import os
@@ -17,17 +19,18 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 API = '/api/settings/roppo-peers'
+REMOTE_MESSAGE = '请确认收到这条远程验收消息。'
 
 
 @contextmanager
-def host(root):
+def host(root, *options):
     home, temp = root / 'home', root / 'tmp'
     home.mkdir(parents=True, mode=0o700)
     temp.mkdir(mode=0o700)
     env = dict(PATH=os.environ['PATH'], LANG='en_US.UTF-8', CI='true', HOME=str(home), TMPDIR=str(temp))
     run = root / 'run'
     process = subprocess.Popen(
-        ['node', '--import', 'tsx', 'tests/fixtures/workbench-review.ts', '--peers', str(run)],
+        ['node', '--import', 'tsx', 'tests/fixtures/workbench-review.ts', '--peers', *options, str(run)],
         cwd=ROOT, env=env, stdout=subprocess.DEVNULL,
     )
     try:
@@ -76,28 +79,48 @@ def devices(page, mobile=False):
 
 
 class Station:
-    def __init__(self, browser, fixture, mobile):
+    def __init__(self, browser, fixture, mobile, *, settings=True, english=False):
         self.fixture = fixture
+        self.mobile = mobile
+        self.english = english
         self.calls = []
+        self.views = []
         self.dropped = False
         self.pair_dropped = False
         self.external = False
         self.errors = []
         self.context = browser.new_context(
             viewport={'width': 390 if mobile else 1440, 'height': 844 if mobile else 940},
+            locale='en-US' if english else 'zh-CN',
             color_scheme='dark' if mobile else 'light', is_mobile=mobile, has_touch=mobile,
             reduced_motion='reduce' if mobile else 'no-preference',
         )
         name, value = fixture['cookie'].split('=', 1)
         self.context.add_cookies([dict(name=name, value=value, url=fixture['url'])])
+        if english:
+            self.context.add_init_script("localStorage.setItem('roppo-workspace:interface', JSON.stringify({language:'en'}))")
         page = self.page = self.context.new_page()
         page.set_default_timeout(14000)
         page.on('pageerror', lambda err: self.errors.append(type(err).__name__))
         page.route('**/*', self.route)
         page.goto(fixture['url'] + '/chat#conversation/' + fixture['direct'])
+        expect(page.locator('html')).to_have_attribute('lang', 'en' if english else 'zh-CN')
         assert not self.calls
-        devices(page, mobile)
-        assert self.calls and set(self.calls) == {'inventory'}
+        if settings:
+            devices(page, mobile)
+            assert self.calls and set(self.calls) == {'inventory'}
+
+    def activate(self, control):
+        expect(control).to_be_visible()
+        if self.mobile:
+            control.tap()
+        else:
+            control.press('Enter')
+
+    def ledger(self, key):
+        response = self.page.request.get(self.fixture['url'] + API)
+        assert response.ok
+        return response.json()[key]
 
     def route(self, route):
         req = route.request
@@ -107,6 +130,8 @@ class Station:
         if urlsplit(req.url).path == API:
             action = 'inventory' if req.method == 'GET' else req.post_data_json['action']
             self.calls.append(action)
+            if action == 'view':
+                self.views.append(req.post_data_json['conversation'])
             if action == 'pair' and self.calls.count('pair') == 2:
                 response = route.fetch()
                 self.pair_dropped = response.status == 200 and response.json()['state'] == 'pending'
@@ -124,7 +149,7 @@ class Station:
         assert not persisted, 'A remote secret or message was persisted in the browser'
 
 
-def pair(target, operator, read_only=False):
+def pair(target, operator, read_only=False, *, assistant=False):
     b, a = target.page, operator.page
     pick = b.locator('.station-links button').filter(has_text='共享本机会话')
     pick.click()
@@ -137,9 +162,11 @@ def pair(target, operator, read_only=False):
     else:
         b.get_by_role('switch', name='发送消息').click()
         expect(b.locator('.station-notice')).to_contain_text('请先备份')
-        for label in ('访问工作区文件', '停止任务', '允许对方助理访问'):
-            b.get_by_role('switch', name=label).click()
-        capture(b, 'station-permissions')
+        b.get_by_role('switch', name='允许对方助理访问').click()
+        if not assistant:
+            for label in ('访问工作区文件', '停止任务'):
+                b.get_by_role('switch', name=label).click()
+            capture(b, 'station-permissions')
     button(b, '生成配对码').click()
     button(b, '手动复制').click()
     invitation = b.locator('.station-invitation').input_value()
@@ -159,8 +186,13 @@ def pair(target, operator, read_only=False):
     a.locator('.station-settings .device-field input').first.fill('外出笔记本')
     a.locator('input[placeholder="1024 – 65535"]').fill(str(urlsplit(target.fixture['url']).port))
     if not read_only:
-        expect(a.get_by_role('switch', name='允许本机助理访问')).not_to_be_checked()
-        capture(a, 'station-preview')
+        access = a.get_by_role('switch', name='允许本机助理访问')
+        expect(access).not_to_be_checked()
+        if assistant:
+            access.click()
+            expect(access).to_be_checked()
+        else:
+            capture(a, 'station-preview')
     assert operator.calls.count('pair') == contacts
     assert b.locator('.station-verify').count() == 0
     button(a, '请求配对').click()
@@ -175,10 +207,16 @@ def pair(target, operator, read_only=False):
     assert not button(a, '打开远程会话').count()
     operator.assert_private(invitation)
     target.assert_private(invitation)
-    if not read_only:
+    if not read_only and not assistant:
         capture(b, 'station-verify')
     button(b, '数字一致，允许配对').click()
     b.locator('.station-pair-state [data-state=active]').wait_for()
+    if assistant:
+        # The approval must open the right thread without a previous manual selection.
+        button(a, '打开远程会话').wait_for()
+        a.reload()
+        a.locator('.conversation-stage__messages').get_by_text('核对清单并交付两版记录', exact=True).wait_for()
+        return
     button(a, '打开远程会话').click()
     expect(a.locator('.station .station-item')).to_have_count(1 if read_only else 2)
     for excluded in ('history', 'edges'):
@@ -216,6 +254,110 @@ def revoke(target, operator, operation=None):
     button(a, '确认移除').click()
     a.locator('.station-links button').first.wait_for()
     expect(a.locator('.station-pairs')).to_have_count(0)
+
+
+def open_approval(side, ticket, receipt, *, lost=False):
+    """Follow one original approval, never an independently selected remote conversation."""
+    page, english = side.page, side.english
+    if side.mobile:
+        page.locator('button.sidebar-edge-toggle[data-side="left"]').tap()
+        page.locator('.sidebar-search__tasks').tap()
+    center = page.locator('dialog[open] .task-center')
+    side.activate(button(center, 'Approvals' if english else '审批记录'))
+    state = 'Received by peer' if english else '远端已接收'
+    row = center.locator('button.task-row[data-kind=decision]').filter(has_text='结果待核实' if lost else state)
+    with page.expect_response('**/work-detail?kind=decision*') as response:
+        side.activate(row)
+    record = response.value.json()
+    assert record['request']['id'] == ticket
+    assert all(record['peer'][key] == receipt[key] for key in ('operationId', 'id', 'conversation', 'action', 'agent'))
+    detail = center.locator('.task-detail')
+    expect(detail.locator('.task-peer-id code')).to_have_text(receipt['operationId'])
+    facts = detail.locator('.task-facts dd')
+    if lost:
+        assert record['peer']['state'] == 'unknown'
+        expect(facts).to_have_text(['已同意', '结果待核实'])
+        capture(page, 'station-approval-unknown')
+        with page.expect_request(lambda r: r.method == 'POST' and urlsplit(r.url).path == API) as lookup:
+            button(detail, '核对远端回执').click()
+        assert lookup.value.post_data_json == dict(action='receipt', id=receipt['id'], operationId=receipt['operationId'])
+    else:
+        assert record['peer']['state'] == 'accepted'
+    expect(facts).to_have_text(['Approved' if english else '已同意', state])
+    expect(detail.locator('.task-actions')).to_have_count(0)
+    assert detail.evaluate('e => e.scrollWidth <= e.clientWidth + 1')
+    assert not side.views
+    capture(page, 'station-approval-en' if english else 'station-approval-zh')
+    side.activate(button(detail, 'Open remote chats' if english else '打开远程会话'))
+    expect(center).not_to_be_visible()
+    panel = page.locator('#workspace-right-inspector .station')
+    expect(panel.locator('.station-header')).to_contain_text('工作室主机')
+    expect(panel.locator('.station-header')).to_contain_text('核对清单并交付两版记录')
+    transcript = panel.locator('.station-transcript')
+    expect(transcript).to_be_visible()
+    expect(transcript.locator('article[data-role=user] .user-bubble')).to_have_text(REMOTE_MESSAGE)
+    expect(transcript.locator('.station-sender')).to_have_text(('Remote assistant' if english else '远程助理') + ' · 外出笔记本')
+    expect(transcript.locator('article[data-role=assistant]')).to_contain_text('已收到本地演示消息。')
+    expect(transcript).not_to_contain_text('已交付两版')
+    assert set(side.views) == {receipt['conversation']}
+    capture(page, 'station-linked-en' if english else 'station-linked-zh')
+
+
+def exercise_approval(browser, target, operator, *, lost):
+    pair(target, operator, assistant=True)
+    a, b = operator.page, target.page
+    a.locator('textarea.chat-composer-input').fill('请让工作室主机的 Roppo 确认收到验收消息。')
+    button(a, '发送消息').click()
+    a.get_by_text('发送到远程 Roppo', exact=True).first.wait_for()
+    a.locator('.sidebar-search__tasks').click()
+    center = a.locator('dialog[open] .task-center')
+    center.locator('.task-find select').first.select_option(operator.fixture['direct'])
+    row = center.locator('button.task-row[data-kind=request]')
+    expect(row).to_have_count(1)
+    with a.expect_response('**/work-detail?kind=request*') as pending:
+        row.click()
+    request = pending.value.json()['request']
+    assert request['facts']['tool'] == 'roppo_remote' and request['state'] == 'pending' and not request['automatic']
+    detail = center.locator('.task-detail')
+    for fact in ('工作室主机', target.fixture['direct'], REMOTE_MESSAGE):
+        expect(detail.locator('.task-proposal')).to_contain_text(fact)
+    expect(detail.locator('.task-peer-id')).to_have_count(0)
+    assert not target.ledger('received') and not operator.ledger('receipts')
+    capture(a, 'station-pending-zh')
+    button(detail, '允许一次').click()
+    expect(center).to_contain_text('已同意本次操作。')
+
+    b.keyboard.press('Escape')
+    expect(b.locator('.peer-sender')).to_have_text('远程助理 · 外出笔记本')
+    expect(b.locator('.user-bubble').last).to_have_text(REMOTE_MESSAGE)
+    expect(b.locator('.conversation-stage__messages')).to_contain_text('已收到本地演示消息。')
+    capture(b, 'station-received-zh')
+    receipt, = target.ledger('received')
+    assert receipt['action'] == 'send' and receipt['agent'] and receipt['state'] == 'accepted'
+    assert receipt['conversation'] == target.fixture['direct'] and receipt['runId']
+    open_approval(operator, request['id'], receipt, lost=lost)
+    assert operator.calls.count('receipt') == int(lost)
+    saved, = operator.ledger('receipts')
+    assert all(saved[key] == value for key, value in receipt.items() if key != 'at')
+    phone = Station(browser, operator.fixture, True, settings=False, english=True)
+    open_approval(phone, request['id'], receipt)
+
+    devices(b)
+    b.locator('.station-pairs button').filter(has_text='外出笔记本').click()
+    button(b, '撤销授权').click()
+    button(b, '确认撤销').click()
+    b.locator('.station-links button').first.wait_for()
+    for side, refresh, notice in ((operator, '刷新', '撤销'), (phone, 'Refresh', re.compile('revoked', re.I))):
+        side.activate(button(side.page.locator('.station-header'), refresh))
+        # Another tab may already have refreshed the host's local grant state.
+        expect(side.page.locator('.station')).to_contain_text(notice)
+        expect(side.page.locator('.station-transcript, .station textarea')).to_have_count(0)
+        assert 'send' not in side.calls and 'stop' not in side.calls
+    capture(phone.page, 'station-revoked-en')
+    assert target.ledger('received') == [receipt]
+    for side in (target, operator, phone):
+        assert not side.errors and not side.external
+        assert side.page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
 
 def exercise(target, operator):
@@ -326,13 +468,23 @@ def exercise(target, operator):
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--approval', nargs='?', const='normal', choices=['normal', 'lost'])
+    args = parser.parse_args()
     expect.set_options(timeout=14000)
-    with tempfile.TemporaryDirectory(prefix='roppo-station-') as temporary:
-        with host(Path(temporary) / 'B') as target, host(Path(temporary) / 'A') as operator:
+    lost = args.approval == 'lost'
+    fault = ['--drop-ack'] if lost else []
+    with tempfile.TemporaryDirectory(prefix='roppo-station-') as temporary, \
+            host(Path(temporary) / 'B', *fault) as target:
+        options = ['--approval-target', target['direct']] if args.approval else []
+        with host(Path(temporary) / 'A', *options) as operator:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(executable_path=os.getenv('CHROME_PATH'))
                 try:
-                    exercise(Station(browser, target, False), Station(browser, operator, True))
+                    if args.approval:
+                        exercise_approval(browser, Station(browser, target, False), Station(browser, operator, False), lost=lost)
+                    else:
+                        exercise(Station(browser, target, False), Station(browser, operator, True))
                 finally:
                     for context in browser.contexts:
                         context.close()
