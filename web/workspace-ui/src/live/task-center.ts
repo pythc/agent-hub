@@ -12,6 +12,7 @@ export const kindLabels: Record<WorkKind, string> = {
   request: '待处理', run: '本轮结果', task: '任务', schedule: '定时任务', goal: '长期委托', decision: '审批记录',
 };
 const stateLabels: Record<string, string> = {
+  remote_accepted: '远端已接收', remote_stopped: '已处理停止请求', ready: '等待执行',
   pending: '排队中', queued: '排队中', running: '进行中', background: '后台运行中', active: '进行中',
   failed: '失败', blocked: '遇到阻碍', paused: '已暂停', held: '需检查', rebuilding: '恢复中',
   interrupted: '已中断', uncertain: '结果待核实', done: '已结束', completed: '已完成', complete: '已完成',

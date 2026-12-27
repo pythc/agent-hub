@@ -184,6 +184,12 @@
 .task-text { white-space: pre-wrap; line-height: 1.7; margin-bottom: 12px; }
 .task-facts { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px 20px; margin: 18px 0; }
 .task-facts dt { color: var(--work-muted); }
+.task-peer-id { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--work-muted); }
+.task-peer-id span { flex: none; }
+.task-peer-id code { min-width: 0; color: var(--text-primary); overflow-wrap: anywhere; user-select: all; }
+.task-peer-id button { flex: none; }
+.task-detail .task-actions small { color: var(--work-muted); }
+.task-peer-id + .task-actions { flex-wrap: wrap; }
 .task-facts dd { min-width: 0; margin: 0; }
 .task-links { margin: 16px 0; }
 .task-links > button, .task-fact, .task-verdict, .task-text-action { display: flex; align-items: center; gap: 9px; }

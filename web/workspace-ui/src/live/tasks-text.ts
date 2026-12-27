@@ -1,4 +1,7 @@
 export const tasksText: Record<string, string> = {
+  远端已接收: 'Received by peer', 等待执行: 'Awaiting execution', 核对远端回执: 'Check receipt',
+  '仅查询，不会重发。': 'Checks without resending.',
+  '消息已送达，任务进度以远端为准。': 'Message received. Check the other device for task progress.',
   '{files} 个文件 · {edits} 次变更': '{files} files · {edits} edits',
   '{n} 次工具调用': '{n} tool calls', '仍有 {n} 项后台工作': 'Background jobs still running · {n}',
   '每 {n} 秒': 'Every {n} seconds',

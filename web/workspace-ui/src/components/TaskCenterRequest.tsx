@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, FileText, ShieldCheck } from 'lucide-react';
 import { visibleProposal } from '../live/edit-approval';
+import { sameReceipt } from '../live/station-receipts';
+import { usePeerAction } from '../live/useStation';
+import { peerProblem, type PeerReceipt } from '../live/station';
+import { CopyButton } from './preserved/CopyButton';
 import { useUiText } from '../live/interfaceText';
 import { approvalMessage } from '../live/request-cards';
 import { useOpenCall, useOpenEvidence, useOpenTasks } from '../live/review-navigation';
@@ -64,7 +68,44 @@ function AnswerForm({ item, disabled, submit, entry }: ActionProps & {
   </>;
 }
 
-export function TaskCenterRequest({ item, entry, disabled, submit }: ActionProps & { item: RequestRecord }) {
+function PeerOutcome({ peer, refresh }: { peer: PeerReceipt; refresh: () => void }) {
+  const t = useUiText();
+  const lookup = usePeerAction();
+  const [message, setMessage] = useState('');
+  const verify = () => {
+    setMessage('');
+    void lookup.run({ action: 'receipt', id: peer.id, operationId: peer.operationId }, receipt => {
+      if (!peer.agent || !sameReceipt(receipt, peer.id, peer.operationId, peer) || receipt.state === 'unknown') {
+        setMessage('暂时无法确认结果，请先核对远端记录。');
+        return;
+      }
+      // Only the host can reconcile the original approval. Read its result back
+      // rather than changing this card based on a separate transport response.
+      refresh();
+    });
+  };
+  return <>
+    <div className="task-peer-id"><span>{t('操作 ID')}</span>
+      <code dir="ltr">{peer.operationId}</code>
+      <CopyButton value={peer.operationId} label={t('复制操作 ID')} />
+    </div>
+    {peer.state === 'accepted' && <p className="task-text">{t('消息已送达，任务进度以远端为准。')}</p>}
+    {peer.state === 'rejected' && peer.issue && <p role="status">{t(peerProblem(peer.issue))}</p>}
+    {peer.state === 'unknown' && <>
+      <div className="task-actions">
+        <RoppoButton variant="outline" size="sm" onClick={verify} disabled={!!lookup.busy}>
+          {t(lookup.busy ? '正在核对…' : '核对远端回执')}
+        </RoppoButton>
+        <small>{t('仅查询，不会重发。')}</small>
+      </div>
+      {(message || lookup.problem) && <p role="status">{t(lookup.problem ? peerProblem(lookup.problem) : message)}</p>}
+    </>}
+  </>;
+}
+
+export function TaskCenterRequest({ item, entry, disabled, submit, refresh, onOpenStation }: ActionProps & {
+  item: RequestRecord; refresh: () => void; onOpenStation?(peer: string, conversation: string): void;
+}) {
   const t = useUiText();
   const openCalls = useOpenCall();
   const openTasks = useOpenTasks();
@@ -85,7 +126,9 @@ export function TaskCenterRequest({ item, entry, disabled, submit }: ActionProps
   const projected = approval && approvalMessage(approval);
   const card = projected?.approvalCard;
   const proposal = approval && !card?.edit && approvalMessage({ ...approval, notice: undefined }).approvalCard?.command;
-  const execution = approval?.executionState;
+  const peer = item.kind === 'approval' ? item.peer : undefined;
+  const execution = peer?.state === 'accepted' ? 'remote_accepted' : peer?.state === 'stopped' ? 'remote_stopped'
+    : peer?.state === 'rejected' ? 'failed' : approval?.executionState === 'approved' ? 'ready' : approval?.executionState;
   const busy = disabled || expired;
   return <>
     {expiresAt && !historical && <small role={expired ? 'alert' : undefined}>
@@ -119,7 +162,7 @@ export function TaskCenterRequest({ item, entry, disabled, submit }: ActionProps
       {proposal && <pre className="task-proposal">{visibleProposal(proposal)}</pre>}
       {historical ? <dl className="task-facts">
         <dt>{t('审批结果')}</dt><dd>{t(workLabel(entry.state))}</dd>
-        {execution && !['denied', 'cancelled'].includes(execution) &&
+        {execution && entry.state === 'approved' && execution !== 'denied' &&
           <><dt>{t('执行结果')}</dt><dd>{t(workLabel(execution))}</dd></>}
       </dl> : <>
         {card.blocked && !card.edit && <p role="alert">{t('缺少完整的操作说明，请在原会话中核对。')}</p>}
@@ -133,19 +176,23 @@ export function TaskCenterRequest({ item, entry, disabled, submit }: ActionProps
         </div>
       </>}
     </>}
+    {historical && peer && <PeerOutcome peer={peer} refresh={refresh} />}
     {approval && projected?.questionCard && <>
       {projected.questionCard.fields.map(field => <p key={field.id} className="task-text">{field.question}</p>)}
       <p className="task-text">{historical ? approval.answerText || t('没有可显示的答复')
         : t('请回到原会话填写完整表单。')}</p>
     </>}
     {historical && runId && <>
-      {execution === 'uncertain' && <p role="alert">{t('执行结果未知。请先核对调用和实际结果，避免重复操作。')}</p>}
+      {!peer && execution === 'uncertain' && <p role="alert">{t('执行结果未知。请先核对调用和实际结果，避免重复操作。')}</p>}
       <div className="task-links">
+        {peer && onOpenStation && <button type="button" onClick={() => onOpenStation(peer.id, peer.conversation)}>
+          <span>{t('打开远程会话')}</span><ArrowUpRight size={15} aria-hidden />
+        </button>}
         {approvedFile && <button type="button" onClick={() => openEvidence({ conversationId, deliveryId: approvedFile.review.fileId })}>
           <FileText size={16} aria-hidden /><span>{t('查看已批准的文件')}</span><ArrowUpRight size={15} aria-hidden />
         </button>}
         {approval && <button type="button" onClick={() => openCalls({ conversationId, runId })}>
-          {t('查看本轮调用')}<ArrowUpRight size={15} aria-hidden /></button>}
+          <span>{t('查看本轮调用')}</span><ArrowUpRight size={15} aria-hidden /></button>}
         <button type="button" onClick={() => openTasks({ conversationId, runId })}>
           <span>{t(item.kind === 'choice' ? '查看答复后的执行' : '查看本轮结果')}</span><ArrowUpRight size={15} aria-hidden />
         </button>

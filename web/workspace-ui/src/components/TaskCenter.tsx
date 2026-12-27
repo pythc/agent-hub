@@ -32,7 +32,7 @@ function moveInList(event: KeyboardEvent<HTMLDivElement>) {
   if (target) { event.preventDefault(); target.focus(); }
 }
 
-export function TaskCenter({ target, onSelectConversation, onOpenChanges }: TaskLinks & {
+export function TaskCenter({ target, onSelectConversation, onOpenChanges, onOpenStation }: TaskLinks & {
   target?: TaskTarget; onClose(): void;
 }) {
   const t = useUiText();
@@ -165,7 +165,7 @@ export function TaskCenter({ target, onSelectConversation, onOpenChanges }: Task
                 if (e.detail === 0 && !narrow) detailRef.current?.focus({ preventScroll: true });
               }}>
               <span className="task-row-meta"><Icon size={14} aria-hidden />
-                <span>{item.kind === 'request' ? label : t(kindLabels[item.kind])}</span>
+                <span>{item.kind === 'request' ? label : item.execution ? t(workLabel(item.state)) : t(kindLabels[item.kind])}</span>
                 {item.kind !== 'request' && <span className="task-row-state">{label}</span>}
                 <time title={workTime(item.at)}>{workTime(item.at, true)}</time>
               </span>
@@ -188,7 +188,7 @@ export function TaskCenter({ target, onSelectConversation, onOpenChanges }: Task
       <div className="task-content" hidden={narrow && !focused} tabIndex={-1} ref={detailRef}>
         {selected ? <TaskCenterDetail key={workKey(selected)} entry={selected}
           source={names.get(selected.conversationId)} revision={list.revision}
-          onSelectConversation={onSelectConversation} onOpenChanges={onOpenChanges}
+          onSelectConversation={onSelectConversation} onOpenChanges={onOpenChanges} onOpenStation={onOpenStation}
           onRefresh={reload} onComplete={message => {
             setNotice(message); list.refresh();
             if (selected.kind === 'request') { headingBack.current = true; setPicked(undefined); }

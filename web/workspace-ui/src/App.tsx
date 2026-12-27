@@ -389,7 +389,10 @@ export const App: React.FC = () => {
           position: 'relative',
         }}
       >
-        <ReviewLinks center={center} select={selectBot}>
+        <ReviewLinks center={center} select={selectBot} openStation={separateRoom ? undefined : (peer, conversation) => {
+          setStationTarget({ peer, conversation });
+          openInspectorTab('station');
+        }}>
         <input
           ref={teamInput}
           type="file"

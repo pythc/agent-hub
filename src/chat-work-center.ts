@@ -62,7 +62,7 @@ function operationState(host: Runtime, id: string) {
     host.store.historyFence.current().roots.size ? host.store.get('work', action.jobId) : undefined)) return
   const state = permissionCard(action, host.store).executionState
   if (state === 'complete' && action.tool === 'roppo_remote')
-    return !action.receipt?.success ? 'uncertain' : action.args.action === 'send' ? 'remote_accepted' : 'stopped'
+    return !action.receipt?.success ? 'uncertain' : action.args.action === 'send' ? 'remote_accepted' : 'remote_stopped'
   if (state === 'approved') return 'ready'
   if (['cancelled','executing','failed','uncertain'].includes(state)) return state
 }

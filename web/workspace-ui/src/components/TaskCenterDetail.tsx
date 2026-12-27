@@ -13,6 +13,7 @@ import { RunResult, TaskResult } from './TaskCenterResult';
 import { RoppoButton } from './ui/RoppoPrimitives';
 
 export type TaskLinks = {
+  onOpenStation?(peer: string, conversation: string): void;
   onSelectConversation(id: string, messageId?: string): void;
   onOpenChanges(target: { conversationId: string; runId?: string; patchId?: string }): void;
 };
@@ -186,7 +187,8 @@ export function TaskCenterDetail({ entry, revision, source, onComplete, onRefres
       {data.kind === 'source' && <p>{t('请回到原会话核对完整请求。')}</p>}
       {(data.kind === 'goal' || data.kind === 'schedule') && <Schedule {...actionProps} data={data} />}
       {(data.kind === 'request' || data.kind === 'decision') && <TaskCenterRequest
-        key={data.item.kind === 'question' ? data.item.question.version : entry.id} {...actionProps} item={data.item} />}
+        key={data.item.kind === 'question' ? data.item.question.version : entry.id} {...actionProps} item={data.item}
+        refresh={refresh} onOpenStation={links.onOpenStation} />}
       {data.kind === 'run' && <RunResult {...actionProps} {...links} item={data.item} revision={revision} />}
       {data.kind === 'task' && <TaskResult {...actionProps} {...links} item={data.item} />}
     </>}

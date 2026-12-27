@@ -120,6 +120,8 @@ function StationDevice({ peer, view, target, navigate, sendShortcut, manage, dra
   useLayoutEffect(() => {
     if (list.value && list.value.peer.state !== peer.state) reload();
   }, [peer.state, list.value, reload]);
+  // An explicit jump from an approval can target the same peer while its ledger is open.
+  useLayoutEffect(() => { setHistory(undefined); }, [target]);
   useLayoutEffect(() => { historyPane.current?.focus({ preventScroll: true }); }, [history]);
   const openHistory = (conversation?: PeerConversation) => {
     setHistory(conversation ? [conversation] : list.value?.conversations ?? []);

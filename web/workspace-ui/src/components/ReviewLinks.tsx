@@ -33,8 +33,9 @@ function reveal(node: HTMLElement, reduced: boolean) {
   ], { duration: 1650, easing: 'ease-out' });
 }
 
-export function ReviewLinks({ children, center, select }: {
+export function ReviewLinks({ children, center, select, openStation }: {
   children: ReactNode; center: RefObject<HTMLElement>; select: (id: string) => void;
+  openStation?: (peer: string, conversation: string) => void;
 }) {
   const { current, selected, bots, report, locateMessage } = useWorkspaceData()!;
   const t = useUiText();
@@ -99,7 +100,8 @@ export function ReviewLinks({ children, center, select }: {
     };
     switch (route.kind) {
       case 'comparison': return <RunComparison target={route.target} />;
-      case 'tasks': return <TaskCenter target={route.target} {...links} />;
+      case 'tasks': return <TaskCenter target={route.target} {...links}
+        onOpenStation={openStation && ((peer, conversation) => { close(); openStation(peer, conversation); })} />;
       case 'calls': return <CallViewer target={route.target} {...links} />;
       case 'evidence': return <EvidenceViewer target={route.target} {...links} />;
     }

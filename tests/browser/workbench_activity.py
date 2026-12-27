@@ -229,6 +229,89 @@ def tasks(app: Workbench):
         assert [a['state'] for a in app.api(page, 'approval').json()['approvals']] == ['pending']
 
 
+def approval_outcomes(app: Workbench):
+    """Inject only the presentation boundary. Real signed recovery is exercised in roppo-peers.spec.ts."""
+    for width in (1470, 390, 320):
+        with app.workspace(width=width) as page:
+            operations = []
+            verified = False
+            peer = dict(id='desktop', operationId='8da7265b-0822-4839-a14b-2cc22d860809',
+                        agent=True, action='send', conversation='travel-report', at=1787774241000)
+            items = []
+
+            def responses(route):
+                raw = route.fetch()
+                data = raw.json()
+                if 'items' in data:
+                    for index, item in enumerate(row for row in data['items'] if row['kind'] == 'decision'):
+                        if item['id'] not in items:
+                            items.append(item['id'])
+                        item['execution'] = 'cancelled' if index == 0 else 'remote_accepted' if verified else 'uncertain'
+                        item['title'] = '整理试验数据' if index == 0 else '请实验室的 Roppo 汇总今日结果'
+                elif data.get('kind') == 'approval' and data['request']['id'] in items:
+                    approval = data['request']
+                    if approval['id'] == items[0]:
+                        approval.update(executionState='cancelled', notice='整理试验数据',
+                                        facts=dict(tool='workspace_shell', command='python report.py'))
+                    else:
+                        data['peer'] = dict(peer, state='accepted' if verified else 'unknown')
+                        approval.update(executionState='complete' if verified else 'uncertain',
+                                        notice='请实验室的 Roppo 汇总今日结果',
+                                        facts=dict(tool='roppo_remote', action='send', peer='实验室工作站',
+                                                   fingerprint='DEMO-01', conversation=peer['conversation'],
+                                                   target='试验日报', change='请汇总今日结果'))
+                route.fulfill(response=raw, json=data)
+
+            def receipt(route):
+                nonlocal verified
+                if route.request.method == 'GET':
+                    return route.continue_()
+                operations.append(route.request.post_data_json)
+                # An unrelated response can never advance the originating approval.
+                verified = len(operations) > 1
+                route.fulfill(json=dict(peer, agent=verified, state='accepted', runId='remote-01'))
+
+            page.route('**/work-center?*', responses)
+            page.route('**/work-detail?*', responses)
+            page.route('**/api/settings/roppo-peers', receipt)
+            if width < 600:
+                button(page, '展开左侧栏').tap()
+            page.locator('.sidebar-search__tasks').click()
+            center = review(page, 'tasks').locator('.task-center')
+            button(center, '审批记录').click()
+            past = center.locator('button.task-row[data-kind="decision"]')
+            detail = center.locator('.task-detail')
+            facts = detail.locator('.task-facts dd')
+            expect(past).to_have_count(2)
+            expect(past.first).to_contain_text('已取消')
+            past.first.click()
+            expect(facts).to_have_text(['已同意', '已取消'])
+            expect(button(detail, '核对远端回执')).to_have_count(0)
+            if width < 600:
+                page.keyboard.press('Escape')
+            expect(past.last).to_contain_text('结果待核实')
+            past.last.click()
+            expect(facts).to_have_text(['已同意', '结果待核实'])
+            expect(detail.locator('.task-peer-id code')).to_have_text(peer['operationId'])
+            expect(button(detail, '复制操作 ID')).to_be_visible()
+            expect(button(detail, '允许一次')).to_have_count(0)
+            app.frame(page, 'approval-unknown')
+            assert detail.evaluate('e => e.scrollWidth <= e.clientWidth + 1')
+            lookup = button(detail, '核对远端回执')
+            lookup.click()
+            expect(detail).to_contain_text('暂时无法确认结果')
+            expect(facts).to_have_text(['已同意', '结果待核实'])
+            lookup.click()
+            expect(facts).to_have_text(['已同意', '远端已接收'])
+            expect(detail).to_contain_text('消息已送达')
+            expect(lookup).to_have_count(0)
+            app.frame(page, 'approval-received')
+            button(detail, '打开远程会话').click()
+            expect(page.locator('dialog.review-window')).to_have_count(0)
+            expect(page.locator('section.station')).to_contain_text('允许沙盒访问外网')
+            assert operations == [dict(action='receipt', id=peer['id'], operationId=peer['operationId'])] * 2
+
+
 def original(app: Workbench):
     """Opening a 240-message-old request must keep the unloaded range explicit."""
     with app.workspace('archive') as page:

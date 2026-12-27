@@ -1,10 +1,11 @@
 import { request, threadPath } from './api';
+import type { PeerReceipt } from './station';
 import type { Approval } from './request-cards';
 import type { ScheduleOrigin } from '../../../shared/delivery-evidence';
 import type { WorkCheckRound, WorkEntry, WorkResult } from '../../../shared/task-center';
 
 export type RequestRecord =
-  | { kind: 'approval'; request: Approval & { runId: string; executionState?: string; answerText?: string } }
+  | { kind: 'approval'; peer?: PeerReceipt; request: Approval & { runId: string; executionState?: string; answerText?: string } }
   | { kind: 'choice'; decision: { question: string; options: { label: string; detail?: string }[];
       defaultOption?: string; answer?: string; replyRunId?: string } }
   | { kind: 'file'; name: string; runId?: string; published?: boolean; schedule?: ScheduleOrigin;
