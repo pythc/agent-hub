@@ -123,6 +123,15 @@ it('normalizes a real pre-dispatch cancellation before SDK auth errors and never
  const t=tools(),pending=t.connection.call(t.owner,call);await started;t.connection.cancel(t.owner.ticketId)
  const error=await rejected(pending);safe(error);expect((error as OperationError).code).toBe('cancelled');expect(t.writes).toEqual([])
 })
+it('can inspect a declared tool without an activity stream or a dispatch',async()=>{
+ const methods=mcpFetch('dispatch'),t=tools()
+ const info=await t.connection.permission(t.owner,call.connection,call.tool)
+ expect(info.readOnly).toBe(false)
+ expect(info.version).toEqual(expect.any(String))
+ expect(methods).toContain('tools/list')
+ expect(methods).not.toContain('tools/call')
+ expect(t.writes).toEqual([])
+})
 it('keeps dispatched disconnect uncertain and deduplicates the original request instead of replaying',async()=>{
  const methods=mcpFetch('dispatch'),t=tools(),first=await t.connection.call(t.owner,call)
  expect(first.success).toBe(false);expect(first.contentItems[0]?.text).toContain('uncertain');expect(JSON.stringify(first)).not.toContain(sentinel)

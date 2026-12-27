@@ -104,7 +104,8 @@ export class ToolConnections {
     const tool=(await this.tools(owner,id,connection,AbortSignal.any([this.shutdown.signal,AbortSignal.timeout(config.timeoutMs)]))).find(t=>t.name===name)
     if(!tool)throw Error('Tool is not advertised by the configured connection')
     const readOnly=config.transport.kind==='plugin'||config.readOnlyTools?.includes(name)===true
-    observeConnector(this.host.activity.currentObservation(),config.transport.kind==='plugin'?'plugin':'mcp',readOnly)
+    // Standalone consumers can resolve permissions and receipts without a chat activity stream.
+    observeConnector(this.host.activity?.currentObservation(),config.transport.kind==='plugin'?'plugin':'mcp',readOnly)
     return {readOnly,
       version:stableDigest([config,tool.inputSchema,...(app?[app.id]:[]),...(connection.environment?[connection.environment]:[])])}
   }
@@ -283,7 +284,7 @@ export class ToolConnections {
     return {content:[{type:'text' as const,text:JSON.stringify(result)}]}
   }
   private result(receipt:Receipt,reused=false):ToolResult{
-    const fact=this.host.activity.currentObservation()?.connector
+    const fact=this.host.activity?.currentObservation()?.connector
     if(fact){
       if(receipt.state==='uncertain')fact.receipt='uncertain'
       else if(receipt.state==='complete'&&receipt.result&&!receipt.result.withheld){
