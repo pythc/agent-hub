@@ -138,11 +138,11 @@ export function AgentBranches({
     }
     return ids;
   }, [calls]);
-  const openAssistant = (row: TimelineAssistant) => {
+  const openAssistant = (row: TimelineAssistant, opener: HTMLButtonElement) => {
     const callIds = byAssistant.get(row.id);
     if (!conversationId || !callIds?.length) return;
     openCall({ conversationId, runId: row.runId, agentId: row.id, callIds,
-      callId: callIds.length === 1 ? callIds[0] : undefined });
+      callId: callIds.length === 1 ? callIds[0] : undefined }, opener);
   };
   const assistantCalls = (row: TimelineAssistant) => {
     const n = byAssistant.get(row.id)?.length;
@@ -150,7 +150,7 @@ export function AgentBranches({
     return (
       <button type="button" className="rp-branch__call-link"
         aria-label={[row.name || row.title, countLabel(n, t)].filter(Boolean).join(' · ')}
-        onClick={() => openAssistant(row)}>
+        onClick={event => openAssistant(row, event.currentTarget)}>
         {countLabel(n, t)}<ChevronRight size={12} aria-hidden />
       </button>
     );
@@ -177,8 +177,8 @@ export function AgentBranches({
     const detail = [title, countsText(stats, t), durationText(stats.span, t)].join(' · ');
     return (
       <button className="rp-branch__call-link" type="button" title={detail} aria-label={detail}
-        onClick={() => conversationId && openCall({ conversationId, runId: period.calls[0].runId,
-          callIds: period.calls.map(call => call.id) })}>
+        onClick={event => conversationId && openCall({ conversationId, runId: period.calls[0].runId,
+          callIds: period.calls.map(call => call.id) }, event.currentTarget)}>
         {title}
         {parallel.length > 1 && <span>{countsText(stats, t)} · {durationText(stats.span, t)}</span>}
         <ChevronRight size={12} aria-hidden />
@@ -595,8 +595,8 @@ export function AgentBranches({
                     return (
                       <button key={period.id} type="button" {...props}
                         aria-label={[title, detail, meta, t('查看调用详情')].filter(Boolean).join(' · ')}
-                        onClick={() => openCall({ conversationId, runId: items[0].runId,
-                          ...(items.length > 1 ? { callIds: items.map(call => call.id) } : { callId: items[0].id }) })}>
+                        onClick={event => openCall({ conversationId, runId: items[0].runId,
+                          ...(items.length > 1 ? { callIds: items.map(call => call.id) } : { callId: items[0].id }) }, event.currentTarget)}>
                         {text}
                       </button>
                     );
@@ -652,7 +652,7 @@ export function AgentBranches({
                             disabled={row.exiting}
                             data-short={right - left < 36 ? '' : undefined}
                             aria-label={[row.name, segment.title, t(hasCalls ? '查看该智能体的调用' : '查看智能体任务')].join(' · ')}
-                            onClick={() => hasCalls ? openAssistant(row) : setSelectedId(row.id)}
+                            onClick={event => hasCalls ? openAssistant(row, event.currentTarget) : setSelectedId(row.id)}
                             data-tone={row.tone}
                             data-overview-title={segment.title}
                             data-overview-meta={overviewMeta(

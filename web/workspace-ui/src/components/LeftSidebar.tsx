@@ -252,7 +252,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 />
               </div>
               {!searchOpen && <button type="button" className="sidebar-search__toggle sidebar-search__tasks"
-                title={t('任务中心')} aria-label={t('任务中心')} onClick={() => openTasks()}>
+                title={t('任务中心')} aria-label={t('任务中心')} onClick={event => openTasks(undefined, event.currentTarget)}>
                 <Inbox size={15} aria-hidden />{t('任务中心')}
               </button>}
               <button
@@ -272,7 +272,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             {searchOpen && <motion.button className="sidebar-open-records" type="button" aria-keyshortcuts="Control+k Meta+k"
               title={t('查找工作记录') + ' (Ctrl K / ⌘ K)'}
               initial={reduced ? false : { opacity: 0, y: -3 }} animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: .16 }} onClick={() => workSearch(searchQuery.trim())}>
+              transition={{ duration: .16 }} onClick={event => workSearch(searchQuery.trim(), event.currentTarget)}>
               <Files size={14} aria-hidden />
               {t('查文件、交付和异常')}
               <CornerDownLeft size={13} aria-hidden />

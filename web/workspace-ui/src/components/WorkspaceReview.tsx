@@ -26,8 +26,8 @@ export function WorkspaceReview({ children, selected, renderPage }: {
 }) {
   const [trail, setTrail] = useState<Entry[]>([]);
   const sequence = useRef(0);
-  const open = useCallback((route: ReviewRoute) => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+  const open = useCallback((route: ReviewRoute, source?: HTMLElement) => {
+    const opener = source ?? (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
     const entry = { id: ++sequence.current, route, opener };
     // Bound history on repeated journeys between task, call and delivery.
     setTrail(previous => [...previous.slice(-5), entry]);
@@ -45,12 +45,14 @@ function ReviewWindow({ trail, close, pop, renderPage }: {
   trail: Entry[]; close: () => void; pop: () => void; renderPage: Render;
 }) {
   const t = useUiText();
-  const dialog = useModalFocus();
+  const dialog = useModalFocus(trail[0].opener);
   const compare = useOpenComparison();
   const search = useWorkSearch();
   const titleId = useId();
   const reduced = useReducedMotionConfig();
   const current = trail[trail.length - 1];
+  // Keep these controls mounted so the original button is still available on Back.
+  const taskTools = current.route.kind === 'tasks' ? undefined : { display: 'none' };
   const previous = useRef(current);
   const backButton = useRef<() => void>();
   const [hasBack, setHasBack] = useState(false);
@@ -117,12 +119,12 @@ function ReviewWindow({ trail, close, pop, renderPage }: {
             <h2 ref={heading} id={titleId} tabIndex={-1}>{t(title)}</h2>
           </div>
           <div className="work-tools">
-            {current.route.kind === 'tasks' && <RoppoButton size="icon" variant="ghost"
-              title={t('查找工作记录')} icon={<Search size={16} />} onClick={() => search()} />}
-            {current.route.kind === 'tasks' && <button type="button" className="review-compare"
-              title={t('运行对比')} onClick={() => compare()}>
+            <RoppoButton size="icon" variant="ghost" style={taskTools}
+              title={t('查找工作记录')} icon={<Search size={16} />} onClick={event => search('', event.currentTarget)} />
+            <button type="button" className="review-compare" style={taskTools}
+              title={t('运行对比')} onClick={event => compare(undefined, event.currentTarget)}>
               <ChartNoAxesCombined size={16} aria-hidden /><span>{t('运行对比')}</span>
-            </button>}
+            </button>
             <RoppoButton size="icon" variant="ghost" title={t('关闭')} icon={<X size={18} />} onClick={dismiss} />
           </div>
         </header>

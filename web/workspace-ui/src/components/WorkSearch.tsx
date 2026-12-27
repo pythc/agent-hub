@@ -20,7 +20,9 @@ const views: Record<WorkSearchView, string> = { all: '全部', files: '文件', 
 const englishViews: Record<WorkSearchView, string> = { all: 'All', files: 'Files', deliveries: 'Deliveries', issues: 'Issues', calls: 'Calls' };
 const kinds = { patch: FileDiff, delivery: FileCheck2, upload: Paperclip, call: ListTree, model: Bot, run: AlertCircle };
 
-function RecordRow({ hit, open }: { hit: WorkSearchHit; open: () => void }) {
+function RecordRow({ hit, open }: {
+  hit: WorkSearchHit; open: (hit: WorkSearchHit, opener: HTMLButtonElement) => void;
+}) {
   const date = new Date(hit.at);
   const now = new Date();
   const t = useUiText();
@@ -46,7 +48,7 @@ function RecordRow({ hit, open }: { hit: WorkSearchHit; open: () => void }) {
   const detail = issue ? [issue.httpStatus && 'HTTP ' + issue.httpStatus, hit.name, issue.code].filter(Boolean).join(' · ')
     : hit.kind === 'call' && hit.subject && hit.subject !== hit.name ? hit.name : '';
   const Link = leaves ? ArrowUpRight : ChevronRight;
-  return <button type="button" className="record-hit" data-kind={hit.kind} onClick={open}>
+  return <button type="button" className="record-hit" data-kind={hit.kind} onClick={event => open(hit, event.currentTarget)}>
     <Icon size={16} aria-hidden />
     <span className="record-main">
       <bdi className="record-title" title={reference}>{reference}</bdi>
@@ -84,14 +86,14 @@ function Records({ filters, clear, focusSearch, onOpenChanges, onSelectConversat
   const panel = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const nextIndex = useRef<number>();
-  function open(hit: WorkSearchHit) {
+  function open(hit: WorkSearchHit, opener: HTMLButtonElement) {
     const { conversationId, runId } = hit;
     switch (hit.kind) {
       case 'patch': return onOpenChanges({ conversationId, runId, patchId: hit.patchId });
       case 'upload': return onSelectConversation(conversationId, hit.messageId);
-      case 'delivery': return evidence({ conversationId, deliveryId: hit.deliveryId });
-      case 'call': return calls({ conversationId, runId, callId: hit.callId });
-      default: return tasks({ conversationId, runId });
+      case 'delivery': return evidence({ conversationId, deliveryId: hit.deliveryId }, opener);
+      case 'call': return calls({ conversationId, runId, callId: hit.callId }, opener);
+      default: return tasks({ conversationId, runId }, opener);
     }
   }
   useLayoutEffect(() => {
@@ -125,7 +127,7 @@ function Records({ filters, clear, focusSearch, onOpenChanges, onSelectConversat
     </div>
     <div ref={panel} className="record-list clean-scroll" onKeyDown={move} aria-busy={pending}>
       {!page && pending && <p className="record-wait" role="status">{t('正在查找…')}</p>}
-      {page?.items.map(hit => <RecordRow hit={hit} key={recordKey(hit)} open={() => open(hit)} />)}
+      {page?.items.map(hit => <RecordRow hit={hit} key={recordKey(hit)} open={open} />)}
       {failure ? <WorkNotice error={t(error)} retry={() => load(page?.next)} />
         : page?.next ? <button ref={more} type="button" className="record-more" aria-disabled={pending}
             onClick={event => {
