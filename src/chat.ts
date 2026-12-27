@@ -1211,8 +1211,8 @@ export class ChatSessions {
     const saved=store.get<{conversationId:string;point:string;forkId:string;selection?:string}>('chat-workspace-fork',receipt)
     if(saved && (saved.conversationId!==id||saved.point!==point||saved.selection!==selection))throw conflict()
     const forkId=saved?.forkId??randomUUID()
-    const manager=this.host.direct.workspaces.manager
     let seed:string|undefined
+    let verifyCurrent:(()=>void)|undefined
     if(initial.executionMode==='direct' && this.host.direct.workspaces.needsProject(initial)){
       if(input)this.checkpointWorkspaces.validateSelection(id,owner,input)
       // Persist the operation binding before the first await. A retry can never
@@ -1220,12 +1220,9 @@ export class ChatSessions {
       if(!saved)store.put('chat-workspace-fork',receipt,{conversationId:id,point,forkId,selection})
       seed=await this.host.memory.cleanup.duringWorkspaceCopy(id,async()=>{
         if(input)return this.checkpointWorkspaces.inherit(id,owner,forkId,input,authorize,signal)
-        await this.prepareWorkbench(id,owner)
-        validate()
-        const current=(await manager.checkpoint(id,signal,'chat-fork/'+operation)).id
-        validate()
-        await manager.gitFor(forkId).inherit(manager.gitFor(id),current)
-        return current
+        const current=await this.checkpointWorkspaces.inheritCurrent(id,owner,forkId,operation,authorize,signal)
+        verifyCurrent=current.guard
+        return current.seed
       })
     }else if(input || saved){
       throw new ChatError('snapshot_unavailable','The saved workspace version is unavailable.',404)
@@ -1233,6 +1230,7 @@ export class ChatSessions {
     return store.atomic(()=>{
       const duplicate=findFork()
       if(duplicate)return duplicate
+      verifyCurrent?.()
       if(input)this.checkpointWorkspaces.validateSelection(id,owner,input)
       const parent=this.get(id,owner)
       const {selected,...inherited}=checkpointForkHistory(this.host,parent,point)
@@ -2045,12 +2043,12 @@ export class ChatSessions {
     if(c.project && root!==c.project)throw unavailableFile()
     return root
   }
-  async prepareWorkbench(id:string,owner:string){
+  async prepareWorkbench(id:string,owner:string,signal?:AbortSignal){
     const c=this.get(id,owner)
     if(c.executionMode!=='direct')return this.workbenchRoot(id,owner)
     const source=this.source(c.sourceId,c.executionMode,c.directModel?.backendId)?.source
     if(!source?.allowedActors.includes(c.actor)||c.project && setupWorkspace(this.host.config,source.cwd)!==c.project)throw unavailableFile()
-    return this.host.direct.prepare(c,source,id)
+    return this.host.direct.prepare(c,source,id,signal)
   }
   terminalScope(id:string, owner:string, run?:ChatRun) {
     const c=this.get(id,owner), entry=this.source(c.sourceId,c.executionMode,c.directModel?.backendId)

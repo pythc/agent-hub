@@ -237,6 +237,28 @@ test('restart recognizes completed filesystem publication without testing or app
   assert.equal((await open().integrate('A',child.id,()=>assert.fail('verification replayed'),()=>{},signal)).status,'integrated')
 })
 
+test('replays a fork receipt across upgrades without moving runtime recovery or pinning a revoked capture',async t=>{
+  const {src,m,open}=fixture(t,false)
+  const root=await m.allocate('parent',src,src,signal)
+  put(root.cwd,'shared','legacy fork')
+  const legacy=await m.checkpoint('parent',signal,'chat-fork/legacy')
+  put(root.cwd,'shared','runtime checkpoint')
+  await m.checkpoint('parent',signal)
+  const before=m.get('parent')
+  put(root.cwd,'shared','revoked capture')
+  let count=0
+  await assert.rejects(m.saveSnapshot('parent',()=>{if(++count===2)throw Error('revoked')},signal,'chat-fork/current'),/revoked/)
+  put(root.cwd,'shared','new fork')
+  const saved=await m.saveSnapshot('parent',()=>{},signal,'chat-fork/current')
+  assert.match((await m.gitFor('parent').reviewFile(root.base,saved.id,'shared',signal)).text,/\+new fork/)
+  put(root.cwd,'shared','parent advanced')
+  const restarted=open()
+  assert.equal((await restarted.saveSnapshot('parent',()=>{},signal,'chat-fork/legacy')).id,legacy.id)
+  assert.equal((await restarted.saveSnapshot('parent',()=>{},signal,'chat-fork/current')).id,saved.id)
+  assert.deepEqual(restarted.get('parent'),before)
+  assert.equal(get(root.cwd,'shared'),'parent advanced')
+})
+
 for(const repository of [true,false])test('review and selective fork use only sealed trees, without changing recovery state ('+(repository?'git':'directory')+')',async t=>{
   const {src,m,open}=fixture(t,repository)
   const root=await m.allocate('parent',src,src,signal)

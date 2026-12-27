@@ -106,15 +106,29 @@ export class WorkspaceManager {
     this.checkedPath(record.id,!!record.parent)
     return this.get(record.id)!
   }
-  /** An explicit user's snapshot never moves the runtime recovery pointer. */
-  async saveSnapshot(id:string,guard:()=>void,signal:AbortSignal){
+  private receipt(git:WorkspaceGit,id:string,operation?:string){
+    return operation && join(git.versions,'dispatch',workspaceKey(id+'/'+operation))
+  }
+  private rememberVersion(receipt:string,version:string){
+    mkdirSync(dirname(receipt),{recursive:true,mode:0o700})
+    const temp=receipt+'.'+randomUUID()
+    writeFileSync(temp,version,{flush:true,mode:0o600})
+    renameSync(temp,receipt)
+  }
+  /** User snapshots never update runtime recovery. A fork operation can reuse
+   * its own dispatch receipt, including one saved before a host upgrade. */
+  async saveSnapshot(id:string,guard:()=>void,signal:AbortSignal,operation?:string){
     return this.locked(id,async()=>{
       guard()
       const record=this.get(id)
       if(!record || record.session!==id || record.status!=='active' || record.publication)
         throw Error('Workspace is busy or unavailable')
-      const snapshot=await this.gitFor(id).capture(this.checkedPath(id),signal)
+      const git=this.gitFor(id),receipt=this.receipt(git,id,operation)
+      const previous=receipt && existsSync(receipt)
+      const snapshot=previous?await git.sealed(readFileSync(receipt,'utf8')):await git.capture(this.checkedPath(id),signal)
+      signal.throwIfAborted()
       guard()
+      if(receipt && !previous)this.rememberVersion(receipt,snapshot.id)
       return snapshot
     })
   }
@@ -123,16 +137,11 @@ export class WorkspaceManager {
       const record=this.get(id)
       if(!record||record.status==='released')throw Error('Unknown workspace')
       const git=this.gitFor(record.session)
-      const receipt=operation && join(git.versions,'dispatch',workspaceKey(id+'/'+operation))
+      const receipt=this.receipt(git,id,operation)
       if(receipt && existsSync(receipt))return git.version(readFileSync(receipt,'utf8'))
       const version=await git.capture(this.checkedPath(id,!!record.parent),signal)
       this.save({...record,checkpoint:version.id})
-      if(receipt){
-        mkdirSync(dirname(receipt),{recursive:true,mode:0o700})
-        const temp=receipt+'.'+randomUUID()
-        writeFileSync(temp,version.id,{flush:true,mode:0o600})
-        renameSync(temp,receipt)
-      }
+      if(receipt)this.rememberVersion(receipt,version.id)
       return version
     })
   }

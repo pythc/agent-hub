@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,symlinkSync,writeFileSync } from 'node:fs'
+import { existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,symlinkSync,writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach,expect,it,vi } from 'vitest'
@@ -162,6 +162,128 @@ it('indexes existing branches on upgrade for version selection and idempotent re
   expect(plan('$.fork.operation',owner,operation)).toContain('SEARCH records USING INDEX chat_workspace_fork_operations')
 },40000)
 
+it('copies current files independently of parent recovery and reuses the exact capture after a failed copy and restart',async()=>{
+  const f=fixture(),{cwd,point}=await f.seed()
+  const {h,id,owner}=f,manager=h.direct.workspaces.manager,operation=randomUUID()
+  const before=manager.get(id)
+  writeFileSync(join(cwd,'notes.md'),'dirty at fork')
+  const git=manager.gitFor(id),inherit=git.inherit
+  const fail=vi.spyOn(Object.getPrototypeOf(git) as typeof git,'inherit')
+    .mockImplementationOnce(async function(this:typeof git,from,seed){
+      await inherit.call(this,from,seed)
+      throw Error('interrupted after clone')
+    })
+  try{
+    await expect(h.chat.forkCheckpoint(id,owner,point,operation)).rejects.toMatchObject({code:'snapshot_failed'})
+  }finally{fail.mockRestore()}
+  expect(manager.get(id)).toEqual(before)
+  expect(h.chat.checkpointWorkspaces.preview(id,owner,point).branchCount).toBe(0)
+  writeFileSync(join(cwd,'notes.md'),'parent advanced')
+  await f.restart()
+  const retry=()=>f.h.chat.forkCheckpoint(id,owner,point,operation)
+  const [first,second]=await Promise.all([retry(),retry()])
+  expect(first.id).toBe(second.id)
+  const copy=await f.h.chat.prepareWorkbench(first.id,owner)
+  expect(readFileSync(join(copy,'notes.md'),'utf8')).toBe('dirty at fork')
+  expect(readFileSync(join(cwd,'notes.md'),'utf8')).toBe('parent advanced')
+  expect(readFileSync(join(f.source,'notes.md'),'utf8')).toBe('original\n')
+  expect(f.h.direct.workspaces.manager.get(id)).toEqual(before)
+  const page=f.h.chat.checkpointWorkspaces.options(id,owner,point)
+  expect(page.branches).toHaveLength(1)
+  expect(page.snapshots.map(s=>s.kind)).toEqual(['initial'])
+  await expect(f.h.chat.forkCheckpoint(id,owner,point,operation,pin(page.snapshots[0]!)))
+    .rejects.toMatchObject({code:'checkpoint_conflict'})
+  // Losing the live checkout must restore the last runtime checkpoint, not
+  // the dirty tree saved for the child. Keep the displaced files for inspection.
+  renameSync(cwd,join(f.root,'displaced'))
+  await f.restart()
+  const afterLoss=await f.h.chat.forkCheckpoint(id,owner,point,randomUUID())
+  expect(f.h.direct.workspaces.manager.get(id)?.checkpoint).toBe(before?.checkpoint)
+  expect(readFileSync(join(await f.h.chat.prepareWorkbench(afterLoss.id,owner),'notes.md'),'utf8')).toBe('original\n')
+  const restored=await f.h.chat.prepareWorkbench(id,owner)
+  expect(readFileSync(join(restored,'notes.md'),'utf8')).toBe('original\n')
+  expect(readFileSync(join(f.root,'displaced','notes.md'),'utf8')).toBe('parent advanced')
+  expect(readFileSync(join(copy,'notes.md'),'utf8')).toBe('dirty at fork')
+},40000)
+
+it('shares initial preparation between current-file retries without losing concurrent idempotence',async()=>{
+  const f=fixture(),{h,id,owner}=f,operation=randomUUID()
+  const m:ChatMessage={id:randomUUID(),conversationId:id,role:'user',runId:randomUUID(),text:'Fork before first edit',sequence:1,createdAt:Date.now()}
+  h.store.put('chat-message',m.id,m)
+  expect(h.direct.workspaces.manager.get(id)).toBeUndefined()
+  const fork=()=>h.chat.forkCheckpoint(id,owner,'m:'+m.id,operation)
+  const [a,b]=await Promise.all([fork(),fork()])
+  expect(a.id).toBe(b.id)
+  const parent=h.direct.workspaces.manager.get(id)!
+  expect(parent.checkpoint).toBe(parent.base)
+  expect(readFileSync(join(await h.chat.prepareWorkbench(a.id,owner),'notes.md'),'utf8')).toBe('original\n')
+},40000)
+
+it('rejects current files mid-turn but permits an explicit sealed fork without moving the recovery pointer',async()=>{
+  let release!:()=>void,edited=false
+  const pause=new Promise<void>(resolve=>{release=resolve})
+  const f=fixture(async r=>{
+    const result=await r.onTool!('file_patch',{path:'notes.md',revision:fileDigest('original\n'),
+      edits:[{oldText:'original',newText:'in progress'}]},randomUUID())
+    if(!result.success)throw Error('fixture edit not applied')
+    edited=true
+    await pause
+    return 'done'
+  })
+  const {h,id,owner}=f,{point,cwd}=await f.seed()
+  h.chat.setApprovalMode(owner,'full')
+  const initial=h.chat.checkpointWorkspaces.options(id,owner,point).snapshots[0]!
+  const {runId}=h.chat.send(id,owner,{text:'change notes',clientMessageId:randomUUID()})
+  const work=h.tick()
+  try{
+    await expect.poll(()=>edited,{timeout:15000}).toBe(true)
+    const before=h.direct.workspaces.manager.get(id)
+    expect(readFileSync(join(cwd,'notes.md'),'utf8')).toBe('in progress\n')
+    await expect(h.chat.forkCheckpoint(id,owner,point,randomUUID())).rejects.toMatchObject({code:'snapshot_busy'})
+    const copy=await h.chat.forkCheckpoint(id,owner,point,randomUUID(),pin(initial))
+    expect(readFileSync(join(await h.chat.prepareWorkbench(copy.id,owner),'notes.md'),'utf8')).toBe('original\n')
+    expect(h.direct.workspaces.manager.get(id)).toEqual(before)
+  }finally{release();await work}
+  await expect.poll(()=>h.store.db.prepare('SELECT state FROM jobs WHERE id=?').get('direct:'+runId)?.state,{timeout:15000}).toBe('done')
+},40000)
+
+it.each(['new request','source revoked'])('checks the current-file grant again after cloning when %s',async change=>{
+  const f=fixture(),{cwd,point}=await f.seed()
+  const {h,id,owner}=f,manager=h.direct.workspaces.manager,before=manager.get(id)
+  writeFileSync(join(cwd,'notes.md'),'pending')
+  const git=manager.gitFor(id),inherit=git.inherit
+  const copy=vi.spyOn(Object.getPrototypeOf(git) as typeof git,'inherit')
+    .mockImplementationOnce(async function(this:typeof git,from,seed){
+      const copied=await inherit.call(this,from,seed)
+      if(change==='source revoked')h.config.sources[0]!.enabled=false
+      else h.chat.send(id,owner,{text:'queue new work',clientMessageId:randomUUID()})
+      return copied
+    })
+  try{
+    await expect(h.chat.forkCheckpoint(id,owner,point,randomUUID())).rejects.toMatchObject({
+      code:change==='source revoked'?'project_source_unavailable':'snapshot_busy',
+    })
+  }finally{copy.mockRestore();h.config.sources[0]!.enabled=true}
+  expect(h.chat.checkpointWorkspaces.preview(id,owner,point).branchCount).toBe(0)
+  expect(manager.get(id)).toEqual(before)
+},40000)
+
+it('rejects a current-file fork before capture while a terminal or workspace job can write',async()=>{
+  const f=fixture(),{point}=await f.seed(),{h,id,owner}=f
+  const manager=h.direct.workspaces.manager,save=vi.spyOn(manager,'saveSnapshot')
+  const jobs=vi.spyOn(h.work,'workspaceBusy').mockReturnValueOnce(true)
+  const terminal=vi.spyOn(h.terminals,'list').mockReturnValueOnce({
+    enabled:true,directory:'fixture',selectedId:'term',
+    sessions:[{id:'term',number:1,label:undefined,shell:'sh',author:'user',exited:false,exitCode:undefined}],
+  })
+  try{
+    for(let attempt=0;attempt<2;attempt++)
+      await expect(h.chat.forkCheckpoint(id,owner,point,randomUUID())).rejects.toMatchObject({code:'snapshot_busy'})
+    expect(terminal).toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+  }finally{jobs.mockRestore();terminal.mockRestore();save.mockRestore()}
+},40000)
+
 it('rejects stale, hidden, cross-owner and revoked access and never moves the recovery pointer during a manual save',async()=>{
   const f=fixture()
   const {cwd,point}=await f.seed()
@@ -235,7 +357,7 @@ it('exposes only owner-authorized version selectors over HTTP and refuses a gues
   expect(readFileSync(join(await f.h.chat.prepareWorkbench(branch.id,f.owner),'other.md'),'utf8')).toBe('parent\n')
 },40000)
 
-it('keeps cleanup fenced through an in-flight clone, including directories first created after the reset request',async()=>{
+it.each(['sealed','current'])('keeps cleanup fenced through an in-flight %s clone, including directories first created after the reset request',async mode=>{
   const f=fixture(),{point}=await f.seed()
   const {h,id,owner}=f,api=h.chat.checkpointWorkspaces,manager=h.direct.workspaces.manager
   const version=api.options(id,owner,point).snapshots[0]!
@@ -250,7 +372,7 @@ it('keeps cleanup fenced through an in-flight clone, including directories first
       await gate
       return original.call(this,from,key)
     })
-  const request=h.chat.forkCheckpoint(id,owner,point,randomUUID(),pin(version))
+  const request=h.chat.forkCheckpoint(id,owner,point,randomUUID(),mode==='sealed'?pin(version):undefined)
   const cleanup=h.memory.cleanup
   try{
     const directory=await entering

@@ -640,8 +640,8 @@ export class DirectHarness {
     return ['direct_list','direct_read','direct_search','view_image','direct_edit','file_patch','file_change','workspace_shell',
       'workspace_terminal','latex_build','direct_deliver','apply_artifact'].includes(name) || name==='job_control' && !!args && typeof args==='object' && 'action' in args && ['integrate','recover','workspace'].includes(String(args.action))
   }
-  workspaceInUse(session:string){
-    return this.workspaceFenced(session) || this.preparing.has(session) ||
+  workspaceInUse(session:string,options?:{allowPreparation?:boolean}){
+    return this.workspaceFenced(session) || (!options?.allowPreparation && this.preparing.has(session)) ||
       [...this.active.values()].some(turn=>turn.conversationId===session)
   }
   workspaceFenced(session:string){return this.publishing.has(session) || !!this.workspaces.manager.get(session)?.publication}

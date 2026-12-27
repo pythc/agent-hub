@@ -142,11 +142,16 @@ export class CheckpointWorkspaces {
     return {branches,snapshots,canSave:true,...(!before && {snapshot:current?label(id,current):null}),
       ...(rows.length>40 && {before:page.at(-1)?.point})}
   }
-  private idle(id:string,owner:string){
-    const {c,record}=this.managed(id,owner)
-    if(record.publication || this.host.direct.workspaceInUse(id) || this.host.work.workspaceBusy(record.cwd) ||
+  private captureGuard(c:ChatConversation,generation:number,authorize:()=>void,signal:AbortSignal){
+    const {id,owner}=c
+    return ()=>{
+      signal.throwIfAborted()
+      authorize()
+      const {c:current,record}=this.managed(id,owner)
+      if(binding(current)!==binding(c) || current.sequence!==c.sequence || record.generation!==generation ||
+        record.publication || this.host.direct.workspaceInUse(id) || this.host.work.workspaceBusy(record.cwd) ||
         this.host.terminals.list(this.host.chat.terminalScope(id,owner)).sessions.some(session=>!session.exited))throw busy()
-    return c
+    }
   }
   async save(id:string,owner:string,operation:string,authorize:()=>void,signal:AbortSignal){
     authorize()
@@ -154,13 +159,7 @@ export class CheckpointWorkspaces {
     const {c,record}=this.managed(id,owner)
     const saved=this.saved(c,point)
     if(saved)return label(id,saved)
-    const guard=()=>{
-      signal.throwIfAborted()
-      authorize()
-      const current=this.idle(id,owner)
-      if(binding(current)!==binding(c) || current.sequence!==c.sequence ||
-        this.host.direct.workspaces.manager.get(id)?.generation!==record.generation)throw busy()
-    }
+    const guard=this.captureGuard(c,record.generation,authorize,signal)
     guard()
     const savedVersion=await this.host.memory.cleanup.duringWorkspaceCopy(id,
       ()=>this.host.direct.workspaces.manager.saveSnapshot(id,guard,signal)).catch(error=>{
@@ -175,6 +174,38 @@ export class CheckpointWorkspaces {
     const snapshot:Stored={conversationId:id,point,kind:'manual',binding:binding(c),version:savedVersion.id,at:Date.now()}
     this.host.store.put(recordKind,request,snapshot)
     return label(id,snapshot)
+  }
+  /** A default fork copies current files but is not a runtime recovery event.
+   * Share lazy preparation with retries, then require the same idle binding
+   * through capture, copy and publication, including after a dispatch replay. */
+  async inheritCurrent(id:string,owner:string,child:string,operation:string,authorize:()=>void,signal:AbortSignal){
+    signal.throwIfAborted()
+    authorize()
+    const before=this.grant(id,owner),manager=this.host.direct.workspaces.manager
+    if(this.host.direct.workspaceInUse(id,{allowPreparation:true}))throw busy()
+    // A recorded cwd can outlive a missing checkout. Reuse normal preparation
+    // so recovery restores the parent from its runtime version before capture.
+    await this.host.chat.prepareWorkbench(id,owner,signal)
+    const {c,record,git}=this.managed(id,owner)
+    if(c.sequence!==before.sequence || c.createdAt!==before.createdAt || c.sourceId!==before.sourceId ||
+      c.project!==before.project || c.actor!==before.actor || c.directSeed!==before.directSeed)throw busy()
+    const guard=this.captureGuard(c,record.generation,authorize,signal)
+    guard()
+    try{
+      const {id:seed}=await manager.saveSnapshot(id,guard,signal,'chat-fork/'+operation)
+      const target=manager.gitFor(child)
+      await git.sealed(seed)
+      guard()
+      await target.inherit(git,seed)
+      guard()
+      await target.checkedSeed(seed,signal)
+      guard()
+      return {seed,guard}
+    }catch(error){
+      if(error instanceof ChatError)throw error
+      guard()
+      throw new ChatError('snapshot_failed','The workspace could not be copied. Try again.')
+    }
   }
   private files(c:ChatConversation){
     const blocked=new Set(hostPrivateFiles())
