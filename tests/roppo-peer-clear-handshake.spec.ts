@@ -141,7 +141,9 @@ it('reports an interrupted handshake as unsent through the Direct approval gate 
   await expect(call).rejects.toBeInstanceOf(ToolNotExecutedError)
   expect(host.permissions.forChat(f.conversation)).toMatchObject([{ phase:'cancelled' }])
   await f.reopen()
-  expect(f.host.peers.receipts.list('sent', owner)).toMatchObject([{ state:'rejected', issue:'peer_offline' }])
+  expect(f.host.peers.receipts.list('sent', owner)).toMatchObject({
+    receipts:[{ state:'rejected', issue:'peer_offline' }], incomplete:0,
+  })
   expect(f.preview().canApply).toBe(true)
 })
 

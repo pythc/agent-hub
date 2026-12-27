@@ -27,6 +27,12 @@ const operations = [
 export const peerOperation = z.discriminatedUnion('action', operations)
 export type PeerAgentCommand = z.infer<typeof peerOperation>
 export type PeerWrite = Extract<PeerAgentCommand, { action: 'send' | 'stop' }>
+// The host, never the model, adds an operation ID and pins the selected
+// peer revision before asking for approval.
+const destination = { peerId: id, revision: z.string().min(1) }
+export const peerWriteIntent = z.discriminatedUnion('action', [
+  operations[2].extend(destination), operations[3].extend(destination),
+])
 export const peerCommand = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('invite'), name: peerLabel, scopes: peerScopes,

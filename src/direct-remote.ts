@@ -6,6 +6,7 @@ import { observeDirectAccess } from './direct-tool-results.ts'
 import type { ConnectorAccess } from './direct-mcp.ts'
 import type { ChatPermissions, ToolResult } from './chat-permissions.ts'
 import type { ChatRun } from './chat.ts'
+import { peerWriteIntent } from './roppo-peers/contract.ts'
 import type { PeerAgentCommand, PeerReceipt, PeerScopes, PeerSnapshot, PeerTranscript } from './roppo-peers/contract.ts'
 
 const peerId = z.string().uuid()
@@ -152,10 +153,11 @@ export class DirectRemote {
     const peer = this.current(request.peerId)
     if (request.action === 'receipt') {
       const prior = this.permissions.forChat(this.chatId).find(item => item.tool === remoteTool.name &&
-        item.args.peerId === peer.id && item.args.operationId === request.operationId && item.args.revision === peer.revision)
-      if (!prior || (prior.args.action !== 'send' && prior.args.action !== 'stop')) throw failure()
+        item.args?.peerId === peer.id && item.args.operationId === request.operationId && item.args.revision === peer.revision)
+      const intent = peerWriteIntent.safeParse(prior?.args)
+      if (!intent.success || !prior?.approved || prior.automatic || prior.remoteDispatch !== 'started') throw failure()
       const received = await this.request(peer, {action:'receipt', operationId:request.operationId}, signal)
-      if (!('state' in received) || !matches(received, prior.args.action, request.operationId, prior.args)) throw failure()
+      if (!('state' in received) || !matches(received, intent.data.action, request.operationId, intent.data)) throw failure()
       this.permissions.confirmRemoteEffect(this.owner, peer.revision, received)
       return reply(received, received.state !== 'unknown' && received.state !== 'rejected')
     }
@@ -183,17 +185,20 @@ export class DirectRemote {
       ...(request.action === 'send' ? { change:request.text } : { runId:request.runId }),
     }
     // An ambiguous write must be looked up, even if the assistant is now in a later turn.
-    const pending = this.permissions.forChat(this.chatId).find(item => item.tool === remoteTool.name &&
-      item.args.peerId === peer.id && item.args.conversation === target.id &&
-      (item.phase === 'uncertain' || item.phase === 'executing') && item.args.action === request.action &&
+    const open = this.permissions.forChat(this.chatId).filter(item => item.tool === remoteTool.name &&
+      (item.phase === 'uncertain' || item.phase === 'executing'))
+    if (open.some(item => !peerWriteIntent.safeParse(item.args).success))
+      throw new ToolNotExecutedError('An earlier remote action has incomplete records. Check the original operation on both devices before sending again.')
+    const pending = open.find(item =>
+      item.args.peerId === peer.id && item.args.conversation === target.id && item.args.action === request.action &&
       (request.action === 'send' ? item.args.text === request.text : item.args.runId === request.runId))
     if (pending) return reply({ state:pending.phase, operationId:pending.args.operationId,
       next:'Check the original operation with receipt. No new request was sent.' }, false)
 
     return effect(operation, facts, async approvalId => {
       const row = this.permissions.get(approvalId)
-      const operationId = row?.args.operationId
-      if (!row || row.automatic || !row.approved || row.actor.runId !== this.source ||
+      const operationId = row?.args?.operationId
+      if (!row || !operationId || row.automatic || !row.approved || row.actor?.runId !== this.source ||
           row.tool !== remoteTool.name || row.args.peerId !== peer.id || row.args.revision !== peer.revision ||
           row.args.conversation !== target.id || row.args.action !== request.action || row.phase !== 'executing' ||
           (request.action === 'send' ? row.args.text !== request.text : row.args.runId !== request.runId) ||

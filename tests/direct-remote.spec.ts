@@ -198,3 +198,24 @@ it('reconciles only the matching terminal receipt and leaves rejected effects fa
   expect(data(await f.call(command))).toEqual(receipt)
   expect(f.writes).toHaveLength(1)
 })
+
+it('blocks a fresh write when an earlier unresolved remote intent cannot be identified', async () => {
+  const f = fixture()
+  f.state.lose = true
+  const pending = f.call(f.send)
+  const proposal = await f.decision(true)
+  expect(await pending).toMatchObject({ permission:'uncertain' })
+  const saved = f.permissions.get(proposal.id)!
+  const lookup = { action:'receipt', peerId:f.peer.id, operationId:proposal.args.operationId }
+  for (const args of [undefined, null, { ...saved.args, text:undefined }, { ...saved.args, operationId:'missing' }]) {
+    f.store.put('chat-permission', proposal.id, { ...saved, args })
+    await expect(f.call(f.send)).rejects.toThrow('incomplete records')
+    await expect(f.call(lookup)).rejects.toThrow('unavailable')
+    expect(f.permissions.get(proposal.id)?.phase).toBe('uncertain')
+  }
+  expect(f.requests.filter(item => item.action === 'receipt')).toHaveLength(0)
+  expect(f.writes).toHaveLength(1)
+  f.store.put('chat-permission',proposal.id,saved)
+  expect(data(await f.call(lookup))).toMatchObject({state:'accepted'})
+  expect(f.writes).toHaveLength(1)
+})
