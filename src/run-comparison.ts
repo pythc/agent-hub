@@ -5,6 +5,7 @@ import { stableDigest } from './sources.ts'
 import type { Config } from './config.ts'
 import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
 import { requestJobStates } from './chat-work-center.ts'
+import { visibleDelivery } from './chat-delivery-links.ts'
 import { visibleRun } from './chat-calls.ts'
 import { ChatError } from './chat-errors.ts'
 import { sidebarPreviewText } from './chat-sidebar.ts'
@@ -113,23 +114,33 @@ function reviewsForPage(host: Runtime, turns: ChatRun[]) {
   const ids = JSON.stringify([...new Set(turns.map(run => run.conversationId))])
   const allowed = JSON.stringify([...runs.keys()])
   const fence = host.store.historyFence.current()
-  for (const kind of ['chat-message', 'chat-delivery'] as const) {
-    const predicate = kind === 'chat-delivery'
-      ? "json_extract(body,'$.published')=1 AND json_extract(body,'$.mime') IS NOT NULL"
-      : "json_type(body,'$.fileReview')='object'"
-    const items = host.store.db.prepare(`SELECT id,json_extract(body,'$.conversationId') AS conversation,
-      json_extract(body,'$.runId') AS run, json_extract(body,'$.fileReview.state') AS state
-      FROM records WHERE kind='${kind}' AND ${predicate}
-      AND json_extract(body,'$.conversationId') IN (SELECT value FROM json_each(?))
-      AND json_extract(body,'$.runId') IN (SELECT value FROM json_each(?))`).iterate(ids, allowed)
-    for (const row of items) {
-      const run = String(row.run), id = String(row.id)
-      const group = groups.get(run)
-      if (!group || runs.get(run)?.conversationId !== row.conversation ||
-        host.memory.cleanup.blocked(kind, id, fence.roots.size ? host.store.get(kind, id) : undefined)) continue
-      if (kind === 'chat-delivery') group.deliveries++
-      else if (row.state === 'approved' || row.state === 'denied' || row.state === 'pending')
-        group.reviews[row.state]++
+  // Only count files actually published on visible message cards. Internal
+  // Office preview bytes also have a delivery id, but were never sent in Chat.
+  const counted = new Set<string>()
+  const items = host.store.db.prepare(`SELECT id,json_extract(body,'$.conversationId') AS conversation,
+    json_extract(body,'$.runId') AS run,json_extract(body,'$.fileReview.state') AS state,
+    CASE WHEN json_extract(body,'$.role')='assistant' AND json_extract(body,'$.status')='complete'
+      AND json_type(body,'$.deliveries')='array' THEN json_extract(body,'$.deliveries') END AS files
+    FROM records WHERE kind='chat-message'
+    AND json_extract(body,'$.conversationId') IN (SELECT value FROM json_each(?))
+    AND json_extract(body,'$.runId') IN (SELECT value FROM json_each(?))
+    AND (json_type(body,'$.fileReview')='object' OR json_type(body,'$.deliveries')='array')
+    AND id NOT GLOB 'card-preview:*' AND id NOT GLOB 'worker:failure:*'
+    AND json_extract(body,'$.opening') IS NULL AND json_extract(body,'$.commentary') IS NULL`).iterate(ids, allowed)
+  for (const row of items) {
+    const run = String(row.run), id = String(row.id)
+    const group = groups.get(run)
+    const conversation = runs.get(run)?.conversationId
+    if (!group || !conversation || conversation !== row.conversation || host.memory.cleanup.blocked(
+      'chat-message', id, fence.roots.size ? host.store.get('chat-message', id) : undefined)) continue
+    if (row.state === 'approved' || row.state === 'denied' || row.state === 'pending')
+      group.reviews[row.state]++
+    if (typeof row.files !== 'string') continue
+    for (const file of JSON.parse(row.files) as NonNullable<ChatMessage['deliveries']>) {
+      if (typeof file?.id !== 'string' || counted.has(file.id)) continue
+      if (visibleDelivery(host, conversation, file.id)?.runId !== run) continue
+      counted.add(file.id)
+      group.deliveries++
     }
   }
   return groups

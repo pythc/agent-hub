@@ -143,9 +143,13 @@ it('preserves rejected and unconfirmed outcomes and leaves later work untouched'
   for (const state of ['approved','denied','pending','superseded']) {
     h.store.put('chat-message',state,{id:state,...actor,fileReview:{state,notice:'private'}})
   }
+  h.chat.officePreviewVersion(runId, 'internal.docx', Buffer.from('private'))
   for (const id of ['visible','hidden']) {
-    h.store.put('chat-delivery',id,{id,...actor,mime:'text/plain',published:id==='visible',excerpt:'private'})
+    h.store.put('chat-delivery',id,{id,...actor,mime:'text/plain',size:7,published:id==='visible',excerpt:'private'})
   }
+  for (const id of ['first','repeat']) h.store.put('chat-message',id,{
+    id,...actor,role:'assistant',status:'complete',deliveries:[{id:'visible'}, {id:'hidden'}],
+  })
   const row = () => h.chat.comparisons(owner,{}).rows[0]
   expect(row()).toMatchObject({approvals:2,waitingMs:130,state:'waiting',deliveries:1,reviews:{approved:1,denied:1,pending:1}})
   expect(JSON.stringify(row())).not.toContain('private')
@@ -153,6 +157,9 @@ it('preserves rejected and unconfirmed outcomes and leaves later work untouched'
   expect(row()!.waitingMs).toBeNull()
   h.store.put('chat-permission','q',{id:'q',actor,phase:'uncertain',automatic:true,createdAt:70})
   expect(row()).toMatchObject({approvals:3,state:'unknown'})
+  vi.spyOn(h.memory.cleanup,'blocked').mockImplementation((kind,id) =>
+    kind==='chat-message' && ['first','repeat'].includes(id))
+  expect(row()!.deliveries).toBe(0)
 })
 
 it('measures the model envelope, failed calls, retries and partial receipts independently', () => {
