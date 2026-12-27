@@ -19,7 +19,23 @@ export interface ComparisonRow {
   modelsIncomplete: boolean;
   toolCount: number;
   failedTools: number;
-  tools: { name: string; count: number; failed: number; measured: number; activeMs: number | null }[];
+  mixedTools?: number;
+  unknownTools?: number;
+  deniedTools?: number;
+  cancelledTools?: number;
+  tools: {
+    name: string;
+    count: number;
+    failed: number;
+    mixed?: number;
+    unknown?: number;
+    denied?: number;
+    cancelled?: number;
+    measured: number;
+    activeMs: number | null;
+  }[];
+  /** Current overall goal verdicts only. Missing means no readable current verdict. */
+  acceptance?: { passed: number; failed: number; other: number };
   truncated: boolean;
   elapsedMs: number | null;
   approvals: number;

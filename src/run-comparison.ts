@@ -9,7 +9,7 @@ import { visibleDelivery } from './chat-delivery-links.ts'
 import { visibleRun } from './chat-calls.ts'
 import { ChatError } from './chat-errors.ts'
 import { sidebarPreviewText } from './chat-sidebar.ts'
-import { inspectRunMetrics, durations } from './chat-insights.ts'
+import { acceptanceForRuns, inspectRunMetrics, durations } from './chat-insights.ts'
 import type { Runtime } from './runtime.ts'
 import type { ComparisonPage, ComparisonRow } from '../web/shared/run-comparison.ts'
 
@@ -205,8 +205,9 @@ export function comparisonPage(host: Runtime, conversations: ChatConversation[],
   const jobs = requestJobStates(host, [...new Set(runs.map(r => r.conversationId))], runs.map(r => r.id))
   const waits = waitsForPage(host, runs)
   const reviews = reviewsForPage(host, runs)
+  const acceptance = acceptanceForRuns(host, turns)
   const rows = turns.map(({ conversation: c, run, message }): ComparisonRow => {
-    const stats = inspectRunMetrics(host, c, run.id, 512)
+    const stats = inspectRunMetrics(host, c, run.id, 512, acceptance)
     const { tools, usage } = stats
     const wait = waits.get(run.id)
     const review = reviews.get(run.id)!
@@ -231,8 +232,13 @@ export function comparisonPage(host: Runtime, conversations: ChatConversation[],
       version: run.intake?.version, budgetMs: run.intake?.budgetMs,
       permission: run.directApprovalMode, question, conditions, models: modelNames,
       modelsIncomplete: !completeModels || models.some(m => !m.model),
-      tools: tools.groups.map(g => ({name: g.name, count: g.count, failed: g.failed, activeMs: g.activeMs, measured: g.measured ?? 0})),
-      toolCount: tools.count, failedTools: tools.failed, truncated: !completeModels || tools.groupsTruncated,
+      tools: tools.groups.map(g => ({
+        name: g.name, count: g.count, failed: g.failed, mixed: g.mixed, unknown: g.unknown,
+        denied: g.denied, cancelled: g.cancelled, activeMs: g.activeMs, measured: g.measured ?? 0,
+      })),
+      toolCount: tools.count, failedTools: tools.failed, mixedTools: tools.mixed, unknownTools: tools.unknown,
+      deniedTools: tools.denied, cancelledTools: tools.cancelled, truncated: !completeModels || tools.groupsTruncated,
+      ...(stats.acceptance && { acceptance: stats.acceptance }),
       elapsedMs: stats.elapsedMs, approvals: decisions.length, waitingMs: decisionTime(decisions), retries,
       ...review, tokens: {
         totalTokens: usage.totalTokens, inputTokens: usage.inputTokens,
