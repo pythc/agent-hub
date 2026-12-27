@@ -39,6 +39,7 @@ import {
 } from '../lumina/LuminaPrimitives.tsx'
 import {useSpotlight} from '../lumina/use-spotlight.ts'
 import * as api from '../../workspace-ui/src/live/api'
+import {useInterfacePreferences} from '../../workspace-ui/src/live/interfacePreferences'
 import '../lumina/lumina-kit.css'
 import {FlowCanvas, kindIcon, STEP_CATALOG, type CanvasTool, friendlyEdgeLabel, friendlyKindName, type Labels} from './FlowCanvas.tsx'
 import {CanvasAnnotationIcon, type WorkflowAnnotation} from './CanvasAnnotations.tsx'
@@ -110,8 +111,11 @@ function formatFlowError(cause: unknown, L: Labels): string {
   return base
 }
 
+const english: Labels = en => en
+const chinese: Labels = (_, zh) => zh
+
 export default function FlowsWorkspace({
-  L,
+  L: suppliedLabels,
   selected,
   onBuild,
   embedded = false,
@@ -125,6 +129,13 @@ export default function FlowsWorkspace({
   onSaved?: (id: string) => void
   onBuild: (description: string, contextFile?: File) => Promise<void>
 }) {
+  // The embedded canvas has its own document. Follow live workspace settings
+  // without replacing the editor (or recreating a user's unsaved workflow).
+  const {language} = useInterfacePreferences()
+  const L = embedded ? (language === 'en' ? english : chinese) : suppliedLabels
+  useEffect(() => {
+    if (embedded) document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN'
+  }, [embedded, language])
   const spotlight = useSpotlight()
 
   const [list, setList] = useState<FlowSummary[]>([])
@@ -702,7 +713,7 @@ export default function FlowsWorkspace({
           event.currentTarget.blur()
         }
       }} />
-  ) : <button type="button" className="wf-description" onClick={() => setInlineId(item.id)}>
+  ) : <button type="button" className="wf-description" title={item.description} onClick={() => setInlineId(item.id)}>
     {item.description || L('Add description', '添加描述')}
   </button>
   const metadataModal = (<GlassModal open={blankName !== null} title={L('Create blank workflow', '空白创建')} closeLabel={L('Close', '关闭')} width="md" onClose={() => { if (!busy) setBlankName(null) }}>
@@ -958,6 +969,7 @@ export default function FlowsWorkspace({
             {currentDoc && renamingId === currentDoc.id ? nameEditor(currentDoc) : (
               <div className="wf-studio-title-row">
                 <strong
+                  title={currentDoc?.name}
                   onDoubleClick={() => currentDoc && startRename(currentDoc)}
                 >
                   {currentDoc?.name ?? selected ?? 'Workflow'}
