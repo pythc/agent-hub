@@ -5,7 +5,10 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { markHostToolStart, ToolTimings, watchHostTiming } from '../src/backends/tool-timing.ts'
 import { callQuery, type StoredCall } from '../src/chat-calls.ts'
-import { verbKey } from '../src/chat-call-search.ts'
+import { patchMismatch } from '#roppo-harness'
+import { fileIssueForError } from '../src/direct-files.ts'
+import { ChatError } from '../src/chat-errors.ts'
+import { matchesCall, verbKey } from '../src/chat-call-search.ts'
 import { runInsights } from '../src/chat-insights.ts'
 import type { CallPage, CallRecord, CallTiming } from '../src/chat-insight-contract.ts'
 import { contextReading } from '../src/chat-team-context.ts'
@@ -46,6 +49,44 @@ function fixture() {
   const inspect = (id: string) => host.chat.inspectCalls(conversationId,'owner',{call:id}) as CallRecord
   return {host,conversationId,other,runId,add,inspect}
 }
+
+it('classifies only fixed host file failures without exposing excerpts, raw errors or hidden path status', async () => {
+  const {host,conversationId,runId,inspect,add} = fixture()
+  const text = 'private example text and /Users/private'
+  const hidden = new ChatError('workbench_file_missing', text)
+  expect(fileIssueForError(hidden)).toBe('unavailable')
+  expect(fileIssueForError(new ChatError('unrelated', text))).toBeUndefined()
+  expect(fileIssueForError(new Error('Binary file; choose a text file'))).toBe('binary')
+  expect(fileIssueForError(new Error('Binary file; choose a text file ' + text))).toBeUndefined()
+  expect(fileIssueForError(new Error('Offset is beyond the end of the file'))).toBe('offset')
+  expect(fileIssueForError(patchMismatch(text,'absent',0,'v1'))).toBe('no_match')
+  expect(fileIssueForError(patchMismatch(text,'private',0,'v1'))).toBe('several_matches')
+  expect(fileIssueForError(patchMismatch(text,'private',0,'v1','revision-conflict'))).toBe('revision')
+  expect(fileIssueForError(patchMismatch(text,'private',0,'v1','overlap'))).toBe('overlap')
+
+  const parent = host.activity.begin('direct','direct',{triggerId:runId})
+  let id = ''
+  const response = await host.activity.tool('direct_read',{triggerId:runId},async () => {
+    id = host.activity.currentToolId()!
+    host.activity.currentObservation()!.fileIssue = fileIssueForError(hidden)
+    return {success:false}
+  },parent)
+  host.activity.finish(parent,'completed')
+  expect(response).toEqual({success:false})
+  const detail = inspect(id)
+  expect(detail.call).toMatchObject({id, state:'failed', fileIssue:'unavailable'})
+  expect(JSON.stringify(detail)).not.toContain('private')
+  expect(host.store.get('execution-call',id)).not.toHaveProperty('fileIssue')
+  expect(host.chat.view(conversationId,'owner').calls.find(row => row.id===id)).not.toHaveProperty('fileIssue')
+  expect(matchesCall({term:'目录不可用'})(detail.call)).toBe(true)
+  expect(matchesCall({term:'private'})(detail.call)).toBe(false)
+  expect(host.chat.workSearch('owner',{view:'issues',q:'workspace access'}).items).toMatchObject([{callId:id,fileIssue:'unavailable'}])
+  for (const data of [
+    {fileIssue:'unavailable' as const}, {state:'failed' as const, fileIssue:'unavailable' as const, name:'direct_delegate'},
+    {state:'failed' as const, fileIssue:'unavailable' as const, permission:'denied' as const},
+    {state:'failed' as const, fileIssue:text as 'unavailable'}, {state:'failed' as const, fileIssue:'constructor' as 'unavailable'},
+  ]) expect(inspect(add(data)).call.fileIssue).toBeUndefined()
+})
 
 it('joins concurrent calls to the exact activation and host parent, including a duplicate provider id', async () => {
   const {host,runId,inspect} = fixture()

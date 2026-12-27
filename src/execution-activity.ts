@@ -26,6 +26,7 @@ type ObservedToolContent = {type:string;text?:string;imageUrl?:string}
 /** Transient host-only presentation facts for a single invocation. No inputs, outputs or provider errors. */
 export interface ToolObservation {
  readonly name: string
+ fileIssue?: import('./workspace-file-issues.ts').WorkspaceFileIssue
 }
 /** Execution metadata and explicit public status only; never copy prompts, arbitrary arguments, output or provider errors. */
 export class ExecutionActivity {

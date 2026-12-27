@@ -45,6 +45,7 @@ import { basename, extname, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { AssistantPatches, privateWorkspaceProposal, applyArtifactInput, directArtifactReader, reviewDirectProposal, type DirectFileProposal } from './direct-proposals.ts'
 import { anchoredPatch, ReadAnchors } from './read-anchors.ts'
+import { isWorkspaceFileTool } from './workspace-file-issues.ts'
 import { TeamEvidence, type TeamRead, HostedApprovalGate, TaskTeam, parseDelegation, scheduleDelegation, withDependencyProposals, InFlight, changeSchema, parseFileChange, fileChangeCommand, type JsonObject, applyTextReplacements, readReportText, ToolNotExecutedError } from '#roppo-harness'
 import type { Runtime } from './runtime.ts'
 import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
@@ -101,6 +102,7 @@ import {
   patchInput,
   editInput,
   fileBytes,
+  fileIssueForError,
   listPage,
   editFacts,
   localWorkspaceFileDefinitions,
@@ -3992,6 +3994,11 @@ export class DirectHarness {
       }
     } catch (error) {
       signal.throwIfAborted()
+      const observation = isWorkspaceFileTool(name) && this.host.activity.currentObservation()
+      if (observation && observation.name === name) {
+        const issue = fileIssueForError(error)
+        if (issue) observation.fileIssue = issue
+      }
       if (name === 'direct_delegate' && error instanceof ChatError && error.code === 'workbench_file_missing')
         return response(`${error.message} ${this.context(owner.assignmentId).run.delegationGrant?.scope==='files' || owner.agentId && !this.actors.get(owner.agentId)?.input.project ? delegateFilesHint : noInputsHint}`, false)
       return response(error instanceof ToolNotExecutedError && error.details ? rejectionDetails(name,error) :

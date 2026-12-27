@@ -1,4 +1,6 @@
-import { applyTextReplacements, planTextReplacements, patchMismatch, createPagedWorkspace, workspaceReadDefinitions, fileDefinition, pathSchema } from '#roppo-harness'
+import { ChatError } from './chat-errors.ts'
+import type { WorkspaceFileIssue } from './workspace-file-issues.ts'
+import { ToolNotExecutedError, applyTextReplacements, planTextReplacements, patchMismatch, createPagedWorkspace, workspaceReadDefinitions, fileDefinition, pathSchema } from '#roppo-harness'
 import { lstat, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -6,6 +8,31 @@ import { openWorkbenchFile, visibleWorkbenchPath, workbenchDirectory } from './c
 import { listInput as workspaceListInput, readInput as workspaceReadInput, searchInput as workspaceSearchInput } from '#roppo-harness'
 import { localFilePath } from './local-files.ts'
 import { isHostPrivateFile } from './private-files.ts'
+
+// Match host-owned errors only. Never persist the thrown value, a diagnostic
+// excerpt, a revision, an argument or a path as part of an error category.
+export function fileIssueForError(error: unknown): WorkspaceFileIssue | undefined {
+  if (error instanceof ChatError) return error.code === 'workbench_file_missing' ? 'unavailable' : undefined
+  if (error instanceof ToolNotExecutedError) {
+    const { reason, matchCount } = error.details ?? {}
+    if (reason === 'revision-conflict') return 'revision'
+    if (reason === 'overlap') return 'overlap'
+    if (reason === 'match-count' && matchCount === 0) return 'no_match'
+    if (reason === 'match-count' && typeof matchCount === 'number' && matchCount > 1) return 'several_matches'
+    return
+  }
+  if (!(error instanceof Error)) return
+  switch (error.message) {
+    case 'File is unavailable': return 'unavailable'
+    case 'File changed during the read':
+    case 'revision_conflict: Read the current version.': return 'revision'
+    case 'destination_exists: Select a new path or grant the existing file.': return 'existing'
+    case 'Binary file; use a file delivery or an appropriate reader':
+    case 'Binary file; choose a text file': return 'binary'
+    case 'File exceeds the size limit for this operation': return 'size'
+    case 'Offset is beyond the end of the file': return 'offset'
+  }
+}
 
 export const listInput = workspaceListInput
 export const readInput = workspaceReadInput.extend({ path:localFilePath })

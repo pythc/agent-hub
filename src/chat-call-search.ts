@@ -1,4 +1,5 @@
 import type { CallDetail } from './chat-insight-contract.ts'
+import { visibleFileIssue, workspaceFileIssues } from './workspace-file-issues.ts'
 import { callSubject } from './chat-insight-contract.ts'
 
 /** Search only the projection shown in the inspector. Never index command
@@ -28,7 +29,9 @@ export function matchesCall(search: CallSearch, display?: (row: CallDetail) => s
     if (search.windows && !search.windows.some(([from, to]) => call.startedAt >= from && call.startedAt < to)) return false
     if (!term || actors.has(actor) || (verbs.size && verbs.has(verbKey(call)))) return true
     const labels = display?.(call)
-    const fields = [call.id, call.runId, call.agentId, call.workerId, call.name, call.action, callSubject(call),
+    const issue = visibleFileIssue(call)
+    const problem = issue && workspaceFileIssues[issue]
+    const fields = [problem?.zh, problem?.en, call.id, call.runId, call.agentId, call.workerId, call.name, call.action, callSubject(call),
       ...(call.trace?.sites ?? []), ...(Array.isArray(labels) ? labels : [labels])]
     return fields.some(value => typeof value === 'string' && searchText(value).includes(term))
   }

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { visibleFileIssue } from './workspace-file-issues.ts'
 import { watchHostTiming } from './backends/tool-timing.ts'
 import type { ChatConversation, ChatRun } from './chat.ts'
 import { ChatError } from './chat-errors.ts'
@@ -49,7 +50,7 @@ export const callQuery = z.union([
   z.object({run: key.optional(), ...selection}).strict().refine(validPage).refine(page => !page.related || !!page.run),
 ])
 export type CallQuery = z.output<typeof callQuery>
-export type StoredCall = ExecutionCall & {conversationId: string; runId: string; toolTiming?: CallTiming}
+export type StoredCall = ExecutionCall & {conversationId: string; runId: string; toolTiming?: CallTiming; fileIssue?: CallDetail['fileIssue']}
 const missing = () => new ChatError('call_missing', 'Tool call unavailable.', 404)
 const validTime = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000_000
@@ -139,11 +140,13 @@ export function measuredEnd(call: StoredCall) {
 function project(call: StoredCall, parentId?: string): CallDetail {
   const {id, runId, kind, name, action, agentId, workerId, backend, model, state,
     startedAt, permission, receipt, trace, webBatch} = call
+  const fileIssue = visibleFileIssue(call)
   const target = ['worker_manage', 'tool_describe', 'connector_tool_search'].includes(name) ? call.target : undefined
   return {
     id, runId, kind, name, action, target, agentId, workerId, backend, model, state,
     startedAt, endedAt: measuredEnd(call), parentId, permission,
     ...(reportedOnly(call) && {reported: true}),
+    ...(fileIssue && {fileIssue}),
     ...(trace && {trace: {kind: trace.kind, label: trace.label, sites: trace.sites}}),
     ...(receipt && {receipt: receipt.kind === 'shell' ? {kind: receipt.kind, jobId: receipt.jobId} :
       {kind: receipt.kind, count: receipt.count}}),

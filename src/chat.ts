@@ -42,6 +42,7 @@ import type {ModelOutput,ModelRequest} from './model.ts'
 import type {ContextCompaction} from './usage-contract.ts'
 import {measureChatInput,type ChatInputSize} from './chat-input.ts'
 import {toolTrace} from './tool-trace.ts'
+import {visibleFileIssue} from './workspace-file-issues.ts'
 import type {ExecutionCall,ExecutionContext} from './execution-activity.ts'
 import {bodyDigest,stableDigest} from './sources.ts'
 import {partialReply} from './partial-reply.ts'
@@ -358,7 +359,10 @@ export class ChatSessions {
     const checkpointAt=call.kind==='tool'&&call.endedAt ? previous?.checkpointAt??checkpointNow() : undefined
     const timelineAt=previous?.timelineAt??(previous||call.endedAt ? call.startedAt : checkpointNow())
     const compaction=previous?.compaction==='running' && call.state!=='running' ? undefined : previous?.compaction
-    const saved={...call,checkpointAt,timelineAt,compaction,usageRevision:previous?.usageRevision,conversationId:previous?.conversationId??run.conversationId,runId:previous?.runId??run.id}
+    const observation=this.host.activity.observationFor(call.id)
+    const fileIssue=observation?.fileIssue && observation.name===call.name
+      ? visibleFileIssue({...call,fileIssue:observation.fileIssue}) : undefined
+    const saved={...call,...(fileIssue&&{fileIssue}),checkpointAt,timelineAt,compaction,usageRevision:previous?.usageRevision,conversationId:previous?.conversationId??run.conversationId,runId:previous?.runId??run.id}
     this.host.store.put('chat-call',call.id,saved);this.changed(saved.conversationId)
     if(!previous && call.kind==='tool' && call.state==='running')captureToolTiming(this.host,saved)
   }
@@ -3466,8 +3470,9 @@ export class ChatSessions {
       : this.host.store.db.prepare("SELECT body FROM records WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=? ORDER BY json_extract(body,'$.startedAt') DESC,rowid DESC LIMIT 200").all(id).reverse()
     const storedCalls=callRows.map(r=>{
       // Per-call phase timings are loaded on demand, not on every chat update.
-      const call=JSON.parse(String(r.body)) as ChatCall & {toolTiming?:unknown}
+      const call=JSON.parse(String(r.body)) as ChatCall & {toolTiming?:unknown;fileIssue?:unknown}
       delete call.toolTiming
+      delete call.fileIssue
       return {call,position:Number(r.position)}
     })
     if(c.executionMode==='direct')restoreWebActivities(this.host,storedCalls)

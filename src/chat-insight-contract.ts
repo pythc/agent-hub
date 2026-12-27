@@ -15,6 +15,7 @@ export interface CallDetail {
   action?: string
   target?: string
   permission?: 'pending' | 'denied' | 'uncertain' | 'cancelled'
+  fileIssue?: import('./workspace-file-issues.ts').WorkspaceFileIssue
   receipt?: {kind: 'files' | 'bytes' | 'matches'; count: number} | {kind: 'shell'; jobId: string}
   trace?: {kind: string; label?: string; sites?: string[]}
   reported?: true

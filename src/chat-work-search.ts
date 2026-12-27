@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { backendIssueSchema, type BackendIssue } from './backends/plugin-contract.ts'
+import { visibleFileIssue, workspaceFileIssues } from './workspace-file-issues.ts'
 import { searchText } from './chat-call-search.ts'
 import { visibleCallReader, visibleRun, type StoredCall } from './chat-calls.ts'
 import { commitsForCall } from './chat-commit-evidence.ts'
@@ -178,12 +179,14 @@ function callHit(host:Runtime,scope:Scope,call:StoredCall,view:WorkSearchView,ma
     (call.trace?.kind === 'search' && (name === 'workspace_shell' || name === 'workspace_terminal')))
   if (view === 'files' && !file) return
   const display = Object.hasOwn(toolLabels,name) ? toolLabels[name] : undefined
-  if (!match('工具调用 tool',name,action,display,shown,outcome,labels[outcome],
+  const fileIssue = visibleFileIssue(call)
+  const problem = fileIssue && workspaceFileIssues[fileIssue]
+  if (!match('工具调用 tool',name,action,display,shown,outcome,labels[outcome],problem?.zh,problem?.en,
       file ? (call.trace?.kind === 'read' ? '读取文件 read file' : '文件 file') : undefined)) {
     if (!/^[a-f0-9]{7,64}$/.test(q) || (name !== 'github_git' && name !== 'draft_pr_publish') ||
         !commitsForCall(host,conversationId,runId,callId).some(commit => commit.sha.startsWith(q))) return
   }
-  return {...source,kind:'call',name,outcome,...(action && {action}),...(shown && {subject:shown})}
+  return {...source,kind:'call',name,outcome,...(fileIssue && {fileIssue}),...(action && {action}),...(shown && {subject:shown})}
 }
 
 // Keep the potentially large patch bodies in SQLite. Fetch a full record only

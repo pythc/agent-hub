@@ -1,5 +1,6 @@
 import { Check, ChevronRight, CircleAlert, Clock3, File, UserRound } from 'lucide-react';
 import type { CallDetail, CallRecord, CallTiming, RemoteApproval } from '../live/call-details';
+import { visibleFileIssue, workspaceFileIssues } from '../../../../src/workspace-file-issues';
 import { callSubject } from '../live/call-history';
 import { toolActionTitle } from '../live/call-labels';
 import { callDuration, callPhases, durationText, needsAttention, outcome, outcomeLabels, type Outcome } from '../live/call-summary';
@@ -27,7 +28,7 @@ const notes: Partial<Record<Outcome, string>> = {
   denied: '此操作未获授权。',
   interrupted: '调用中断，未记录可靠的结束时间。',
   cancelled: '审批已取消。',
-  failed: '调用失败。记录中没有可显示的错误详情。',
+  failed: '调用失败。未记录更多错误详情。',
 };
 
 const remoteState = { pending:'待审批', approved:'已同意', denied:'已拒绝', closed:'已关闭' };
@@ -35,11 +36,13 @@ const receiptState = { accepted:'远端已接收', stopped:'已处理停止请�
 
 function Result({ call, approval }: { call: CallDetail; approval?: RemoteApproval }) {
   const t = useUiText();
+  const { language } = useInterfacePreferences();
+  const issue = visibleFileIssue(call);
   const { nativeBatch, receipt } = call;
   const verified = approval?.receipt && approval.receipt !== 'unknown';
   const note = call.permission === 'uncertain' && verified ? '调用结束时没有拿到回执，后续已核实。'
     : call.permission === 'pending' && approval && approval.state !== 'pending' ? '此调用已提交审批，处理结果见审批记录。'
-    : notes[outcome(call)];
+    : issue ? workspaceFileIssues[issue][language] : notes[outcome(call)];
   const units = { files: ['1 个文件', '{n} 个文件'], bytes: ['1 字节', '{n} 字节'], matches: ['1 项匹配', '{n} 项匹配'] };
   return <>
     {note && <p className="rp-call-note">{t(note)}</p>}

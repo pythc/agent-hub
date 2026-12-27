@@ -52,6 +52,7 @@ def inspect(app, width, lang):
         rows.first.press('Enter')
         detail = review(page, 'calls').locator('.rp-call-detail')
         expect(detail).to_contain_text('missing.md')
+        expect(detail).to_contain_text('文件或目录不可用' if lang == 'zh' else 'File or directory unavailable')
         assert page.url == original
         app.frame(page, 'search-call')
         page.keyboard.press('Escape')
@@ -60,6 +61,9 @@ def inspect(app, width, lang):
         expect(keyword).to_have_value('missing.md')
         expect(rows.first).to_be_focused()
         assert len(requests) == 3
+        with page.expect_response('**/work-search'):
+            keyword.fill('目录不可用' if lang == 'zh' else 'directory unavailable')
+        expect(rows.first).to_contain_text('missing.md')
         keyword.fill('notes.md')
         expect(view.locator('[data-kind=patch]')).to_have_count(2)
         expect(view.locator('[data-kind=delivery]')).to_have_count(3)

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { AlertCircle, ArrowUpRight, Bot, ChevronRight, FileCheck2, FileDiff, ListTree, Paperclip, RefreshCw, Search, X } from 'lucide-react';
+import { workspaceFileIssues } from '../../../../src/workspace-file-issues';
 import { workSearchIssues, type WorkSearchHit, type WorkSearchView } from '../../../shared/work-search';
 import { toolActionTitle } from '../live/call-labels';
 import { outcomeLabels } from '../live/call-summary';
@@ -31,6 +32,7 @@ function RecordRow({ hit, open }: { hit: WorkSearchHit; open: () => void }) {
   const leaves = hit.kind === 'patch' || hit.kind === 'upload';
   const status = 'outcome' in hit ? hit.outcome : undefined;
   const issue = hit.kind === 'model' && hit.issue;
+  const fileIssue = hit.kind === 'call' && hit.fileIssue && workspaceFileIssues[hit.fileIssue]?.[language];
   const subject = issue ? workSearchIssues[issue.code]?.[language] || issue.code
     : hit.kind === 'call' ? hit.subject || hit.name
     : hit.kind === 'patch' ? hit.path : hit.kind === 'run' ? t('本轮结果') : hit.name;
@@ -54,6 +56,7 @@ function RecordRow({ hit, open }: { hit: WorkSearchHit; open: () => void }) {
         {detail && <bdi className="record-extra" title={detail}>{detail}</bdi>}
         <bdi title={hit.conversation}>{hit.conversation || t('未命名会话')}</bdi>
       </span>
+      {fileIssue && <span className="record-cause" title={fileIssue}>{fileIssue}</span>}
     </span>
     <time className="record-when" title={date.toLocaleString(locale, { hourCycle: 'h23' })}>
       <span className={date.toDateString() === now.toDateString() ? 'record-today' : ''}>{stamp}</span> {time}

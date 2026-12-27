@@ -37,7 +37,7 @@ export const traceText: Record<string, string> = {
   '结果未确认。请先核对实际改动，避免重复执行。': 'Outcome unknown. Check for changes before running this operation again.',
   '正在等待用户审批。': 'Waiting for approval.', '此操作未获授权。': 'The operation was not approved.',
   '调用中断，未记录可靠的结束时间。': 'The call was interrupted. Its end time is unknown.',
-  '审批已取消。': 'Approval was cancelled.', '调用失败。记录中没有可显示的错误详情。': 'This call failed. No error details are available.',
+  '审批已取消。': 'Approval was cancelled.', '调用失败。未记录更多错误详情。': 'This call failed. No further error details were recorded.',
   '仅收到执行回执，无法确定实际耗时。': 'Only a receipt is available. Duration is unknown.',
   批量任务: 'Batch items', 跳过: 'Skipped', 回执: 'Receipt', 命令任务: 'Shell job',
   '1 个文件': '1 file', '{n} 个文件': '{n} files', '1 字节': '1 byte', '{n} 字节': '{n} bytes',
