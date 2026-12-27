@@ -111,6 +111,11 @@ export const configSchema = z.object({
   sourcePlugins:sourcePluginsSchema,
   viewPlugins:viewPluginsSchema,
   toolConnections:toolConnectionsSchema,
+  // Dormant operator-reviewed manifests. Never implicitly grant these to Direct or Workers.
+  mcpCatalog:toolConnectionsSchema.unwrap().refine(entries => Object.values(entries).every(c =>
+    (c.transport.kind==='stdio' || c.transport.kind==='http') &&
+    c.allowedTools.length<=150 && c.allowedTools.every(name=>name.length<=200)),
+    'Catalog entries need a standalone stdio or HTTP transport and at most 150 named tools').optional(),
   sshTargets:z.record(z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),sshTargetAddress.extend({
     ...deviceProfile.partial().shape,
     owner:z.string().min(1).max(256),
@@ -184,7 +189,7 @@ export function loadConfig(path: string): Config {
   for(const plugin of config.backendPlugins)plugin.directory=resolve(base,plugin.directory)
   for(const backend of Object.values(config.backends))if(backend.kind==='plugin'){backend.readPaths=backend.readPaths.map(p=>resolve(base,p));backend.writePaths=backend.writePaths.map(p=>resolve(base,p))}
   for(const plugin of config.sourcePlugins){if('module'in plugin)plugin.module=resolve(base,plugin.module);else{plugin.directory=resolve(base,plugin.directory);plugin.readPaths=plugin.readPaths.map(path=>resolve(base,path))}}
-  for(const connection of Object.values(config.toolConnections))if(connection.transport.kind==='stdio'&&connection.transport.cwd)connection.transport.cwd=resolve(base,connection.transport.cwd)
+  for(const connection of [...Object.values(config.toolConnections),...Object.values(config.mcpCatalog??{})])if(connection.transport.kind==='stdio'&&connection.transport.cwd)connection.transport.cwd=resolve(base,connection.transport.cwd)
   const ids = new Set<string>()
   for (const source of config.sources) {
     if (ids.has(source.id)) throw new Error('Duplicate source id: ' + source.id)

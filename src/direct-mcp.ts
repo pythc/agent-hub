@@ -10,6 +10,7 @@ import {
   type ScopedMcp,
   type ToolContext,
 } from '#roppo-harness'
+import { catalogPrefix } from './direct-mcp-catalog.ts'
 import type { Runtime } from './runtime.ts'
 import type { AppToolGrant } from './office-mcp.ts'
 import { hfConnection } from './huggingface-mcp.ts'
@@ -123,6 +124,11 @@ export class DirectMcp {
   }
   private configuration(id: string) {
     this.lifetime.throwIfAborted()
+    if (id.startsWith(catalogPrefix)) {
+      const entry=this.host.direct.catalogConnection(this.root,id)
+      if(!entry) throw new ToolNotExecutedError('Catalog grant expired')
+      return entry
+    }
     const grant = this.personalGrant(id)
     const config = grant
       ? { ...grant.config, grantId: grant.id }

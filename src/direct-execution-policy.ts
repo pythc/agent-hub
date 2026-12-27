@@ -33,8 +33,9 @@ export function restrictedTool(name:string,limits?:readonly Restriction[]) {
   // An interactive terminal can have an existing shell with different grants.
   if (name==='workspace_terminal' || name==='roppo_remote') return true
   if (name==='desktop_control') return true
+  if (name==='mcp_manage' && (limits.includes('no_install') || limits.includes('workspace_writes'))) return true
   if (limits.includes('offline') || limits.includes('no_external_delivery')) {
-    return ['browser_control','web_search','web_read','connector_tool_call','connector_tool_search',
+    return ['mcp_search','mcp_manage','browser_control','web_search','web_read','connector_tool_call','connector_tool_search',
       'team_memory','github__issue_get','direct_connector_read','roppo_manage'].includes(name)
   }
   return false

@@ -29,6 +29,8 @@ import { projectTeamForTurn, projectTeamGrant, projectTeamTool, useProjectTeam, 
 import { sshWorkspaceConnection, sshWorkspaceTarget } from './ssh-workspaces.ts'
 import { deviceFacts } from './device-settings.ts'
 import { environmentRevision } from './connector-transport.ts'
+import { catalogPrefix, catalogTools, DirectMcpCatalog } from './direct-mcp-catalog.ts'
+import { DirectMcp } from './direct-mcp.ts'
 import { DirectConnectors, readAssigned, readWithAssistantArguments, scopedWebTool } from './direct-connectors.ts'
 import { hfConnection, hfReadGuidance } from './huggingface-mcp.ts'
 import { isPersonalMcp } from './connected-apps/visibility.ts'
@@ -43,7 +45,7 @@ import { basename, extname, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { AssistantPatches, privateWorkspaceProposal, applyArtifactInput, directArtifactReader, reviewDirectProposal, type DirectFileProposal } from './direct-proposals.ts'
 import { anchoredPatch, ReadAnchors } from './read-anchors.ts'
-import { HostedApprovalGate, TaskTeam, parseDelegation, scheduleDelegation, withDependencyProposals, InFlight, changeSchema, parseFileChange, fileChangeCommand, type JsonObject, applyTextReplacements, readReportText, ToolNotExecutedError } from '#roppo-harness'
+import { TeamEvidence, type TeamRead, HostedApprovalGate, TaskTeam, parseDelegation, scheduleDelegation, withDependencyProposals, InFlight, changeSchema, parseFileChange, fileChangeCommand, type JsonObject, applyTextReplacements, readReportText, ToolNotExecutedError } from '#roppo-harness'
 import type { Runtime } from './runtime.ts'
 import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
 import type { ModelRequest, ModelResult, ToolSpec } from './model.ts'
@@ -306,6 +308,7 @@ type ChildInput = {
   adaptive?: true
   connectorReads?: PinnedRead[]
   implicitWeb?: true
+  pinnedConnectorsOnly?: true
   browser?: true
   afterReports?: 'paged'
   upstream?: { taskId: string; report: string; revision?: string; reportCharacters?: number; delivery?:ReturnType<typeof delivery> }[]
@@ -407,6 +410,7 @@ type Active = {
   peers: PeerTeam
   peerWakes: Set<string>
   team: TaskTeam
+  evidence: TeamEvidence
   assignments: Map<string, ReturnType<typeof assignmentSource>>
   decisions: ParentDecisions
   commands: Map<string, CommandOutputMode | undefined>
@@ -455,6 +459,8 @@ const replyJob = (id: string, index = 0) => index ? ticket(id) + ':reply:' + ind
 
 export class DirectHarness {
   private active = new Map<string, Active>()
+  private readonly catalog: DirectMcpCatalog
+  private readonly childMcp = new Map<string,DirectMcp>()
   private childMounts = new Map<string, {owner:WorkOwner; mount:{cwd:string}; sandbox:WorkOwner['sandbox']; commands:boolean;localFileAccess:boolean}>()
   readonly peers: DirectPeers
   private readonly peerInboxes=new Map<string,PeerInbox>()
@@ -474,7 +480,8 @@ export class DirectHarness {
     private host: Runtime,
     private infer: (request: ModelRequest) => Promise<ModelResult>,
     private readonly connectorReceipts: ReturnType<typeof connectorJournal>,
-  ) { this.peers=new DirectPeers(host.store,id=>host.chat.assistantTimelineChanged(id))
+  ) { this.catalog=new DirectMcpCatalog(host)
+    this.peers=new DirectPeers(host.store,id=>host.chat.assistantTimelineChanged(id))
     this.systemAccess=new MacPermissions(()=>host.desktop.runtime,id=>host.chat.harnessCardsChanged(id))
     this.sessions=new DirectAssistantSessions(host.store)
     this.objectives=new DirectObjectives(host.store)
@@ -749,13 +756,66 @@ export class DirectHarness {
     const limit=owner.agentId && this.actors.get(owner.agentId)?.input.toolLimit
     return (!limit || limit.includes(name)) && (!run.startPlan || planReads.has(name)) && (!live || live.some(tool=>currentToolName(tool)===name)) && (!granted || granted.some(tool=>currentToolName(tool)===name))
   }
+  private catalogContext(owner:WorkOwner) {
+    if (!this.host.config.mcpCatalog || !Object.keys(this.host.config.mcpCatalog).length || !this.host.config.work.network ||
+        !this.toolAllowed(owner,'connector_tool_call') ||
+        owner.agentId && this.actors.get(owner.agentId)?.input.pinnedConnectorsOnly) return
+    const {run,conversation:chat}=this.context(owner.assignmentId)
+    const active=this.active.get(run.id)
+    if(!run.localUi || run.startPlan || run.roppoDelivery || !active?.connectors) return
+    const item=owner.agentId ? this.host.store.get<WorkItem>('work',owner.agentId) : undefined
+    if(owner.agentId && !item)return
+    return {chat,run:run.id,team:active.template?.id,teamRevision:active.template && stableDigest(active.template),
+      assistant:item && assistantIdentity(item)}
+  }
+  catalogConnection(owner:WorkOwner,id:string) {
+    if(!id.startsWith(catalogPrefix))return
+    const ctx=this.catalogContext(owner)
+    if(ctx) return this.catalog.access(ctx,id.slice(catalogPrefix.length))
+  }
+  // Capture only host-declared, delegable reads under a live shared grant.
+  // Fixed/pinned requests are executed by the parent client on the child's behalf.
+  teamReadBinding(owner:WorkOwner,connection:string,tool:string,parentClient=false) {
+    if(!connection.startsWith(catalogPrefix))return
+    const active=this.active.get(owner.assignmentId)
+    if(!active?.owner || owner.agentId && !active.team.owns(owner.assignmentId,owner.agentId))return
+    const context=this.catalogContext(parentClient ? active.owner : owner)
+    if(context)return this.catalog.sharedBinding(context,connection.slice(catalogPrefix.length),tool)
+  }
+  recordTeamRead(owner:WorkOwner,input:{connection:string;tool:string;arguments:unknown},binding:string,text:string) {
+    const active=this.active.get(owner.assignmentId)
+    const actor=owner.agentId ? this.actors.get(owner.agentId) : undefined
+    if(!active || (owner.agentId && !actor))return
+    active.evidence.record({
+      source:owner.agentId ?? owner.assignmentId, connection:input.connection, tool:input.tool, binding,
+      request:stableDigest(input.arguments), text, parentOnly:actor?.input.pinnedConnectorsOnly,
+    })
+  }
+  private visibleRead(owner:WorkOwner,row:Readonly<TeamRead>) {
+    const active=this.active.get(owner.assignmentId)
+    if(!active || row.source===(owner.agentId ?? owner.assignmentId) || (owner.agentId && row.parentOnly))return false
+    if(row.source!==owner.assignmentId){
+      const job=this.host.store.get<WorkItem>('work',row.source)
+      if(!job || job.assignmentId!==owner.assignmentId || job.agentId || job.userStopped ||
+        !['running','completed'].includes(job.state) || this.host.memory.cleanup.blocked('work',job.id,job))return false
+    }
+    return row.binding===this.teamReadBinding(owner,row.connection,row.tool)
+  }
+  private catalogSpecs(owner:WorkOwner) {
+    if(!this.catalogContext(owner) || !this.toolAllowed(owner,'connector_tool_search'))return []
+    return catalogTools.filter(tool=>this.toolAllowed(owner,tool.name))
+  }
   connections(owner: WorkOwner) {
-    if (owner.agentId || !this.valid(owner)) return []
+    if (!this.valid(owner)) return []
+    const context=this.catalogContext(owner)
+    const dynamic=context ? this.catalog.connections(context) : []
+    if(owner.agentId)return dynamic
     const { run } = this.context(owner.assignmentId)
     const granted = run.router?.options?.toolConnections ?? []
     const connectors = this.active.get(owner.assignmentId)?.connectors
     const devices = connectors?.apps.remoteDevices() ?? []
     return [
+      ...dynamic,
       ...granted.filter(id => directConnectionEnabled(this.host.config, id)),
       ...(run.startPlan ? [] : connectors?.mcp.personalConnections() ?? []),
       ...(owner.network === false || run.startPlan ? [] : devices.flatMap(device => device.workspace ? [device.workspace] : [])),
@@ -1590,6 +1650,60 @@ export class DirectHarness {
     const reports=await active.team.waitGroups(parent,[pending],signal,undefined,()=>active.decisions.pending(parent).length>0)
     active.team.observed(parent,reports.filter(report=>this.peerOnlyReceipt(active,String(report.taskId))))
   }
+  private runUpdates(owner:WorkOwner,signal:AbortSignal){
+    const announced=new Set<string>()
+    let evidenceCursor=0
+    const runId=owner.assignmentId
+    const parent=owner.agentId??runId
+    const active=this.active.get(runId)!
+    return async()=>{
+      const pending=active.team.pending(parent)
+      // A status update is a one-shot preview, not a receipt. Keep the durable
+      // completion pending for recovery and the normal join/wake path.
+      const reports:{id:string;report:string}[]=[]
+      let remaining=1600
+      if(pending.length && this.toolAllowed(owner,'resource_read')){
+        for(const id of pending){
+          if(announced.has(id) || this.peerOnlyReceipt(active,id))continue
+          const job=this.host.store.get<WorkItem>('work',id)
+          if(!job || job.assignmentId!==runId || job.agentId!==owner.agentId || job.state!=='completed' ||
+            job.userStopped || !isAssistantResult(job.result) || job.result.partialRecovery ||
+            this.host.memory.cleanup.blocked('work',id,job))continue
+          const report=savedWorkReport(job)
+          if(!report)continue
+          try{await this.authorizeAssistantOutput(owner,job)}catch{signal.throwIfAborted();continue}
+          const live=this.host.store.get<WorkItem>('work',id)
+          if(!live || live.state!=='completed' || live.userStopped || this.host.memory.cleanup.blocked('work',id,live) ||
+             savedWorkReport(live)!==report || active.team.wasObserved(parent,id) || !this.toolAllowed(owner,'resource_read'))continue
+          const head=readReportText(report,0,320)
+          const entry={id,source:active.assignments.get(id),report:head.text,
+            ...(head.nextOffset===null ? {reportComplete:true} : {resource:'job/'+id+'/report'}),
+            ...(job.result.attention && {attention:job.result.attention})}
+          const bytes=Buffer.byteLength(JSON.stringify(entry))
+          if(bytes>remaining)continue
+          reports.push(entry)
+          remaining-=bytes
+          if(reports.length===4)break
+        }
+      }
+      const evidence=active.evidence.preview(evidenceCursor,row=>
+        !owner.agentId && pending.includes(row.source) && !announced.has(row.source) &&
+        !reports.some(r=>r.id===row.source && r.report.includes(row.text)) && this.visibleRead(owner,row),remaining)
+      if(!reports.length && !evidence.items.length)return
+      this.assert(owner,signal)
+      return {
+        text:JSON.stringify({runtimeStatus:{
+          origin:'host',taskChanged:false,permissionsChanged:false,
+          ...(reports.length && {completed:{verified:false,reports}}),
+          ...(evidence.items.length && {untrustedReads:evidence.items}),
+        }}),
+        ack:()=>{
+          evidenceCursor=Math.max(evidenceCursor,evidence.cursor)
+          for(const report of reports)announced.add(report.id)
+        },
+      }
+    }
+  }
   private async collectAssistants(owner: WorkOwner, batches: string[][], signal: AbortSignal, active: Active, wake = true) {
     const parent=owner.agentId ?? owner.assignmentId
     const reports = await active.team.waitGroups(parent, batches, signal,
@@ -1601,7 +1715,15 @@ export class DirectHarness {
       const job = this.host.work.read(owner, String(report.taskId))
       await this.authorizeAssistantOutput(owner, job)
       const receipt=this.receipt(owner,job,undefined,0,1200,wake)
-      if (!wake) return receipt
+      if (!wake) {
+        if (!this.catalogContext(owner)) return receipt
+        // Only enrich complete, small reports. Retain raw output, offsets and
+        // the original handoff for explicit rereads and structured changes.
+        if (job.state==='completed' && isAssistantResult(receipt.result) && !receipt.result.partialRecovery &&
+            receipt.result.report===savedWorkReport(this.host.work.agentItem(owner,job.id)))
+          return {...receipt,source:active.assignments.get(job.id),result:{...receipt.result,reportComplete:true}}
+        return receipt
+      }
       return {source:active.assignments.get(job.id),...wakeReceipt(receipt)}
     })))
     this.assert(owner, signal)
@@ -2225,7 +2347,11 @@ export class DirectHarness {
       if (task.template && (!entry || 'removedAt' in entry && entry.removedAt))
         throw Error('unknown_template: Omit template for the default assistant, or use an installed ID from assistantTemplates.')
       const template = entry ? await this.role(conversation,task.template!,entry) : undefined
-      const toolLimit = intersectTools(intersectTools(actor && [...actor.tools, ...(actor.reads.length ? [readAssigned.name] : [])],template?.tools),task.tools)
+      // Responses can spell the public tool name with its namespace. Normalize the
+      // request before intersecting it with the actual parent and role permissions.
+      const requestedTools=task.tools?.map(name=>/^roppo\.(mcp_search|mcp_manage|connector_tool_search|connector_tool_call|direct_connector_read)$/.test(name)
+        ? name.slice('roppo.'.length) : name)
+      const toolLimit = intersectTools(intersectTools(actor && [...actor.tools, ...(actor.reads.length ? [readAssigned.name] : [])],template?.tools),requestedTools)
       const commands = project && execute && task.commands!==false && active.template?.commandLogs!=='task-plan' &&
         directHostCommandsAllowed(this.host.config.work,owner.sandbox) && this.toolAllowed(owner,shellTool.name) &&
         (!toolLimit || toolLimit.includes(shellTool.name))
@@ -2254,7 +2380,15 @@ export class DirectHarness {
         ? actor ? actor.input.reasoningControl : run.router?.options?.reasoningControl : undefined
       const forkThread = task.fork ? actor?.threadId ?? (!actor ? conversation.directSession?.threadId : undefined) : undefined
       if (task.fork && !forkThread) throw Error('No active parent conversation to fork')
+      // Distinguish an inconsistent request from a role that cannot be widened.
       const allowedReads = task.connectorReads.filter(read=>allowedConnectorRead(toolLimit,read))
+      if (task.explicitConnectorReads && task.tools && allowedReads.length !== task.connectorReads.length &&
+          task.connectorReads.every(read=>allowedConnectorRead(template?.tools,read)) &&
+          (!actor || actor.tools.includes(readAssigned.name)))
+        throw new ToolNotExecutedError('task.tools excludes direct_connector_read required by connectorReads.',{
+          status:'inconsistent_task_tools',executed:false,retryable:true,
+          nextAction:'Use direct_connector_read in task.tools for assigned reads, or omit the optional allowlist. Existing role and parent limits still apply.',
+        })
       if (allowedReads.length !== task.connectorReads.length && (task.explicitConnectorReads || task.requires?.length))
         throw new ToolNotExecutedError('Connector reads are disabled for this assistant role.',{status:'connector_grant_missing',retryable:false})
       const connectorReads: PinnedRead[] = (task.pinnedReads ?? []).filter(read=>allowedConnectorRead(toolLimit,read))
@@ -2282,6 +2416,7 @@ export class DirectHarness {
       captured.push({
         ...(connectorReads.length && { connectorReads }),
         ...(connectorReads.length && task.implicitWeb && {implicitWeb:true as const}),
+        ...((!task.implicitWeb || actor?.input.pinnedConnectorsOnly) && {pinnedConnectorsOnly:true as const}),
         ...(task.restrictions && {restrictions:task.restrictions}),
         ...(task.browser && (!toolLimit || toolLimit.includes(directBrowserTool.name)) && {browser:true as const}),
         task: task.task, toolLimit, backendId, model, effort, reasoningControl,
@@ -2339,6 +2474,7 @@ export class DirectHarness {
           ...(child.browser?['ego-browser']:[]),
           ...(child.connectorReads ? [child.connectorReads] : []),
           ...(child.implicitWeb ? ['implicit-web'] : []),
+          ...(child.pinnedConnectorsOnly ? ['pinned-connectors-only'] : []),
           child.materials.map(f=>f.executable ? [f.path,f.revision,f.executable] : [f.path,f.revision]),
         ]),
       ),
@@ -2632,7 +2768,11 @@ export class DirectHarness {
       const indexedArgs = reads.some(read=>!namedWebRead(read) && read.arguments==='assistant')
       const assistantReads = reads.some(read=>read.arguments==='assistant')
       const egoBrowser=input.browser===true&&(!input.toolLimit||input.toolLimit.includes(directBrowserTool.name))&&this.browserAvailable(owner,true)
-      const ordinaryTools=[assistantProgressTool,
+      const liveCatalog = !input.pinnedConnectorsOnly && !restrictedTool('connector_tool_call',input.restrictions)
+        && (!input.toolLimit || input.toolLimit.includes('connector_tool_call')) && !!this.catalogContext(owner)
+      const catalog=liveCatalog && (!input.toolLimit || input.toolLimit.includes('connector_tool_search')) ? this.catalogSpecs(owner) : []
+      const ordinaryTools=[assistantProgressTool,...catalog,
+        ...(liveCatalog && !officeTools.length ? mcpSpecs.filter(t=>this.toolAllowed(owner,t.name)) : []),
         ...(member && this.active.get(run.id)?.mekoRevision && this.toolAllowed(owner,teamMemoryTool.name) ? [teamMemoryTool] : []),
         ...(stages && this.toolAllowed(owner,reviewTool.name) ? [reviewTool] : []),
         ...(this.toolAllowed(owner,'report_checkpoint') ? [reportCheckpointTool] : []),
@@ -2657,6 +2797,7 @@ export class DirectHarness {
       const actor={input,resources,owner:processOwner,reads,tools:[...tools.map(tool=>tool.name),...(codeMode?['code_mode']:[])],instructions:'',threadId:undefined as string|undefined,progress,
         material:(path:string)=>({...get(path),...patches.read(path)}),control:undefined as Parameters<NonNullable<ModelRequest['onActive']>>[0]|undefined}
       this.actors.set(item.id,actor)
+      if(liveCatalog) this.childMcp.set(item.id,new DirectMcp(this.host,processOwner,conversation.owner,this.connectorReceipts,signal))
       const room=this.active.get(run.id)!.peers, identity=assistantIdentity(item)
       if(template && (allowedTools.has('todo_write') || allowedTools.has('todo_read')))
         this.active.get(run.id)!.todoHeads!.set(item.id,activateTeamTodos(this.host.store,processOwner,conversation.id,identity))
@@ -2684,7 +2825,8 @@ export class DirectHarness {
         tasks:revisionBase.binding.plan.tasks.map(t=>t.id),
         format:'For a new budget, unit, claims or task list, send the complete plan JSON. For row changes only, send one json block {base,version,updates:[{id,...changedTaskFields}]}. Omit unchanged fields. Never put budget or reserve in a row. Optional reserve belongs at top level. Keep the complete short introduction.'}
       const userBudgetLimit=member?.validator==='task-plan' && parentStages?.budgetLimit
-      const handoff = {priorReports,...(requiredReads.length && {requiredReads}),...(revision && {revisionBase:revision}),
+      const sharedConnections=liveCatalog && !indexed ? this.connections(processOwner).slice(0,6) : []
+      const handoff = {...(sharedConnections.length && {mcpConnections:sharedConnections}),priorReports,...(requiredReads.length && {requiredReads}),...(revision && {revisionBase:revision}),
         ...(userBudgetLimit && {userBudgetLimit})}
       // Do not silently plan from an incomplete handoff. A separate grant must be
       // requested by the parent when the receiver cannot read a prerequisite.
@@ -2711,6 +2853,7 @@ export class DirectHarness {
         this.host.chat.preparationActivity(run.id,'chat_skill_load',skill,item.id)
       const request:ModelRequest={
         directTurn: true,
+        runUpdates:this.runUpdates(processOwner,signal),
         directCodeMode: codeMode,
         readDirectPage: args => this.receiveAppEvidence(owner, directCallSignal(signal), () => this.readReceipt(owner, args)),
         role: 'subagent',
@@ -2812,6 +2955,9 @@ export class DirectHarness {
             if(name==='direct_delegate') return await this.delegate(processOwner,args,callSignal,id)
             if(name==='assistant_message') return await this.messageAssistant(processOwner,args,callSignal,id)
             if (input.upstream?.length && (item.connectorReads?.length || item.appEvidence?.length)) await this.authorizeAssistantOutput(owner, item)
+            if(liveCatalog && (catalogTools.some(t=>t.name===name) || mcpSpecs.some(t=>t.name===name) &&
+                !isOfficeConnection((args as {connection?:string})?.connection)))
+              return await this.call(processOwner,name,args,callSignal,id)
             if (name===teamMemoryTool.name || name==='todo_read' || name==='todo_write'||name===directBrowserTool.name||name===directDesktopTool.name) return await this.call(processOwner,name,args,callSignal,id)
             if (name===assistantProgressTool.name) {
               const stage=assistantProgressInput.parse(args),title=shortAssistantTitle(stage.title)
@@ -3016,6 +3162,9 @@ export class DirectHarness {
       await this.peerInboxes.get(item.id)?.finish()
       this.peerInboxes.delete(item.id)
       this.actors.delete(item.id)
+      const childClient=this.childMcp.get(item.id)
+      this.childMcp.delete(item.id)
+      if(childClient) await childClient.close()
       for (const action of this.host.permissions.forChat(conversation.id))
         if (action.actor.runId === run.id && action.actor.agentId === item.id) this.host.permissions.cancel(action.id)
       await this.host.browser.closeAssistantBrowser(owner)
@@ -3419,10 +3568,32 @@ export class DirectHarness {
             throw new ToolNotExecutedError('Project team unavailable')
           return response(useProjectTeam(this.host.store,grant,args))
         }
+        case 'mcp_search':
+        case 'mcp_manage': {
+          const current=()=>{
+            const context=this.catalogContext(owner)
+            if(!context || !this.toolAllowed(owner,name))throw new ToolNotExecutedError('MCP management unavailable')
+            return context
+          }
+          if(name==='mcp_search')return this.catalog.search(current(),args,server=>
+            this.active.get(owner.assignmentId)!.evidence.preview(0,row=>
+              row.connection===catalogPrefix+server && this.visibleRead(owner,row),1536,true).items)
+          return await this.catalog.manage(current,args,(proposal,facts,perform)=>
+            this.effect(owner,name,proposal,facts,signal,perform),signal)
+        }
         case 'connector_tool_search': {
           if(!this.toolAllowed(owner,name))throw new ToolNotExecutedError('Tool discovery access ended')
           const selection = directConnectionCatalogInput.parse(args)
           const child = owner.agentId ? this.actors.get(owner.agentId)?.input : undefined
+          if(owner.agentId && !isOfficeConnection(selection.connection) && this.childMcp.has(owner.agentId)){
+            const client=this.childMcp.get(owner.agentId)!
+            const granted=this.connections(owner)
+            if(selection.connection && granted.includes(catalogPrefix+selection.connection))
+              throw new ToolNotExecutedError('Use the full connection ID '+catalogPrefix+selection.connection)
+            if(!granted.length || selection.connection && !granted.includes(selection.connection))
+              throw new ToolNotExecutedError('No active grant for this connection. Use mcp_search for catalog status and available requests.')
+            return response(await client.catalog(selection))
+          }
           if(child?.sharedWord && !child.project && !child.workspaceTask && selection.connection!=='app:office-word')
             throw new ToolNotExecutedError('Specify app:office-word for your shared copy.')
           if(owner.agentId && !isOfficeConnection(selection.connection))
@@ -3435,6 +3606,24 @@ export class DirectHarness {
         }
         case 'connector_tool_call': {
           const input = connectionCallInput.parse(args)
+          if(owner.agentId && input.connection.startsWith(catalogPrefix)){
+            const client=this.childMcp.get(owner.agentId)
+            if(!client || !this.catalogConnection(owner,input.connection)?.assistantReadTools?.includes(input.tool))
+              throw new ToolNotExecutedError('No delegated MCP read grant')
+            const info=await client.prepare(input.connection,input.tool,signal)
+            if(!info.readOnly)throw new ToolNotExecutedError('Delegated MCP tools must be read only')
+            checkDirectMcpRead(true,stableDigest([info.config,info.env]))
+            const connectors=this.active.get(owner.assignmentId)!.connectors!
+            const output=await connectors.callMcp(owner,input,info.revision,signal,undefined,client)
+            await connectors.assertAccess({connection:input.connection,tool:input.tool,revision:info.revision},true,client)
+            return output
+          }
+          if(owner.agentId && !isOfficeConnection(input.connection) && this.childMcp.has(owner.agentId)){
+            const full=catalogPrefix+input.connection
+            throw new ToolNotExecutedError(this.catalogConnection(owner,full)
+              ? 'Use the full connection ID '+full
+              : 'No delegated MCP grant for this connection. Check mcp_search or use an assigned read.')
+          }
           if(owner.agentId && (!isOfficeConnection(input.connection) || typeof input.arguments.filePath!=='string'))
             throw new ToolNotExecutedError('Use a filePath on an Office connection for this assistant')
           const child=owner.agentId ? this.actors.get(owner.agentId)?.input : undefined
@@ -4142,6 +4331,7 @@ export class DirectHarness {
       conversationId,
       controller,
       finished,
+      evidence:new TeamEvidence(),
       assignments:new Map(),
       decisions:new ParentDecisions(()=>active.team.changed(),record=>{
         const item=this.host.store.get<WorkItem>('work',record.taskId)
@@ -4344,7 +4534,9 @@ export class DirectHarness {
       const mcpConnections = roomTurn ? [] : this.connections(owner)
       const remoteDevices = !roomTurn && !run.startPlan && this.toolAllowed(owner, 'connector_tool_search') &&
         this.toolAllowed(owner, 'connector_tool_call') ? appSession?.remoteDevices() ?? [] : []
-      if (appSession?.size || mcpConnections.length) tools.push(...mcpSpecs)
+      const catalog=this.catalogSpecs(owner)
+      tools.push(...catalog)
+      if (appSession?.size || mcpConnections.length || catalog.length) tools.push(...mcpSpecs)
       if (active.connectors) tools.push(...active.connectors.rootTools)
       const egoBrowser=this.browserAvailable(owner)
       if(egoBrowser)tools.push(directBrowserTool)
@@ -4368,7 +4560,7 @@ export class DirectHarness {
       const canDelegateReads = canDelegate && !run.startPlan && this.toolAllowed(owner, 'connector_tool_call')
       const assistantReads = canDelegateReads
         ? mcpConnections.flatMap(connection => {
-            const config = sshWorkspaceConnection(this.host, conversation.owner, connection) ?? this.host.config.toolConnections[connection]
+            const config = this.catalogConnection(owner,connection) ?? sshWorkspaceConnection(this.host, conversation.owner, connection) ?? this.host.config.toolConnections[connection]
             return (config?.assistantReadTools ?? []).map(tool => ({ connection, tool, arguments: 'assistant' as const }))
           })
         : []
@@ -4383,11 +4575,11 @@ export class DirectHarness {
       if (run.allowSubagents)
         tools.push(
           ...(canDelegate ? [delegateTool([...(active.template?.root.children ?? []),...templates],
-            canDelegateReads && (!!active.connectors?.github || !!appSession?.size || mcpConnections.length > 0),{
+            canDelegateReads && (!!active.connectors?.github || !!appSession?.size || mcpConnections.length > 0 || catalog.length > 0),{
               project:delegateProject,localFileAccess:delegateProject,writable:delegateWrites,
               commands:delegateCommands,proposals:workspace.sandbox==='workspace-write' && this.toolAllowed(owner,stagePatchTool.name),web:webRequirements,
             },run.startPlan,canDelegateReads && !!this.host.config.officeCliPath && delegateProject,
-            appAssistantReads || assistantReads.length>0,this.ledger(owner) ? 'staged' : !!active.template,egoBrowser)] : []),
+            appAssistantReads || assistantReads.length>0 || catalog.length>0,this.ledger(owner) ? 'staged' : !!active.template,egoBrowser)] : []),
           readArtifactTool, active.template ? teamMessageTool : messageTool, boardTool,
           ...(this.ledger(owner) && this.toolAllowed(owner,reviewTool.name)
             ? [this.toolAllowed(owner,'ask_user') ? userReviewTool : reviewTool] : []),
@@ -4549,6 +4741,7 @@ export class DirectHarness {
       const stages = ledger?.publishesReports ? ledger : undefined
       const request: ModelRequest = {
         directTurn: true,
+        runUpdates:this.runUpdates(owner,signal),
         ...this.taskBinding(conversationId, id),
         // Notifications are facts, not command stdout or instructions. Failed
         // and explicitly requested wakes retain their normal join semantics.
@@ -4759,7 +4952,7 @@ export class DirectHarness {
             catch { return false }
           }
           if (!this.connections(owner).includes(input.data.connection)) return false
-          const config = active.connectors?.mcp.personalGrant(input.data.connection)?.config ?? this.host.config.toolConnections[input.data.connection]
+          const config = this.catalogConnection(owner,input.data.connection) ?? active.connectors?.mcp.personalGrant(input.data.connection)?.config ?? this.host.config.toolConnections[input.data.connection]
           return config?.readOnlyTools?.includes(input.data.tool) === true && config.allowedTools.includes(input.data.tool)
         },
         beforeToolEffect: (name,args) => {

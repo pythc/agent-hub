@@ -1708,3 +1708,24 @@ it.each(['auto','warm','full'] as const)('replays a child report without suppres
   else expect(at(2,'page0')).toBe(raw)
   expect(JSON.parse(JSON.parse(at(3,'retrieve')).text).contentItems[0].text).toBe(raw)
 })
+
+it.each(kinds)('%s projects one current observation without replaying it or dropping tool receipts',async kind=>{
+ let steps=0,acks=0
+ const api=await server(()=>{
+   steps++
+   return steps<3 ? output(kind,'',[{id:'call'+steps,name:'read_marker',args:{path:'x'}}]) : output(kind,'complete')
+ })
+ const model=new ApiModel('test',definition(kind,api.url),memory(),10000)
+ const result=await model.run(request({directTurn:true,schema:{},
+  runUpdates:async()=>steps<2?{text:'sample-observation-'+steps,ack(){acks++}}:undefined,
+  onTool:async()=>({success:true,contentItems:[{type:'inputText',text:'test-receipt'}]})
+ }))
+ expect(result.text).toBe('complete')
+ expect([steps,acks]).toEqual([3,2])
+ const wire=api.requests.map(row=>JSON.stringify(row.body))
+ expect(wire[0]).toContain('sample-observation-0')
+ expect(wire[1]).toContain('sample-observation-1')
+ expect(wire[1]).not.toContain('sample-observation-0')
+ expect(wire[2]).not.toContain('sample-observation-')
+ expect(wire[2]).toContain('test-receipt')
+})

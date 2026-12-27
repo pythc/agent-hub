@@ -198,8 +198,14 @@ export class DirectConnectors {
     observeDirectAccess(proof)
     return { success: true, contentItems: [{ type: 'inputText', text: JSON.stringify(data) }] }
   }
-  async callMcp(owner: WorkOwner, input: ConnectorCall, revision: string, signal: AbortSignal, exactRead?: JsonObject) {
-    const result = await this.mcp.call(owner, input, this.context(owner, input.requestId, signal), revision, exactRead)
+  async callMcp(owner: WorkOwner, input: ConnectorCall, revision: string, signal: AbortSignal, exactRead?: JsonObject, client=this.mcp) {
+    const binding = this.host.direct.teamReadBinding(owner,input.connection,input.tool,client === this.mcp)
+    const result = await client.call(owner, input, this.context(owner, input.requestId, signal), revision, exactRead)
+    if (binding && result.success && !signal.aborted && result.contentItems.length === 1) {
+      const block = result.contentItems[0]
+      if (block?.type === 'inputText' && block.text && binding === this.host.direct.teamReadBinding(owner,input.connection,input.tool,client === this.mcp))
+        this.host.direct.recordTeamRead(owner,input,binding,block.text)
+    }
     const proof = { connection: input.connection, tool: input.tool, revision }
     if (isPersonalMcp(input.connection)) {
       if (owner.agentId) this.apps.remember(owner.assignmentId, owner.agentId, [proof])
@@ -215,7 +221,7 @@ export class DirectConnectors {
   callApp(owner:WorkOwner, input:ConnectorCall, revision:string, signal:AbortSignal, assigned?:DirectAssignedRead['arguments']) {
     return this.apps.call(owner,input,revision,this.context(owner,input.requestId,signal),assigned)
   }
-  async assertAccess(proof: ConnectorAccess, observe=true) {
+  async assertAccess(proof: ConnectorAccess, observe=true, client=this.mcp) {
     this.current()
     if (proof.connection.startsWith('roppo-peer:')) {
       if (!this.remote) throw new ToolNotExecutedError('Previous remote access is no longer available')
@@ -232,7 +238,7 @@ export class DirectConnectors {
         if (stableDigest(value)!==digest) throw Error('GitHub issue evidence changed')
         if (observe) this.apps.thread.observe(proof)
       }
-    } else if ((await this.mcp.prepare(proof.connection, proof.tool)).revision !== proof.revision)
+    } else if ((await client.prepare(proof.connection, proof.tool)).revision !== proof.revision)
       throw Error('Recorded connector access expired')
     if (observe) {
       if (isPersonalMcp(proof.connection)) this.apps.thread.observe(proof)
