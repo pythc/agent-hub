@@ -13,6 +13,10 @@ import { permissionCard, type PermissionAction } from './chat-permissions.ts'
 import { dispatchedReceipt } from './roppo-peers/journal.ts'
 import { storedToolIdentity } from './tool-names.ts'
 import { ChatError } from './chat-errors.ts'
+import { visibleRun } from './chat-calls.ts'
+import { runInsights } from './chat-insights.ts'
+import type { RunInsights } from './chat-insight-contract.ts'
+import type { BranchOutcome, BranchTurn } from '../web/shared/branch-outcome.ts'
 import { isResultReply, workViews, type WorkEntry, type WorkGroup, type WorkPage, type WorkCheckRound, type WorkResult } from '../web/shared/task-center.ts'
 
 const pageSize = 20
@@ -282,14 +286,20 @@ export function requestEntries(c: ChatConversation, cards: Notice[], harness: Vi
 type ResultRun = Pick<ChatRun, 'id' | 'triggerId' | 'createdAt' | 'cancelled' | 'cancelRequested' | 'recovery'>
 type ScheduledView = { deliveries: View['deliveries']; schedule: NonNullable<WorkResult['schedule']>; state: string }
 
-export function resultForRun(host: Runtime, c: ChatConversation, run: ResultRun, view: View | ScheduledView,
-  tasks: TaskActivity[], commits: WorkResult['commits']): WorkResult {
+type TurnResult = Omit<WorkResult, 'tasks' | 'workflows' | 'commits' | 'checklist'>
+
+// Both the task center and the comparison must reconcile the same approval
+// receipts, recovery state, completed replies and visible file references.
+function turnResult(host: Runtime, c: ChatConversation, run: ResultRun, view: View | ScheduledView,
+  compare = false): { result: TurnResult; files: string[] } {
   const { store } = host
   const visible = (kind: string, id: string, body: unknown) => !host.memory.cleanup.blocked(kind, id, body)
   const published = new Map(view.deliveries.filter(file => visible('chat-delivery', file.id, file)).map(file => [file.id, file]))
   const documents = new Map<string, WorkResult['documents'][number]>()
   const paths = new Set<string>()
   const edits = new Set<string>()
+  const files: string[] = []
+  const titleLimit = compare ? 16_000 : 600, replyLimit = compare ? 16_000 : 1800
   let title = '', titleTruncated = false, messageId: string | undefined, reply: WorkResult['reply']
   // Use the whole turn, not the current 100-message transcript window.
   for (const row of store.db.prepare(`SELECT body FROM records WHERE kind='chat-message'
@@ -304,7 +314,7 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ResultRun,
     if (m.role === 'user') {
       if (!messageId && !m.steeringTurnId && !m.recipient) {
         messageId = m.id
-        title = m.text.slice(0, 600)
+        title = m.text.slice(0, titleLimit)
         titleTruncated = m.text.length > title.length
       }
       continue
@@ -318,34 +328,24 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ResultRun,
     for (const patch of m.fileChanges ?? []) {
       if (!patch.id || !patch.path || !visible('chat-worker-patch', patch.id,
           store.historyFence.current().roots.size ? store.get('chat-worker-patch', patch.id) : undefined)) continue
-      paths.add(JSON.stringify([m.ticketId ?? m.speaker?.id ?? 'direct', patch.path]))
+      const key = JSON.stringify([m.ticketId ?? m.speaker?.id ?? 'direct', patch.path])
+      if (compare && files.length < 100 && !paths.has(key)) files.push(patch.path)
+      paths.add(key)
       edits.add(patch.id)
     }
     if ('schedule' in view && !m.id.startsWith('reply:')) continue
     if (isResultReply(m)) {
       const text = transcriptText(m.id, m.text)
-      reply = {id: m.id, text: text.slice(0, 1800), truncated: text.length > 1800}
+      reply = {id: m.id, text: text.slice(0, replyLimit), truncated: text.length > replyLimit}
     }
-  }
-  const workflows: WorkResult['workflows'] = []
-  for (const row of store.db.prepare(`SELECT id,json_extract(body,'$.doc.name') AS name,json_extract(body,'$.state') AS state
-    FROM records WHERE kind='flow-run' AND json_extract(body,'$.options.conversationId')=?
-    AND json_extract(body,'$.options.triggerId')=? ORDER BY rowid`).iterate(c.id, run.id)) {
-    const id = String(row.id)
-    if (visible('flow-run', id, store.get('flow-run', id)))
-      workflows.push({id, name: String(row.name ?? ''), state: String(row.state)})
   }
   const uncertain = unknownRuns(host, [c.id], [run.id]).has(run.id) ||
     !!store.db.prepare(`SELECT 1 FROM jobs WHERE kind IN ('router','direct')
       AND json_extract(payload,'$.triggerId')=? AND state='uncertain' LIMIT 1`).get(run.triggerId)
-  const summary = { runId: run.id, startedAt: run.createdAt, reply, uncertain,
-    tasks: tasks.map(({id,title,state}) => ({id,title,state})), documents: [...documents.values()],
-    changes: {edits: edits.size, files: paths.size}, workflows, commits }
-  if ('schedule' in view) return { ...summary, schedule: view.schedule, title: view.schedule.name,
-    state: uncertain ? 'uncertain' : view.state, messageId: reply?.id ?? messageId }
-  const plan = view.publicPlans.find(p => p.todo && p.runId === run.id)
-  const checklist = plan && visible('direct-todo', run.id, store.get('direct-todo', run.id))
-    ? { live: plan.live, steps: plan.steps.map(({title,state}) => ({title,state})) } : undefined
+  const summary = { runId: run.id, startedAt: run.createdAt, reply, uncertain, documents: [...documents.values()],
+    changes: {edits: edits.size, files: paths.size} }
+  if ('schedule' in view) return {files, result: {...summary, schedule: view.schedule, title: view.schedule.name,
+    state: uncertain ? 'uncertain' : view.state, messageId: reply?.id ?? messageId}}
   let state = uncertain ? 'uncertain' : run.cancelled || run.cancelRequested ? view.run?.state ?? 'cancelled'
     : run.recovery?.state ?? view.run?.state ?? 'recorded'
   // A transcript restored without its job must not imply work is still queued.
@@ -356,8 +356,53 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ResultRun,
           AND (json_extract(b.body,'$.state')='pending' OR EXISTS
             (SELECT 1 FROM jobs WHERE kind='router-batch' AND json_extract(payload,'$.batchId')=b.id AND state='pending'))
         LIMIT 1`).get(c.discussion,run.triggerId)) state = 'recorded'
-  return {...summary, title, ...(titleTruncated && {titleTruncated}), messageId, checklist, state,
-    pendingWork: view.run?.beforeWork, background: view.backgroundRuns.find(r => r.id === run.id)?.jobs}
+  return {files, result: {...summary, title, ...(titleTruncated && {titleTruncated}), messageId, state,
+    pendingWork: view.run?.beforeWork, background: view.backgroundRuns.find(r => r.id === run.id)?.jobs}}
+}
+
+export function resultForRun(host: Runtime, c: ChatConversation, run: ResultRun, view: View | ScheduledView,
+  tasks: TaskActivity[], commits: WorkResult['commits']): WorkResult {
+  const { store } = host
+  const { result } = turnResult(host,c,run,view)
+  const workflows: WorkResult['workflows'] = []
+  for (const row of store.db.prepare(`SELECT id,json_extract(body,'$.doc.name') AS name,json_extract(body,'$.state') AS state
+    FROM records WHERE kind='flow-run' AND json_extract(body,'$.options.conversationId')=?
+    AND json_extract(body,'$.options.triggerId')=? ORDER BY rowid`).iterate(c.id, run.id)) {
+    const id = String(row.id)
+    if (!host.memory.cleanup.blocked('flow-run', id, store.get('flow-run', id)))
+      workflows.push({id, name: String(row.name ?? ''), state: String(row.state)})
+  }
+  const plan = 'schedule' in view ? undefined : view.publicPlans.find(p => p.todo && p.runId === run.id)
+  const checklist = plan && !host.memory.cleanup.blocked('direct-todo', run.id, store.get('direct-todo', run.id))
+    ? { live: plan.live, steps: plan.steps.map(({title,state}) => ({title,state})) } : undefined
+  return {...result, ...(checklist && {checklist}), tasks: tasks.map(({id,title,state}) => ({id,title,state})), workflows, commits}
+}
+
+/** One scoped read for a comparison column, with all facts tied to the same
+ * turn even when an interjection or an earlier transcript page is involved. */
+export function branchOutcome(host: Runtime, c: ChatConversation): BranchOutcome {
+  const conversationId = c.id
+  const unavailable = () => new ChatError('work_missing', 'This item is no longer available.', 404)
+  if (c.archived || c.roppoDelivery) throw unavailable()
+  const view = host.chat.view(c.id,c.owner,undefined,undefined,undefined,{current:true})
+  if (!view.run) return {conversationId, turn:null}
+  const run = visibleRun(host,c.id,view.run.id)
+  if (!run || run.roppoDelivery) throw unavailable()
+  const {result,files} = turnResult(host,c,run,view,true)
+  const metrics: RunInsights & {acceptance?: BranchTurn['metrics']['acceptance']} = runInsights(host,c.id,c.owner,run.id)
+  const {tools,usage,elapsedMs,partial,truncated,acceptance} = metrics
+  const models = [...new Set(usage.models.map(m => m.model).filter((name):name is string => !!name))]
+  return {conversationId, turn:{
+    id:run.id, state:result.state, uncertain:result.uncertain, background:result.background,
+    question:result.title, questionTruncated:result.titleTruncated, answer:result.reply?.text,
+    ...(result.reply?.truncated && {answerTruncated:true}),
+    deliveries:result.documents.map(file => file.name), files, fileCount:result.changes.files,
+    metrics:{elapsedMs, partial:partial || usage.modelsTruncated, truncated, models, acceptance,
+      tools:{count:tools.count, failed:tools.failed, mixed:tools.mixed, pending:tools.pending, running:tools.running, denied:tools.denied,
+        cancelled:tools.cancelled, unknown:tools.unknown, activeMs:tools.activeMs, parallelMs:tools.parallelMs},
+      usage:{partial:usage.partial, inputTokens:usage.inputTokens, cachedInputTokens:usage.cachedInputTokens,
+        outputTokens:usage.outputTokens, totalTokens:usage.totalTokens}},
+  }}
 }
 
 /** Historical verdicts only. Never read the evidence contents, re-run a

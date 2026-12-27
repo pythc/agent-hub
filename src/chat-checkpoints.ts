@@ -10,6 +10,7 @@ import type { Runtime } from './runtime.ts'
 import { stableDigest } from './sources.ts'
 
 import { internalChatTools } from './chat-visible-tools.ts'
+import { isResultReply } from '../web/shared/task-center.ts'
 
 export interface CheckpointRef {
   conversation: string
@@ -185,11 +186,26 @@ export function inheritedCheckpoints(host: Runtime, c: ChatConversation) {
   return resolveRefs(host, c.owner, c.fork?.history ?? [])
 }
 
+// A sidebar line can outlive a stream or a failed turn. Keep user requests and
+// actionable cards, but never let a draft or internal handoff replace the answer.
+export function canPreviewMessage(message: ChatMessage) {
+  if ((message.status && message.status !== 'complete') || message.recipient ||
+      message.speaker?.kind === 'worker' || message.handoff) return false
+  return message.role === 'user' || !!message.fileReview || !!message.decision ||
+    isResultReply(message.status ? message : {...message, status:'complete'})
+}
+
 export function inheritedCheckpointPreview(host: Runtime, c: ChatConversation) {
-  const ref = c.fork?.history?.findLast(item => item.point.startsWith('m:'))
-  if (!ref) return ''
+  const history = c.fork?.history ?? []
   try {
-    return resolveRefs(host, c.owner, [ref])[0]?.text ?? ''
+    for (let i = history.length - 1; i >= 0; i--) {
+      const ref = history[i]!
+      if (!ref.point.startsWith('m:')) continue
+      const point = resolveRefs(host, c.owner, [ref])[0]
+      const message = host.store.get<ChatMessage>('chat-message', ref.point.slice(2))
+      if (point && message && canPreviewMessage(message)) return point.text
+    }
+    return ''
   } catch (error) {
     if (error instanceof ChatError && error.code === 'checkpoint_unavailable') return ''
     throw error

@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
 import { checkpointForkHistory } from './chat-checkpoints.ts'
+import { branchOutcome } from './chat-work-center.ts'
 import { ChatError } from './chat-errors.ts'
 import { visibleWorkbenchPath } from './chat-workbench-files.ts'
 import { hostPrivateFiles } from './private-files.ts'
@@ -122,6 +123,9 @@ export class CheckpointWorkspaces {
     return {count:history.history.length,truncated:!!history.truncated,
       files:c.executionMode==='direct'?this.host.direct.workspaces.needsProject(c)?'current':'none':'shared',
       ...(saved && {snapshot:label(id,saved)}),comparisons:managed || branchCount>0,canSave:managed,branchCount}
+  }
+  outcome(id:string,owner:string){
+    return branchOutcome(this.host,this.grant(id,owner))
   }
   options(id:string,owner:string,point:string,before?:string){
     const c=this.grant(id,owner)
@@ -279,7 +283,7 @@ const compareQuery = z.object({
   q:z.string().max(500).optional(),offset:z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
 }).strict()
 
-export const snapshotRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/checkpoints\/(preview|versions|comparison)$/
+export const snapshotRoute = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/checkpoints\/(preview|versions|comparison|outcome)$/
 export async function snapshotRequest(
   snapshots:CheckpointWorkspaces,id:string,owner:string,route:string,method:string,
   query:URLSearchParams,body:()=>Promise<unknown>,authorize:()=>void,signal:AbortSignal,
@@ -287,6 +291,10 @@ export async function snapshotRequest(
   authorize()
   const input=Object.fromEntries(query)
   if(method==='GET'){
+    if(route==='outcome'){
+      z.object({}).strict().parse(input)
+      return snapshots.outcome(id,owner)
+    }
     if(route==='preview')return snapshots.preview(id,owner,z.object({point}).strict().parse(input).point)
     if(route==='versions'){
       const params=z.object({point,before:point.optional()}).strict().parse(input)

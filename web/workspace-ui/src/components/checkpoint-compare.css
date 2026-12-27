@@ -103,12 +103,17 @@
 .cpv-results thead { top: 0; box-shadow: 0 1px var(--cp-line); }
 .cpv-results tfoot { bottom: 0; }
 .cpv-results strong { font-weight: 550; }
-.cpv-results .cpv-total {
+.cpv-results tr:has(.cpv-status) > * { vertical-align: middle; padding-block: 1px; }
+.cpv-results .cpv-status {
   padding-inline: 0;
   white-space: normal;
+  max-width: 100%;
+  text-align: start;
   gap: 3px;
-  color: var(--text-primary);
 }
+.cpv-results .cpv-status:not([data-tone]) { color: var(--text-primary); }
+.cpv-results .cpv-status svg { flex: none; }
+.cpv-results .cpv-status span { min-width: 0; overflow-wrap: anywhere; }
 .cpv-results thead .cpv-select { width: 100%; }
 .cpv-results .cpv-select span {
   display: -webkit-box;
@@ -141,6 +146,8 @@
   .cpv-results tfoot .cp-action { padding-inline: 0; font-size: .93em; gap: 2px; }
 }
 @container (max-width: 290px) {
+  .cpv-results .cpv-status { font-size: .95em; text-decoration: underline var(--cp-line); text-underline-offset: 3px; }
+  .cpv-results .cpv-status svg { display: none; }
   .cpv-results tfoot button span:first-child { display: none; }
   .cpv-results tfoot button span + span { display: inline; }
   .cpv-results th:first-child { width: 28%; }

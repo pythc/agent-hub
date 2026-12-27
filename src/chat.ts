@@ -3304,16 +3304,20 @@ export class ChatSessions {
     }
     return cards.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id))
   }
-  view(id:string,owner:string,before?:number,participant?:string,around?:string,runId?:string,decisionsFrom?:number,withPending=false,withToolCommands=false){
+  view(id:string,owner:string,before?:number,participant?:string,around?:string,turn?:string|{current:true},decisionsFrom?:number,withPending=false,withToolCommands=false){
     const c=this.get(id,owner),runs=this.rows<ChatRun>('chat-run','conversationId',id)
+    const requested=typeof turn==='string'?turn:undefined
     const storedPlan=this.planning(id)
     const planning=storedPlan?{id:storedPlan.id,state:storedPlan.state,messageId:storedPlan.messageId,runId:storedPlan.turns.at(-1)!}:null
-    const latest=runId?runs.find(run=>run.id===runId):runs.findLast(run=>!run.feedback)
+    const latest=requested?runs.find(run=>run.id===requested):runs.findLast(run=>!run.feedback)
     const link=latest?.interjection
-    const parent=!runId&&link&&link.state!=='queued'?runs.find(run=>run.id===link.parentId):undefined
+    const parent=!requested&&link&&link.state!=='queued'?runs.find(run=>run.id===link.parentId):undefined
     // The companion and its stop button describe the task the user is talking about, including after it stopped.
     const parentIsActive=parent&&this.host.store.db.prepare("SELECT 1 FROM jobs WHERE id=? AND state IN ('running','pending')").get('router:'+parent.id)
     const last=parent&&(parentIsActive||link?.state==='stop'||link?.state==='answered'||link?.state==='applied')?parent:latest
+    // Compare the same turn as the companion, with the task center's per-turn
+    // status checks. An interjection can leave the parent as the visible turn.
+    const runId=typeof turn==='object'&&turn?.current?last?.id:requested
     if(runId&&!last)throw new ChatError('run_missing','Run not found in this conversation.',404)
     if(around)before=this.sourceMessage(c,around).sequence+26
     const {conversationPlans,goals,tasks}=this.conversationTasks(c)

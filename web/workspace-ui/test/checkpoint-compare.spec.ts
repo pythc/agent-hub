@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest';
 import {
-  branchFacts, combineVersions, comparisonQuery, orientChange, startingPair, workspaceChoice,
+  acceptanceText, branchCost, branchState, combineVersions, comparisonQuery, orientChange, startingPair, workspaceChoice,
   type WorkspaceSnapshot,
 } from '../src/live/checkpoint-compare';
-import type { Snapshot } from '../src/live/contracts';
+import type { BranchTurn } from '../../shared/branch-outcome';
+import { isResultReply } from '../../shared/task-center';
 
 const base: WorkspaceSnapshot = { point: 'base', version: 'a', kind: 'initial', at: 0 };
 const saved: WorkspaceSnapshot = { point: 's:id', version: 'b', kind: 'manual', at: 10 };
@@ -42,94 +43,60 @@ it('encodes version identifiers without interpreting them as query parameters', 
 
 const row = (text: string, options: Record<string, unknown> = {}) =>
   ({ id: 'm:' + text, runId: 'current', role: 'assistant', status: 'complete', text, ...options });
-const published = [{ id: 'a', name: 'new.md' }, { id: 'b', name: 'new.md' }, { id: 'file', name: 'worker.md' }];
 
 it('uses the last completed public reply, never a private message, file card, decision, or interrupted draft', () => {
-  const view = {
-    run: { id: 'current', state: 'completed' },
-    hasMore: true,
-    deliveries: published,
-    messages: [
-      row('older', { runId: 'previous', deliveries: [{ id: 'old', name: 'old.md' }] }),
-      row('request', { role: 'user' }),
-      row('work', { fileChanges: [{ id: '1', path: 'a' }, { id: '2', path: 'a' }] }),
-      row('done', { deliveries: [{ id: 'a', name: 'new.md' }, { id: 'b', name: 'new.md' }] }),
-      row('unrelated', { recipient: { id: 'another' } }),
-      row('private', { speaker: { id: 'worker', kind: 'worker' } }),
-      row('new.md', { deliveries: [{ id: 'b', name: 'new.md' }] }),
-      row('pending.md', { id: 'router-file:pending' }),
-      row('file label', { fileReview: { state: 'pending' } }),
-      row('image caption', { imageShare: 'image' }),
-      row('confirm?', { decision: { question: 'confirm?' } }),
-      row('worker failed', { id: 'worker:failure:1' }),
-      row('internal', { handoff: 'files' }),
-      row('planning only', { planningOnly: true }),
-      row('progress', { commentary: true }),
-      row('attachment.md', { id: 'router-retained:one' }),
-      row('previous delivery', { id: 'pickup-file:archived' }),
-      row('only a receipt', { id: 'direct-file:one' }),
-      row('unfinished', { status: 'interrupted' }),
-      row('failed', { status: 'failed' }),
-      row('not final', { status: 'streaming' }),
-    ],
-  } as unknown as Snapshot;
-  expect(branchFacts(view)).toEqual({
-    run: view.run, question: 'request', answer: 'done', files: ['a'], deliveries: ['new.md', 'new.md'], partial: false,
-  });
-  expect(branchFacts({ ...view, messages: view.messages.slice(2) })).toMatchObject({ partial: true });
-  expect(branchFacts({ ...view, messages: [view.messages[0], ...view.messages.slice(4)] })).toMatchObject({
-    partial: true, answer: undefined, deliveries: ['new.md'],
-  });
-  expect(branchFacts({ ...view, run: null })).toBeUndefined();
+  const rows = [
+    row('request', { role: 'user' }),
+    row('work', { fileChanges: [{ id: '1', path: 'a' }, { id: '2', path: 'a' }] }),
+    row('done', { deliveries: [{ id: 'a', name: 'new.md' }, { id: 'b', name: 'new.md' }] }),
+    row('unrelated', { recipient: { id: 'another' } }),
+    row('private', { speaker: { id: 'worker', kind: 'worker' } }),
+    row('new.md', { deliveries: [{ id: 'b', name: 'new.md' }] }),
+    row('pending.md', { id: 'router-file:pending' }),
+    row('file label', { fileReview: { state: 'pending' } }),
+    row('image caption', { imageShare: 'image' }),
+    row('confirm?', { decision: { question: 'confirm?' } }),
+    row('internal', { handoff: 'files' }),
+    row('planning only', { planningOnly: true }),
+    row('progress', { commentary: true }),
+    row('attachment.md', { id: 'router-retained:one' }),
+    row('previous delivery', { id: 'pickup-file:archived' }),
+    row('only a receipt', { id: 'direct-file:one' }),
+    row('unfinished', { status: 'interrupted' }),
+    row('failed', { status: 'failed' }),
+    row('not final', { status: 'streaming' }),
+  ];
+  expect(rows.filter(isResultReply)).toEqual([rows[2]]);
 });
 
-it('counts member edits by file within a ticket and counts only distinct published deliveries', () => {
-  const worker = { recipient: { id: 'router' }, handoff: 'files', speaker: { id: 'A', kind: 'worker' } };
-  const patch = (id: string, path = 'src/index.ts') => ({ id, path });
-  const view = {
-    run: { id: 'current', state: 'completed' },
-    hasMore: false,
-    deliveries: published,
-    messages: [
-      row('steering', { role: 'user', steeringTurnId: 'next' }),
-      row('original request', { role: 'user' }),
-      row('public reply'),
-      row('worker instructions', { ...worker, ticketId: 'ticket-1',
-        fileChanges: [patch('p1'), patch('p2')], deliveries: [{ id: 'file', name: 'ignored.md' }] }),
-      row('worker output', { ...worker, ticketId: 'ticket-2',
-        fileChanges: [patch('p3'), patch('p4', 'data.json'), patch('ignored', ''), { path: 'no-id' }],
-        deliveries: [{ id: 'file' }, { id: 'unpublished', name: 'secret' }] }),
-      row('stale', { ...worker, runId: 'earlier', fileChanges: [patch('p5', 'old.md')] }),
-      row('in progress', { ...worker, status: 'interrupted', fileChanges: [patch('p6', 'draft.md')] }),
-      row('commentary', { commentary: true, fileChanges: [patch('p7', 'note.txt')] }),
-    ],
-  } as unknown as Snapshot;
-  expect(branchFacts(view)).toEqual({
-    run: view.run, question: 'original request', answer: 'public reply',
-    files: ['src/index.ts', 'src/index.ts', 'data.json'], deliveries: ['worker.md'], partial: false,
-  });
+const turn: BranchTurn = {
+  id: 'one', question: 'test', deliveries: [], files: [], fileCount: 0, state: 'completed', uncertain: false,
+  metrics: {
+    models: ['a'], elapsedMs: 200, partial: false, truncated: false,
+    tools: { count: 1, running: 0, pending: 0, mixed: 0, denied: 0, unknown: 0, cancelled: 0, failed: 0, activeMs: 50, parallelMs: 0 },
+    usage: { inputTokens: 700, cachedInputTokens: 10, outputTokens: 100, totalTokens: 800, partial: false },
+  },
+};
+
+it('keeps unresolved operations and background work separate from closed turns and estimates', () => {
+  const rates = { input: 2, output: 4 };
+  expect(branchCost(turn, rates)).toBeCloseTo(.0018, 6);
+  for (const row of [{ ...turn, uncertain: true }, { ...turn, background: 1 }]) {
+    expect(branchState(row)).toBe(row.uncertain ? 'uncertain' : 'background');
+    expect(branchCost(row, rates)).toBeNull();
+  }
+  for (const state of ['uncertain', 'held', 'rebuilding', 'recorded', 'running', 'waiting', 'queued']) {
+    expect(branchState({ ...turn, state })).toBe(state);
+    expect(branchCost({ ...turn, state }, rates)).toBeNull();
+  }
+  expect(branchCost({ ...turn, metrics: { ...turn.metrics, truncated: true } }, rates)).toBeNull();
 });
 
-it('fills a truncated transcript from the matching whole run without inventing missing filenames or reusing a stale result', () => {
-  const view = {
-    run: { id: 'current', state: 'completed' }, hasMore: true, deliveries: published,
-    messages: [row('worker only', { recipient: { id: 'router' }, ticketId: 'ticket',
-      fileChanges: [{ id: 'p', path: 'visible.md' }], deliveries: [{ id: 'file' }] })],
-  } as unknown as Snapshot;
-  const result = {
-    runId: 'current', title: 'long request', reply: { id: 'public', text: 'earlier reply', truncated: true },
-    changes: { edits: 8, files: 3 },
-    documents: [{ id: 'file', name: 'worker.md', size: 1 }, { id: 'b', name: 'new.md', size: 2 }],
-  };
-  expect(branchFacts(view, { ...result, runId: 'previous' })).toMatchObject({
-    partial: true, question: undefined, answer: undefined, deliveries: ['worker.md'], files: ['visible.md'],
-  });
-  expect(branchFacts(view, result)).toMatchObject({
-    partial: false, question: 'long request', answer: 'earlier reply…', deliveries: ['worker.md', 'new.md'],
-    fileCount: 3, files: ['visible.md'],
-  });
-  expect(branchFacts(view, { ...result, title: 'x'.repeat(600) })?.question).toBe('x'.repeat(600));
-  expect(branchFacts(view, { ...result, title: 'x'.repeat(600), titleTruncated: true, changes: { edits: 0, files: 0 },
-    reply: { id: 'direct-file:unseen', text: 'new.md', truncated: false },
-  })).toMatchObject({ shortTitle: true, answer: undefined, files: [] });
+it('summarizes recorded final checks only, without treating missing evidence as a pass', () => {
+  const t = (text: string) => text;
+  expect(acceptanceText(t)).toBe('未记录');
+  expect(acceptanceText(t, { passed: 0, failed: 0, other: 0 })).toBe('未记录');
+  expect(acceptanceText(t, { passed: 2, failed: 0, other: 0 })).toBe('通过 2');
+  expect(acceptanceText(t, { passed: 0, failed: 1, other: 3 })).toBe('未通过 1 · 证据不足 3');
+  expect(acceptanceText(t, { passed: 3, failed: 2, other: 1 })).toBe('通过 3 · 未通过 2 · 证据不足 1');
 });

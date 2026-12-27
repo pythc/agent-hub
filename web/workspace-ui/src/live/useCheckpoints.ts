@@ -66,6 +66,9 @@ export function useCheckpointRead<T>(path?: string, delay = 0) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ path: string; data?: T; problem?: string }>();
   useEffect(() => {
+    // Returning to a previous selection while the next one is still pending
+    // must recheck visibility before exposing the previous result again.
+    setResult(previous => previous?.path === path ? previous : undefined);
     if (!path) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {

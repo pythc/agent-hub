@@ -1,4 +1,4 @@
-import { inheritedCheckpointPreview, transcriptText } from './chat-checkpoints.ts'
+import { canPreviewMessage, inheritedCheckpointPreview, transcriptText } from './chat-checkpoints.ts'
 import type { ChatConversation, ChatMessage } from './chat.ts'
 import type { Runtime } from './runtime.ts'
 import { isRuntimeRecoveryQuestion } from './business-decisions.ts'
@@ -41,7 +41,7 @@ export function workspaceSidebarPreviews(host: Runtime, conversations: readonly 
     for (const row of latest.iterate(conversation.id)) {
       const id = String(row.id)
       const message: ChatMessage = JSON.parse(String(row.body))
-      if (host.memory.cleanup.blocked('chat-message', id, message) ||
+      if (!canPreviewMessage(message) || host.memory.cleanup.blocked('chat-message', id, message) ||
           (id.startsWith('worker:') && isRuntimeRecoveryQuestion(message.text))) continue
       preview = sidebarPreviewText(transcriptText(id,message.text)) ||
         sidebarPreviewText([...new Set([...(message.attachments ?? []), ...(message.deliveries ?? [])].map(file => file.name))].join(', '))

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { editFacts } from '../src/direct-files.ts'
 import { permissionActionId } from '../src/chat-permissions.ts'
 import { workChecks } from '../src/chat-work-center.ts'
@@ -64,10 +64,19 @@ it('limits the work center and deep-linked results to the current visible owner 
   expect(visible.items).toMatchObject([{kind:'run',id:run,title:'Reconcile this result',state:'uncertain'}])
   expect(JSON.stringify(visible)).not.toMatch(/private|hidden/)
   const detail = (cid:string) => server.url+'/api/chat/conversations/'+cid+'/work-detail?kind=run&id='+run
+  const outcome = (cid:string) => server.url+'/api/chat/conversations/'+cid+'/checkpoints/outcome'
+  expect((await fetch(outcome(direct.id))).status).toBe(401)
   for(const other of others){
     expect((await get(url+'?conversation='+other.id)).status).toBe(404)
     expect((await get(detail(other.id))).status).toBe(404)
+    expect((await get(outcome(other.id))).ok).toBe(false)
   }
+  const column = await get(outcome(direct.id))
+  expect(column.headers.get('cache-control')).toContain('no-store')
+  const branch = await column.json()
+  expect(branch).toMatchObject({conversationId:direct.id,turn:{id:run,state:'uncertain',uncertain:true}})
+  expect(JSON.stringify(branch)).not.toMatch(/private|hidden|receipt|permission/)
+  expect((await get(outcome(direct.id)+'?run='+run)).status).toBe(400)
   const inspect = await get(detail(direct.id))
   expect(inspect.status).toBe(200)
   expect(await inspect.json()).toMatchObject({state:'uncertain',uncertain:true})
@@ -201,6 +210,20 @@ it('retains the last completed answer ahead of late file cards and member eviden
   expect(result).toMatchObject({title:'x'.repeat(600),titleTruncated:true,reply:{text:'Completed answer'},
     documents:[{name:'results.md'}],changes:{edits:2,files:2}})
   expect(JSON.stringify(result)).not.toMatch(/internal|Private planning|unpublished/)
+  const branch = h.chat.checkpointWorkspaces.outcome(c.id,owner)
+  expect(branch.turn).toMatchObject({id:runId,question:'x'.repeat(601),answer:'Completed answer',
+    deliveries:['results.md'],files:['same.md','same.md'],fileCount:2})
+  expect(JSON.stringify(branch)).not.toMatch(/internal|Private planning|unpublished|titleTruncated/)
+  expect(h.chat.workspacePreview(c.id,owner)).toBe('Completed answer')
+  add('many-files',116,{ticketId:'job',recipient:{id:'router'},fileChanges:Array.from({length:105},(_,i)=>({
+    id:'file-'+i,path:'dir/'+i+'.txt',
+  }))})
+  add('long-answer',117,{text:'a'.repeat(16_001)})
+  const many = h.chat.checkpointWorkspaces.outcome(c.id,owner).turn!
+  expect(many.files).toHaveLength(100)
+  expect(many.fileCount).toBe(107)
+  expect(many.answer).toHaveLength(16_000)
+  expect(many.answerTruncated).toBe(true)
 })
 
 it('reveals complete, validated file edits only on scoped review, without changing the grant or its compact preview', () => {
@@ -308,6 +331,16 @@ it('reconciles interrupted shell jobs against the approved ticket even when the 
   const result = () => h.chat.workDetail(c.id,owner,'run',runId)
   expect(attention()).toMatchObject([{id:runId,state:'uncertain'}])
   expect(result()).toMatchObject({state:'uncertain',uncertain:true})
+  // The foreground model job has finished, while the approved write has not
+  // produced a reliable result. This also reproduces on an untruncated turn.
+  expect(h.chat.view(c.id,owner)).toMatchObject({hasMore:false,run:{state:'completed'}})
+  const views = vi.spyOn(h.chat,'view')
+  const column = h.chat.checkpointWorkspaces.outcome(c.id,owner)
+  expect(views).toHaveBeenCalledTimes(1)
+  views.mockRestore()
+  expect(column.turn).toMatchObject({id:runId,state:'uncertain',uncertain:true,question:'Prepare a report'})
+  expect(column.turn?.metrics.acceptance).toBeUndefined()
+  expect(JSON.stringify(column)).not.toMatch(/sensitive command|private output|approved-shell/)
   const decisions = h.chat.workCenter(owner,{view:'approvals'}).items
   expect(decisions).toMatchObject([{id,state:'approved',execution:'uncertain'}])
   expect(JSON.stringify([attention(),result(),decisions])).not.toMatch(/sensitive command|private output/)
@@ -321,6 +354,7 @@ it('reconciles interrupted shell jobs against the approved ticket even when the 
   h.store.put('work',jobId,{...job,ticketId:'other'})
   expect(attention()).toEqual([])
   expect(result()).toMatchObject({uncertain:false})
+  expect(h.chat.checkpointWorkspaces.outcome(c.id,owner).turn).toMatchObject({state:'completed',uncertain:false})
   h.store.put('work',jobId,{...job,state:'succeeded'})
   expect(attention()).toEqual([])
   expect(h.store.get('chat-permission',id)).toEqual(grant)
@@ -328,4 +362,63 @@ it('reconciles interrupted shell jobs against the approved ticket even when the 
     receipt:{success:false,contentItems:[{type:'inputText',text:JSON.stringify({state:'interrupted'})}]}})
   expect(attention()).toMatchObject([{id:runId,state:'uncertain'}])
   expect(calls()).toBe(0)
+})
+
+it('pins each comparison to the visible turn and keeps approval, mixed tools and final checks separate', () => {
+  const { h, calls } = fixture()
+  const { id } = h.chat.create(owner,undefined,'direct')
+  const read = () => h.chat.checkpointWorkspaces.outcome(id,owner).turn
+  expect(read()).toBeNull()
+  const {runId} = h.chat.send(id,owner,{clientMessageId:randomUUID(),text:'Verify changes'})
+  const run = h.store.get<object>('chat-run',runId)!
+  const add = (name:string,status:string,extra:object={}) => {
+    const key=randomUUID()
+    h.store.put('chat-call',key,{id:key,conversationId:id,runId,kind:'tool',name,state:status,startedAt:100,endedAt:200,...extra})
+  }
+  const items = ['completed','failed','skipped'].map(status=>({target:'private-target',status,queuedAt:100,startedAt:101,endedAt:200}))
+  add('opencode/webfetch_batch','completed',{webBatch:{callId:'provider-reference',items}})
+  add('direct_read','failed')
+  add('direct_read','interrupted')
+  add('direct_read','completed',{runId:'other-run'})
+  h.store.jobState('direct:'+runId,'done')
+  const outcome = read()
+  expect(outcome).toMatchObject({id:runId,state:'completed',metrics:{tools:{count:3,failed:1,mixed:1,unknown:1}}})
+  expect(outcome?.metrics.acceptance).toBeUndefined()
+  expect(JSON.stringify(outcome)).not.toMatch(/provider-reference|private-target|other-run/)
+  for (const state of ['held','rebuilding']) {
+    h.store.put('chat-run',runId,{...run,recovery:{state}})
+    expect(read()?.state).toBe(state)
+  }
+  h.store.put('chat-run',runId,run)
+  h.store.put('chat-run','aside',{...run,id:'aside',triggerId:'aside',interjection:{parentId:runId,state:'answered'}})
+  h.store.put('chat-message','aside-message',{id:'aside-message',conversationId:id,runId:'aside',sequence:9,
+    role:'assistant',status:'complete',text:'Unrelated aside',createdAt:Date.now()})
+  expect(read()).toMatchObject({id:runId,question:'Verify changes',metrics:{tools:{count:3}}})
+  expect(read()?.answer).toBeUndefined()
+  h.store.put('history-plan','clearing',{id:'clearing',records:[['chat-run',runId]]})
+  expect(read).toThrow()
+  expect(calls()).toBe(0)
+})
+
+it('skips interrupted and private drafts in current and inherited conversation previews', async () => {
+  const {h} = fixture(), c = h.chat.create(owner)
+  const {runId} = h.chat.send(c.id,owner,{clientMessageId:randomUUID(),text:'Question'})
+  const append = (sequence:number,text:string,extra:object={})=> {
+    const id = 'message-'+sequence
+    h.store.put('chat-message',id,{id,conversationId:c.id,runId,role:'assistant',status:'complete',text,
+      createdAt:Date.now()+sequence,sequence,...extra})
+  }
+  const preview = () => h.chat.workspacePreview(c.id,owner)
+  append(2,'Streaming draft',{status:'streaming'})
+  expect(preview()).toBe('Question')
+  append(2,'Completed answer')
+  expect(preview()).toBe('Completed answer')
+  append(3,'Worker draft',{recipient:{id:'router'}})
+  append(4,'Error message',{status:'failed'})
+  append(5,'Partial draft',{status:'interrupted'})
+  expect(preview()).toBe('Completed answer')
+  expect(h.chat.workspaceConversations(owner)[0]?.preview).toBe('Completed answer')
+  const child = await h.chat.forkCheckpoint(c.id,owner,'m:message-5',randomUUID())
+  expect(h.chat.workspacePreview(child.id,owner)).toBe('Completed answer')
+  expect(h.store.get('chat-message','message-5')).toMatchObject({status:'interrupted',text:'Partial draft'})
 })

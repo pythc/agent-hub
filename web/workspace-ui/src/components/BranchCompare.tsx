@@ -1,13 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowUpRight, ChevronDown } from 'lucide-react';
-import type { RunInsights } from '../../../../src/chat-insight-contract';
+import type { BranchOutcome } from '../../../shared/branch-outcome';
 import { threadPath } from '../live/api';
-import { branchFacts, type BranchResult, type CheckpointCompareProps, type WorkspaceBranch } from '../live/checkpoint-compare';
+import { acceptanceText, branchCost, branchState, type CheckpointCompareProps, type WorkspaceBranch } from '../live/checkpoint-compare';
 import { checkpointDuration } from '../live/checkpoint-history';
-import type { Snapshot } from '../live/contracts';
 import { useUiText } from '../live/interfaceText';
 import { useOpenTasks } from '../live/review-navigation';
-import { estimatedCost, formatEstimatedCost, type UnitRates } from '../live/usage-price';
+import { workLabel } from '../live/task-center';
+import { formatEstimatedCost, type UnitRates } from '../live/usage-price';
 import { useCheckpointRead } from '../live/useCheckpoints';
 import { PriceAssumptions } from './PriceAssumptions';
 
@@ -16,22 +16,12 @@ type Props = Pick<CheckpointCompareProps, 'conversation' | 'onSelectBranch'> & {
   selected?: [string, string];
   onPair: (pair: [string, string]) => void;
 };
-const states: Record<string, string> = {
-  completed: '已完成', waiting: '等待中', cancelled: '已取消', failed: '失败', queued: '排队中',
-  cancel_requested: '正在取消', paused: '已暂停', blocked: '受阻', running: '运行中',
-};
 
 function useOutcome(id: string) {
-  const snapshot = useCheckpointRead<Snapshot>(threadPath(id));
-  const view = snapshot.data?.conversation.id === id ? snapshot.data : undefined;
-  const recent = view && branchFacts(view);
-  const run = recent?.run.id;
-  const details = useCheckpointRead<BranchResult>(run && recent?.partial
-    ? threadPath(id, '/work-detail?' + new URLSearchParams({ kind: 'run', id: run })) : undefined);
-  const facts = view && details.data ? branchFacts(view, details.data) : recent;
-  const insights = useCheckpointRead<RunInsights>(run ? threadPath(id, '/insights?run=' + encodeURIComponent(run)) : undefined);
-  const metrics = run && insights.data?.runId === run ? insights.data : undefined;
-  return { id, snapshot, details, insights, metrics, facts };
+  const { data, problem, retry } = useCheckpointRead<BranchOutcome>(threadPath(id, '/checkpoints/outcome'));
+  const mismatch = data && data.conversationId !== id;
+  const turn = mismatch ? undefined : data?.turn;
+  return { id, turn, metrics: turn?.metrics, problem: mismatch ? '无法载入记录，请重试。' : problem, retry };
 }
 type Outcome = ReturnType<typeof useOutcome>;
 
@@ -49,6 +39,7 @@ function Excerpt({ text }: { text?: string }) {
 export function BranchCompare({ conversation, branches, onSelectBranch, selected, onPair }: Props) {
   const t = useUiText();
   const [rates, setRates] = useState<UnitRates>();
+  const [swapped, setSwapped] = useState(false);
   const all = [...branches, { id: conversation, title: t('原会话'), at: 0, seed: undefined }];
   if (!branches.length) return <p role="status" className="cp-feedback">{t('此处暂无可比较的分支。')}</p>;
   const [left, right] = selected?.every(id => all.some(row => row.id === id)) ? selected : [all[1].id, all[0].id];
@@ -64,15 +55,17 @@ export function BranchCompare({ conversation, branches, onSelectBranch, selected
             <span dir="auto">{branch.title || t('新助理')}</span><ChevronDown size={13} />
             <select value={branch.id} aria-label={t(i ? '右侧会话' : '左侧会话')} onChange={event => {
               const next = event.target.value;
-              if (next === pair[1 - i].id) onPair([right, left]);
-              else onPair(i ? [left, next] : [next, right]);
+              if (next === pair[1 - i].id) {
+                setSwapped(value => !value);
+                onPair([right, left]);
+              } else onPair(i ? [left, next] : [next, right]);
             }}>
               {all.map(row => <option key={row.id} value={row.id}>{row.title || t('新助理')}</option>)}
             </select>
           </label>
         </th>)}
       </tr></thead>
-      <Results key={left + right} pair={pair} rates={rates} />
+      <Results pair={pair} swapped={swapped} rates={rates} />
       {onSelectBranch && <tfoot><tr><td />
         {pair.map(branch => <td key={branch.id}>
           {branch.id !== conversation && <button type="button" className="cp-action" onClick={() => onSelectBranch(branch.id)}
@@ -85,15 +78,17 @@ export function BranchCompare({ conversation, branches, onSelectBranch, selected
   </div>;
 }
 
-function Results({ pair, rates }: { pair: WorkspaceBranch[]; rates?: UnitRates }) {
+function Results({ pair, swapped, rates }: { pair: WorkspaceBranch[]; swapped: boolean; rates?: UnitRates }) {
   const t = useUiText();
   const openTasks = useOpenTasks();
-  const columns = [useOutcome(pair[0].id), useOutcome(pair[1].id)];
-  const questions = columns.map(view => view.facts?.question);
-  const both = columns.every(view => view.facts && !view.facts.shortTitle);
-  const incomplete = columns.filter(view => view.facts?.partial);
-  const failed = incomplete.filter(view => view.details.problem || view.details.data);
-  const has = (type: 'denied' | 'cancelled' | 'unknown') => columns.some(v => !!v.metrics?.tools[type]);
+  // Keep a request attached to its branch on swaps. Changing one selector
+  // refreshes only that side. The inspector's Refresh remounts both.
+  const first = useOutcome(pair[swapped ? 1 : 0].id);
+  const second = useOutcome(pair[swapped ? 0 : 1].id);
+  const columns = swapped ? [second, first] : [first, second];
+  const questions = columns.map(view => view.turn?.question);
+  const both = columns.every(view => view.turn && !view.turn.questionTruncated);
+  const has = (type: 'mixed' | 'running' | 'pending' | 'denied' | 'cancelled' | 'unknown') => columns.some(v => !!v.metrics?.tools[type]);
   const sameSeed = pair[0].seed && pair[1].seed ? pair[0].seed === pair[1].seed : undefined;
   const render = (label: string, value: (column: Outcome) => ReactNode, section = false) =>
     <tr className={section ? 'cpv-section' : undefined}>
@@ -101,11 +96,7 @@ function Results({ pair, rates }: { pair: WorkspaceBranch[]; rates?: UnitRates }
     </tr>;
   const number = (value?: number | null) => value?.toLocaleString();
   const duration = (value?: number | null) => value != null ? checkpointDuration(value) : undefined;
-  const cost = ({ facts, metrics }: Outcome) => {
-    const finished = facts && ['completed', 'cancelled', 'failed'].includes(facts.run.state);
-    if (!rates || !finished || !metrics || metrics.truncated || metrics.usage.totalTokens === null) return null;
-    return estimatedCost(metrics.usage, rates);
-  };
+  const cost = ({ turn }: Outcome) => branchCost(turn ?? undefined, rates);
   const names = (files?: string[]) => {
     if (!files) return;
     if (!files.length) return '0';
@@ -114,10 +105,15 @@ function Results({ pair, rates }: { pair: WorkspaceBranch[]; rates?: UnitRates }
     return <Excerpt text={[...counts].map(([file, n]) => n > 1 ? file + ' × ' + n : file).join('\n')} />;
   };
   return <tbody>
-    {render('状态', ({ facts, snapshot }) => snapshot.problem ? <>
-      <span role="alert">{t(snapshot.problem)}</span>
-      <button type="button" className="cp-action" onClick={snapshot.retry}>{t('重试')}</button>
-    </> : facts ? t(states[facts.run.state] || '未知') : t(snapshot.data ? '尚未开始' : '正在载入…'))}
+    {render('状态', ({ id, turn, problem, retry }) => problem ? <>
+      <span role="alert">{t(problem)}</span>
+      <button type="button" className="cp-action" onClick={retry}>{t('重试')}</button>
+    </> : turn ? <button type="button" className="cp-action cpv-status" title={t('查看本轮结果')}
+      data-tone={turn.uncertain || turn.state === 'held' ? 'warning' : undefined}
+      onClick={() => openTasks({ conversationId: id, runId: turn.id })}>
+      <span>{t(workLabel(branchState(turn)))}</span><ArrowUpRight size={12} />
+    </button> : t(turn === null ? '尚未开始' : '正在载入…'))}
+    {render('最终验收', ({ turn }) => turn && acceptanceText(t, turn.metrics.acceptance))}
     {rates && render('预估费用', column => <strong>{formatEstimatedCost(cost(column))}</strong>)}
     {rates && columns.some(column => cost(column) === null) && <tr><td colSpan={3} className="cpv-hint">
       {t('仅估算已结束且用量完整的轮次。缓存单价不同时还需缓存用量。')}
@@ -127,31 +123,21 @@ function Results({ pair, rates }: { pair: WorkspaceBranch[]; rates?: UnitRates }
     </td></tr>}
     {both && questions.every(Boolean) && questions[0] === questions[1]
       ? <tr><th scope="row">{t('提问文本')}</th><td colSpan={2}><Excerpt text={questions[0]} /></td></tr>
-      : render('用户提问', ({ facts }) => <Excerpt text={facts?.question} />)}
-    {render('最近回复', ({ facts }) => <Excerpt text={facts?.answer} />)}
-    {render('交付文件', ({ facts }) => names(facts?.deliveries))}
-    {render('改动文件', ({ id, facts }) => !facts?.fileCount ? names(facts?.files) : <>
-      <button type="button" className="cp-action cpv-total" title={t('查看本轮结果')}
-        onClick={() => openTasks({ conversationId: id, runId: facts.run.id })}>
-        {t(facts.fileCount === 1 ? '1 个文件' : '{n} 个文件').replace('{n}', String(facts.fileCount))}
-        <ArrowUpRight size={12} />
-      </button>
-      {!!facts.files.length && names(facts.files)}
-      <p className="cpv-hint">{t('仅列出当前页的文件名。')}</p>
+      : render('用户提问', ({ turn }) => <Excerpt text={turn?.questionTruncated ? turn.question + '…' : turn?.question} />)}
+    {render('最近回复', ({ turn }) => <Excerpt text={turn?.answerTruncated ? turn.answer + '…' : turn?.answer} />)}
+    {render('交付文件', ({ turn }) => names(turn?.deliveries))}
+    {render('改动文件', ({ turn }) => !turn || turn.fileCount <= turn.files.length ? names(turn?.files) : <>
+      {names(turn.files)}
+      <p className="cpv-hint">{t('已列出前 {n} 个，共 {total} 个文件。')
+        .replace('{n}', String(turn.files.length)).replace('{total}', String(turn.fileCount))}</p>
     </>)}
-    {!!incomplete.length && <tr><td colSpan={3} className="cpv-hint">
-      {failed.length ? <>
-        {t('部分早期消息未载入，改动与交付仅显示当前页记录。')}
-        <button type="button" className="cp-action" onClick={() => failed.forEach(view => view.details.retry())}>{t('重试')}</button>
-      </> : t('正在补全本轮记录…')}
-    </td></tr>}
-    {render('模型', ({ metrics, insights, facts }) => insights.problem ? <>
-      {t('用量暂不可用')}<button type="button" className="cp-action" onClick={insights.retry}>{t('重试')}</button>
-    </> : !metrics && facts ? t('正在载入…')
-      : [...new Set(metrics?.usage.models.map(m => m.model).filter(Boolean))].join(', ') || undefined, true)}
+    {render('模型', ({ metrics }) => metrics?.models.join(', ') || undefined, true)}
     {render('轮次耗时', ({ metrics }) => duration(metrics?.elapsedMs))}
     {render('调用次数', ({ metrics }) => number(metrics?.tools.count))}
     {render('调用失败', ({ metrics }) => number(metrics?.tools.failed))}
+    {has('mixed') && render('部分成功', ({ metrics }) => number(metrics?.tools.mixed))}
+    {has('running') && render('执行中', ({ metrics }) => number(metrics?.tools.running))}
+    {has('pending') && render('等待审批', ({ metrics }) => number(metrics?.tools.pending))}
     {has('denied') && render('未获批准', ({ metrics }) => number(metrics?.tools.denied))}
     {has('cancelled') && render('已取消', ({ metrics }) => number(metrics?.tools.cancelled))}
     {has('unknown') && render('结果未知', ({ metrics }) => number(metrics?.tools.unknown))}

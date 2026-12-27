@@ -1,5 +1,5 @@
-import type { Snapshot } from './contracts';
-import { isFileReceipt, isResultReply, type WorkResult } from '../../../shared/task-center';
+import type { BranchTurn } from '../../../shared/branch-outcome';
+import { estimatedCost, type UnitRates } from './usage-price';
 
 type Pin = { point: string; version: string };
 export type WorkspaceSnapshot = Pin & { kind: 'initial' | 'reply' | 'manual'; at: number };
@@ -76,47 +76,20 @@ export function workspaceChoice(from: Pin, to: Pin, paths: string[]): Checkpoint
   return { ...pin(to), onto: pin(from), paths: [...paths].sort() };
 }
 
-type TranscriptRow = Snapshot['messages'][number] & { steeringTurnId?: string };
-export type BranchResult = Pick<WorkResult, 'runId' | 'title' | 'titleTruncated' | 'documents' | 'reply' | 'changes'>;
+export function branchState(turn: Pick<BranchTurn, 'uncertain' | 'state' | 'background'>) {
+  if (turn.uncertain) return 'uncertain';
+  return turn.background && turn.state === 'completed' ? 'background' : turn.state;
+}
 
-/** The transcript carries filenames. For turns longer than its page, use the
- * same whole-turn counts, published documents and excerpts as the task center. */
-export function branchFacts(view: Snapshot, result?: BranchResult) {
-  if (!view.run) return;
-  const run = view.run;
-  const rows: TranscriptRow[] = view.messages.filter(m => m.runId === run.id);
-  const visible = rows.filter(m => !m.opening && !m.commentary && !/^(card-preview|worker:failure):/.test(m.id));
-  const question = visible.find(m => m.role === 'user' && !m.recipient && !m.steeringTurnId);
-  const completed = visible.filter(m => m.role === 'assistant' && m.status === 'complete');
-  const answer = completed.findLast(isResultReply);
-  const published = new Map((view.deliveries ?? []).map(file => [file.id, file.name]));
-  const changes = new Map<string, string>();
-  const deliveries = new Map<string, string>();
-  // Worker handoffs contribute their visible files, never their private text.
-  for (const m of completed) {
-    for (const ref of m.deliveries ?? []) {
-      const name = published.get(ref.id);
-      if (name) deliveries.set(ref.id, name);
-    }
-    for (const file of m.fileChanges ?? []) {
-      if (file.id && file.path) changes.set(JSON.stringify([m.ticketId ?? m.speaker?.id ?? 'direct', file.path]), file.path);
-    }
-  }
-  const whole = result?.runId === run.id ? result : undefined;
-  const earlierReply = whole?.reply;
-  const excerpt = earlierReply && !isFileReceipt(earlierReply.id) && !rows.some(m => m.id === earlierReply.id)
-    ? earlierReply.text + (earlierReply.truncated ? '…' : '') : undefined;
-  const shortTitle = !question && whole?.titleTruncated;
-  const total = whole?.changes.files ?? changes.size;
-  const files = changes.size > total ? [] : [...changes.values()];
-  return {
-    run,
-    question: question?.text ?? (shortTitle ? whole?.title + '…' : whole?.title),
-    ...(shortTitle && { shortTitle: true }),
-    answer: answer?.text ?? excerpt,
-    files,
-    ...(total > files.length && { fileCount: total }),
-    deliveries: whole ? whole.documents.map(file => file.name) : [...deliveries.values()],
-    partial: !whole && view.hasMore && (!question || rows[0] === view.messages[0]),
-  };
+export function branchCost(turn?: BranchTurn, rates?: UnitRates) {
+  if (!turn || !rates || turn.background || !['completed', 'cancelled', 'failed'].includes(branchState(turn))) return null;
+  const { truncated, usage } = turn.metrics;
+  return truncated || usage.totalTokens === null ? null : estimatedCost(usage, rates);
+}
+
+export function acceptanceText(t: (text: string) => string, checks?: BranchTurn['metrics']['acceptance']) {
+  if (!checks) return t('未记录');
+  return (['passed', 'failed', 'other'] as const).flatMap(key => checks[key] > 0
+    ? [t({ passed: '通过 {n}', failed: '未通过 {n}', other: '证据不足 {n}' }[key]).replace('{n}', String(checks[key]))]
+    : []).join(' · ') || t('未记录');
 }
