@@ -59,7 +59,23 @@ async function seed() {
   add(undefined,'legacy',{parentId:activityId})
   const related = [add(first,'first.md'),add(next,'next.md')]
   const unrelated = [add(first,'outside-task.md',{triggerId:randomUUID()}),add(other,'other-turn.md')]
-  writeFileSync(join(root,'fixture.json'),JSON.stringify({url,cookie,active,conversationId,task,related,unrelated}),{mode:0o600})
+  // One early failure followed by over two unfiltered pages. The first
+  // and last later reads of that file must remain distinguishable.
+  const long = create('Long turn')
+  const run = randomUUID()
+  store.put('chat-run',run,{id:run,conversationId:long,triggerId:run,createdAt:now,executionMode:'direct'})
+  const original = store.get<object>('chat-conversation',long)!
+  store.put('chat-conversation',long,{...original,sequence:2})
+  const user = 'user:'+run
+  store.put('chat-message',user,{id:user,conversationId:long,runId:run,role:'user',sequence:1,
+    text:'Investigate first failure',createdAt:now,status:'complete'})
+  const failed = add(run,'retry.md',{conversationId:long,state:'failed'})
+  for (let i=1;i<204;i++) add(run,i===1 ? 'retry.md' : 'other-'+i+'.md',{conversationId:long})
+  add(run,'retry.md',{conversationId:long})
+  const reply = randomUUID()
+  store.put('chat-message',reply,{id:reply,conversationId:long,runId:run,role:'assistant',sequence:2,
+    text:'Audit complete',createdAt:at,status:'complete'})
+  writeFileSync(join(root,'fixture.json'),JSON.stringify({url,cookie,active,conversationId,task,related,unrelated,long,run,failed}),{mode:0o600})
   console.log('Ready',root)
 }
 try { await seed() } catch (e) { await stop(); throw e }

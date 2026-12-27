@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect, sync_playwright
-from workbench_host import local_host, settled
+from workbench_host import button, local_host, open_pane, settled
 
 
 def exercise(browser, f, width, en):
@@ -70,6 +70,55 @@ def exercise(browser, f, width, en):
         assert all(q.get('task') == [f['task']] for q in queries), queries
         exact = [q['call'][0] for q in queries if 'call' in q]
         assert f['related'][1] in exact and set(exact) <= set(f['related'])
+
+        # The failure predates the newest two pages. Exercise both summary
+        # links, related calls, full-history filter reset and cursor direction.
+        page.goto(f['url'] + '/chat#conversation/' + f['long'])
+        page.reload()
+        expect(page.get_by_text('Audit complete', exact=True).first).to_be_visible()
+        requests.clear()
+        if mobile:
+            page.locator('.sidebar-edge-toggle[data-side=left]').tap()
+        page.locator('.sidebar-search__tasks').click()
+        tasks.locator('button.task-row[data-kind=run]').filter(has_text='Investigate first failure').click()
+        detail.locator('.task-attention').click()
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text('retry.md')
+        expect(rows.first).to_contain_text('Failed' if en else '失败')
+        screen('first-failure')
+        rows.first.click()
+        expect(active.locator('.rp-call-detail h2')).to_contain_text('retry.md')
+        active.locator('.rp-call-tool button').click()
+        expect(rows).to_have_count(3)
+        expect(rows.last).to_contain_text('Succeeded' if en else '成功')
+        expect(active.locator('.rp-call-overview').first).to_contain_text('Retry history is unknown' if en else '无法确认是否重试')
+        screen('same-target')
+        active.locator('.rp-call-applied button').click()
+        expect(rows).to_have_count(100)
+        expect(active.locator('.rp-call-more')).to_have_text('Load earlier calls' if en else '加载更早的调用')
+        active.locator('.rp-call-tools button').last.click()
+        state = active.locator('.rp-call-filters select').first
+        state.select_option('completed')
+        more = active.locator('.rp-call-more')
+        expect(more).to_have_text('Load more' if en else '加载更多')
+        more.click()
+        expect(rows).to_have_count(200)
+        more.click()
+        expect(rows).to_have_count(204)
+        state.select_option('failed')
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text('retry.md')
+        button(page.locator('dialog.review-window'), 'Close' if en else '关闭').click()
+        expect(page.locator('dialog.review-window')).to_have_count(0)
+        inspector = open_pane(page, 'Context usage' if en else '上下文用量')
+        inspector.locator('button.rpi-issues').click()
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text('retry.md')
+        queries = [parse_qs(p.query) for p in requests]
+        assert sum(q.get('status') == ['attention'] for q in queries) >= 2, queries
+        assert any(q.get('related') == [f['failed']] for q in queries), queries
+        assert any(q.get('status') == ['completed'] and 'after' in q for q in queries), queries
+        assert all(q.get('run') == [f['run']] for q in queries if 'call' not in q), queries
         assert not errors, errors
         print('Passed', lang, width)
     finally:

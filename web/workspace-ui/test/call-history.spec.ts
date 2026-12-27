@@ -239,6 +239,21 @@ describe('call navigation', () => {
     expect(mergePage(page.calls, { calls: rows }, true).map(c => c.id)).toEqual(['n1', 'n2', 'n3'])
   })
 
+  it('requests the first matching issue or a related call chain without putting the target path in the URL', () => {
+    const target = {conversationId:'thread',runId,attention:true}
+    const first = historyRequest(target,'run')!
+    expect(first.forward).toBe(true)
+    expect(first.path).toMatch(/run=turn&status=attention$/)
+    expect(historyRequest(target,'run',{after:'id/next'})!.path).toMatch(/status=attention&after=id%2Fnext$/)
+    expect(historyRequest(target,'run',{before:'wrong-direction'})).toBeUndefined()
+    const selection = {...emptyFilters,tool:'direct_read',related:'host-id',exactTarget:'private/file'}
+    expect(historyRequest(target,'run',undefined,selection)!.path).toMatch(/run=turn&related=host-id$/)
+    const cleared = historyRequest(target,'run',undefined,emptyFilters)!
+    expect(cleared.forward).toBe(false)
+    expect(cleared.path).toMatch(/calls\?run=turn$/)
+    expect(historyRequest(target,'run',{after:'wrong-direction'},emptyFilters)).toBeUndefined()
+  })
+
   it('combines actor, tool, term, outcome and local time filters with the full final minute', () => {
     const start = new Date(2025, 10, 7, 15, 40).getTime()
     const rows: CallDetail[] = [

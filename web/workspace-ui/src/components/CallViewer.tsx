@@ -52,7 +52,7 @@ function FilterFields({ filters, update, calls, actor }: {
       </select>
     </label>
     <label>{t('工具')}
-      <select value={filters.tool} onChange={e => update({ tool: e.target.value })}>
+      <select value={filters.tool} onChange={e => update({ tool: e.target.value, related: '', exactTarget: '' })}>
         <option value="">{t('全部工具')}</option>
         {tools.map(name => {
           const title = toolActionTitle({ name });
@@ -113,7 +113,7 @@ export function CallViewer({ target, onSelectConversation }: {
   const { actor, snapshot, other } = useActorNames(conversationId);
   const liveTurn = snapshot?.run;
   const live = liveTurn?.state === 'running' && (scope === 'conversation' || liveTurn.id === runId);
-  const history = useCallHistory(query, scope, active, live);
+  const history = useCallHistory(query, scope, active, live, filters);
   const { language } = useInterfacePreferences();
   const stamp = useMemo(() => new Intl.DateTimeFormat(language === 'en' ? 'en-US' : 'zh-CN', {
     ...((scope === 'conversation' || scope === 'task') && { month: 'numeric', day: 'numeric' }),
@@ -147,7 +147,7 @@ export function CallViewer({ target, onSelectConversation }: {
       setRunId(call.runId);
       setScope('run');
     }
-    update({ ...emptyFilters, tool: call.name, exactTarget: callSubject(call) });
+    update({ ...emptyFilters, tool: call.name, exactTarget: callSubject(call), related: call.id });
     setSelected(call.id);
     requestAnimationFrame(() => list.current?.focus({ preventScroll: true }));
   }
@@ -189,7 +189,7 @@ export function CallViewer({ target, onSelectConversation }: {
   const paging = history.status === 'error' || history.status === 'missing' ?
     <WorkNotice error={error(history.status === 'missing')} retry={history.more ?? history.reload} /> :
     history.more && <button type="button" className="rp-call-inline rp-call-more" disabled={history.status === 'loading'}
-      onClick={() => { setSelected(id); history.more?.(); }}>{t(scope === 'group' ? '加载更多' : '加载更早的调用')}</button>;
+      onClick={() => { setSelected(id); history.more?.(); }}>{t(history.forward ? '加载更多' : '加载更早的调用')}</button>;
   const summary = [countLabel(stats.total, t), countsText(stats, t),
     stats.total > 1 && stats.span !== undefined && t('跨度') + ' ' + durationText(stats.span, t)].filter(Boolean).join(' · ');
   return <section className="work-columns rp-calls" aria-label={t('工具调用')} data-detail={reading}>
@@ -238,7 +238,7 @@ export function CallViewer({ target, onSelectConversation }: {
         <p className="rp-call-overview">{t('所选调用不在当前列表中。')}</p>
       )}
       <div ref={list} className="work-entries clean-scroll rp-call-list" tabIndex={-1}>
-        {scope !== 'group' && paging}
+        {!history.forward && paging}
         {matches.map((call, index) => {
           const elapsed = callDuration(call);
           const verb = t(toolActionTitle(call));
@@ -262,7 +262,7 @@ export function CallViewer({ target, onSelectConversation }: {
         {history.status === 'ready' && !matches.length && <p className="work-list-empty">
           {t(filtering ? '没有匹配的内容' : '暂无可查看的调用。')}
         </p>}
-        {scope === 'group' && paging}
+        {history.forward && paging}
       </div>
     </aside>
     <section ref={reader} tabIndex={-1} className="work-reader" aria-label={t('调用详情')}>

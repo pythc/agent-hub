@@ -32,7 +32,7 @@ function RunCalls({ conversationId, runId, revision }: { conversationId: string;
     return () => controller.abort();
   }, [active, conversationId, runId, revision]);
   const stats = info?.tools;
-  const attention = stats && (stats.failed + stats.denied + stats.unknown + stats.mixed);
+  const attention = stats && (stats.failed + stats.denied + stats.unknown + stats.mixed + stats.pending + stats.cancelled);
   const parts = [
     stats && t('{n} 次工具调用').replace('{n}', String(stats.count)),
     info?.elapsedMs != null && elapsed(info.elapsedMs),
@@ -46,7 +46,8 @@ function RunCalls({ conversationId, runId, revision }: { conversationId: string;
     </button>
     {!!attention && stats && <button type="button" className="task-attention"
       onClick={() => open({ conversationId, runId, attention: true })}>
-      <span>{[['失败', stats.failed], ['已拒绝', stats.denied], ['结果待核实', stats.unknown], ['混合结果', stats.mixed]]
+      <span>{[['失败', stats.failed], ['已拒绝', stats.denied], ['结果待核实', stats.unknown], ['混合结果', stats.mixed],
+        ['待审批', stats.pending], ['已取消', stats.cancelled]]
         .filter(([, count]) => !!count).map(([label, count]) => t(String(label)) + ' ' + count).join(' · ')}</span>
       <ChevronRight size={15} aria-hidden />
     </button>}

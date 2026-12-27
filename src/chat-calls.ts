@@ -3,6 +3,7 @@ import { watchHostTiming } from './backends/tool-timing.ts'
 import type { ChatConversation, ChatRun } from './chat.ts'
 import { ChatError } from './chat-errors.ts'
 import type { CallDetail, CallPage, CallRecord, CallTiming } from './chat-insight-contract.ts'
+import { callNeedsAttention, callOutcome, callOutcomes, callSubject } from './chat-insight-contract.ts'
 import { deliveriesForCall } from './chat-delivery-links.ts'
 import { commitsForCall } from './chat-commit-evidence.ts'
 import { internalChatTools } from './chat-visible-tools.ts'
@@ -12,12 +13,23 @@ import type { Runtime } from './runtime.ts'
 
 const key = z.string().min(1).max(256)
 const task = z.string().min(1).max(1000)
+const selection = {
+  status: z.enum(['attention', ...callOutcomes]).optional(),
+  tool: z.string().min(1).max(1000).optional(),
+  related: key.optional(),
+  before: key.optional(),
+  after: key.optional(),
+}
+// Plain history loads earlier pages. Filtered investigations start with
+// the first matching event and advance in time, including same-time ties.
+const validPage = (p: {status?:string; tool?:string; related?:string; before?:string; after?:string}) =>
+  !(p.tool && p.related) && (p.status || p.tool || p.related ? !p.before : !p.after)
 export const callQuery = z.union([
   z.object({call: key, task: task.optional(), toolCommands: z.literal('1').optional()}).strict(),
-  z.object({task, before: key.optional()}).strict(),
+  z.object({task, ...selection}).strict().refine(validPage),
   z.object({run: key, ids: z.string().max(3700).transform(value => value.split(','))
     .pipe(z.array(z.string().uuid()).min(1).max(100))}).strict(),
-  z.object({run: key.optional(), before: key.optional()}).strict(),
+  z.object({run: key.optional(), ...selection}).strict().refine(validPage).refine(page => !page.related || !!page.run),
 ])
 export type CallQuery = z.output<typeof callQuery>
 export type StoredCall = ExecutionCall & {conversationId: string; runId: string; toolTiming?: CallTiming}
@@ -154,11 +166,23 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
       ...(deliveries.length && {deliveries}), ...(commits.length && {commits})}
   }
 
-  // The cursor is the oldest visible host id from the previous page. Do not trust
-  // caller-supplied sort times or silently skip ties when multiple calls start together.
+  // Validate the anchor and cursor against the same scope and outcome as
+  // the data. Never accept a caller-supplied sort time or raw path.
   const where = ["kind='chat-call'", "json_extract(body,'$.conversationId')=?", "json_extract(body,'$.kind')='tool'"]
   const params: (string | number | null)[] = [conversation.id]
   const run = 'run' in input ? input.run : undefined
+  const filter = 'ids' in input ? {} : input
+  const forward = !!(filter.status || filter.related || filter.tool)
+  const anchor = filter.related ? visible(filter.related) : undefined
+  if (filter.related && (anchor?.kind !== 'tool' || (run && anchor.runId !== run) || !member(anchor.id))) throw missing()
+  const name = anchor?.name ?? filter.tool
+  const subject = anchor && callSubject(project(anchor))
+  const matches = (detail: CallDetail) => {
+    if ((name && detail.name !== name) || (subject && callSubject(detail) !== subject)) return false
+    if (!filter.status) return true
+    const state = callOutcome(detail)
+    return filter.status === 'attention' ? callNeedsAttention(state) : state === filter.status
+  }
   if (scope) {
     where.push(taskCallWhere)
     params.push(...scope.params)
@@ -167,19 +191,24 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
     where.push("json_extract(body,'$.runId')=?")
     params.push(run)
   }
+  if (name) {
+    where.push("json_extract(body,'$.name')=?")
+    params.push(name)
+  }
   if ('ids' in input) {
     where.push('id IN (SELECT value FROM json_each(?))')
     params.push(JSON.stringify(input.ids))
-  } else if (input.before) {
-    const cursor = visible(input.before)
-    if (cursor?.kind !== 'tool' || (run && cursor.runId !== run) || !member(cursor.id)) throw missing()
-    where.push("(json_extract(body,'$.startedAt'),rowid) < (?,(SELECT rowid FROM records WHERE kind='chat-call' AND id=?))")
+  } else if (input.before || input.after) {
+    const cursor = visible(input.before ?? input.after!)
+    if (cursor?.kind !== 'tool' || (run && cursor.runId !== run) || !member(cursor.id) || !matches(project(cursor))) throw missing()
+    where.push(`(json_extract(body,'$.startedAt'),rowid) ${forward ? '>' : '<'} (?,(SELECT rowid FROM records WHERE kind='chat-call' AND id=?))`)
     params.push(cursor.startedAt, cursor.id)
   }
+  const order = forward ? 'ASC' : 'DESC'
   const rows = db.prepare("SELECT id,body FROM records WHERE " + where.join(' AND ') +
-    " ORDER BY json_extract(body,'$.startedAt') DESC,rowid DESC").iterate(...params)
+    ` ORDER BY json_extract(body,'$.startedAt') ${order},rowid ${order}`).iterate(...params)
   const calls: CallDetail[] = []
-  let before: string | undefined
+  let cursor: string | undefined
   let unlinked = false
   for (const row of rows) {
     const id = String(row.id)
@@ -188,10 +217,14 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
         !host.memory.cleanup.blocked('chat-call',id,raw)) unlinked = true
     const call = visible(id, raw)
     if (!call) continue
-    if (calls.length === limit) { before = calls.at(-1)!.id; break }
+    const detail = project(call)
+    if (!matches(detail)) continue
+    if (calls.length === limit) { cursor = calls.at(-1)!.id; break }
     // Task parents are checked on drill-down. Do not run the recursive
     // membership query for every list row or return out-of-task parent ids.
-    calls.push(project(call, scope ? undefined : parentOf(call)?.id))
+    if (!scope) detail.parentId = parentOf(call)?.id
+    calls.push(detail)
   }
-  return {calls: calls.reverse(), before, ...(unlinked && {unlinked:true as const})}
+  return {calls: forward ? calls : calls.reverse(), ...(forward ? {after:cursor} : {before:cursor}),
+    ...(unlinked && {unlinked:true as const})}
 }

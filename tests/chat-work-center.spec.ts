@@ -348,6 +348,7 @@ it('scopes linked calls to visible tools across the exact plan and its continuat
   expect(raw.calls.map(row=>row.id)).toContain(missing)
   for(const call of [parent,internal,missing,feedback,foreign,neighbor]){
     expect(()=>h.chat.inspectCalls(c.id,owner,{call,task})).toThrow('unavailable')
+    expect(()=>h.chat.inspectCalls(c.id,owner,{task,related:call})).toThrow('unavailable')
     expect(()=>read(call)).toThrow('unavailable')
   }
   expect(()=>h.chat.inspectCalls(other.id,owner,{task})).toThrow()
@@ -362,7 +363,13 @@ it('scopes linked calls to visible tools across the exact plan and its continuat
   expect([...early.calls,...mid.calls,...last.calls].map(call=>call.id)).toEqual(ids)
   expect(detail()).toMatchObject({calls:ids.slice(-200).map(id=>({id})),callsTruncated:true})
   expect(h.chat.inspectCalls(c.id,owner,{task,call:ids[1]!})).toMatchObject({call:{runId:next}})
+  const chain = (after?: string) =>
+    h.chat.inspectCalls(c.id,owner,{task,related:ids[1]!,after}) as CallPage
+  expect(chain().calls.map(row=>row.id)).toEqual(ids.slice(0,100))
+  expect(chain(chain().after).calls.map(row=>row.id)).toEqual(ids.slice(100,200))
+  expect(()=>chain(neighbor)).toThrow('unavailable')
   h.store.put('history-plan','clearing',{id:'clearing',records:[['chat-run',next]]})
+  expect(()=>chain()).toThrow('unavailable')
   expect(read().calls.every(call=>call.runId===first)).toBe(true)
   expect(()=>h.chat.inspectCalls(c.id,owner,{task,call:ids[1]!})).toThrow()
   h.store.put('history-plan','clearing',{id:'clearing',records:[['chat-plan',task]]})

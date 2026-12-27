@@ -42,7 +42,19 @@ export interface CallRecord {
   deliveries?: {id: string; name: string}[]
   commits?: {kind: 'push' | 'project'; sha: string}[]
 }
-export interface CallPage {calls: CallDetail[]; before?: string; unlinked?: true}
+export interface CallPage {calls: CallDetail[]; before?: string; after?: string; unlinked?: true}
+
+// Filtering must classify the projected record exactly as the reader does.
+export const callOutcomes = ['completed','failed','interrupted','running','denied','uncertain','pending','cancelled','partial'] as const
+export type CallOutcome = typeof callOutcomes[number]
+export function callOutcome(call: Pick<CallDetail, 'state' | 'permission' | 'nativeBatch'>): CallOutcome {
+  if (call.permission) return call.permission
+  if (call.state === 'interrupted') return call.state
+  const batch = call.nativeBatch
+  return batch?.completed && (batch.failed || batch.skipped) ? 'partial' : call.state
+}
+export const callNeedsAttention = (state: CallOutcome) => state !== 'completed' && state !== 'running'
+export const callSubject = (call: CallDetail) => call.trace?.label || call.target || ''
 
 export type ToolOutcome = 'mixed' | 'completed' | 'failed' | 'running' | 'pending' | 'denied' | 'cancelled' | 'unknown'
 export type ToolPhase = 'response' | 'enqueue' | 'queue' | 'dispatch' | 'hostQueue' | 'execution' | 'receipt' | 'handoff' | 'nextInference'

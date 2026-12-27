@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request, threadPath, WorkspaceRequestError } from './api';
 import type { CallDetail, CallPage, CallRecord } from './call-details';
 import type { CallTarget } from './call-view';
-import { historyRequest, mergePage, type HistoryCursor, type Scope } from './call-history';
+import { emptyFilters, historyRequest, mergePage, type Filters, type HistoryCursor, type Scope } from './call-history';
 
 type Status = 'loading' | 'ready' | 'missing' | 'error';
 type Loaded<T> = { key: string; data?: T; status: Status };
@@ -71,8 +71,12 @@ export function useCallRecord(conversationId: string, id: string | undefined, ac
   return { data: value?.data, status: value?.status ?? 'loading', refresh };
 }
 
-export function useCallHistory(target: CallTarget, scope: Scope, active: boolean, live: boolean) {
-  const first = useMemo(() => historyRequest(target, scope), [target, scope]);
+export function useCallHistory(target: CallTarget, scope: Scope, active: boolean, live: boolean, filters: Filters) {
+  // Groups page through an explicit ID list. A local filter change must
+  // neither refetch that list nor interrupt loading its next page.
+  const { status, related, tool } = scope === 'group' ? emptyFilters : filters;
+  const selection = useMemo(() => ({ status, related, tool }), [status, related, tool]);
+  const first = useMemo(() => historyRequest(target, scope, undefined, selection), [target, scope, selection]);
   const key = first?.path ?? '';
   const [loaded, setLoaded] = useState<Loaded<History>>();
   const value = loaded?.key === key ? loaded : undefined;
@@ -92,19 +96,19 @@ export function useCallHistory(target: CallTarget, scope: Scope, active: boolean
       let calls: CallDetail[] = [];
       let next = cursor;
       do {
-        const query = next ? historyRequest(target, scope, next) : first;
+        const query = next ? historyRequest(target, scope, next, selection) : first;
         if (!query) break;
         const page = await request<CallPage>(query.path, { signal, cache: 'no-store' });
         if (signal.aborted) return;
-        calls = mergePage(calls, page, scope === 'group');
-        next = query.next ?? (page.before ? { before: page.before } : undefined);
+        calls = mergePage(calls, page, query.forward);
+        next = query.next ?? (page.after ? { after: page.after } : page.before ? { before: page.before } : undefined);
         pages++;
       } while (!cursor && pages < prior && next);
       depth.current = { key, pages: cursor ? prior + pages : pages };
       setLoaded(prev => {
         const existing = cursor && prev?.key === key ? prev.data : undefined;
         return { key, status: 'ready', data: {
-          calls: existing ? mergePage(existing.calls, { calls }, scope === 'group') : calls, next,
+          calls: existing ? mergePage(existing.calls, { calls }, first.forward) : calls, next,
         } };
       });
     };
@@ -113,7 +117,7 @@ export function useCallHistory(target: CallTarget, scope: Scope, active: boolean
       const status = failed(error);
       setLoaded(prev => ({ key, status, data: status === 'error' && cursor && prev?.key === key ? prev.data : undefined }));
     });
-  }, [active, first, key, scope, target]);
+  }, [active, first, key, scope, target, selection]);
 
   useEffect(() => {
     load();
@@ -125,7 +129,7 @@ export function useCallHistory(target: CallTarget, scope: Scope, active: boolean
   const running = (live && scope !== 'group') || !!calls?.some(call => call.state === 'running');
   useRefresh(active && value?.status !== 'loading', running && depth.current.pages <= 1, load);
   return {
-    calls, status: first ? value?.status ?? 'loading' : 'missing', reload: () => load(),
+    calls, forward: first?.forward, status: first ? value?.status ?? 'loading' : 'missing', reload: () => load(),
     more: value?.data?.next ? () => load(value.data?.next) : undefined,
   };
 }

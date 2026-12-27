@@ -1,4 +1,5 @@
 import { internalChatTools } from '../../../../src/chat-visible-tools.ts';
+import { callNeedsAttention, callOutcome, type CallOutcome } from '../../../../src/chat-insight-contract.ts';
 import type { CallDetail, CallTiming } from './call-details';
 import type { Call, Run } from './contracts';
 
@@ -6,7 +7,7 @@ type Translate = (label: string) => string;
 type Observation = Pick<CallDetail, 'id' | 'state' | 'permission' | 'reported' | 'nativeBatch'> & {
   startedAt?: number; endedAt?: number;
 };
-export type Outcome = 'partial' | CallDetail['state'] | NonNullable<CallDetail['permission']>;
+export type Outcome = CallOutcome;
 export const outcomeLabels: Record<Outcome, string> = {
   completed: '成功', partial: '部分完成', failed: '失败', interrupted: '已中断', denied: '已拒绝',
   uncertain: '结果未知', pending: '待审批', running: '进行中', cancelled: '已取消',
@@ -14,9 +15,7 @@ export const outcomeLabels: Record<Outcome, string> = {
 
 // The host records approval outcomes on a failed execution. Preserve the more
 // precise reason, particularly when a write must not be retried.
-export const outcome = (call: Observation): Outcome => call.permission ?? (
-  call.nativeBatch?.completed && (call.nativeBatch.failed || call.nativeBatch.skipped) ? 'partial' : call.state
-);
+export const outcome = (call: Observation): Outcome => callOutcome(call);
 
 export function receiptMetadata(call: Call): Pick<Observation, 'nativeBatch' | 'reported'> {
   if (call.webBatch) {
@@ -26,7 +25,7 @@ export function receiptMetadata(call: Call): Pick<Observation, 'nativeBatch' | '
   }
   return call.kind === 'tool' && call.name.startsWith('opencode/') ? { reported: true } : {};
 }
-export const needsAttention = (state: Outcome) => state !== 'completed' && state !== 'running';
+export const needsAttention = callNeedsAttention;
 export const visibleCall = (call: { kind?: string; name: string; id: string }) =>
   call.kind === 'tool' && !internalChatTools.has(call.name) && !call.id.startsWith('capture:');
 

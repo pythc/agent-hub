@@ -159,6 +159,64 @@ it('pages tied timestamps without overlap, deduplicates ids and scopes exact gro
   expect(() => page({run:runId,call:keys[0]})).toThrow()
 })
 
+it('finds the first exception and the same visible tool and target across a long turn before paging', () => {
+  const {host,conversationId,runId,add} = fixture()
+  const trace = {kind:'read' as const,label:'audit.md'}
+  const first = add({trace,state:'failed'})
+  const later = add({trace})
+  const unrelated = add({trace:{...trace,label:'archive/audit.md'}})
+  host.store.atomic(() => {
+    for (let i=0;i<201;i++) add()
+  })
+  const last = add({trace})
+  const page = (query: object) => host.chat.inspectCalls(conversationId,'owner',callQuery.parse({run:runId,...query})) as CallPage
+  const ids = (query: object) => page(query).calls.map(item=>item.id)
+  expect(runInsights(host,conversationId,'owner',runId).tools).toMatchObject({count:205,failed:1})
+  expect(ids({})).not.toContain(first)
+  expect(ids({status:'attention'})).toEqual([first])
+  expect(ids({status:'failed'})).toEqual([first])
+  expect(ids({related:first})).toEqual([first,later,last])
+  expect(ids({related:first,status:'completed'})).toEqual([later,last])
+  expect(() => page({status:'failed',after:unrelated})).toThrow('unavailable')
+  expect(() => page({related:first,after:unrelated})).toThrow('unavailable')
+  const wrong = randomUUID()
+  host.store.put('chat-run',wrong,{id:wrong,conversationId,triggerId:wrong})
+  expect(() => page({run:wrong,related:first})).toThrow('unavailable')
+  for (const query of [{status:'bad'},{status:'attention',before:first},{related:first,tool:'other'},{after:first},
+    {run:undefined,related:first},{ids:first,status:'failed'}]) expect(()=>page(query)).toThrow()
+  vi.spyOn(host.memory.cleanup,'blocked').mockImplementation((kind,id)=>kind==='chat-call'&&id===first)
+  expect(ids({status:'attention'})).toEqual([])
+  expect(()=>page({related:first})).toThrow('unavailable')
+})
+
+it('advances through tied visible issues, keeping outcome and cursor identity consistent', () => {
+  const {host,conversationId,runId,add} = fixture()
+  const issues = host.store.atomic(()=>Array.from({length:205},(_,i)=>{
+    add({state:'completed'})
+    if (i % 10 === 0) add({name:'chat_opening',state:'failed'})
+    return add({state:'failed'})
+  }))
+  const denied=add({state:'failed',permission:'denied'})
+  const pending=add({state:'failed',permission:'pending'})
+  const partial=add({name:'opencode/webfetch_batch',webBatch:{callId:'local',items:[
+    {target:'one',status:'completed',queuedAt:0,startedAt:1,endedAt:2},
+    {target:'two',status:'failed',queuedAt:0,startedAt:1,endedAt:2},
+  ]}})
+  const page=(status:string,after?:string)=>host.chat.inspectCalls(conversationId,'owner',
+    callQuery.parse({run:runId,status,after})) as CallPage
+  const a=page('attention'), b=page('attention',a.after), c=page('attention',b.after)
+  expect(a.before).toBeUndefined()
+  expect(c.after).toBeUndefined()
+  expect([a.calls.length,b.calls.length,c.calls.length]).toEqual([100,100,8])
+  expect([...a.calls,...b.calls,...c.calls].map(row=>row.id)).toEqual([...issues,denied,pending,partial])
+  expect(page('denied').calls.map(row=>row.id)).toEqual([denied])
+  expect(page('partial').calls.map(row=>row.id)).toEqual([partial])
+  expect(()=>page('failed',denied)).toThrow('unavailable')
+  const cursor = a.after!
+  vi.spyOn(host.memory.cleanup,'blocked').mockImplementation((kind,key)=>kind==='chat-call'&&key===cursor)
+  expect(()=>page('attention',cursor)).toThrow('unavailable')
+})
+
 it('accounts for overlaps and every attempt without counting cache twice or mixing summary and active windows', () => {
   const {host,conversationId,runId,add} = fixture()
   const model = add({kind:'direct',name:'direct',startedAt:0,endedAt:12_000})
