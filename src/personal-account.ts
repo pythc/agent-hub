@@ -121,9 +121,18 @@ export class PersonalAccount {
     const owner = this.data.owner
     return owner && { id: owner.id, epoch: digest('roppo-peer:' + owner.id + ':' + owner.password.salt) }
   }
-  private save(next: AccountData) {
+  // Previous hosts keep the same strict account schema. A logout-all on
+  // one of those hosts can replace this file without updating the peer DB.
+  get fileRevision() {
+    if (!this.configured) return
+    const { ino, mtimeNs } = lstatSync(this.file, { bigint:true })
+    return digest([ino, mtimeNs, ...this.data.sessions.map(s => s.hash)].join(':'))
+  }
+  onSaved?: (logoutAll: boolean) => void
+  private save(next: AccountData, logoutAll = false) {
     atomicPrivateFile(this.file, JSON.stringify(dataSchema.parse(next), null, 2) + '\n')
     this.data = next
+    this.onSaved?.(logoutAll)
   }
   private token(request: IncomingMessage) {
     const path = new URL(request.url ?? '/', 'http://localhost').pathname
@@ -303,7 +312,7 @@ export class PersonalAccount {
       this.save({
         ...this.data,
         sessions: all ? [] : this.data.sessions.filter((s) => s.hash !== digest(token!))
-      })
+      }, all)
     response.setHeader(
       'set-cookie',
       this.cookieName + '=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'

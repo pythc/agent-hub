@@ -904,3 +904,55 @@ it('reconciles an agent receipt at expiry without returning it to the expired ag
   expect(permission()?.phase).toBe('complete')
   expect((await b.inventory()).received).toHaveLength(1)
 }, 60_000)
+
+it.each(['controller', 'target'])(
+  'invalidates a pairing after an older %s cleared all sessions while offline',
+  async (side) => {
+    const a = await fixture(),
+      b = await fixture(),
+      conversation = b.create()
+    const { id } = await pair(a, b, [conversation])
+    const host = side === 'target' ? b : a
+    const read = { action: 'view', id, conversation }
+    // A normal sign-out on this host is local to one browser session.
+    expect((await host.request('/account/logout', {})).status).toBe(200)
+    await host.login()
+    await host.restart()
+    expect((await a.command(read)).conversation.id).toBe(conversation)
+    const account = join(host.config.stateDir, 'personal-account.json')
+    await host.restart(async () => {
+      // An older release understands the account file, but not the peer epoch.
+      const previous = JSON.parse(readFileSync(account, 'utf8'))
+      writeFileSync(account, JSON.stringify({ ...previous, sessions: [] }))
+    })
+    await host.login()
+    const inventory = await host.inventory()
+    expect((side === 'target' ? inventory.grants : inventory.peers)[0]?.state).toBe('unavailable')
+    expect(await a.command(read, 409)).toMatchObject({ code: 'peer_unavailable' })
+    await host.restart()
+    expect(await a.command(read, 409)).toMatchObject({ code: 'peer_unavailable' })
+    const replacement = await pair(a, b, [conversation])
+    expect((await a.command({ ...read, id: replacement.id })).conversation.id).toBe(conversation)
+  },
+  45_000,
+)
+
+it('keeps local account login usable and blocks the old link when its epoch cannot be saved', async () => {
+  const a = await fixture(),
+    b = await fixture(),
+    conversation = b.create()
+  const { id } = await pair(a, b, [conversation])
+  const original = b.runtime.store.get('settings', 'roppo-peer-epoch')
+  b.runtime.store.db.exec(
+    'CREATE TEMP TRIGGER fail_epoch BEFORE UPDATE OF body ON records ' +
+      "WHEN NEW.kind='settings' AND NEW.id='roppo-peer-epoch' BEGIN SELECT RAISE(ABORT,'Fixture write failed'); END",
+  )
+  expect((await b.request('/account/logout-all', {})).status).toBe(200)
+  await b.login()
+  expect(b.runtime.store.get('settings', 'roppo-peer-epoch')).toEqual(original)
+  expect((await b.inventory()).grants[0]?.state).toBe('unavailable')
+  expect((await a.request(path, { action: 'view', id, conversation })).status).toBe(409)
+  await b.restart()
+  expect((await b.inventory()).grants[0]?.state).toBe('unavailable')
+  expect(await a.command({ action: 'view', id, conversation }, 409)).toMatchObject({ code: 'peer_unavailable' })
+}, 45_000)

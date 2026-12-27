@@ -30,15 +30,20 @@ export class RoppoPeers {
     this.outgoing = new PeerController(host, this.authority, this.receipts)
   }
 
-  bindAccount(principal: () => PersonalAccount['peerPrincipal']) { this.authority.bind(principal) }
+  bindAccount(account: PersonalAccount) { this.authority.bind(account) }
+  accountSaved(logoutAll: boolean) {
+    // The account file is already committed. A separate failure saving the
+    // peer revision invalidates remote access, not the user's local login.
+    try { this.authority.saved(logoutAll) }
+    catch { this.accountChanged() }
+  }
 
   close() {
     this.outgoing.close()
     this.protocol = new PeerProtocol()
   }
 
-  accountChanged(logoutAll = false) {
-    if (logoutAll) this.authority.reset()
+  accountChanged() {
     this.close()
     this.host.direct.reconcile()
   }

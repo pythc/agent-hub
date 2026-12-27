@@ -133,9 +133,10 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
   runtime.direct.skillCatalog=library
   const modelCapabilities=new ModelCapabilityCatalog()
   const account=new PersonalAccount(runtime.config.stateDir,Date.now,runtime.config.http?.publicOrigin)
-  runtime.peers.bindAccount(()=>account.peerPrincipal)
+  runtime.peers.bindAccount(account)
   const terminalPairs=new TerminalPairing()
   let changing=false,unavailable=false,runtimeClosed=false,endpoint='',stopping=false,closingRuntime:Promise<void>|undefined
+  account.onSaved=all=>{if(!runtimeClosed)runtime.peers.accountSaved(all)}
   let delegationServer:Awaited<ReturnType<typeof serveDelegation>>|undefined
   const onboarding=new Onboarding(()=>runtime,options.configurationPreview===true)
   const openRouterSetup=new OpenRouterSetup(onboarding)
@@ -157,7 +158,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     await stopRuntime()
     if(stopping)throw Error('Host is stopping')
     const next=await (options.createRuntime?options.createRuntime(configSchema.parse(config),activationId,startupSourceIds):Runtime.create(configSchema.parse(config),{pluginActivation:activationId,startupSourceIds}))
-    runtime=next;runtime.peers.bindAccount(()=>account.peerPrincipal);runtime.direct.skillCatalog=library;runtimeClosed=false;closingRuntime=undefined;runtime.endpoint=endpoint;delegationServer=runtime.delegation.enabled?await serveDelegation(runtime.delegation,runtime.delegation.preferredPort):undefined;runtime.start()
+    runtime=next;runtime.peers.bindAccount(account);runtime.direct.skillCatalog=library;runtimeClosed=false;closingRuntime=undefined;runtime.endpoint=endpoint;delegationServer=runtime.delegation.enabled?await serveDelegation(runtime.delegation,runtime.delegation.preferredPort):undefined;runtime.start()
   }
   let token: string
   try { token = readFileSync(tokenPath, 'utf8').trim() }
@@ -329,7 +330,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(!account.authorized(req))throw new AccountError('account_login_required','Sign in to your account.',401)
       if(path==='/account/logout'||path==='/account/logout-all'){
         const result=account.logout(req,res,path==='/account/logout-all')
-        if(path==='/account/logout-all')runtime.peers.accountChanged(true)
+        if(path==='/account/logout-all')runtime.peers.accountChanged()
         send(res,200,result);clearSidebarPreviews(runtime);return
       }
       if(path==='/account/profile'){

@@ -10,13 +10,34 @@ export interface Binding { owner: string; binding: string }
 const epoch = 'roppo-peer-epoch'
 
 export class PeerAuthority {
-  private principal?: () => PersonalAccount['peerPrincipal']
+  private personal?: PersonalAccount
+  private generation?: string
   constructor(private host: Runtime) {}
 
-  bind(principal: () => PersonalAccount['peerPrincipal']) { this.principal = principal }
-  reset() { this.host.store.put('settings', epoch, randomUUID()) }
+  bind(account: PersonalAccount) {
+    this.personal = account
+    const previous = this.host.store.get<{ generation:string; revision:string }>('settings', epoch)
+    // An account write outside this host can be a logout-all, including a
+    // rollback to an older release followed by a fresh sign-in. Never revive
+    // that release's old pairing. No settings are created on unpaired hosts.
+    this.generation = undefined
+    if (!previous || !account.configured) return
+    if (previous.generation && previous.revision === account.fileRevision) this.generation = previous.generation
+    else this.record(randomUUID())
+  }
+  saved(logoutAll: boolean) {
+    if (this.generation) this.record(logoutAll ? randomUUID() : this.generation)
+  }
+  private record(generation: string) {
+    // A failed write must leave the pairing unusable until it is re-created.
+    this.generation = undefined
+    const revision = this.personal?.fileRevision
+    requirePeer(revision, 'peer_account_required', 403)
+    this.host.store.put('settings', epoch, {generation, revision})
+    this.generation = generation
+  }
   account(owner?: string) {
-    const who = this.principal?.()
+    const who = this.personal?.peerPrincipal
     requirePeer(who && (!owner || who.id === owner), 'peer_account_required', 403)
     return who
   }
@@ -26,10 +47,12 @@ export class PeerAuthority {
   current(owner?: string, create = false) {
     const who = this.account(owner)
     const me = peerIdentity(this.host.config.stateDir, create)
+    if (create && !this.generation) this.record(randomUUID())
+    requirePeer(this.generation, 'peer_unavailable')
     const restore = this.host.store.db.prepare(
       "SELECT id FROM records WHERE kind='restore-commit' ORDER BY rowid DESC LIMIT 1",
     ).get()?.id
-    const binding = stableDigest([who, publicIdentity(me), this.host.store.get('settings', epoch), restore])
+    const binding = stableDigest([who, publicIdentity(me), this.generation, restore])
     return { owner: who.id, binding, me }
   }
 
