@@ -10,6 +10,7 @@ import { useInterfacePreferences } from './interfacePreferences';
 // Translate static interface labels only. Model IDs, server messages and user data remain verbatim.
 const english: Record<string, string> = {
   ...stationEnglish,
+  '运行对比': 'Compare runs',
   ...checkpointText,
   ...tasksText,
   ...evidenceUiEnglish,

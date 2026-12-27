@@ -6,6 +6,7 @@ import { useWorkspaceData } from '../live/WorkspaceData';
 import type { ReviewRoute } from '../live/review-navigation';
 import { WorkspaceReview } from './WorkspaceReview';
 
+const RunComparison = lazy(() => import('./RunComparison').then(m => ({ default: m.RunComparison })));
 const CallViewer = lazy(() => import('./CallViewer').then(m => ({ default: m.CallViewer })));
 const TaskCenter = lazy(() => import('./TaskCenter').then(m => ({ default: m.TaskCenter })));
 const EvidenceViewer = lazy(() => import('./EvidenceViewer').then(m => ({ default: m.EvidenceViewer })));
@@ -97,6 +98,7 @@ export function ReviewLinks({ children, center, select }: {
       },
     };
     switch (route.kind) {
+      case 'comparison': return <RunComparison target={route.target} />;
       case 'tasks': return <TaskCenter target={route.target} {...links} />;
       case 'calls': return <CallViewer target={route.target} {...links} />;
       case 'evidence': return <EvidenceViewer target={route.target} {...links} />;

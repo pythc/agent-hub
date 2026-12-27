@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ChevronRight, RefreshCw } from 'lucide-react';
+import { useOpenComparison } from '../live/review-navigation';
+import { ChartNoAxesCombined, ChevronRight, RefreshCw } from 'lucide-react';
 import { contextWindowLabel, type ContextComposition, type ContextUsageSnapshot } from '../data/harness';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { amount, rate } from '../live/insight-format';
@@ -123,12 +124,17 @@ function WindowUsage({usage, onCompactContext, disabled, problem}: ContextProps 
 
 export function RoppoContextUsageView({usage, onCompactContext}: ContextProps) {
   const live = useWorkspaceData();
+  const t = useInsightText();
+  const compare = useOpenComparison();
   const [refresh, setRefresh] = useState(0);
   const reload = () => setRefresh(count => count + 1);
   return (
     <div className="rp-insights" key={live?.selected ?? 'initial'}>
       <WindowUsage usage={usage} disabled={!live?.selected} problem={live?.contextProblem}
         onCompactContext={() => { reload(); onCompactContext(); }} />
+      {live?.selected && <button type="button" className="rpi-link rpi-history" onClick={() => compare({conversationId: live.selected!})}>
+        <ChartNoAxesCombined size={15} aria-hidden />{t('运行对比')}<ChevronRight size={14} aria-hidden />
+      </button>}
       {live?.selected && <RunInsightsView refresh={refresh} retry={reload} />}
     </div>
   );

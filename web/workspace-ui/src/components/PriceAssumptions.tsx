@@ -10,9 +10,13 @@ const labels = { input: '输入单价', cached: '缓存单价', output: '输出�
 const valid = (text: string) => /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text.trim());
 
 /** A what-if price for the current comparison. No provider lookup or storage. */
-export function PriceAssumptions({ onChange }: { onChange: (rates: UnitRates | undefined) => void }) {
+export function PriceAssumptions({ onChange, rates }: {
+  onChange: (rates: UnitRates | undefined) => void; rates?: UnitRates;
+}) {
   const t = useUiText();
-  const [draft, setDraft] = useState(empty);
+  const [draft, setDraft] = useState(() => rates ? {
+    input: String(rates.input), output: String(rates.output), cached: String(rates.cached ?? ''),
+  } : empty);
   const update = (next: typeof empty) => {
     setDraft(next);
     const { input, output, cached } = next;

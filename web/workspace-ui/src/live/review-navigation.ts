@@ -9,10 +9,12 @@ export type CallTarget = {
   tool?: string;
   attention?: boolean;
 };
+export type ComparisonTarget = { conversationId: string };
 export type TaskTarget = { conversationId: string; runId?: string; taskId?: string };
 export type EvidenceTarget = { conversationId: string; deliveryId: string };
 
 export type ReviewRoute =
+  | { kind: 'comparison'; target?: ComparisonTarget }
   | { kind: 'tasks'; target?: TaskTarget }
   | { kind: 'calls'; target: CallTarget }
   | { kind: 'evidence'; target: EvidenceTarget };
@@ -22,6 +24,11 @@ export const ReviewPage = createContext<{
   active: boolean;
   registerBack?: (back: () => void) => () => void;
 }>({ active: false });
+
+export function useOpenComparison() {
+  const open = useContext(ReviewNavigation);
+  return useCallback((target?: ComparisonTarget) => open({ kind: 'comparison', target }), [open]);
+}
 
 export function useOpenTasks() {
   const open = useContext(ReviewNavigation);

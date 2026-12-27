@@ -13,14 +13,14 @@ from playwright.sync_api import Browser, Locator, Page, expect
 
 
 @contextmanager
-def local_host(directory: Path | None):
+def local_host(directory: Path | None, *flags: str):
     if directory:
         yield json.loads((directory / 'fixture.json').read_text())
         return
     with TemporaryDirectory(prefix='roppo-review-') as tmp:
         root = Path(tmp) / 'host'
         env = dict(PATH=os.environ['PATH'], HOME=tmp, TMPDIR=tmp, CI='true', LANG='en_US.UTF-8')
-        command = ['node', '--import', 'tsx', 'tests/fixtures/workbench-review.ts', str(root)]
+        command = ['node', '--import', 'tsx', 'tests/fixtures/workbench-review.ts', *flags, str(root)]
         host = subprocess.Popen(command, env=env)
         try:
             deadline = time.monotonic() + 120

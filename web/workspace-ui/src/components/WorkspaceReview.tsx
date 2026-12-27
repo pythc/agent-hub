@@ -1,8 +1,8 @@
 import { Component, Suspense, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { motion, useReducedMotionConfig } from 'framer-motion';
-import { ChevronLeft, ClipboardList, FileClock, ListTree, X } from 'lucide-react';
+import { ChartNoAxesCombined, ChevronLeft, ClipboardList, FileClock, ListTree, X } from 'lucide-react';
 import { useUiText } from '../live/interfaceText';
-import { ReviewNavigation, ReviewPage, type ReviewRoute } from '../live/review-navigation';
+import { useOpenComparison, ReviewNavigation, ReviewPage, type ReviewRoute } from '../live/review-navigation';
 import { useModalFocus } from './WorkPanel';
 import { RoppoButton, ROPPO_SPRING_GLIDE } from './ui/RoppoPrimitives';
 import './assistant-work.css';
@@ -11,6 +11,7 @@ import './workspace-review.css';
 type Entry = { id: number; route: ReviewRoute; opener?: HTMLElement };
 type Render = (route: ReviewRoute, close: () => void) => ReactNode;
 const pages = {
+  comparison: { icon: ChartNoAxesCombined, title: '运行对比' },
   tasks: { icon: ClipboardList, title: '任务中心' },
   calls: { icon: ListTree, title: '执行详情' },
   evidence: { icon: FileClock, title: '成果来源' },
@@ -49,6 +50,7 @@ function ReviewWindow({ trail, close, pop, renderPage }: {
 }) {
   const t = useUiText();
   const dialog = useModalFocus();
+  const compare = useOpenComparison();
   const titleId = useId();
   const reduced = useReducedMotionConfig();
   const current = trail[trail.length - 1];
@@ -118,6 +120,10 @@ function ReviewWindow({ trail, close, pop, renderPage }: {
             <h2 ref={heading} id={titleId} tabIndex={-1}>{t(title)}</h2>
           </div>
           <div className="work-tools">
+            {current.route.kind === 'tasks' && <button type="button" className="review-compare"
+              title={t('运行对比')} onClick={() => compare()}>
+              <ChartNoAxesCombined size={16} aria-hidden /><span>{t('运行对比')}</span>
+            </button>}
             <RoppoButton size="icon" variant="ghost" title={t('关闭')} icon={<X size={18} />} onClick={dismiss} />
           </div>
         </header>

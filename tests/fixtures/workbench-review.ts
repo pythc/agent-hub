@@ -19,11 +19,11 @@ import { Runtime } from '../../src/runtime.ts'
 import { serve } from '../../src/server.ts'
 
 const { values, positionals } = parseArgs({
-  options: { help: { type: 'boolean' }, peers: { type: 'boolean' } },
+  options: { help: { type: 'boolean' }, peers: { type: 'boolean' }, comparison: { type: 'boolean' } },
   allowPositionals: true,
 })
 if (values.help) {
-  console.log('node --import tsx tests/fixtures/workbench-review.ts [--peers] [fresh-private-directory]')
+  console.log('node --import tsx tests/fixtures/workbench-review.ts [--peers] [--comparison] [fresh-private-directory]')
   console.log('Use --peers only to exercise pairing between two local fixtures with work.network enabled.')
   process.exit(0)
 }
@@ -216,6 +216,22 @@ async function seed() {
     'diff --git a/long.ts b/long.ts','--- a/long.ts','+++ b/long.ts','@@ -1 +1 @@',
     '-old','+'+'x'.repeat(600)+'END-OF-LONG-LINE','\\ No newline at end of file','',
   ].join('\n'))
+
+  // Repeated, non-project first questions on the two local fixture model IDs.
+  // Exercise real intake, retries/usage, message links and failure filters.
+  if (values.comparison) {
+    for (let i=0; i<6; i++) {
+      const model = i%2 ? 'fixture-alpha' : 'fixture-beta'
+      const c = runtime.chat.create(owner, undefined, 'direct', {backendId:'fixture', model}).id
+      replies = i===1 ? [[read('read-for-comparison','missing.md')], '清单文件未提供。'] : ['请提供要核对的清单。']
+      send(c,'核对清单中缺失的文件，并列出待确认项')
+      await complete(c)
+    }
+    const { rows } = runtime.chat.comparisons(owner,{})
+    assert(rows[0]?.conditions)
+    assert.equal(rows.filter(row=>row.conditions===rows[0]?.conditions).length,6)
+    assert.equal(new Set(rows.slice(0,6).flatMap(row=>row.models)).size,2)
+  }
 
   const approval = create()
   replies = [[patch('pending',initial,[[3,'REVIEW-PENDING']])]]

@@ -254,3 +254,6 @@
 :root[data-appearance-motion='on'] .rp-insights * { animation: none !important; transition: none !important; }
 [data-settings-reduced-motion] .rpi-fold::details-content,
 :root[data-appearance-motion='on'] .rpi-fold::details-content { transition: none; }
+
+.rp-insights .rpi-history { display: flex; align-items: center; gap: 7px; margin: 0; width: 100%; min-height: 38px; }
+.rpi-history svg:last-child { margin-left: auto; }

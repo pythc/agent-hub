@@ -8,7 +8,8 @@
 }
 .review-header .work-tools { grid-area: 1 / 2; }
 .review-header .work-identity > button { margin-inline-start: -8px; }
-.review-header h2 { font: inherit; outline: none; }
+.review-header h2 { font: inherit; }
+.review-header h2:focus-visible { outline: 1px solid var(--work-focus); outline-offset: 4px; border-radius: 2px; }
 .review-window .review-page:not([hidden]) {
   display: flex;
   flex-direction: column;
@@ -55,4 +56,19 @@
   color: var(--text-secondary);
   text-align: end;
   overflow-wrap: anywhere;
+}
+
+.review-header .review-compare {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--work-muted);
+  font-size: 13px;
+  min-height: 34px;
+  padding: 0 8px;
+}
+.review-header .review-compare:hover { color: var(--text-primary); }
+@media (max-width: 410px) {
+  .review-header .review-compare span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 }
