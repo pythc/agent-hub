@@ -22,7 +22,7 @@ export class PeerGrants {
   constructor(private host: Runtime, private authority: PeerAuthority, private receipts: PeerReceipts) {}
 
   list(owner: string, binding?: string) {
-    return this.host.store.list<Incoming>(kind).reverse().filter(r => r.owner === owner)
+    return this.host.store.list<Incoming>(kind).reverse().filter(r => r.owner === owner && !!r.grant?.id)
       .map(r => effective(r.grant, r.binding === binding))
   }
 
@@ -39,7 +39,8 @@ export class PeerGrants {
 
   private get(id: string, owner?: string) {
     const row = this.host.store.get<Incoming>(kind, id)
-    requirePeer(row && (!owner || row.owner === owner), 'peer_unavailable')
+    // A pre-peer host may have replaced the record with an owner-only history tombstone.
+    requirePeer(row?.grant?.id === id && (!owner || row.owner === owner), 'peer_unavailable')
     return row
   }
 

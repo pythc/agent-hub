@@ -785,3 +785,57 @@ it.each(['direct', 'team'] as const)('reconciles the exact %s stop after a misma
   expect(await a.command(stop)).toEqual(recovered)
   expect(b.runtime.store.get('chat-run', runId)).toMatchObject({ cancelled: true })
 }, 30_000)
+
+it.each([false, true])('clears chat content without losing device controls or replay protection (sent %s)', async send => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const { id } = await pair(a, b, [conversation], { send, history:true })
+  const text = '消息内容只属于被清理的会话', operationId = randomUUID()
+  const command = { action:'send', id, conversation, operationId, text }
+  const runId = send ? (await a.command(command)).runId : b.send(conversation, text)
+  await b.settle(runId)
+  expect(JSON.stringify(await a.command({ action:'view', id, conversation }))).toContain(text)
+  const operation = { operationId:randomUUID() }
+  for (const restart of [false,true]) {
+    if (restart) await b.restart()
+    expect((await b.request('/api/chat/reset', operation)).status).toBe(202)
+    if (restart) b.create()
+    const inventory = await b.inventory()
+    expect(inventory.grants).toMatchObject([{ id }])
+    expect(inventory.conversations.some(c => c.id === conversation)).toBe(false)
+    expect(JSON.stringify(inventory)).not.toContain(text)
+    expect(JSON.stringify(b.runtime.store.list('chat-message'))).not.toContain(text)
+    expect(await a.command({ action:'view', id, conversation }, 409)).toMatchObject({code:'peer_conversation_unavailable'})
+    expect(await a.command({ action:'refresh', id })).toMatchObject({conversations:[], unavailable:1})
+    if (send) {
+      expect(inventory.received).toMatchObject([{state:'accepted',operationId,runId}])
+      expect(b.runtime.peers.receipts.lookup('received', b.owner, id, operationId, false)).toMatchObject({state:'accepted',runId})
+      expect(await a.command(command)).toMatchObject({operationId,runId,state:'accepted'})
+    }
+  }
+  if (send) expect(await a.command({...command, operationId:randomUUID()}))
+    .toMatchObject({state:'rejected',issue:'peer_conversation_unavailable'})
+  expect(await b.command({ action:'revoke', id })).toMatchObject({state:'revoked'})
+  expect(await a.command({ action:'refresh', id })).toMatchObject({peer:{state:'revoked'}})
+  expect(b.calls).toHaveLength(1)
+}, 35_000)
+
+it('treats legacy owner-only device tombstones as unavailable and never replaces an erased receipt', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const { id } = await pair(a, b, [conversation], {send:true})
+  const command = { action:'send', id, conversation, operationId:randomUUID(), text:'only once' }
+  const receipt = await a.command(command)
+  await b.settle(receipt.runId)
+  const erase = (host: Host, kind: string) => {
+    const row = host.runtime.store.db.prepare('SELECT id,body FROM records WHERE kind=?').get(kind)!
+    host.runtime.store.put(kind, String(row.id), {owner:host.owner,digest:JSON.parse(String(row.body)).digest})
+  }
+  erase(a, 'roppo-peer-receipt')
+  expect(await a.command(command, 409)).toMatchObject({code:'peer_receipt_unknown'})
+  erase(b, 'roppo-peer-grant')
+  expect((await b.inventory()).grants).toEqual([])
+  expect(await a.command({action:'view',id,conversation},409)).toMatchObject({code:'peer_unavailable'})
+  erase(a, 'roppo-peer-link')
+  expect((await a.inventory()).peers).toEqual([])
+  expect((await pair(a,b,[conversation])).snapshot.conversations).toHaveLength(1)
+  expect(b.calls).toHaveLength(1)
+}, 30_000)

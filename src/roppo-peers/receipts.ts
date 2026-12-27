@@ -25,7 +25,12 @@ export class PeerReceipts {
   }
 
   private get(direction: Direction, owner: string, id: string, operationId: string) {
-    return this.host.store.get<Row>(kind, key(direction, owner, id, operationId))
+    const row = this.host.store.get<Row>(kind, key(direction, owner, id, operationId))
+    // A tombstoned row still owns its operation ID. Treating it as absent
+    // could dispatch the same write again after a history reset on an older host.
+    requirePeer(!row || (row.owner === owner && row.direction === direction &&
+      row.receipt?.id === id && row.receipt.operationId === operationId), 'peer_receipt_unknown')
+    return row
   }
 
   private save(row: Row) {

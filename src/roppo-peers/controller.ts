@@ -37,10 +37,11 @@ export class PeerController {
   }
 
   private links(owner: string) {
-    return this.host.store.list<Outgoing>(kind).reverse().filter(row => row.owner === owner)
+    return this.host.store.list<Outgoing>(kind).reverse().filter(row => row.owner === owner && !!row.device?.id)
   }
   private get(owner: string, id: string) {
-    return this.host.store.get<Outgoing>(kind, key(owner, id))
+    const row = this.host.store.get<Outgoing>(kind, key(owner, id))
+    return row?.device?.id === id && row.owner === owner ? row : undefined
   }
   private live(row: Outgoing) {
     const value = this.get(row.owner, row.device.id)
