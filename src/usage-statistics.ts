@@ -1,4 +1,5 @@
-import { normalizeUsage } from './model-usage.ts'
+import { normalizeUsage, type ModelUsage } from './model-usage.ts'
+import { mergeUsageReadings } from './usage-contract.ts'
 import type { ModelUsageVolume, UsageDay, UsagePeriod, UsageStatistics, UsageVolume, UsageOverview, UsageDetail } from './usage-contract.ts'
 import type { UsageRecord } from './usage-ledger.ts'
 
@@ -28,21 +29,59 @@ export function usageCalendar(period: UsagePeriod | 365, timeZone: string, now: 
 const emptyVolume = (): UsageVolume => ({calls: 0, incompleteCalls: 0, tokens: null})
 const emptyTokens = () => ({total: 0, input: 0, output: 0, unsplit: 0})
 
-function callVolume(record: UsageRecord): UsageVolume {
+function collectReadings(row: UsageDetail, usage?: ModelUsage, split = true) {
+  // A reported total and one component do not give a complete split.
+  // Preserve the measured component without inventing the remainder.
+  const withinTotal = (n?: number) =>
+    n === undefined || (usage?.totalTokens !== undefined && n > usage.totalTokens) ? undefined : n
+  const input = withinTotal(usage?.inputTokens)
+  const output = withinTotal(usage?.outputTokens)
+  const cache = withinTotal(usage?.cachedInputTokens)
+  row.coverage = mergeUsageReadings(row.coverage, {
+    total: usage?.totalTokens !== undefined ? 'complete' : input !== undefined || output !== undefined ? 'partial' : 'missing',
+    input: input !== undefined ? 'complete' : 'missing',
+    output: output !== undefined ? 'complete' : 'missing',
+    cached: cache !== undefined ? 'complete' : 'missing',
+  })
+  if (split && input !== undefined) {
+    row.cached += cache ?? 0
+    row.input += input - (cache ?? 0)
+  } else if (cache !== undefined || (!split && (input !== undefined || output !== undefined))) {
+    const extra = row.unallocated ??= {input:0, cached:0, output:0}
+    extra.cached += cache ?? 0
+    if (!split) {
+      extra.input += input ?? 0
+      extra.output += output ?? 0
+    }
+  }
+}
+
+function callVolume(record: UsageRecord, row?: UsageDetail): UsageVolume {
   const steps = Object.values(record.steps ?? {})
   const volume: UsageVolume = {calls: 1, incompleteCalls: steps.length ? 0 : 1, tokens: null}
+  if (row && !steps.length) collectReadings(row)
   for (const step of steps) {
     const usage = normalizeUsage(step)
+    const unsplit = usage?.inputTokens === undefined || usage.outputTokens === undefined ? usage?.totalTokens : undefined
+    if (row) collectReadings(row, usage, unsplit === undefined)
     if (usage?.totalTokens === undefined) volume.incompleteCalls = 1
     if (!usage || (usage.totalTokens === undefined && usage.inputTokens === undefined && usage.outputTokens === undefined)) continue
     const tokens = volume.tokens ??= emptyTokens()
     tokens.total += usage.totalTokens ?? ((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0))
     // Cached input and reasoning output are already part of their parent counts.
-    if (usage.totalTokens === undefined || (usage.inputTokens !== undefined && usage.outputTokens !== undefined)) {
+    if (unsplit === undefined) {
       tokens.input += usage.inputTokens ?? 0
       tokens.output += usage.outputTokens ?? 0
     } else {
-      tokens.unsplit += usage.totalTokens
+      tokens.unsplit += unsplit
+    }
+  }
+  if (row) {
+    row.calls++
+    if (volume.tokens) {
+      row.output += volume.tokens.output
+      row.unsplit += volume.tokens.unsplit
+      row.total = (row.total ?? 0) + volume.tokens.total
     }
   }
   return volume
@@ -116,38 +155,36 @@ export function usageOverview(records: UsageRecord[], calendar: ReturnType<typeo
     const date = calendar.localDate(record.at)
     const day = activity.get(date)
     if (!day) continue
-    const volume = callVolume(record)
-    addVolume(day, volume)
     if (record.purpose === 'direct' && record.endedAt != null &&
         record.endedAt >= record.at && record.endedAt <= calendar.now)
       longestTurnMs = Math.max(longestTurnMs ?? 0, record.endedAt - record.at)
     const group = details.get(date)
-    if (!group) continue
+    if (!group) {
+      addVolume(day, callVolume(record))
+      continue
+    }
     recent.push(record)
     const model = record.model?.trim().slice(0, 200) || null
     const backend = record.backend?.slice(0, 120) || null
     const purpose = record.purpose ?? 'auxiliary'
     const key = JSON.stringify([model, backend, purpose])
     const row = group.get(key) ?? {model, backend, purpose, calls:0, total:null, cached:0, input:0, output:0, unsplit:0}
-    row.calls++
-    if (volume.tokens) {
-      const cached = Object.values(record.steps ?? {}).reduce((sum, step) => {
-        const u = normalizeUsage(step)
-        return sum + Math.min(u?.cachedInputTokens ?? 0, u?.inputTokens ?? 0)
-      }, 0)
-      const hit = Math.min(cached, volume.tokens.input)
-      row.cached += hit
-      row.input += volume.tokens.input - hit
-      row.output += volume.tokens.output
-      row.unsplit += volume.tokens.unsplit
-      row.total = (row.total ?? 0) + volume.tokens.total
-    }
+    addVolume(day, callVolume(record, row))
     group.set(key, row)
+  }
+  for (const groups of details.values()) for (const row of groups.values()) {
+    if (row.total !== null && !Number.isSafeInteger(row.total)) {
+      row.total = null
+      delete row.unallocated
+      row.input = row.output = row.cached = row.unsplit = 0
+      row.coverage = {total:'missing',input:'missing',output:'missing',cached:'missing'}
+    }
   }
   const overview: UsageOverview = {
     activity: [...activity.values()].map(day => {
       safeVolume(day)
-      return {date: day.date, calls: day.calls, tokens: day.tokens?.total ?? null}
+      return {date: day.date, calls: day.calls, tokens: day.tokens?.total ?? null,
+        ...(day.incompleteCalls && {incompleteCalls: day.incompleteCalls})}
     }),
     longestTurnMs,
     breakdown: Object.fromEntries([...details].map(([date, groups]) => [date, [...groups.values()]])),

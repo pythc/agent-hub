@@ -33,19 +33,36 @@ export interface UsageVolume {
 }
 export interface ModelUsageVolume extends UsageVolume {model: string | null}
 export interface UsageDay extends UsageVolume {date: string; models: ModelUsageVolume[]}
+/** Coverage is per field and per inference. A zero count can be explicitly reported. */
+export type UsageCoverage = 'missing' | 'partial' | 'complete'
+export type UsageReadings = Record<'total' | 'input' | 'output' | 'cached', UsageCoverage>
+export function mergeUsageReadings(prior: UsageReadings | undefined, next: UsageReadings): UsageReadings {
+  if (!prior) return next
+  return {
+    total: prior.total === next.total ? prior.total : 'partial',
+    input: prior.input === next.input ? prior.input : 'partial',
+    output: prior.output === next.output ? prior.output : 'partial',
+    cached: prior.cached === next.cached ? prior.cached : 'partial',
+  }
+}
 export interface UsageDetail {
   model: string | null
   backend: string | null
   purpose: UsagePurpose
   calls: number
   total: number | null
+  /** Additive chart segments. Input excludes only the hits allocated to this step. */
   cached: number
   input: number
   output: number
   unsplit: number
+  /** Absent on old hosts, where allocated zero and missing are indistinguishable. */
+  coverage?: UsageReadings
+  /** Reported counters that cannot be placed in a split bar. Never add these to the total. */
+  unallocated?: {input: number; cached: number; output: number}
 }
 export interface UsageOverview {
-  activity: { date: string; calls: number; tokens: number | null }[]
+  activity: { date: string; calls: number; incompleteCalls?: number; tokens: number | null }[]
   longestTurnMs: number | null
   breakdown: Record<string, UsageDetail[]>
 }

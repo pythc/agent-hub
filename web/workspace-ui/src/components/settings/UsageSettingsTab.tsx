@@ -1,5 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotionConfig } from 'framer-motion';
+import type { UsageCoverage, UsageOverview, UsagePurpose } from '../../../../../src/usage-contract';
+import { addDetail, emptyUsage, streakBounds, summarizeActivity, type UsageTotals } from '../../live/usage-overview';
+import { useUsageText } from '../../live/usage-text';
+import type { BackendSettings } from './settings-data';
 import { ArrowUpRight, X } from 'lucide-react';
 import { contextWindowLabel, type ContextUsageSnapshot } from '../../data/harness';
 import {
@@ -8,52 +12,40 @@ import {
   RoppoSegmented,
 } from '../ui/RoppoPrimitives';
 import { resolveBrandKey, type BrandKey, BrandMark, ConnectionTypeBadge } from './BrandMark';
+import './usage-settings.css';
 
 type ActivityView = 'daily' | 'weekly' | 'cumulative';
 type UsagePeriod = '7d' | '30d';
 type UsageMetric = 'tokens' | 'calls';
 
-interface UsageDayPoint {
+interface UsageDayPoint extends UsageTotals {
   date: string;
   shortLabel: string;
-  known: boolean;
-  unsplit: number;
-  total: number;
-  inputTokens: number;
-  cachedTokens: number;
-  outputTokens: number;
-  calls: number;
 }
 
 interface HeatmapCell {
+  source: UsageOverview['activity'][number];
   dateLabel: string;
-  missing: boolean;
-  monthIndex: number;
+  calls: number;
+  coverage: UsageCoverage;
   tokens: number;
   level: 0 | 1 | 2 | 3 | 4;
 }
 
-interface ModelUsageBreakdown {
+interface ModelUsageBreakdown extends UsageTotals {
   id: string;
   model: string;
   provider: string;
   brand: BrandKey;
   kind?: 'api' | 'cli' | 'subscription';
-  total: number;
-  calls: number;
-  inputTokens: number;
-  cachedTokens: number;
-  outputTokens: number;
 }
-
-import type { UsageOverview, UsagePurpose } from '../../../../../src/usage-contract';
-import type { BackendSettings } from './settings-data';
 
 const purposes: Record<UsagePurpose, string> = {
   direct: '主助理', router: '协调者', worker: '执行助理', subagent: '子助理', verification: '验证',
   replanning: '重新规划', plan_review: '计划审查', memory: '记忆', auxiliary: '辅助任务', watchdog: '后台监测',
   workflow: '工作流', workflow_distill: '工作流提炼',
 };
+const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 // The calendar and its legend must use the same ordered intensity scale.
 const HEATMAP_FILLS = [
   'var(--usage-empty)', 'var(--usage-low)', 'var(--usage-medium)', 'var(--usage-high)', 'var(--usage-peak)',
@@ -71,10 +63,6 @@ function formatWan(n: number): string {
   return n.toLocaleString('zh-CN');
 }
 
-function totalOfDay(d: UsageDayPoint): number {
-  return d.total;
-}
-
 interface Props {
   activeBotName: string;
   currentUsage: ContextUsageSnapshot;
@@ -83,6 +71,18 @@ interface Props {
   onOpenContextInspector?: () => void;
 }
 export function UsageSettingsTab({ activeBotName, currentUsage, overview, backends, onOpenContextInspector }: Props) {
+  const { t, en, calls, days: dayCount } = useUsageText();
+  const reduced = useReducedMotionConfig();
+  const format = en ? formatCompact : formatWan;
+  const reading = (n: number, coverage?: UsageCoverage, formatter = formatCompact) => {
+    if (!coverage || coverage === 'missing' || !Number.isSafeInteger(n)) return '—';
+    return formatter(n) + (coverage !== 'partial' ? '' : en ? ' (partial)' : '（部分）');
+  };
+  const activityLabel = (cell: Pick<HeatmapCell, 'calls' | 'tokens' | 'coverage'>) => {
+    if (!cell.calls) return t('暂无调用');
+    if (cell.coverage === 'missing') return t('未上报');
+    return reading(cell.tokens, cell.coverage, format) + ' tokens';
+  };
   const [activityView, setActivityView] = useState<ActivityView>('daily');
   const [hoveredCell, setHoveredCell] = useState<HeatmapCell | null>(null);
   const [hoveredWeekIdx, setHoveredWeekIdx] = useState<number | null>(null);
@@ -99,52 +99,33 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
     for (const day of overview.activity) {
       const tokens = day.tokens ?? 0;
       const monthIndex = Number(day.date.slice(5, 7)) - 1;
-      const month = (monthIndex + 1) + '月';
+      const month = en ? MONTHS[monthIndex] : (monthIndex + 1) + '月';
       if (names.at(-1) !== month) names.push(month);
       if (!heatmap.length || heatmap.at(-1)!.length === 7) heatmap.push([]);
-      heatmap.at(-1)!.push({ dateLabel: day.date, monthIndex, tokens, missing: !!day.calls && day.tokens == null,
+      heatmap.at(-1)!.push({ source: day, dateLabel: day.date, ...summarizeActivity([day]),
         level: Math.ceil(4 * tokens / peak) as HeatmapCell['level'] });
     }
     return { heatmap, MONTH_LABELS: names.slice(0,12) };
-  }, [overview]);
+  }, [overview, en]);
 
-  const headlineStats = useMemo(() => {
-    const flat = heatmap.flat();
-    let total = 0;
-    let peak = 0;
-    let longestStreak = 0;
-    let runningStreak = 0;
-    for (const c of flat) {
-      total += c.tokens;
-      if (c.tokens > peak) peak = c.tokens;
-      if (c.tokens > 0) {
-        runningStreak += 1;
-        if (runningStreak > longestStreak) longestStreak = runningStreak;
-      } else {
-        runningStreak = 0;
-      }
-    }
-    let currentStreak = 0;
-    for (let i = flat.length - 1; i >= 0; i--) {
-      if (flat[i].tokens > 0) currentStreak += 1;
-      else break;
-    }
-    return {
-      total,
-      peak,
-      longestSessionMin: overview.longestTurnMs == null ? null : Math.ceil(overview.longestTurnMs / 60000),
-      currentStreak,
-      longestStreak,
-    };
-  }, [heatmap]);
+  const headlineStats = useMemo(() => ({
+    ...summarizeActivity(overview.activity),
+    ...streakBounds(overview.activity),
+    peak: Math.max(0, ...overview.activity.map(day => day.tokens ?? 0)),
+    longestSessionMin: overview.longestTurnMs == null ? null : Math.ceil(overview.longestTurnMs / 60000),
+  }), [overview]);
 
+  const noReadings = headlineStats.coverage === 'missing' || !Number.isSafeInteger(headlineStats.tokens);
+  const streak = (days: number, possible: number) =>
+    noReadings || (!days && possible) ? '—' : (days < possible ? '≥ ' : '') + dayCount(days);
+  const annualTotal = noReadings ? '—' : format(headlineStats.tokens);
   const weeklyRollup = useMemo(() => {
     const recent16 = heatmap.slice(-16);
     return recent16.map((col, i) => ({
       idx: i,
       label: col[0].dateLabel,
-      range: `${col[0].dateLabel} – ${col.at(-1)!.dateLabel}`,
-      tokens: col.reduce((s, c) => s + c.tokens, 0),
+      range: col[0].dateLabel + ' – ' + col.at(-1)!.dateLabel,
+      ...summarizeActivity(col.map(cell => cell.source)),
     }));
   }, [heatmap]);
 
@@ -162,45 +143,43 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
   }, [heatmap]);
 
   const days = useMemo<UsageDayPoint[]>(() => overview.activity.slice(period === '7d' ? -7 : -30).map(day => {
-    const sums = (overview.breakdown[day.date] ?? []).reduce((sum, row) => {
-      sum.unsplit += row.unsplit;
-      sum.inputTokens += row.input;
-      sum.outputTokens += row.output;
-      sum.cachedTokens += row.cached;
-      return sum;
-    }, {inputTokens:0, outputTokens:0, cachedTokens:0, unsplit:0});
-    return { ...sums, date: day.date, calls: day.calls, total: day.tokens ?? 0, known: day.tokens != null || !day.calls,
-      shortLabel: day.date === overview.activity.at(-1)?.date ? '今天' : day.date.slice(5).replace('-', '/') };
-  }), [overview, period]);
-  const {modelRows, assistantRows} = useMemo(() => {
-    const models = new Map<string,ModelUsageBreakdown>();
-    const actors = new Map<string,{id:string; name:string; totalTokens:number}>();
+    const sums = (overview.breakdown[day.date] ?? []).reduce(addDetail, emptyUsage());
+    if (sums.coverage && day.tokens == null) sums.coverage = { ...sums.coverage, total: 'missing' };
+    return { ...sums, date: day.date, calls: day.calls, total: day.tokens ?? 0,
+      shortLabel: day.date === overview.activity.at(-1)?.date ? t('今天') : day.date.slice(5).replace('-', '/') };
+  }), [overview, period, en]);
+  const { modelRows, assistantRows, legacy, gaps } = useMemo(() => {
+    const models = new Map<string, ModelUsageBreakdown>();
+    const actors = new Map<string, UsageTotals & {id:string; name:string}>();
+    let legacy = false, gaps = false;
     for (const day of days) {
       if (selectedDate && selectedDate !== day.date) continue;
       for (const detail of overview.breakdown[day.date] ?? []) {
+        if (!detail.coverage) legacy = true;
+        else if (Object.values(detail.coverage).some(state => state !== 'complete')) gaps = true;
         const def = detail.backend ? backends[detail.backend] : undefined;
         const id = JSON.stringify([detail.backend, detail.model]);
-        const model = detail.model ?? '未记录模型';
-        const provider = def?.label ?? detail.backend ?? '未记录连接';
-        const row: ModelUsageBreakdown = models.get(id) ?? {id, model, provider, brand: resolveBrandKey(provider+' '+model),
+        const model = detail.model ?? t('未记录模型');
+        const provider = def?.label ?? detail.backend ?? t('未记录连接');
+        const row: ModelUsageBreakdown = models.get(id) ?? { id, model, provider, brand: resolveBrandKey(provider + ' ' + model),
           kind: !def || def.kind === 'plugin' ? undefined : def.subscription ? 'subscription' : def.kind === 'codex' ? 'cli' : 'api',
-          calls:0, total:0, inputTokens:0, cachedTokens:0, outputTokens:0};
-        row.calls += detail.calls;
-        row.total += detail.total ?? 0;
-        row.inputTokens += detail.input;
-        row.cachedTokens += detail.cached;
-        row.outputTokens += detail.output;
-        models.set(id,row);
-        const actor = actors.get(detail.purpose) ?? { id:detail.purpose, name:purposes[detail.purpose], totalTokens:0 };
-        actor.totalTokens += detail.total ?? 0;
-        actors.set(actor.id,actor);
+          ...emptyUsage() };
+        addDetail(row, detail);
+        models.set(id, row);
+        const actor = actors.get(detail.purpose) ?? { id: detail.purpose, name: t(purposes[detail.purpose]), ...emptyUsage() };
+        addDetail(actor, detail);
+        actors.set(actor.id, actor);
       }
     }
-    return {modelRows:[...models.values()].sort((a,b)=>b.total-a.total), assistantRows:[...actors.values()].sort((a,b)=>b.totalTokens-a.totalTokens)};
-  }, [overview,days,selectedDate,backends]);
+    return {
+      legacy, gaps,
+      modelRows: [...models.values()].sort((a, b) => b.total - a.total),
+      assistantRows: [...actors.values()].sort((a, b) => b.total - a.total),
+    };
+  }, [overview, days, selectedDate, backends, en]);
   const maxValue = useMemo(() => {
     const vals = days.map((d) =>
-      metric === 'tokens' ? totalOfDay(d) : d.calls
+      metric === 'tokens' ? d.total : d.calls
     );
     return Math.max(1, ...vals);
   }, [days, metric]);
@@ -222,9 +201,20 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
   );
   const maxAssistantTokens = Math.max(
     1,
-    ...assistantRows.map((a) => a.totalTokens)
+    ...assistantRows.map((a) => a.total)
   );
 
+  const dayLabel = (day: UsageDayPoint) => {
+    if (metric === 'calls') return calls(day.calls);
+    if (!day.calls) return t('暂无调用');
+    if (!day.coverage || day.coverage.total === 'missing') {
+      return day.coverage && day.coverage.cached !== 'missing'
+        ? t('总量未上报') + ' · ' + t('缓存') + ' ' + reading(day.reported.cached, day.coverage.cached) : t('未上报');
+    }
+    return [reading(day.total, day.coverage.total) + ' tokens',
+      t('缓存') + ' ' + reading(day.reported.cached, day.coverage.cached),
+      t('输出') + ' ' + reading(day.reported.output, day.coverage.output)].join(' · ');
+  };
   const liveInput = currentUsage.inputTokens ?? 0;
   const liveCap = currentUsage.capacity ?? 0;
   const livePct = Math.min(
@@ -251,19 +241,19 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
       {/* 1. Five-Metric Overview Strip */}
       <div className="usage-summary">
         {[
-          { label: '累计 Token 数', value: formatWan(headlineStats.total) },
-          { label: '峰值 Token 数', value: formatWan(headlineStats.peak) },
+          { label: t('累计 Token 数'), value: noReadings ? t(headlineStats.calls ? '未上报' : '暂无调用') : annualTotal },
+          { label: t('峰值 Token 数'), value: noReadings ? '—' : format(headlineStats.peak) },
           {
-            label: '最长主会话调用',
-            value: headlineStats.longestSessionMin == null ? '—' : headlineStats.longestSessionMin + ' 分钟',
+            label: t('最长主会话调用'),
+            value: headlineStats.longestSessionMin == null ? '—' : headlineStats.longestSessionMin + (en ? ' min' : ' 分钟'),
           },
           {
-            label: '当前连续天数',
-            value: `${headlineStats.currentStreak} 天`,
+            label: t('当前连续天数'),
+            value: streak(headlineStats.current, headlineStats.possible),
           },
           {
-            label: '最长连续天数',
-            value: `${headlineStats.longestStreak} 天`,
+            label: t('最长连续天数'),
+            value: streak(headlineStats.longest, headlineStats.possibleLongest),
           },
         ].map(stat => (
           <div key={stat.label}>
@@ -307,7 +297,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
             <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--settings-ink)' }}>
-              Token 活动
+              {t('Token 活动')}
             </span>
             {activityView === 'daily' && hoveredCell && (
               <span
@@ -321,9 +311,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                 }}
               >
                 {hoveredCell.dateLabel} ·{' '}
-                {hoveredCell.missing ? '未上报' : hoveredCell.tokens > 0
-                  ? `${formatWan(hoveredCell.tokens)} Tokens`
-                  : '无记录'}
+                {activityLabel(hoveredCell)}
               </span>
             )}
             {activityView === 'weekly' && hoveredWeekIdx !== null && (
@@ -338,7 +326,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                 }}
               >
                 {weeklyRollup[hoveredWeekIdx]?.range} ·{' '}
-                {formatWan(weeklyRollup[hoveredWeekIdx]?.tokens ?? 0)}
+                {activityLabel(weeklyRollup[hoveredWeekIdx])}
               </span>
             )}
           </div>
@@ -348,9 +336,9 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             value={activityView}
             onChange={(v) => setActivityView(v as ActivityView)}
             items={[
-              { value: 'daily', label: '每日' },
-              { value: 'weekly', label: '每周' },
-              { value: 'cumulative', label: '累计' },
+              { value: 'daily', label: t('每日') },
+              { value: 'weekly', label: t('每周') },
+              { value: 'cumulative', label: t('累计') },
             ]}
           />
         </div>
@@ -380,7 +368,8 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                       key={dIdx}
                       data-usage-level={cell.level}
                       onMouseEnter={() => setHoveredCell(cell)}
-                      title={`${cell.dateLabel} · ${cell.missing ? '未上报' : cell.tokens > 0 ? formatWan(cell.tokens) + ' Tokens' : '无活动'}`}
+                      title={cell.dateLabel + ' · ' + activityLabel(cell)}
+                      data-readings={cell.calls ? cell.coverage : undefined}
                       style={{
                         width: '100%',
                         aspectRatio: '1 / 1',
@@ -421,7 +410,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                   flexShrink: 0,
                 }}
               >
-                <span>少</span>
+                <span>{t('少')}</span>
                 {([0, 1, 2, 3, 4] as const).map((lvl) => (
                   <span
                     key={lvl}
@@ -435,7 +424,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                     }}
                   />
                 ))}
-                <span>多</span>
+                <span>{t('多')}</span>
               </div>
             </div>
           </div>
@@ -457,7 +446,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
               }}
             >
               {weeklyRollup.map((w) => {
-                const h = Math.max(
+                const h = w.tokens === 0 ? 0 : Math.max(
                   6,
                   Math.round((w.tokens / maxWeeklyTokens) * 100)
                 );
@@ -467,6 +456,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                   <div
                     key={w.idx}
                     onMouseEnter={() => setHoveredWeekIdx(w.idx)}
+                    title={w.range + ' · ' + activityLabel(w)}
                     style={{
                       height: '100%',
                       display: 'flex',
@@ -502,7 +492,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             >
               <span>{weeklyRollup[0]?.label}</span>
               <span>{weeklyRollup[Math.floor(weeklyRollup.length / 2)]?.label}</span>
-              <span>本周</span>
+              <span>{t('本周')}</span>
             </div>
           </div>
         )}
@@ -523,15 +513,15 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                   <stop offset="100%" stopColor="var(--settings-ink)" stopOpacity="0.01" />
                 </linearGradient>
               </defs>
-              <path d={cumSvgArea} fill="url(#cumGrad)" />
-              <path
+              {!noReadings && <path d={cumSvgArea} fill="url(#cumGrad)" />}
+              {!noReadings && <path
                 d={cumSvgLine}
                 fill="none"
                 stroke="var(--settings-ink)"
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-              />
+              />}
             </svg>
             <div
               style={{
@@ -543,12 +533,14 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                 fontVariantNumeric: 'tabular-nums',
               }}
             >
-              <span>近 365 天</span>
-              <span>当前总计 {formatWan(headlineStats.total)} Tokens</span>
+              <span>{t('近 365 天')}</span>
+              <span>{t('当前总计')} {annualTotal}{!noReadings && ' tokens'}</span>
             </div>
           </div>
         )}
       </div>
+
+      {headlineStats.coverage === 'partial' && <p className="usage-coverage-note">{t('部分用量缺失，仅统计已上报的 Token。')}</p>}
 
       {/* 3. Live Current Session Context Link Banner */}
       <div className="usage-context">
@@ -571,7 +563,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
               }}
             />
             <span style={{ fontSize: 12.6, fontWeight: 600, color: 'var(--settings-ink)' }}>
-              当前会话上下文 · {activeBotName}
+              {t('当前会话上下文')} · {activeBotName}
             </span>
             {currentUsage.model && <span className="usage-context-model">{currentUsage.model}</span>}
           </div>
@@ -583,13 +575,14 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            {liveCap ? (currentUsage.inputTokens == null ? '窗口上限 '+liveCap.toLocaleString('zh-CN')+' tokens'
-              : '窗口占用 '+liveInput.toLocaleString('zh-CN')+' / '+liveCap.toLocaleString('zh-CN')+'（'+livePct+'%）')
-              : currentUsage.inputTokens != null ? '已用 '+liveInput.toLocaleString('zh-CN')+' tokens · 窗口上限未知' : '暂无上下文窗口数据'}
-            {currentUsage.capacitySource && ' · ' + contextWindowLabel(currentUsage.capacitySource)}
-            {currentUsage.cachedInputTokens
-              ? ` · 缓存命中 ${formatCompact(currentUsage.cachedInputTokens)}`
-              : ''}
+            {liveCap ? (currentUsage.inputTokens == null ? t('窗口上限') + ' ' + liveCap.toLocaleString() + ' tokens'
+              : t('窗口占用') + ' ' + liveInput.toLocaleString() + ' / ' + liveCap.toLocaleString() + ' (' + livePct + '%)')
+              : currentUsage.inputTokens != null ? t('已用') + ' ' + liveInput.toLocaleString() + ' tokens · ' + t('窗口上限未知') : t('暂无上下文窗口数据')}
+            {currentUsage.previous && ' · ' + t('上次记录')}
+            {currentUsage.preflight && ' · ' + t('发送前计数')}
+            {currentUsage.capacitySource && ' · ' + t(contextWindowLabel(currentUsage.capacitySource) ?? '')}
+            {!currentUsage.preflight && (currentUsage.inputTokens != null || currentUsage.cachedInputTokens != null) &&
+              ' · ' + t('缓存命中') + ' ' + (currentUsage.cachedInputTokens == null ? t('未上报') : formatCompact(currentUsage.cachedInputTokens))}
           </div>
         </div>
 
@@ -599,7 +592,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
           icon={<ArrowUpRight size={13} />}
           onClick={onOpenContextInspector} disabled={!onOpenContextInspector}
         >
-          打开上下文明细
+          {t('打开上下文明细')}
         </RoppoButton>
       </div>
 
@@ -622,25 +615,28 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <RoppoSegmented
               id="usage-period"
               value={period}
               onChange={(v) => {
                 setPeriod(v as UsagePeriod);
+                setHoveredDate(null);
                 setSelectedDate(null);
               }}
               items={[
-                { value: '7d', label: '近 7 天' },
-                { value: '30d', label: '近 30 天' },
+                { value: '7d', label: t('近 7 天') },
+                { value: '30d', label: t('近 30 天') },
               ]}
             />
             {selectedDate && (
               <motion.button
                 type="button"
-                initial={{ opacity: 0, scale: 0.9 }}
+                title={selectedDate}
+                aria-label={t('清除日期筛选') + ' · ' + selectedDate}
+                initial={reduced ? false : { opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
-                whileTap={{ scale: 0.95 }}
+                whileTap={reduced ? undefined : { scale: 0.95 }}
                 onClick={() => setSelectedDate(null)}
                 style={{
                   display: 'inline-flex',
@@ -655,7 +651,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                   fontWeight: 500,
                 }}
               >
-                <span>{selectedDate}</span>
+                <span>{selectedDate.slice(5).replace('-', '/')}</span>
                 <X size={11.5} />
               </motion.button>
             )}
@@ -667,7 +663,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             onChange={(v) => setMetric(v as UsageMetric)}
             items={[
               { value: 'tokens', label: 'Token' },
-              { value: 'calls', label: '调用次数' },
+              { value: 'calls', label: t('调用次数') },
             ]}
           />
         </div>
@@ -677,49 +673,50 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 10,
+            gap: '4px 10px',
+            flexWrap: 'wrap',
             marginBottom: 10,
             minHeight: 20,
           }}
         >
           <span style={{ fontSize: 12.2, fontWeight: 600, color: 'var(--settings-muted)' }}>
-            {metric === 'tokens' ? '输入 / 输出 / 缓存明细' : '模型调用次数'}
+            {t(metric === 'tokens' ? '输入 / 输出 / 缓存明细' : '模型调用次数')}
           </span>
           {focusedDay ? (
             <span
+              className="usage-day-reading"
               style={{
                 fontSize: 11.4,
                 color: 'var(--settings-ink)',
                 fontVariantNumeric: 'tabular-nums',
                 background: 'var(--settings-track)',
                 padding: '2px 9px',
-                borderRadius: 999,
+                borderRadius: 10,
               }}
             >
               {focusedDay.shortLabel} ·{' '}
-              {!focusedDay.known && metric === 'tokens' ? '未上报' : metric === 'tokens'
-                ? `${formatCompact(totalOfDay(focusedDay))}（缓存 ${formatCompact(focusedDay.cachedTokens)} / 输出 ${formatCompact(focusedDay.outputTokens)}）`
-                : `${focusedDay.calls} 次调用`}
+              {dayLabel(focusedDay)}
             </span>
           ) : (
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: 10,
+                gap: '4px 10px',
+                flexWrap: 'wrap',
                 fontSize: 11,
                 color: 'var(--settings-muted)',
               }}
             >
               {metric === 'tokens' ? (
                 <>
-                  {days.some(day => day.unsplit > 0) && <LegendDot color="var(--usage-unsplit)" label="未拆分" />}
-                  <LegendDot color="var(--usage-input)" label="输入" />
-                  <LegendDot color="var(--usage-output)" label="输出" />
-                  <LegendDot color="var(--usage-cache)" label="缓存命中" />
+                  {days.some(day => day.unsplit > 0) && <LegendDot color="var(--usage-unsplit)" label={t('未拆分')} />}
+                  <LegendDot color="var(--usage-input)" label={t('其他输入')} />
+                  <LegendDot color="var(--usage-output)" label={t('输出')} />
+                  <LegendDot color="var(--usage-cache)" label={t('缓存命中')} />
                 </>
               ) : (
-                <LegendDot color="var(--usage-input)" label="调用次数" />
+                <LegendDot color="var(--usage-input)" label={t('调用次数')} />
               )}
             </div>
           )}
@@ -727,6 +724,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
 
         <div
           onMouseLeave={() => setHoveredDate(null)}
+          className="usage-days" role="group" aria-label={t('按日期查看用量')}
           style={{
             height: 110,
             display: 'grid',
@@ -738,8 +736,8 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             paddingBottom: 6,
           }}
         >
-          {days.map((d) => {
-            const val = metric === 'tokens' ? totalOfDay(d) : d.calls;
+          {days.map((d, i) => {
+            const val = metric === 'tokens' ? d.total : d.calls;
             const pct = !val ? 0 : Math.max(4, Math.round((val / maxValue) * 100));
             const isSelected = selectedDate === d.date;
             const isHovered = hoveredDate === d.date;
@@ -752,22 +750,35 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
               <button
                 key={d.date}
                 type="button"
+                className="usage-day"
+                data-empty={metric === 'tokens' && d.calls && !val ? d.coverage?.total : undefined}
+                aria-pressed={isSelected}
+                tabIndex={isSelected || (!selectedDate && i === days.length - 1) ? 0 : -1}
+                onKeyDown={event => {
+                  const next = event.key === 'ArrowLeft' ? i - 1 : event.key === 'ArrowRight' ? i + 1
+                    : event.key === 'Home' ? 0 : event.key === 'End' ? days.length - 1 : undefined;
+                  if (next === undefined || event.altKey || event.metaKey || event.ctrlKey) return;
+                  event.preventDefault();
+                  event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
+                }}
+                onFocus={() => setHoveredDate(d.date)}
+                onBlur={() => setHoveredDate(null)}
                 onMouseEnter={() => setHoveredDate(d.date)}
                 onClick={() =>
                   setSelectedDate((cur) => (cur === d.date ? null : d.date))
                 }
-                title={`${d.shortLabel} · ${metric === 'tokens' ? !d.known ? '未上报' : formatCompact(val) + ' Tokens' : d.calls + ' 次'}`}
+                title={d.shortLabel + ' · ' + dayLabel(d)}
+                aria-label={d.date + ' · ' + dayLabel(d)}
                 style={{
                   height: '100%',
                   display: 'flex',
                   alignItems: 'flex-end',
                   justifyContent: 'center',
                   opacity: dimmed ? 0.35 : 1,
-                  transition: 'opacity 140ms ease',
                 }}
               >
                 <motion.div
-                  layout
+                  layout={!reduced}
                   transition={ROPPO_SPRING_SNAPPY}
                   style={{
                     width: period === '7d' ? '62%' : '82%',
@@ -843,6 +854,10 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
         </div>
       </div>
 
+      {(legacy || gaps) && <p className="usage-coverage-note">
+        {t(legacy ? '旧版记录无法区分明细中的零值和缺失值，均显示为 —。' : '— 表示没有明细，部分数据仅统计已上报的值。')}
+      </p>}
+
       {/* 5. Model Breakdown */}
       <div>
         <div
@@ -854,7 +869,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             padding: '0 2px',
           }}
         >
-          按模型与连接方式拆解
+          {t('按模型与连接方式拆解')}
         </div>
         <div
           style={{
@@ -863,7 +878,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             borderRadius: 16,
           }}
         >
-          {!modelRows.length && <p className="settings-loading">这个时间范围内还没有模型调用</p>}
+          {!modelRows.length && <p className="settings-loading">{t('这个时间范围内还没有模型调用')}</p>}
           {modelRows.map((m, idx) => {
             const total = m.total;
             const share = Math.round((total / totalModelTokens) * 100);
@@ -878,15 +893,8 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                   gap: 8,
                 }}
               >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div className="usage-model-info">
+                  <div className="usage-model-name">
                     <BrandMark brand={m.brand} size={17} />
                     <div>
                       <div
@@ -894,6 +902,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                           display: 'flex',
                           alignItems: 'center',
                           gap: 6,
+                          flexWrap: 'wrap',
                         }}
                       >
                         <span
@@ -915,11 +924,11 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                           marginTop: 1,
                         }}
                       >
-                        {m.provider} · {m.calls} 次调用
+                        {m.provider} · {calls(m.calls)}
                       </div>
                     </div>
                   </div>
-                  <div
+                  <div className="usage-model-count"
                     style={{
                       textAlign: 'right',
                       fontVariantNumeric: 'tabular-nums',
@@ -932,11 +941,11 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                         color: 'var(--settings-ink)',
                       }}
                     >
-                      {formatCompact(total)}
+                      {m.coverage?.total === 'missing' ? t('未上报') : reading(total, m.coverage?.total)}
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--settings-muted)' }}>
-                      输入 {formatCompact(m.inputTokens)} · 缓存{' '}
-                      {formatCompact(m.cachedTokens)}
+                      {t('输入')} {reading(m.reported.input, m.coverage?.input)} ·{' '}
+                      {t(m.coverage?.input === 'complete' ? '其中缓存' : '缓存')} {reading(m.reported.cached, m.coverage?.cached)}
                     </div>
                   </div>
                 </div>
@@ -974,7 +983,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             padding: '0 2px',
           }}
         >
-          按助理角色与任务拆解
+          {t('按助理角色与任务拆解')}
         </div>
         <div
           style={{
@@ -984,10 +993,10 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
             padding: '6px 0',
           }}
         >
-          {!assistantRows.length && <p className="settings-loading">暂无角色用量</p>}
+          {!assistantRows.length && <p className="settings-loading">{t('暂无角色用量')}</p>}
           {assistantRows.map((a, idx) => {
             const barPct = Math.round(
-              (a.totalTokens / maxAssistantTokens) * 100
+              (a.total / maxAssistantTokens) * 100
             );
             return (
               <div
@@ -996,7 +1005,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                   padding: '9px 15px',
                   borderTop: idx > 0 ? '1px solid var(--settings-line)' : undefined,
                   display: 'grid',
-                  gridTemplateColumns: '116px 1fr 72px',
+                  gridTemplateColumns: 'minmax(78px, 116px) minmax(16px, 1fr) auto',
                   alignItems: 'center',
                   gap: 12,
                 }}
@@ -1039,7 +1048,7 @@ export function UsageSettingsTab({ activeBotName, currentUsage, overview, backen
                     fontVariantNumeric: 'tabular-nums',
                   }}
                 >
-                  {formatCompact(a.totalTokens)}
+                  {a.coverage?.total === 'missing' ? t('未上报') : reading(a.total, a.coverage?.total)}
                 </span>
               </div>
             );
@@ -1054,7 +1063,7 @@ const LegendDot: React.FC<{ color: string; label: string }> = ({
   color,
   label,
 }) => (
-  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap' }}>
     <span
       style={{
         width: 7,
