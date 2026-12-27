@@ -272,6 +272,9 @@ def open_approval(side, ticket, receipt, *, lost=False):
     assert record['request']['id'] == ticket
     assert all(record['peer'][key] == receipt[key] for key in ('operationId', 'id', 'conversation', 'action', 'agent'))
     detail = center.locator('.task-detail')
+    expected = '工作室主机 · 核对清单并交付两版记录'
+    expect(row.locator('.task-row-title')).to_have_text(expected)
+    expect(detail.locator('h3')).to_have_text(expected)
     expect(detail.locator('.task-peer-id code')).to_have_text(receipt['operationId'])
     facts = detail.locator('.task-facts dd')
     if lost:

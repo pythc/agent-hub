@@ -260,7 +260,9 @@ export function requestEntries(c: ChatConversation, cards: Notice[], harness: Vi
       const a = item.request
       const question = a.method === 'item/tool/requestUserInput'
       const facts: Record<string, string> = a.facts
-      const title = question ? a.questions[0]?.question : a.notice || facts.path || facts.tool || facts.reason
+      const remote = facts.tool === 'roppo_remote' && facts.peer
+        ? [facts.peer, facts.target !== facts.conversation && facts.target].filter(Boolean).join(' · ') : undefined
+      const title = question ? a.questions[0]?.question : remote || a.notice || facts.path || facts.tool || facts.reason
       add(item.id, question ? 'user_input' : 'approval', title ?? '', a.runId, item.createdAt, item.messageId)
     } else if (item.kind === 'question') {
       add(item.id, 'question', item.question.question, item.question.runId, item.createdAt, item.messageId)

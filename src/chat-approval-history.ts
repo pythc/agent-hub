@@ -116,14 +116,21 @@ export function approvalHistoryPage(store:Store, conversation:string|string[], c
   const scope=single?archiveScope:archiveFor(match)
   const source=single?'NULL':`CASE kind WHEN 'approval' THEN ${nativeSource} WHEN 'chat-permission' THEN ${managedSource}
     WHEN 'chat-message' THEN json_extract(body,'$.conversationId') ELSE (${decisionSource(match)} LIMIT 1) END`
-  // Only the host-projected path of a reviewed operation is searchable. Keep
-  // the directory, raw arguments and change text out of the overview.
+  // Only host-projected subjects are searchable. Keep directories, operation
+  // IDs, message bodies, raw arguments and change text out of the overview.
+  const destination = "json_extract(body,'$.facts.target')"
+  const device = "json_extract(body,'$.facts.peer')"
+  const display = single ? label : `CASE WHEN kind='chat-permission' AND json_extract(body,'$.tool')='roppo_remote'
+    AND json_type(body,'$.facts.peer')='text'
+    THEN ${device} || CASE WHEN json_type(body,'$.facts.target')='text' AND length(${destination})>0
+      AND ${destination} IS NOT json_extract(body,'$.facts.conversation')
+      THEN ' · ' || ${destination} ELSE '' END ELSE ${label} END`
   const reviewedPath=single?'NULL':`CASE WHEN kind='chat-permission'
     AND json_extract(body,'$.tool') IN ('direct_edit','file_patch','file_change')
     AND json_type(body,'$.facts.path')='text' THEN json_extract(body,'$.facts.path') END`
   const args=single?[conversation,conversation,conversation,conversation]:[JSON.stringify(conversation)]
   const rows=store.db.prepare(`WITH ${context} archive AS (
-    SELECT kind,id,${source} AS conversation,${created} AS at,${label} AS label,${state} AS state,${reviewedPath} AS subject,
+    SELECT kind,id,${source} AS conversation,${created} AS at,${display} AS label,${state} AS state,${reviewedPath} AS subject,
       CASE WHEN json_extract(body,'$.fileReview.state') IS NOT NULL THEN json_extract(body,'$.text') END AS name,
       coalesce(json_extract(body,'$.tool'),json_extract(body,'$.native.method'),'') AS tool
     FROM records WHERE ${scope} AND (${created},id)<(?,?)

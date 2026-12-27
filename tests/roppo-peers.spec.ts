@@ -275,6 +275,12 @@ it.each(['ok','dropped'])('requires foreground per-send consent and never relays
   expect(permission()).toMatchObject({ phase:'complete', receipt:{ success:true } })
   const history = a.runtime.chat.workCenter(a.owner, { view:'approvals' })
   expect(history.items).toMatchObject([{id: pending.id, state:'approved', execution:'remote_accepted'}])
+  expect(history.items[0]?.title).toContain('工作台 B')
+  expect(a.runtime.chat.workCenter(a.owner, {view:'approvals', q:'工作台 B'}).items).toEqual(history.items)
+  for (const q of [remote.text, String(pending.args.operationId)]) {
+    expect(JSON.stringify(history.items)).not.toContain(q)
+    expect(a.runtime.chat.workCenter(a.owner,{view:'approvals',q}).items).toEqual([])
+  }
   const decision = a.runtime.chat.workDetail(local, a.owner, 'decision', pending.id)
   expect(decision).toMatchObject({
     kind:'approval', peer:{ id, conversation:target, operationId:pending.args.operationId, agent:true, state:'accepted' },
