@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { applyPatch, createTwoFilesPatch } from 'diff'
 import { expect, it, vi } from 'vitest'
+import type { ChatMessage } from '../src/chat.ts'
 import { configSchema } from '../src/config.ts'
 import { Runtime } from '../src/runtime.ts'
 import { serve } from '../src/server.ts'
 import { netRecordedPatches } from '../src/worker-patch-net.ts'
-import { splitWorkerPatch } from '../src/worker-patch.ts'
+import { splitWorkerPatch, type WorkerFilePatch } from '../src/worker-patch.ts'
 
 const edit=(before:string,after:string,path='file.txt')=>'diff --git a/'+path+' b/'+path+'\n'+
   createTwoFilesPatch('a/'+path,'b/'+path,before,after,'','',{context:2}).replace(/^=+\n/,'')
@@ -76,13 +77,98 @@ it('rejects inconsistent content, blob discontinuities, malformed counts, binary
   expect(netRecordedPatches(Array.from({length:99},()=>one))).toMatchObject({state:'unavailable',reason:'large'})
 })
 
+const patchRuntime=(dir:string)=>new Runtime(configSchema.parse({
+  stateDir:join(dir,'state'),port:0,work:{sandboxDriver:'disabled'},
+  execution:{router:{mode:'assessment'},workers:[]},
+  sources:[{id:'local',kind:'local',cwd:dir,allowedActors:['operator']}],
+}),{model:{async run(){return {threadId:randomUUID(),turnId:randomUUID(),text:'done'}}}})
+
+function recordedTurn(){
+  const dir=mkdtempSync(join(tmpdir(),'roppo-patch-history-')),h=patchRuntime(dir)
+  const owner='local-operator',conversationId=h.chat.create(owner,undefined,'direct').id
+  const runId=randomUUID(),ticketId='direct:'+runId
+  const receipt=(id:string,sequence:number|undefined,fileChanges:Partial<WorkerFilePatch>[],extra={})=>
+    h.store.put('chat-message',id,{id,sequence,fileChanges,conversationId,runId,role:'assistant',createdAt:123,text:'',...extra})
+  const patch=(messageId:string,text:string)=>{
+    const file=splitWorkerPatch(text)[0]!.file,id=randomUUID()
+    h.store.put('chat-worker-patch',id,{id,conversationId,ticketId,messageId,path:file.path,text})
+    return {...file,id}
+  }
+  return {
+    receipt,patch,
+    list:()=>h.chat.patchHistory(conversationId,owner).items.map(item=>item.id),
+    net:(id:string,through=false)=>h.chat.turnPatch(conversationId,owner,id,through),
+    async close(){await h.close();rmSync(dir,{recursive:true,force:true})},
+  }
+}
+
+it('refuses to report a partial net when an earlier edit has only a legacy excerpt, including inside one receipt',async()=>{
+  const {receipt,patch,list,net,close}=recordedTurn()
+  try{
+    const older={path:'file.txt',hunks:[{oldStart:1,newStart:1,lines:['-one','+two']}]}
+    const current=patch('current',edit(first,second))
+    receipt('earlier',1,[older])
+    receipt('current',2,[current])
+    const missing={state:'unavailable',reason:'missing'}
+    expect(list()).toEqual([current.id])
+    expect(net(current.id)).toEqual(missing)
+    expect(net(current.id,true)).toEqual(missing)
+    receipt('earlier',1,[{path:'unrelated.md'}])
+    receipt('worker',3,[older],{ticketId:'worker-a'})
+    receipt('different-run',4,[older],{runId:'another-run'})
+    expect(net(current.id)).toMatchObject({state:'changed',count:1})
+    receipt('earlier',1,[{path:'unrelated.md',id:randomUUID()}])
+    expect(net(current.id)).toMatchObject({state:'changed',count:1})
+    receipt('current',2,[older,current])
+    expect(net(current.id,true)).toEqual(missing)
+    receipt('current',2,[current,older])
+    expect(net(current.id)).toEqual(missing)
+    expect(net(current.id,true)).toMatchObject({state:'changed',count:1})
+    receipt('current',2,[current])
+    receipt('later',5,[older])
+    expect(net(current.id)).toEqual(missing)
+    expect(net(current.id,true)).toMatchObject({state:'changed',count:1})
+    receipt('later',1,[{id:randomUUID()}])
+    expect(net(current.id)).toEqual(missing)
+    receipt('later',undefined,[older])
+    expect(net(current.id,true)).toEqual(missing)
+    receipt('later',5,[older],{sequence:'unknown'})
+    expect(net(current.id,true)).toEqual(missing)
+    receipt('later',1,[older],{id:'lost-origin'})
+    expect(net(current.id)).toEqual(missing)
+  }finally{await close()}
+})
+
+it('rejects interleaved rename and binary edits without changing the meaning of an earlier citation',async()=>{
+  const {receipt,patch,net,close}=recordedTurn()
+  try{
+    const firstEdit=patch('initial',edit(lines,first)),lastEdit=patch('final',edit(first,second))
+    receipt('initial',1,[firstEdit])
+    receipt('final',3,[lastEdit])
+    const rename=patch('middle','diff --git a/file.txt b/new.txt\nsimilarity index 100%\nrename from file.txt\nrename to new.txt\n')
+    const binary=patch('middle','diff --git a/file.txt b/file.txt\nBinary files a/file.txt and b/file.txt differ\n')
+    for(const item of [rename,binary,{path:rename.path,id:rename.id,hunks:[]}]){
+      receipt('middle',2,[item])
+      expect(net(lastEdit.id)).toMatchObject({state:'unavailable',reason:'metadata'})
+      expect(net(firstEdit.id,true)).toMatchObject({state:'changed',count:1})
+    }
+    const elsewhere=patch('middle','diff --git a/else.txt b/new.txt\nsimilarity index 100%\nrename from else.txt\nrename to new.txt\n')
+    const copy=patch('middle','diff --git a/file.txt b/new.txt\nsimilarity index 100%\ncopy from file.txt\ncopy to new.txt\n')
+    for(const item of [elsewhere,copy,{path:elsewhere.path,id:elsewhere.id,hunks:[]}]){
+      receipt('middle',2,[item])
+      expect(net(lastEdit.id)).toMatchObject({state:'changed',count:2})
+    }
+    for(const item of [{...binary,id:undefined},{...rename,id:undefined},{path:rename.path,previousPath:rename.previousPath}]){
+      receipt('middle',2,[item])
+      expect(net(lastEdit.id,true)).toEqual({state:'unavailable',reason:'missing'})
+      expect(net(firstEdit.id,true)).toMatchObject({state:'changed',count:1})
+    }
+  }finally{await close()}
+})
+
 it('pages immutable metadata by receipt and file, scopes access, preserves older links and computes only the selected turn',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'roppo-patches-'))
-  const h=new Runtime(configSchema.parse({
-    stateDir:join(dir,'state'),port:0,work:{sandboxDriver:'disabled'},
-    execution:{router:{mode:'assessment'},workers:[]},
-    sources:[{id:'local',kind:'local',cwd:dir,allowedActors:['operator']}],
-  }),{model:{async run(){return {threadId:randomUUID(),turnId:randomUUID(),text:'done'}}}})
+  const h=patchRuntime(dir)
   let server:Awaited<ReturnType<typeof serve>>|undefined
   try{
     server=await serve(h)
@@ -131,6 +217,11 @@ it('pages immutable metadata by receipt and file, scopes access, preserves older
     expect((await fetch(url(other.id)+'?patchId='+firstItem.id,auth)).status).toBe(404)
     expect(()=>h.chat.patchHistory(chat.id,'other')).toThrow(/Conversation not found/)
     expect(()=>h.chat.turnPatch(chat.id,'other',firstItem.id)).toThrow(/Conversation not found/)
+    const preceding=h.store.get<ChatMessage>('chat-message',firstItem.messageId)!
+    h.store.put('chat-message',firstItem.messageId,{...preceding,fileChanges:[{path:firstItem.path,hunks:[]}]})
+    expect(await (await get('/'+latest.id+'/net')).json()).toEqual({state:'unavailable',reason:'missing'})
+    expect(await (await get('/'+latest.id)).text()).toBe(edit(first,second))
+    h.store.put('chat-message',firstItem.messageId,preceding)
     const original=h.memory.cleanup.blocked.bind(h.memory.cleanup)
     const mask=vi.spyOn(h.memory.cleanup,'blocked').mockImplementation((kind,id,value)=>
       kind==='chat-worker-patch'&&id===firstItem.id || original(kind,id,value))
