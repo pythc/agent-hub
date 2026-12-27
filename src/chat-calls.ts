@@ -10,6 +10,7 @@ import { deliveriesForCall } from './chat-delivery-links.ts'
 import { permissionActionId, permissionCard, type PermissionAction } from './chat-permissions.ts'
 import { peerWriteIntent } from './roppo-peers/contract.ts'
 import { dispatchedReceipt } from './roppo-peers/journal.ts'
+import { connectorActivity } from './connector-activity.ts'
 import { commitsForCall } from './chat-commit-evidence.ts'
 import { internalChatTools } from './chat-visible-tools.ts'
 import { siteHostname } from './tool-sites.ts'
@@ -53,7 +54,7 @@ export const callQuery = z.union([
   z.object({run: key.optional(), ...selection}).strict().refine(validPage).refine(page => !page.related || !!page.run),
 ])
 export type CallQuery = z.output<typeof callQuery>
-export type StoredCall = ExecutionCall & {conversationId: string; runId: string; toolTiming?: CallTiming; fileIssue?: CallDetail['fileIssue']}
+export type StoredCall = ExecutionCall & {conversationId: string; runId: string; toolTiming?: CallTiming; fileIssue?: CallDetail['fileIssue']; connector?: CallRecord['connector']}
 const missing = () => new ChatError('call_missing', 'Tool call unavailable.', 404)
 const validTime = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000_000
@@ -258,10 +259,12 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
     const remoteApproval = remoteApprovalForCall(host, conversation, call)
     const deliveries = deliveriesForCall(host, conversation.id, call.runId, call.id)
     const commits = commitsForCall(host, conversation.id, call.runId, call.id)
+    const connector = connectorActivity(call, call.connector)
     return {call: detail, parent: parent && project(parent), timing: callTiming(call.toolTiming),
       ...(command && {command}),
       ...(web && {web}), ...(screenshot && {screenshot}), ...(pages && {pageReceipts:pages}),
-      ...(deliveries.length && {deliveries}), ...(commits.length && {commits}), ...(remoteApproval && {remoteApproval})}
+      ...(deliveries.length && {deliveries}), ...(commits.length && {commits}), ...(remoteApproval && {remoteApproval}),
+      ...(connector && {connector})}
   }
 
   // Validate the anchor and cursor against the same scope and outcome as

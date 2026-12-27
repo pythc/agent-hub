@@ -5,6 +5,7 @@ import {maxMcpResultBytes} from './execution-limits.ts'
 import {verifyCliMcpGrant} from './cli-mcp-profile.ts'
 import {ProcessSource} from './plugin-process.ts'
 import {HostMcpSessions} from './host-mcp-sessions.ts'
+import {observeConnector} from './connector-activity.ts'
 import {environmentRevision} from './connector-transport.ts'
 import type {TaskContinuation} from './task-context.ts'
 import type {Tool} from '@modelcontextprotocol/sdk/types.js'
@@ -102,7 +103,9 @@ export class ToolConnections {
     const connection=this.allowed(owner,id),{config,app}=connection
     const tool=(await this.tools(owner,id,connection,AbortSignal.any([this.shutdown.signal,AbortSignal.timeout(config.timeoutMs)]))).find(t=>t.name===name)
     if(!tool)throw Error('Tool is not advertised by the configured connection')
-    return {readOnly:config.transport.kind==='plugin'||config.readOnlyTools?.includes(name)===true,
+    const readOnly=config.transport.kind==='plugin'||config.readOnlyTools?.includes(name)===true
+    observeConnector(this.host.activity.currentObservation(),config.transport.kind==='plugin'?'plugin':'mcp',readOnly)
+    return {readOnly,
       version:stableDigest([config,tool.inputSchema,...(app?[app.id]:[]),...(connection.environment?[connection.environment]:[])])}
   }
   async flowTool(id:string,name:string,assertBinding:()=>void,signal:AbortSignal,grantRead?:(connection:string,tool:string)=>Promise<void>,owner?:WorkOwner):Promise<{inputSchema:Tool['inputSchema'];readOnly:boolean;call:(args:Record<string,unknown>,requestId:string,runId:string)=>Promise<ToolResult>}>{
@@ -225,7 +228,7 @@ export class ToolConnections {
     if(receipt){
       if(receipt.fingerprint!==fingerprint)throw Error('Tool requestId was reused with different content or connection configuration')
       if(this.host.store.get<TaskContinuation>('task-continuation',owner.ticketId)?.priorToolCalls.includes(id))return Promise.resolve({success:false,contentItems:[{type:'inputText',text:JSON.stringify({id:receipt.id,state:receipt.state,body:'quarantined',replayed:false})}]})
-      return Promise.resolve(this.result(receipt))
+      return Promise.resolve(this.result(receipt,true))
     }
     const controller=new AbortController(),signal=AbortSignal.any([controller.signal,AbortSignal.timeout(config.timeoutMs),...(externalSignal?[externalSignal]:[])]),promise=this.execute(owner,input,id,fingerprint,connection,signal).finally(()=>this.calls.delete(id))
     this.calls.set(id,{fingerprint,promise,controller,owner})
@@ -279,7 +282,15 @@ export class ToolConnections {
     const result=await this.host.resources.read({resource},{ticketId:owner.ticketId,agentId:owner.agentId})
     return {content:[{type:'text' as const,text:JSON.stringify(result)}]}
   }
-  private result(receipt:Receipt):ToolResult{
+  private result(receipt:Receipt,reused=false):ToolResult{
+    const fact=this.host.activity.currentObservation()?.connector
+    if(fact){
+      if(receipt.state==='uncertain')fact.receipt='uncertain'
+      else if(receipt.state==='complete'&&receipt.result&&!receipt.result.withheld){
+        fact.receipt=receipt.result.isError?'failed':'returned'
+        if(reused)fact.reused=true
+      }
+    }
     if(receipt.state!=='complete')return {success:false,contentItems:[{type:'inputText',text:JSON.stringify({status:'uncertain',receipt:receipt.id,reason:receipt.reason})}]}
     const result=receipt.result,items:ToolContent[]=[]
     for(const block of result.content??[]){

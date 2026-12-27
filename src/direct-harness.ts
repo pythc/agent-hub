@@ -31,6 +31,7 @@ import { deviceFacts } from './device-settings.ts'
 import { environmentRevision } from './connector-transport.ts'
 import { catalogPrefix, catalogTools, DirectMcpCatalog } from './direct-mcp-catalog.ts'
 import { DirectMcp } from './direct-mcp.ts'
+import { observeConnector } from './connector-activity.ts'
 import { DirectConnectors, readAssigned, readWithAssistantArguments, scopedWebTool } from './direct-connectors.ts'
 import { hfConnection, hfReadGuidance } from './huggingface-mcp.ts'
 import { isPersonalMcp } from './connected-apps/visibility.ts'
@@ -3640,6 +3641,7 @@ export class DirectHarness {
             checkDirectMcpRead(readOnly, revision)
             const call=(id:string)=>connectors.callApp(owner,{...input,requestId:id},revision,signal)
             if(readOnly) return await call(input.requestId)
+            const fact=observeConnector(this.host.activity.currentObservation(),'app',readOnly)
             let invoked=false
             const result=await this.effect(owner,name,input,
               {...actionFacts(name,input),...app.provider.approvalFacts?.(),connection:input.connection,tool:input.tool,version:revision},signal,
@@ -3647,6 +3649,7 @@ export class DirectHarness {
                 if(this.active.get(owner.assignmentId)?.session)
                   this.host.permissions.bindConnectorReceipt(id,bodyDigest([owner.ticketId,owner.agentId??'',id]))
                 invoked=true
+                if(fact)fact.authorized=true
                 return call(id)
               })
             if(result.success && !invoked) {
@@ -3654,6 +3657,7 @@ export class DirectHarness {
               const value=JSON.parse(result.contentItems[0]?.text??'null')
               const resource=app.provider.accessResource?.(input.tool,input.arguments,value,{taskId:owner.agentId??owner.assignmentId})
               await connectors.assertAccess({connection:input.connection,tool:input.tool,revision,resource})
+              if(fact)fact.reused=true
             }
             return result
           }
@@ -3662,6 +3666,7 @@ export class DirectHarness {
           const connectors = this.active.get(owner.assignmentId)!.connectors!
           const info = await connectors.mcp.prepare(input.connection, input.tool, signal)
           checkDirectMcpRead(info.readOnly, stableDigest([info.config, info.env]))
+          const fact = observeConnector(this.host.activity.currentObservation(), 'mcp', info.readOnly)
           const perform = (id: string) => {
             if (!info.session.isCurrent()) throw new ToolNotExecutedError('The MCP binding changed before dispatch')
             return connectors.callMcp(owner, { ...input, requestId: id }, info.revision, signal)
@@ -3678,10 +3683,12 @@ export class DirectHarness {
                 const operation = permissionActionId(actor, name, input, {...facts,version:info.receiptVersion})
                 if(this.active.get(owner.assignmentId)?.session)
                   this.host.permissions.bindConnectorReceipt(approvalId,bodyDigest([owner.ticketId,owner.agentId??'',operation]))
+                if (fact) fact.authorized = true
                 return perform(operation)
               },undefined,undefined,info.config.writePartitions)
           if (!result.permission)
             await connectors.assertAccess({ connection: input.connection, tool: input.tool, revision: info.revision })
+          if (fact && !info.readOnly && !fact.authorized && result.success) fact.reused = true
           return result
         }
         case 'browser_control': {

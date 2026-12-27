@@ -19,6 +19,7 @@ import {teamContext,contextReading,timelineContext} from './chat-team-context.ts
 import {captureToolTiming, inspectChatCalls, remoteApprovalCall, visibleCallReader, type CallQuery} from './chat-calls.ts'
 import {commandCalls, commandOutcomes} from './chat-job-evidence.ts'
 import type {CommandOutcome} from '../web/shared/task-center.ts'
+import {connectorActivity} from './connector-activity.ts'
 import {realpathSync,statSync} from 'node:fs'
 import {z} from 'zod'
 import {businessDecision,assertBusinessDecision,decisionActorMatches,hasOutstandingQuestion,isRuntimeRecoveryQuestion,runtimeRecoveryQuestions,type BusinessDecisionView} from './business-decisions.ts'
@@ -364,9 +365,10 @@ export class ChatSessions {
     const timelineAt=previous?.timelineAt??(previous||call.endedAt ? call.startedAt : checkpointNow())
     const compaction=previous?.compaction==='running' && call.state!=='running' ? undefined : previous?.compaction
     const observation=this.host.activity.observationFor(call.id)
+    const connector=connectorActivity(call,observation?.connector)
     const fileIssue=observation?.fileIssue && observation.name===call.name
       ? visibleFileIssue({...call,fileIssue:observation.fileIssue}) : undefined
-    const saved={...call,...(fileIssue&&{fileIssue}),checkpointAt,timelineAt,compaction,usageRevision:previous?.usageRevision,conversationId:previous?.conversationId??run.conversationId,runId:previous?.runId??run.id}
+    const saved={...call,...(connector&&{connector}),...(fileIssue&&{fileIssue}),checkpointAt,timelineAt,compaction,usageRevision:previous?.usageRevision,conversationId:previous?.conversationId??run.conversationId,runId:previous?.runId??run.id}
     this.host.store.put('chat-call',call.id,saved);this.changed(saved.conversationId)
     if(!previous && call.kind==='tool' && call.state==='running')captureToolTiming(this.host,saved)
   }
@@ -3521,9 +3523,10 @@ export class ChatSessions {
       : this.host.store.db.prepare("SELECT body FROM records WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=? ORDER BY json_extract(body,'$.startedAt') DESC,rowid DESC LIMIT 200").all(id).reverse()
     const storedCalls=callRows.map(r=>{
       // Per-call phase timings are loaded on demand, not on every chat update.
-      const call=JSON.parse(String(r.body)) as ChatCall & {toolTiming?:unknown;fileIssue?:unknown}
+      const call=JSON.parse(String(r.body)) as ChatCall & {toolTiming?:unknown;fileIssue?:unknown;connector?:unknown}
       delete call.toolTiming
       delete call.fileIssue
+      delete call.connector
       return {call,position:Number(r.position)}
     })
     if(c.executionMode==='direct')restoreWebActivities(this.host,storedCalls)

@@ -17,6 +17,7 @@ import { hfConnection } from './huggingface-mcp.ts'
 import { kaggleConnection, kaggleResult } from './kaggle-mcp.ts'
 import type { WorkOwner } from './work.ts'
 import { environmentRevision, configuredMcpTransport } from './connector-transport.ts'
+import { observeConnector } from './connector-activity.ts'
 import type { ToolResult } from './chat-permissions.ts'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { bodyDigest, stableDigest } from './sources.ts'
@@ -279,7 +280,10 @@ export class DirectMcp {
       revision,
       state: 'running',
     }
+    const fact = observeConnector(this.host.activity.currentObservation(), 'mcp', readOnly)
+    let dispatched = false
     const receipt = await this.receipts.run(row, async () => {
+      dispatched = true
       if (!this.host.direct.valid(owner)) throw new ToolNotExecutedError('Direct task authorization ended')
       try {
         const data = await action.execute(input.arguments, ctx)
@@ -317,15 +321,22 @@ export class DirectMcp {
       }
     if (receipt.state === 'uncertain' && readOnly && receipt.revision === revision) {
       this.configuration(input.connection)
+      if (fact) fact.receipt = 'uncertain'
       return presentMcpReceipt({ ...receipt, state: 'complete', result: readFailure(input.tool, 'unconfirmed_read') })
     }
     if (receipt.state === 'uncertain') {
       // No provider content to disclose. A disconnected transport must still report the lost acknowledgement.
       this.configuration(input.connection)
+      if (fact && receipt.revision === revision) fact.receipt = 'uncertain'
     } else {
       await scope.check(action.name, input.arguments, ctx)
     }
-    return presentMcpReceipt(receipt)
+    const result = presentMcpReceipt(receipt)
+    if (fact && receipt.state === 'complete' && receipt.result) {
+      if (!dispatched) fact.reused = true
+      fact.receipt = result.success ? 'returned' : (receipt.result as CallToolResult).withheld ? 'withheld' : 'failed'
+    }
+    return result
   }
   close() {
     return this.sessions.close()

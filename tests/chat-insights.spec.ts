@@ -9,6 +9,7 @@ import { patchMismatch } from '#roppo-harness'
 import { fileIssueForError } from '../src/direct-files.ts'
 import { ChatError } from '../src/chat-errors.ts'
 import { matchesCall, verbKey } from '../src/chat-call-search.ts'
+import { appReceipt } from '../src/connector-activity.ts'
 import { runInsights } from '../src/chat-insights.ts'
 import type { CallPage, CallRecord, CallTiming } from '../src/chat-insight-contract.ts'
 import { contextReading } from '../src/chat-team-context.ts'
@@ -183,6 +184,53 @@ it('retains only public details and rejects guessed ids across conversations and
   blocked.mockImplementation((kind,key) => kind === 'chat-run' && key === runId)
   expect(() => inspect(id)).toThrow('unavailable')
   expect(() => runInsights(host,conversationId,'owner',runId)).toThrow('unavailable')
+})
+
+it('uses only a matching built-in action and adapter result to describe platform acceptance', () => {
+  const sent = {status:'accepted_for_delivery'}
+  expect(appReceipt('outlook','message_send',sent)).toBe('accepted')
+  expect(appReceipt('outlook','message_get',sent)).toBe('returned')
+  expect(appReceipt('other','message_send',sent)).toBe('returned')
+  expect(appReceipt('gmail','message_send',{status:'submitted',messageId:'fixture'})).toBe('submitted')
+  expect(appReceipt('gmail','message_send',{status:'submitted'})).toBe('returned')
+  expect(appReceipt('wechat','message_send',{status:'accepted'})).toBe('accepted')
+  expect(appReceipt('feishu','reply',{status:'accepted'})).toBe('accepted')
+  expect(appReceipt('slack','message_post',{channel:'fixture',ts:'fixture'})).toBe('accepted')
+  expect(appReceipt('outlook','event_respond',{status:'accepted_for_processing',id:'fixture'})).toBe('processing')
+  expect(appReceipt('outlook','event_update',{status:'created',id:'fixture'})).toBe('returned')
+})
+
+it('projects connector facts only from the visible call, dropping stale or unknown fields without live access', () => {
+  const {host,conversationId,other,runId,add,inspect} = fixture()
+  const open = vi.spyOn(host.connectedApps,'openAll')
+  const invoke = vi.spyOn(host.toolConnections,'call')
+  const base = {name:'connector_tool_call', trace:{kind:'resource' as const,label:'app:outlook · message_send'}}
+  const privateData = 'host-private'
+  const raw = {source:'app',access:'may_write',authorized:true,receipt:'accepted',
+    result:privateData, fingerprint:privateData, args:{text:privateData}} as const
+  const id = add({...base,connector:raw})
+  const old = add(base)
+  const unknown = add({...base,connector:{...raw,source:'app',receipt:privateData} as unknown as StoredCall['connector']})
+  const pending = add({...base,state:'failed',permission:'pending',connector:raw})
+  const interrupted = add({...base,state:'interrupted',connector:raw})
+  const withheld = add({...base,state:'failed',connector:{source:'mcp',access:'read',receipt:'withheld'}})
+  const uncertain = add({...base,state:'failed',permission:'uncertain',connector:{...raw,receipt:'uncertain'}})
+  const wrong = add({...base,name:'connector_tool_search',connector:raw})
+  const rows = [id,old,unknown,pending,interrupted,withheld,uncertain,wrong].map(inspect)
+  expect(rows.map(item=>item.connector)).toEqual([
+    {source:'app',access:'may_write',authorized:true,receipt:'accepted'},undefined,
+    {source:'app',access:'may_write',authorized:true},{source:'app',access:'may_write'},undefined,
+    {source:'mcp',access:'read',receipt:'withheld'},{source:'app',access:'may_write',authorized:true,receipt:'uncertain'},undefined,
+  ])
+  expect(JSON.stringify(rows)).not.toContain(privateData)
+  const page = host.chat.inspectCalls(conversationId,'owner',{run:runId}) as CallPage
+  expect(page.calls.every(call=>!('connector' in call))).toBe(true)
+  expect(() => host.chat.inspectCalls(other,'owner',{call:id})).toThrow('unavailable')
+  expect(() => host.chat.inspectCalls(conversationId,'different',{call:id})).toThrow()
+  vi.spyOn(host.memory.cleanup,'blocked').mockImplementation((kind,key)=>kind==='chat-call'&&key===id)
+  expect(() => inspect(id)).toThrow('unavailable')
+  expect(open).not.toHaveBeenCalled()
+  expect(invoke).not.toHaveBeenCalled()
 })
 
 it('pages tied timestamps without overlap, deduplicates ids and scopes exact groups to a single turn', () => {

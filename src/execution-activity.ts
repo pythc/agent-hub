@@ -27,6 +27,7 @@ type ObservedToolContent = {type:string;text?:string;imageUrl?:string}
 export interface ToolObservation {
  readonly name: string
  fileIssue?: import('./workspace-file-issues.ts').WorkspaceFileIssue
+ connector?: import('./chat-insight-contract.ts').ConnectorActivity
 }
 /** Execution metadata and explicit public status only; never copy prompts, arbitrary arguments, output or provider errors. */
 export class ExecutionActivity {

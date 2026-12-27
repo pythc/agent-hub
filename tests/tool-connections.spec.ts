@@ -7,7 +7,8 @@ import {createServer} from 'node:http'
 import {Server} from '@modelcontextprotocol/sdk/server/index.js'
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import {ListToolsRequestSchema,CallToolRequestSchema} from '@modelcontextprotocol/sdk/types.js'
-import {it,expect,afterEach} from 'vitest'
+import {it,expect,afterEach,vi} from 'vitest'
+import type {CallRecord} from '../src/chat-insight-contract.ts'
 import {Runtime} from '../src/runtime.ts'
 import {configSchema,type Config} from '../src/config.ts'
 import type {Model} from '../src/model.ts'
@@ -29,6 +30,36 @@ async function fixture(override:Partial<Config>={}){
   return {host,root,config,owner,calls}
 }
 const input=(tool='echo',requestId=tool)=>({connection:'docs',tool,arguments:{text:'actual tool output'},requestId})
+
+it('distinguishes a Worker approval request from the invocation that executes its connector',async()=>{
+  const {host,owner,calls}=await fixture()
+  // Bind this isolated source ticket to a Chat for the host gate and call viewer.
+  const conversationId='worker-connector-chat'
+  host.store.put('chat-conversation',conversationId,{id:conversationId,owner:'owner',sourceId:'local',actor:'alice',archived:false})
+  const runId=host.store.tickets.get(owner.ticketId)!.origin.triggerId
+  host.store.put('chat-run',runId,{id:runId,conversationId,triggerId:runId,createdAt:Date.now()})
+  const actor=vi.spyOn(host.chat,'permissionActor').mockReturnValue({
+    conversationId,runId,triggerId:runId,ticketId:owner.ticketId,workerId:'one',mode:'ask',
+  })
+  try{
+    const invoke=(id?:string)=>host.workerTools.call(owner,'connector_tool_call',input('write'),id)
+    const detail=()=>host.activity.list().filter(c=>c.name==='connector_tool_call').map(c=>
+      host.chat.inspectCalls(conversationId,'owner',{call:c.id}) as CallRecord)
+    expect((await invoke()).permission).toBe('pending')
+    expect(calls()).toHaveLength(0)
+    const [pending]=host.permissions.forChat(conversationId)
+    host.permissions.decide(pending!.id,true,()=>{})
+    expect((await invoke(pending!.id)).success).toBe(true)
+    const [request,executed]=detail()
+    expect(request?.call.permission).toBe('pending')
+    expect(request?.connector).toEqual({source:'mcp',access:'may_write'})
+    expect(executed?.connector).toEqual({source:'mcp',access:'may_write',authorized:true,receipt:'returned'})
+    expect((await invoke()).success).toBe(true)
+    expect(detail().at(-1)?.connector).toEqual({source:'mcp',access:'may_write'})
+    expect(JSON.stringify(detail())).not.toContain('actual tool output')
+    expect(calls()).toHaveLength(1)
+  }finally{actor.mockRestore()}
+})
 
 it('rejects an older backup after an MCP write and retains deduplication after restart',async()=>{
  const f=await fixture(),backup=join(f.root,'backup'),operation=input('write','stable-write')

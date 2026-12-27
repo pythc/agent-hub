@@ -14,17 +14,22 @@ import { CopyButton } from './preserved/CopyButton';
 import { threadPath } from '../live/api';
 import { CommandOutput, CommandState } from './CommandReceipt';
 
+// A worker may handle the decision in a different invocation. A historical
+// request alone says nothing about the present state of that approval.
+const requestedApproval = (call: CallDetail, approval?: RemoteApproval) => call.permission === 'pending' &&
+  (call.name === 'connector_tool_call' || call.name === 'mcp_manage' || (approval && approval.state !== 'pending'));
+
 export function CallStatus({ call, approval }: { call: CallDetail; approval?: RemoteApproval }) {
   const t = useUiText();
   const state = outcome(call);
   const confirmed = state === 'uncertain' && approval?.receipt && approval.receipt !== 'unknown';
-  const decided = state === 'pending' && approval && approval.state !== 'pending';
+  const requested = requestedApproval(call, approval);
   const returned = state === 'completed' && call.receipt?.kind === 'shell';
   const Icon = returned ? CornerDownLeft : state === 'completed' ? Check :
-    state === 'running' || confirmed || decided ? Clock3 : CircleAlert;
+    state === 'running' || confirmed || requested ? Clock3 : CircleAlert;
   return <span className="rp-call-state" data-state={state} data-returned={returned} data-attention={needsAttention(state)}>
     <Icon size={13} aria-hidden />{t(returned ? '调用已返回' : confirmed ? '调用时未确认结果' :
-      decided ? '调用时等待审批' : outcomeLabels[state])}
+      requested ? '调用时等待审批' : outcomeLabels[state])}
   </span>;
 }
 
@@ -34,7 +39,7 @@ const notes: Partial<Record<Outcome, string>> = {
   denied: '此操作未获授权。',
   interrupted: '调用中断，未记录可靠的结束时间。',
   cancelled: '审批已取消。',
-  failed: '调用失败。未记录更多错误详情。',
+  failed: '调用失败。暂无更多错误详情。',
 };
 
 const remoteState = { pending:'待审批', approved:'已同意', denied:'已拒绝', closed:'已关闭' };
@@ -47,7 +52,7 @@ function Result({ call, remoteApproval: approval, command, pageReceipts }: CallR
   const { nativeBatch, receipt } = call;
   const verified = approval?.receipt && approval.receipt !== 'unknown';
   const note = call.permission === 'uncertain' && verified ? '调用结束时没有拿到回执，后续已核实。'
-    : call.permission === 'pending' && approval && approval.state !== 'pending' ? '此调用已提交审批，处理结果见审批记录。'
+    : requestedApproval(call, approval) ? '此调用已提交审批，处理结果见审批记录。'
     : issue ? workspaceFileIssues[issue][language]
     : (command || pageReceipts) && outcome(call) === 'failed' ? undefined : notes[outcome(call)];
   const units = { files: ['1 个文件', '{n} 个文件'], bytes: ['1 字节', '{n} 字节'], matches: ['1 项匹配', '{n} 项匹配'] };
@@ -144,6 +149,36 @@ function Identifiers({ call }: { call: CallDetail }) {
   </details>;
 }
 
+const connectorReceipts = {
+  returned: '工具已返回结果', failed: '工具报告失败', uncertain: '结果未确认', withheld: '结果已隐藏',
+  live_view: '仅生成查看入口，打开时才会查询', submitted: '邮件已提交，送达情况未确认',
+  accepted: '平台已受理，送达情况未确认', processing: '平台已受理，处理结果未确认', calendar: '平台已确认日程变更',
+};
+
+function ConnectorFacts({ data }: { data: CallRecord }) {
+  const t = useUiText();
+  const { call, connector } = data;
+  if (!connector) {
+    const scope = call.name === 'mcp_search' ? '服务目录，可能包含未启用的服务'
+      : call.name === 'connector_tool_search' ? '只查看工具清单'
+      : call.name === 'mcp_manage' ? '连接设置与授权'
+      : call.name === 'connector_tool_call' && call.state !== 'running' ? '缺少本次访问范围记录' : undefined;
+    return scope ? <div><dt>{t('范围')}</dt><dd>{t(scope)}</dd></div> : null;
+  }
+  const { source, access, authorized, receipt, reused } = connector;
+  const result = receipt === 'returned' && reused ? undefined
+    : receipt === 'returned' && access === 'may_write' ? '工具已返回，未单独核实改动'
+    : receipt ? connectorReceipts[receipt]
+    : !reused && call.state === 'completed' ? '未记录单独回执' : undefined;
+  return <>
+    <div><dt>{t('访问')}</dt><dd>{source === 'mcp' ? 'MCP' : t(source === 'app' ? '应用连接' : '插件')}
+      {' · '}{t(access === 'read' ? '只读' : '可能写入')}</dd></div>
+    {authorized && <div><dt>{t('授权')}</dt><dd>{t('本次已获准执行')}</dd></div>}
+    {(result || reused) && <div><dt>{t('回执')}</dt>
+      <dd>{[reused && t('复用已有结果'), result && t(result)].filter(Boolean).join(' · ')}</dd></div>}
+  </>;
+}
+
 const parentLabels = { direct: '主助理', router: '调度助理', worker: '工作助理', subagent: '子智能体', tool: '工具' };
 
 export function CallRecordView({ data, actor, conversationId, taskId, related }: {
@@ -186,6 +221,7 @@ export function CallRecordView({ data, actor, conversationId, taskId, related }:
           </button>
         </dd>
       </div>}
+      <ConnectorFacts data={data} />
       <div><dt>{t('工具')}</dt><dd className="rp-call-tool"><code>{call.name}</code>{call.action && <span>{call.action}</span>}
         <button type="button" className="rp-call-inline" onClick={() => related(call)}>
           {t(taskId ? (label ? '本任务同工具与目标' : '本任务同工具调用')

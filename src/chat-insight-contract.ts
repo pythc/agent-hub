@@ -42,6 +42,15 @@ export interface RemoteApproval {
   receipt?: 'accepted' | 'stopped' | 'unknown' | 'rejected'
 }
 
+/** Facts recorded by the host for this invocation, never a claim about current access. */
+export interface ConnectorActivity {
+  source: 'app' | 'mcp' | 'plugin'
+  access: 'read' | 'may_write'
+  authorized?: true
+  reused?: true
+  receipt?: 'returned' | 'failed' | 'uncertain' | 'withheld' | 'live_view' | 'submitted' | 'accepted' | 'processing' | 'calendar'
+}
+
 export interface CallRecord {
   call: CallDetail
   parent?: CallDetail
@@ -54,6 +63,7 @@ export interface CallRecord {
   timing?: CallTiming
   deliveries?: {id: string; name: string}[]
   commits?: {kind: 'push' | 'project'; sha: string}[]
+  connector?: ConnectorActivity
 }
 export interface CallPage {
   calls: CallDetail[]

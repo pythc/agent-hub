@@ -423,7 +423,11 @@ export class WorkerTools {
    }
   }
   else if(name==='desktop_control')return this.host.desktop.call(owner,args,checkAuthority,fence.signal)
-  else if(name==='connector_tool_call')return this.host.toolConnections.call(owner,args)
+  else if(name==='connector_tool_call'){
+   const fact=this.host.activity.currentObservation()?.connector
+   if(fact?.access==='may_write')fact.authorized=true
+   return this.host.toolConnections.call(owner,args)
+  }
   else if(name==='connector_tool_search')result=await this.host.toolConnections.catalog(owner,args)
   else if(name==='resource_read'){
    if(args.resource.startsWith('chat-clarification/')){

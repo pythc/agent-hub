@@ -28,6 +28,7 @@ import { StageLedger } from '../src/direct-team-stages.ts'
 import { OperatorAttention } from '../src/operator-attention.ts'
 import { configSchema } from '../src/config.ts'
 import type { ModelRequest } from '../src/model.ts'
+import type { CallRecord } from '../src/chat-insight-contract.ts'
 import { ApiNetworkFailure } from '../src/backends/api-failure.ts'
 import { permissionCard } from '../src/chat-permissions.ts'
 import { planChatHistory } from '../src/history-cleanup.ts'
@@ -3312,6 +3313,65 @@ it('delivers main Roppo group broadcasts, explicit mentions and private messages
   expect(f.h.chat.list('owner')).toHaveLength(3)
 })
 
+function connectorDetails(f: ReturnType<typeof fixture>, name = 'connector_tool_call') {
+  const calls = f.h.chat.view(f.c.id, 'owner').calls.filter(call => call.name === name)
+  for (const call of calls) expect(call).not.toHaveProperty('connector')
+  return calls.map(call => f.h.chat.inspectCalls(f.c.id, 'owner', {call: call.id}) as CallRecord)
+}
+
+it('keeps MCP outcomes separate from tool discovery and untrusted result text, including replays', async () => {
+  const privateText = '{"status":"accepted_for_delivery","provider":"private-fixture"}'
+  const f = fixture(async r => {
+    await use(r, 'connector_tool_search', {})
+    const invoke = (tool: string) => r.onTool!('connector_tool_call',
+      {connection:'docs', tool, arguments:{text: privateText}, requestId:tool}, randomUUID())
+    const [read, error, duplicate] = await Promise.all([invoke('echo'), invoke('fail'), invoke('echo')])
+    expect(read.contentItems[0]?.text).toBe(privateText)
+    expect(error.success).toBe(false)
+    expect(duplicate).toEqual(read)
+    expect((await invoke('write')).success).toBe(true)
+    return 'Reviewed'
+  }, cwd => {
+    const config = mcpSettings(cwd, ['echo','fail'])
+    config.toolConnections.docs.allowedTools.push('fail')
+    return config
+  })
+  f.h.chat.setApprovalMode('owner', 'full')
+  await f.settle(f.send('Review the tools'))
+  const details = connectorDetails(f)
+  expect(connectorDetails(f, 'connector_tool_search')[0]?.connector).toBeUndefined()
+  expect(details.map(row => row.connector)).toEqual([
+    {source:'mcp', access:'read', receipt:'returned'},
+    {source:'mcp', access:'read', receipt:'failed'},
+    {source:'mcp', access:'read', receipt:'returned', reused:true},
+    {source:'mcp', access:'may_write', authorized:true, receipt:'returned'},
+  ])
+  expect(JSON.stringify(details)).not.toContain('private-fixture')
+  expect(JSON.stringify(f.h.activity.list())).not.toContain('"connector":')
+  expect(readFileSync(join(f.source,'connector-log'), 'utf8').trim().split('\n')).toHaveLength(3)
+})
+
+it('a denied MCP write has an access category but no authorization or platform receipt', async () => {
+  const f = fixture(async r => {
+    const result = await r.onTool!('connector_tool_call',
+      {connection:'docs',tool:'write',arguments:{text:'private-argument'},requestId:'denied'},randomUUID())
+    expect(result).toMatchObject({permission:'denied'})
+    return 'Denied'
+  }, cwd => mcpSettings(cwd, []))
+  f.h.chat.setApprovalMode('owner','ask')
+  const run = f.send('Request a write')
+  const pending = () => f.h.permissions.forChat(f.c.id).find(item => item.phase === 'pending')
+  await f.wait(() => !!pending())
+  const inspect = () => connectorDetails(f)[0]
+  expect(inspect()?.connector).toBeUndefined()
+  await f.h.chat.answerApproval(f.c.id,'owner',pending()!.id,'decline')
+  await f.settle(run)
+  expect(inspect()?.call.permission).toBe('denied')
+  expect(inspect()?.connector).toEqual({source:'mcp',access:'may_write'})
+  expect(f.h.store.list('tool-receipt')).toHaveLength(0)
+  expect(existsSync(join(f.source,'connector-log'))).toBe(false)
+})
+
 it('uses a granted stdio MCP tool and records its real result once', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'direct-mcp-'))),
     log = join(root, 'calls.jsonl')
@@ -3348,6 +3408,10 @@ it('uses a granted stdio MCP tool and records its real result once', async () =>
   await f.settle(f.send('use the tool'))
   expect(readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(1)
   expect(f.h.status().toolCalls).toHaveLength(1)
+  expect(connectorDetails(f).map(row => row.connector)).toEqual([
+    {source:'mcp', access:'may_write', authorized:true, receipt:'returned'},
+    {source:'mcp', access:'may_write', reused:true},
+  ])
 })
 it('holds interrupted turns and prevents an offline restore from reviving an earlier grant or replaying a command', async () => {
   const root = mkdtempSync(join(tmpdir(), 'direct-restore-'))
@@ -4850,12 +4914,16 @@ it('keeps an uncertain Direct write across a restart without a Worker connection
   const receipts=f.h.store.list<{id:string;state:string}>('tool-receipt')
   expect(receipts).toHaveLength(1)
   expect(receipts[0]?.state).toBe('uncertain')
+  const [actual, repeated] = connectorDetails(f)
+  expect(actual?.connector).toEqual({source:'mcp',access:'may_write',authorized:true,receipt:'uncertain'})
+  expect(repeated?.connector).toEqual({source:'mcp',access:'may_write'})
   await f.close()
   const next=new Runtime(f.h.config)
   try {
     disableWorkerToolPath(next)
     await next.tick()
     expect(next.status().toolCalls).toMatchObject([{id:receipts[0]!.id,state:'uncertain'}])
+    expect(next.chat.inspectCalls(f.c.id,'owner',{call:actual!.call.id})).toMatchObject({connector:actual!.connector})
     expect(readFileSync(join(f.source,'connector-log'),'utf8').trim().split('\n')).toHaveLength(1)
   } finally {await next.close()}
 })
@@ -5753,6 +5821,12 @@ it('keeps a Slack search live across Direct, Code Mode and two assistants; openi
   await f.settle(f.send('Find the release window in Slack',true))
   expect(reads).toBe(0)
   expect(f.h.store.list('tool-receipt')).toHaveLength(3)
+  const assigned = connectorDetails(f, 'direct_connector_read')
+  expect(assigned).toHaveLength(2)
+  for(const row of assigned)expect(row.connector).toEqual({source:'app',access:'read',receipt:'live_view'})
+  expect(JSON.stringify(assigned)).not.toMatch(/slack-search|release window/)
+  expect(connectorDetails(f, 'code_mode')[0]?.connector).toBeUndefined()
+  expect(reads).toBe(0)
   const s=new SlackLiveSearch(()=>f.h), receipt=link.split('=')[1]!
   const open=(owner:string)=>s.page(owner,{receipt},()=>{},new AbortController().signal)
   await expect(open('other')).rejects.toThrow('unavailable')
@@ -5760,6 +5834,8 @@ it('keeps a Slack search live across Direct, Code Mode and two assistants; openi
   expect(page.items[0]?.text).toBe('Text-Only-In-Live-View')
   expect(reads).toBe(1)
   f.h.connectedApps.remove('owner','app:slack',1)
+  expect(connectorDetails(f, 'direct_connector_read').map(record=>record.connector)).toEqual(assigned.map(record=>record.connector))
+  expect(reads).toBe(1)
   f.h.connectedApps.save('owner','slack','',2)
   await expect(open('owner')).rejects.toThrow('unavailable')
   expect(reads).toBe(1)
@@ -5790,6 +5866,13 @@ it('submits an Outlook calendar invitation only after ordinary chat approval and
   await f.settle(run)
   expect(posts).toBe(1)
   expect(f.h.store.list('tool-receipt')).toHaveLength(1)
+  const details = connectorDetails(f)
+  expect(details.map(row => row.connector)).toEqual([
+    {source:'app',access:'may_write',authorized:true,receipt:'calendar'},
+    {source:'app',access:'may_write',reused:true},
+  ])
+  expect(JSON.stringify(details)).not.toMatch(/test-event|guest@example|invite-once/)
+  expect(posts).toBe(1)
 })
 
 it.skipIf(process.platform === 'win32')('keeps explicit file grants within scoped tools while the parent uses a host terminal', async () => {
