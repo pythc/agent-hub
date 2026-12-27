@@ -104,6 +104,10 @@ it('reports only the authorized final verdict for the exact run without new work
   expect(revisions()).toBe(before)
   expect(result).toMatchObject({ acceptance: { passed: 1, failed: 0, other: 0 } })
   expect(JSON.stringify(result)).not.toMatch(/Private report bytes|Private acceptance details|evidence\.txt/)
+  const comparison = host.chat.comparisons(owner, { conversation: turn.conversation.id })
+  expect(comparison.rows).toMatchObject([{ runId: turn.run.id, acceptance: result.acceptance }])
+  expect(JSON.stringify(comparison)).not.toMatch(/Private report bytes|Private acceptance details|evidence\.txt/)
+  expect(revisions()).toBe(before)
   expect(invocations()).toBe(count)
 })
 
@@ -126,6 +130,21 @@ it('counts a mixed native batch once and keeps permission outcomes distinct in e
   expect(tools.groups).toContainEqual({ name: 'opencode/webfetch_batch', count: 2, mixed: 1, failed: 0, measured: 2, activeMs: 15 })
   expect(tools.groups).toContainEqual({ name: 'direct_read', count: 5, unknown: 2, denied: 1, cancelled: 1,
     failed: 1, measured: 4, activeMs: 15 })
+  const actor = { conversationId: turn.conversation.id, runId: turn.run.id }
+  host.store.put('chat-message', 'file-review', { id: 'file-review', ...actor, fileReview: { state: 'approved' } })
+  host.store.put('approval', 'decision', { id: 'decision', chat: actor, status: 'resolved', createdAt: 120, decidedAt: 150 })
+  const row = host.chat.comparisons(owner, {}).rows[0]!
+  expect(row).toMatchObject({ toolCount: 7, failedTools: 1, mixedTools: 1, unknownTools: 2, deniedTools: 1,
+    cancelledTools: 1, approvals: 1, reviews: { approved: 1 } })
+  expect(row.tools).toEqual(tools.groups)
+  expect(row).not.toHaveProperty('acceptance')
+  // The displayed group limit must not hide exceptions from the turn totals.
+  for (let i = 0; i < 24; i++) add('mcp/read-' + i, 200, { endedAt: 250 })
+  const limited = host.chat.comparisons(owner, {}).rows[0]!
+  expect(limited).toMatchObject({ truncated: true, toolCount: 31, failedTools: 1, mixedTools: 1,
+    unknownTools: 2, deniedTools: 1, cancelledTools: 1 })
+  expect(limited.tools).toHaveLength(24)
+  expect(limited.tools.every(group => group.activeMs === 50 && group.count === 1)).toBe(true)
 })
 
 it('drops the verdict after changed bytes or a revoked result grant even when context is still readable', async () => {
@@ -133,16 +152,20 @@ it('drops the verdict after changed bytes or a revoked result grant even when co
   const turn = send('Verify the local report')
   const { goal } = await start(turn.scoped)
   const ticketId = goal.taskIds[0]!, entryId = goal.entryId
+  const row = () => host.chat.comparisons(owner, { conversation: turn.conversation.id }).rows[0]!
   const file = join(host.store.get<{cwd: string}>('run', ticketId)!.cwd, 'evidence.txt')
   writeFileSync(file, 'Different contents')
   expect(inspect(turn).acceptance).toBeUndefined()
+  expect(row()).not.toHaveProperty('acceptance')
   writeFileSync(file, 'Private report bytes')
   expect(inspect(turn).acceptance?.passed).toBe(1)
+  expect(row().acceptance).toEqual({ passed: 1, failed: 0, other: 0 })
   const grant = host.store.get<TaskChannel>('task-channel', stableDigest([ticketId, entryId]))!
   host.scopes.command({ action: 'task.channel', operationId: 'withdraw', expectedRevision: grant.revision,
     ticketId, entryId, context: true, request: true, result: false })
   expect(() => host.scopes.checkTask(ticketId, turn.scoped)).not.toThrow()
   expect(inspect(turn).acceptance).toBeUndefined()
+  expect(row()).not.toHaveProperty('acceptance')
 })
 
 it.each(['failed', 'insufficient'])('retains an overall %s verdict despite a passed node', async verdict => {
@@ -154,10 +177,12 @@ it.each(['failed', 'insufficient'])('retains an overall %s verdict despite a pas
   const node = host.store.list<VerificationRound>('goal-verification').find(r => r.goalId === goal.id && r.nodeId === 'review')
   expect(node?.state).toBe('passed')
   expect(goal.nodes![0]!.roundId).toBe(goal.finalRoundId)
-  expect(inspect(turn).acceptance).toEqual({ passed: 0, failed: Number(verdict === 'failed'), other: Number(verdict === 'insufficient') })
+  const acceptance = { passed: 0, failed: Number(verdict === 'failed'), other: Number(verdict === 'insufficient') }
+  expect(inspect(turn).acceptance).toEqual(acceptance)
+  expect(host.chat.comparisons(owner, {}).rows).toMatchObject([{ runId: turn.run.id, acceptance }])
 })
 
-it('groups all eligible goals by original turn once for a page and does not re-read each sample', async () => {
+it('groups all eligible goals by original turn once for each authorized comparison page', { timeout: 20_000 }, async () => {
   const { host, send, start, inspect } = fixture()
   const turn = send('Verify each local report')
   await start(turn.scoped)
@@ -183,6 +208,31 @@ it('groups all eligible goals by original turn once for a page and does not re-r
   expect(() => runInsights(host, turn.conversation.id, 'another', turn.run.id)).toThrow()
   expect(acceptanceForRuns(host, [{ conversation: turn.conversation, run: second.run }]).size).toBe(0)
   expect(acceptanceForRuns(host, [{ conversation: { ...turn.conversation, owner: 'another' }, run: turn.run }]).size).toBe(0)
+
+  // Push the earliest two-goal run onto page two. Only the current page is
+  // inspected, even though both conversations belong to the same operator.
+  send('One more report')
+  verify.mockClear()
+  const prepared = vi.spyOn(host.store.db, 'prepare')
+  const lookups = () => prepared.mock.calls.filter(([sql]) => sql.includes('FROM goal_reference') && sql.includes('json_each'))
+  const recent = host.chat.comparisons(owner, {})
+  expect(recent.rows).toHaveLength(32)
+  expect(recent.next).toBeTruthy()
+  expect(recent.rows.filter(row => row.acceptance)).toMatchObject([
+    { runId: second.run.id, acceptance: { passed: 0, failed: 1, other: 0 } },
+  ])
+  expect(lookups()).toHaveLength(1)
+  expect(verify).toHaveBeenCalledTimes(1)
+  const older = host.chat.comparisons(owner, { before: recent.next })
+  expect(older.rows).toMatchObject([{ runId: turn.run.id, acceptance: { passed: 2, failed: 0, other: 0 } }])
+  expect(older.next).toBeUndefined()
+  expect(lookups()).toHaveLength(2)
+  expect(verify).toHaveBeenCalledTimes(3)
+  expect(host.chat.comparisons('another', {}).rows).toEqual([])
+  expect(() => host.chat.comparisons('another', { conversation: turn.conversation.id })).toThrow()
+  expect(verify).toHaveBeenCalledTimes(3)
+  const filtered = host.chat.comparisons(owner, { conversation: turn.conversation.id })
+  expect(filtered.rows.filter(row => row.acceptance)).toMatchObject([{ runId: turn.run.id, acceptance: { passed: 2 } }])
 })
 
 it('omits stale, incomplete, nested or superseded reviews without altering the retained data', async () => {
@@ -247,9 +297,12 @@ it('attributes a delegated review only via its saved originating Worker command'
   expect(goal.triggerId).not.toBe(answer.run.id)
   expect(inspect(initial).acceptance).toBeUndefined()
   expect(inspect(answer).acceptance).toEqual({ passed: 1, failed: 0, other: 0 })
+  const reviewed = () => host.chat.comparisons(owner, {}).rows.filter(row => row.acceptance)
+  expect(reviewed()).toMatchObject([{ runId: answer.run.id, acceptance: { passed: 1 } }])
   const worker = host.store.get('worker-command', key)
   host.store.db.prepare("DELETE FROM records WHERE kind='worker-command' AND id=?").run(key)
   expect(inspect(answer).acceptance).toBeUndefined()
+  expect(reviewed()).toEqual([])
   host.store.put('worker-command', key, worker)
   expect(inspect(answer).acceptance?.passed).toBe(1)
 })
