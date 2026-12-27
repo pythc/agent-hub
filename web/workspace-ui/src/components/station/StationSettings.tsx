@@ -111,6 +111,10 @@ function Peers({ active, drafts, page, setPage, onEditorHeader, onOpen, onSafety
             : <PeerProblem code="peer_network_disabled" />}
           {home && <button type="button" className="station-safety" onClick={onSafety}>{t('打开安全与边界')}</button>}
         </>}
+        {home && view.network && view.approval === 'full' && <>
+          <p className="device-note">{t('要在本机接收其他设备发来的任务，请将默认审批策略改为「请求批准」。')}</p>
+          <button type="button" className="station-safety" onClick={onSafety}>{t('打开安全与边界')}</button>
+        </>}
         {missing && (inventory.loading
           ? <p className="device-note" role="status">{t('正在读取设备…')}</p>
           : <PeerProblem code="peer_unavailable" retry={reload} />)}

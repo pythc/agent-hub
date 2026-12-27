@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
@@ -30,12 +30,14 @@ import {
   ChatSkillItem,
   ContextUsageSnapshot,
   contextWindowLabel,
-  EFFORT_LABELS,
   formatEffortLabel,
   QuotedMessageRef,
   ReasoningEffort,
   SendShortcutMode,
 } from '../data/harness';
+import { approvalOptions } from '../live/approval-options';
+import { useInterfacePreferences } from '../live/interfacePreferences';
+import { useUiText } from '../live/interfaceText';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { ChatComposerInput, ChatComposerSend, isComposerSend } from './ChatComposer';
 import { droppedAttachments, fileDrag } from './composer-drop';
@@ -251,6 +253,11 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
   const [activeIndex, setActiveIndex] = useState(0);
 
   const live = useWorkspaceData();
+  const t = useUiText();
+  const { language } = useInterfacePreferences();
+  const effortLabel = formatEffortLabel(effort, language);
+  const approvalLabel = t(approvalMode === 'full' ? '无需审批' : '请求批准');
+  const approvalTitle = t('审批策略：{mode}（点击切换）').replace('{mode}', approvalLabel);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const currentRun = live?.current?.run?.id;
   const todo = live?.current?.publicPlans?.find(plan => plan.todo && plan.runId === currentRun && plan.steps.length);
@@ -264,6 +271,40 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const policyTrigger = useRef<HTMLButtonElement>(null);
+  const policyOpen = paletteOpen && page === 'permissions';
+
+  // The menu sits above the input. A multi-line draft and the soft keyboard
+  // can leave far less room than a page-relative max-height would suggest.
+  useLayoutEffect(() => {
+    const box = containerRef.current;
+    if (!box || !paletteOpen) return;
+    const viewport = window.visualViewport;
+    const fit = () => {
+      const space = box.getBoundingClientRect().top - (viewport?.offsetTop ?? 0) - 24;
+      box.style.setProperty('--palette-space', Math.max(80, Math.floor(space)) + 'px');
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    viewport?.addEventListener('resize', fit);
+    viewport?.addEventListener('scroll', fit);
+    window.addEventListener('resize', fit);
+    return () => {
+      observer.disconnect();
+      viewport?.removeEventListener('resize', fit);
+      viewport?.removeEventListener('scroll', fit);
+      window.removeEventListener('resize', fit);
+    };
+  }, [paletteOpen]);
+
+  useLayoutEffect(() => {
+    if (!policyOpen) return;
+    const choice = containerRef.current?.querySelector<HTMLButtonElement>('.composer-policies [aria-pressed=true]');
+    choice?.focus({ preventScroll: true });
+    choice?.scrollIntoView({ block: 'nearest' });
+  }, [policyOpen]);
+
   // Slash query the user explicitly dismissed, so the auto-open effect below
   // does not immediately reopen the palette they just closed
   const slashDismissedRef = useRef<string | null>(null);
@@ -295,13 +336,14 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
+      if (policyOpen) policyTrigger.current?.focus({ preventScroll: true });
       dismissPreview();
       setPaletteOpen(false);
       slashDismissedRef.current = slashQuery;
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [paletteVisible, slashQuery]);
+  }, [paletteVisible, policyOpen, slashQuery]);
 
   // Click outside to close palette
   useEffect(() => {
@@ -325,9 +367,9 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
   const query = paletteSource === 'slash' ? (slashQuery ?? '') : '';
   const filteredCommands = useMemo(
     () =>
-      SLASH_COMMANDS.map(c => c.id === 'team-template' && teamDraft ? { ...c, title: '更换团队模板' } : c)
+      SLASH_COMMANDS.map(c => ({ ...c, title: t(c.id === 'team-template' && teamDraft ? '更换团队模板' : c.title) }))
         .filter(c => !query || c.id.startsWith(query) || c.title.toLowerCase().includes(query)),
-    [query, teamDraft]
+    [query, teamDraft, t]
   );
   const filteredSkills = useMemo(
     () =>
@@ -344,20 +386,20 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
 
   // Usage metrics for UsageRing & ContextOverview
   const knownFraction = usage.inputTokens != null && usage.capacity > 0 ? usage.inputTokens / usage.capacity : null;
-  const compactionLabel = usage.compaction && ({
+  const compactionLabel = usage.compaction && t(({
     running: '正在压缩上下文…',
     completed: '本轮已压缩上下文',
     unchanged: '本轮没有可压缩的历史内容',
     failed: '上下文压缩未完成',
-  } as const)[usage.compaction];
+  } as const)[usage.compaction]);
   const usagePercentLabel = knownFraction != null
-    ? `已用 ${(knownFraction * 100).toFixed(1)}%`
-    : usage.inputTokens == null ? '暂无用量记录' : '窗口上限未知';
-  const windowLabel = contextWindowLabel(usage.capacitySource);
+    ? t('已用 {rate}').replace('{rate}', (knownFraction * 100).toFixed(1) + '%')
+    : t(usage.inputTokens == null ? '暂无用量记录' : '窗口上限未知');
+  const windowLabel = t(contextWindowLabel(usage.capacitySource) ?? '');
   const usageTokensLabel =
     usage.inputTokens != null
-      ? [usage.inputTokens, ...(usage.capacity > 0 ? [usage.capacity] : [])].map(value => value.toLocaleString('zh-CN')).join(' / ') + ' tokens'
-      : usage.capacity > 0 ? '窗口上限 ' + usage.capacity.toLocaleString('zh-CN') + ' tokens' : '窗口上限未知';
+      ? [usage.inputTokens, ...(usage.capacity > 0 ? [usage.capacity] : [])].map(value => value.toLocaleString(language)).join(' / ') + ' tokens'
+      : usage.capacity > 0 ? t('窗口上限') + ' ' + usage.capacity.toLocaleString(language) + ' tokens' : t('窗口上限未知');
   const cacheRate =
     usage.cachedInputTokens != null &&
     usage.inputTokens &&
@@ -534,7 +576,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        aria-label="选择消息附件"
+        aria-label={t('选择消息附件')}
         multiple
         style={{ display: 'none' }}
         onChange={(e) => {
@@ -581,7 +623,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               <div
                 className="clean-scroll"
                 style={{
-                  maxHeight: 360,
+                  maxHeight: 'min(360px, var(--palette-space, 48dvh))',
                   overflowY: 'auto',
                   padding: 6,
                   display: 'flex',
@@ -637,7 +679,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                             fontWeight: 500,
                           }}
                         >
-                          {approvalMode === 'full' ? '无需审批' : '请求批准'}
+                          {approvalLabel}
                         </span>
                       ) : cmd.id === 'plan' && planMode ? (
                         <Check size={14} color="var(--workspace-control-ink, #18181B)" />
@@ -659,7 +701,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                         color: 'var(--workspace-subtle, #9A9AA3)',
                       }}
                     >
-                      技能
+                      {t('技能')}
                     </div>
                     {filteredSkills.map((skill, pos) => {
                       const idx = filteredCommands.length + pos;
@@ -731,7 +773,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                       color: 'var(--workspace-subtle, #8E8E95)',
                     }}
                   >
-                    没有匹配的命令或技能
+                    {t('没有匹配的命令或技能')}
                   </div>
                 )}
               </div>
@@ -759,7 +801,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
 
             {/* PAGE 3: Approval Policy (请求批准 / 无需审批) */}
             {page === 'permissions' && (
-              <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="composer-policies clean-scroll" role="group" aria-label={t('审批策略')}>
                 <div
                   style={{
                     display: 'flex',
@@ -771,7 +813,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                   {isNestedSubpage && (
                     <button
                       type="button"
-                      onClick={() => setPage('commands')}
+                      aria-label={t('返回对话操作')} onClick={() => setPage('commands')}
                       style={{
                         width: 24,
                         height: 24,
@@ -787,35 +829,22 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     </button>
                   )}
                   <strong style={{ fontSize: 13, color: 'var(--workspace-control-ink, #18181B)' }}>
-                    Roppo 应如何请求批准？
+                    {t('新任务的默认审批策略')}
                   </strong>
                 </div>
 
-                {(
-                  [
-                    {
-                      id: 'ask',
-                      label: '请求批准',
-                      desc: '敏感操作（写文件、执行命令）前先弹出审批卡片询问你。',
-                      Icon: Hand,
-                      accent: 'var(--workspace-control-ink, #18181B)',
-                    },
-                    {
-                      id: 'full',
-                      label: '无需审批',
-                      desc: '新任务可自主连续执行敏感操作，适合可信本地工作区。',
-                      Icon: ShieldOff,
-                      accent: 'var(--workspace-danger, #C93B3B)',
-                    },
-                  ] as const
-                ).map(({ id, label, desc, Icon, accent }) => {
+                {approvalOptions.map(({ value: id, label, description }) => {
+                  const Icon = id === 'full' ? ShieldOff : Hand;
+                  const accent = id === 'full' ? 'var(--workspace-danger, #C93B3B)' : 'var(--workspace-control-ink, #18181B)';
                   const checked = approvalMode === id;
                   return (
                     <button
                       key={id}
                       type="button"
+                      aria-pressed={checked}
                       onClick={() => {
-                        onChangeApprovalMode(id);
+                        if (!checked) onChangeApprovalMode(id);
+                        policyTrigger.current?.focus({ preventScroll: true });
                         setPaletteOpen(false);
                       }}
                       style={{
@@ -849,7 +878,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                             color: accent,
                           }}
                         >
-                          {label}
+                          {t(label)}
                         </div>
                         <div
                           style={{
@@ -859,7 +888,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                             lineHeight: 1.45,
                           }}
                         >
-                          {desc}
+                          {t(description)}
                         </div>
                       </div>
                       {checked && (
@@ -882,7 +911,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                   {isNestedSubpage && (
                     <button
                       type="button"
-                      onClick={() => setPage('commands')}
+                      aria-label={t('返回对话操作')} onClick={() => setPage('commands')}
                       style={{
                         width: 24,
                         height: 24,
@@ -898,7 +927,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     </button>
                   )}
                   <strong style={{ fontSize: 13, color: 'var(--workspace-control-ink, #18181B)' }}>
-                    上下文用量
+                    {t('上下文用量')}
                   </strong>
                 </div>
 
@@ -941,7 +970,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                           marginTop: 2,
                         }}
                       >
-                        Cache 命中 {cacheRate}
+                        {t('Cache 命中')} {cacheRate}
                       </div>
                     )}
                   </div>
@@ -968,7 +997,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     color: 'var(--workspace-control-ink, #18181B)',
                   }}
                 >
-                  <span>查看用量明细</span>
+                  <span>{t('查看用量明细')}</span>
                   <ArrowUpRight size={14} color="var(--workspace-subtle, #52525B)" />
                 </button>
               </div>
@@ -980,7 +1009,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <button
                     type="button"
-                    onClick={() => setPage('commands')}
+                    aria-label={t('返回对话操作')} onClick={() => setPage('commands')}
                     style={{
                       width: 24,
                       height: 24,
@@ -995,7 +1024,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     <ArrowLeft size={14} />
                   </button>
                   <strong style={{ fontSize: 13, color: 'var(--workspace-control-ink, #18181B)' }}>
-                    引用消息
+                    {t('引用消息')}
                   </strong>
                 </div>
 
@@ -1015,7 +1044,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     autoFocus
                     value={refQuery}
                     onChange={(e) => setRefQuery(e.target.value)}
-                    placeholder="搜索当前对话的消息..."
+                    placeholder={t('搜索当前对话的消息...')}
                     style={{ flex: 1, fontSize: 12.5, color: 'var(--workspace-control-ink, #18181B)' }}
                   />
                 </div>
@@ -1086,7 +1115,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                         color: 'var(--workspace-subtle, #8E8E95)',
                       }}
                     >
-                      当前对话没有可引用的消息
+                      {t('当前对话没有可引用的消息')}
                     </div>
                   )}
                 </div>
@@ -1120,7 +1149,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
           event.preventDefault();
           event.stopPropagation();
           if (!files.length) {
-            live.report('没有收到图片文件。请复制图片后粘贴，或把图片保存到本地再拖入。');
+            live.report(t('没有收到图片文件。请复制图片后粘贴，或把图片保存到本地再拖入。'));
             return;
           }
           attachFiles(files);
@@ -1158,10 +1187,10 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                   >
                     <UsersRound size={13} style={{ flexShrink: 0 }} />
                     <span title={teamName} style={{ whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>
-                      团队 · {teamName}
+                      {t('团队')} · {teamName}
                     </span>
                     {teamDraft && (
-                      <button type="button" aria-label="移除团队模板" onClick={() => live?.removeTeamDraft()}
+                      <button type="button" aria-label={t('移除团队模板')} onClick={() => live?.removeTeamDraft()}
                         style={{ display: 'inline-flex', alignItems: 'center', padding: '2px', flexShrink: 0 }}>
                         <X size={12} />
                       </button>
@@ -1194,7 +1223,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                           color: 'var(--workspace-subtle, #52525B)',
                         }}
                       >
-                        引用 · {quotedMessage.speaker}
+                        {t('引用')} · {quotedMessage.speaker}
                       </div>
                       <div
                         style={{
@@ -1243,7 +1272,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                         }}
                       >
                         <ClipboardList size={12} />
-                        先规划再执行
+                        {t('先规划再执行')}
                         <button
                           type="button"
                           onClick={() => onChangePlanMode(false)}
@@ -1332,7 +1361,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                         </span>
                         <button
                           type="button"
-                          aria-label={`移除附件 ${file.name}`}
+                          aria-label={`${t('移除附件')} ${file.name}`}
                           onClick={() => onRemoveAttachment(file.id)}
                           style={{ display: 'inline-flex', color: 'var(--workspace-subtle, #8E8E95)' }}
                         >
@@ -1373,12 +1402,12 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
         />
 
         {liveText && <div className="chat-live-actions">
-          <button type="button" title="Alt + Enter" onClick={() => submitMessage(true)}>排到下一轮</button>
-          {steering && <button type="button" onClick={() => submitMessage()}>插入当前轮</button>}
+          <button type="button" title="Alt + Enter" onClick={() => submitMessage(true)}>{t('排到下一轮')}</button>
+          {steering && <button type="button" onClick={() => submitMessage()}>{t('插入当前轮')}</button>}
         </div>}
-        <div className="chat-composer-toolbar">
+        <div className="chat-composer-toolbar harness-toolbar">
           {/* Left Controls */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+          <div className="composer-controls">
             <motion.button
               type="button"
               whileHover={{ backgroundColor: 'var(--workspace-control-hover, #F2F2F5)', color: 'var(--workspace-control-ink, #18181B)' }}
@@ -1395,7 +1424,8 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               }}
               transition={ROPPO_SPRING_SNAPPY}
               onClick={() => openTrigger('plus')}
-              title="对话操作与 / 命令菜单"
+              title={t('对话操作与 / 命令菜单')}
+              aria-expanded={paletteOpen && page === 'commands'}
               style={{
                 width: 27,
                 height: 27,
@@ -1428,11 +1458,15 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     : 'rgba(242, 242, 245, 0)',
               }}
               transition={ROPPO_SPRING_SNAPPY}
+              aria-expanded={paletteOpen && modelPage}
+              aria-label={`${t('模型连接')} · ${modelId}${effort ? ' · ' + effortLabel : ''}`}
+              className="composer-model"
               onClick={() => openTrigger('model')}
-              title={`模型连接 · ${modelId}（思考强度：${formatEffortLabel(effort)}）`}
+              title={language === 'en'
+                ? `Model connection · ${modelId} (reasoning effort · ${effortLabel})`
+                : `模型连接 · ${modelId}（思考强度：${effortLabel}）`}
               style={{
                 height: 26,
-                padding: '0 10px',
                 borderRadius: 999,
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -1444,9 +1478,9 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               }}
             >
               <SlidersHorizontal size={13.5} color="var(--workspace-subtle, #71717A)" />
-              <span>{modelId}</span>
+              <span className="composer-model-name">{modelId}</span>
               {effort !== null && (
-                <span
+                <span className="composer-model-effort"
                   style={{
                     fontSize: 10.5,
                     padding: '1px 6px',
@@ -1455,7 +1489,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     color: 'var(--workspace-control-ink, #3F3F46)',
                   }}
                 >
-                  {EFFORT_LABELS[effort]}
+                  {effortLabel}
                 </span>
               )}
             </motion.button>
@@ -1469,14 +1503,13 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               }}
               whileTap={{ scale: 0.97 }}
               onClick={() => openTrigger('permissions')}
-              title={
-                approvalMode === 'full'
-                  ? '审批策略：无需审批（点击切换）'
-                  : '审批策略：请求批准（点击切换）'
-              }
+              ref={policyTrigger}
+              aria-expanded={policyOpen}
+              className="composer-policy"
+              aria-label={approvalLabel}
+              title={approvalTitle}
               style={{
                 height: 26,
-                padding: '0 10px',
                 borderRadius: 999,
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -1501,7 +1534,8 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               ) : (
                 <Hand size={13.5} color="var(--workspace-subtle, #52525B)" />
               )}
-              <span>{approvalMode === 'full' ? '无需审批' : '请求批准'}</span>
+              <span>{approvalLabel}</span>
+              {language === 'en' && approvalMode === 'ask' && <span className="composer-policy-short">Ask</span>}
             </motion.button>
           </div>
 
@@ -1521,7 +1555,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               onPointerEnter={event => { if (event.pointerType === 'mouse') schedulePreview(true); }}
               onPointerLeave={() => schedulePreview(false)}
               onClick={() => { dismissPreview(); openTrigger('context'); }}
-              aria-label="上下文用量"
+              aria-label={t('上下文用量')}
               aria-expanded={paletteVisible && page === 'context'}
               aria-description={[usagePercentLabel, usageTokensLabel, windowLabel, compactionLabel].filter(Boolean).join(' · ')}
               aria-busy={usage.compaction === 'running'}

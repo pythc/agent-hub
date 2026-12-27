@@ -42,7 +42,13 @@ export const EFFORT_LABELS: Record<ReasoningEffort, string> = {
   ultra: 'Ultra',
 };
 
-export function formatEffortLabel(effort: ReasoningEffort | null): string {
+const englishEfforts: Record<ReasoningEffort, string> = {
+  enabled: 'On', budget: 'Custom', none: 'Off', minimal: 'Minimal', low: 'Low',
+  medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra',
+};
+
+export function formatEffortLabel(effort: ReasoningEffort | null, language: 'zh' | 'en' = 'zh'): string {
+  if (language === 'en') return effort === null ? 'Model default' : englishEfforts[effort];
   return effort === null ? '模型默认' : EFFORT_LABELS[effort];
 }
 

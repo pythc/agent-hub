@@ -1,7 +1,9 @@
 import { useEffect, useId, useState, type CSSProperties } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowLeft, Settings, Box, Check, ChevronDown } from 'lucide-react';
-import { EFFORT_LABELS, type ReasoningEffort } from '../data/harness';
+import { useUiText } from '../live/interfaceText';
+import { useInterfacePreferences } from '../live/interfacePreferences';
+import { formatEffortLabel, type ReasoningEffort } from '../data/harness';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { RoppoSelect } from './ui/RoppoPrimitives';
 import './composer-model-picker.css';
@@ -21,6 +23,8 @@ interface ComposerModelPickerProps {
 export function ComposerModelPicker({
   browsing, backendId, modelId, effort, onBrowse, onOpenSettings, onBackToCommands, onChooseModel, onChooseEffort,
 }: ComposerModelPickerProps) {
+  const t = useUiText();
+  const { language } = useInterfacePreferences();
   const live = useWorkspaceData();
   const connections = live?.modelCatalog ?? [];
   const loadCapabilities = live?.loadCapabilities;
@@ -41,16 +45,16 @@ export function ComposerModelPicker({
   }, [loadCapabilities, report, requestBackend]);
 
   return (
-    <section className="roppo-model-picker" aria-label="模型设置">
+    <section className="roppo-model-picker" aria-label={t('模型设置')}>
       <div className="roppo-model-picker__page">
         <div className="roppo-model-picker__current-row">
           {onBackToCommands && (
-            <button type="button" className="roppo-model-picker__back" aria-label="返回对话操作" onClick={onBackToCommands}>
+            <button type="button" className="roppo-model-picker__back" aria-label={t('返回对话操作')} onClick={onBackToCommands}>
               <ArrowLeft size={15} aria-hidden="true" />
             </button>
           )}
           <button type="button" className="roppo-model-picker__current"
-            aria-label={`切换模型，当前 ${modelId || '未配置'}`}
+            aria-label={`${t('切换模型，当前')} ${modelId || t('未配置')}`}
             aria-expanded={browsing} aria-controls={listId} disabled={!connections.length}
             onClick={() => {
               if (!browsing) setBrowsingBackend(backendId);
@@ -58,7 +62,7 @@ export function ComposerModelPicker({
             }}>
             <span className="roppo-model-picker__model-icon"><Box size={15} aria-hidden="true" /></span>
             <span className="roppo-model-picker__identity">
-              <strong title={modelId}>{modelId || '未配置模型'}</strong>
+              <strong title={modelId}>{modelId || t('未配置模型')}</strong>
               {connection?.label && <span>{connection.label}</span>}
             </span>
             <ChevronDown className="roppo-model-picker__chevron" size={15} aria-hidden="true" />
@@ -76,7 +80,7 @@ export function ComposerModelPicker({
             >
               <div className="roppo-model-picker__models">
                 <RoppoSelect
-                  ariaLabel={`模型服务商，当前 ${browsedConnection.label}`}
+                  ariaLabel={`${t('模型服务商，当前')} ${browsedConnection.label}`}
                   options={connections.map(item => ({value: item.id, label: item.label}))}
                   value={browsedConnection.id}
                   onChange={setBrowsingBackend}
@@ -94,14 +98,14 @@ export function ComposerModelPicker({
                   })}
                 </div>
                 <details className="roppo-model-picker__custom" key={browsedConnection.id}>
-                  <summary>输入模型 ID</summary>
+                  <summary>{t('输入模型 ID')}</summary>
                   <form onSubmit={event => {
                     event.preventDefault();
                     const model = String(new FormData(event.currentTarget).get('model') ?? '').trim();
                     if (model) onChooseModel(browsedConnection.id, model);
                   }}>
-                    <input name="model" aria-label="模型 ID" required autoComplete="off" />
-                    <button type="submit">使用</button>
+                    <input name="model" aria-label={t('模型 ID')} required autoComplete="off" />
+                    <button type="submit">{t('使用')}</button>
                   </form>
                 </details>
               </div>
@@ -109,15 +113,15 @@ export function ComposerModelPicker({
           )}
         </AnimatePresence>
         <div className="roppo-model-picker__reasoning">
-          <span>{supported.includes('enabled') ? '思考' : '思考强度'}</span>
-          {efforts.length === 1 ? <span className="roppo-model-picker__default">{selectedModel?.mandatory ? '始终开启' : '模型默认'}</span> : (
-            <div className="roppo-model-picker__efforts" role="group" aria-label="思考强度"
+          <span>{t(supported.includes('enabled') ? '思考' : '思考强度')}</span>
+          {efforts.length === 1 ? <span className="roppo-model-picker__default">{t(selectedModel?.mandatory ? '始终开启' : '模型默认')}</span> : (
+            <div className="roppo-model-picker__efforts" role="group" aria-label={t('思考强度')}
               style={{ '--effort-stops': efforts.length, '--effort-index': efforts.indexOf(effort) } as CSSProperties}>
               <span className="roppo-model-picker__effort-pill" aria-hidden="true" />
               {efforts.map(value => (
                 <button type="button" key={value ?? 'default'} aria-pressed={effort === value}
                   onClick={() => { if (value !== effort) onChooseEffort(value); }}>
-                  {value === null ? '默认' : EFFORT_LABELS[value]}
+                  {value === null ? t('默认') : formatEffortLabel(value, language)}
                 </button>
               ))}
             </div>
@@ -125,7 +129,7 @@ export function ComposerModelPicker({
         </div>
         {onOpenSettings && <button type="button" className="roppo-model-picker__configure" aria-haspopup="dialog"
           onClick={onOpenSettings}>
-          模型连接设置 <Settings size={13} aria-hidden="true" />
+          {t('模型连接设置')} <Settings size={13} aria-hidden="true" />
         </button>}
       </div>
     </section>

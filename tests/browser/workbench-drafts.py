@@ -36,7 +36,7 @@ def rejected(app, url, width, lang):
         page.route(url + '/messages', lambda route: waiting.append(route))
         old, new = '  请保留这条很长的原始消息 ' + 'XYZ' * 48, '下一条新消息'
         field.fill(old)
-        expect(button(page, '发送消息')).to_be_enabled()
+        expect(button(page, 'Send' if lang == 'en' else '发送消息')).to_be_enabled()
         with page.expect_request(url + '/messages'):
             field.press('Enter')
         field.fill(new)
@@ -53,7 +53,7 @@ def rejected(app, url, width, lang):
         press(button(page, 'Prepend to draft' if lang == 'en' else '插入草稿开头'))
         expect(field).to_have_value(old + '\n\n' + new)
         expect(field).to_be_focused()
-        expect(button(page, '发送消息')).to_be_enabled()
+        expect(button(page, 'Send' if lang == 'en' else '发送消息')).to_be_enabled()
         with page.expect_request(url + '/messages'):
             field.press('Enter')
         fault(waiting.pop(), 422)

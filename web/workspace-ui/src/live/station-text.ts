@@ -125,6 +125,7 @@ export const stationEnglish = {
   "发送到远端": "Send to remote device",
   "设备与权限": "Device and permissions",
   "上次连接失败": "Last connection failed",
+  "要在本机接收其他设备发来的任务，请将默认审批策略改为「请求批准」。": "To receive tasks on this computer, set your default approval policy to Ask for approval.",
   "打开安全与边界": "Open safety settings",
   "已在远端核对，丢弃草稿": "Verified remotely, discard draft",
   "正在读取远程会话…": "Loading remote chat…",
