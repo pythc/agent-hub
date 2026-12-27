@@ -3,7 +3,9 @@ import { useTerminal } from '../live/terminal';
 import { useFileIndex, useWorkspaceFile } from '../live/workbench';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { useUiText } from '../live/interfaceText';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CopyButton } from './preserved/CopyButton';
+import './workspace-files.css';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowDown,
@@ -43,21 +45,48 @@ export const RoppoFileManagerView: React.FC<{
 }> = ({ wide, initialFile, onInsertReference }) => {
   const t = useUiText();
   const live = useWorkspaceData();
-  const index = useFileIndex(live?.selected, true);
+  const [refresh, setRefresh] = useState(0);
+  const index = useFileIndex(live?.selected, true, refresh);
   const files = index.files;
   const [query, setQuery] = useState('');
   const [collapsedDirs, setCollapsedDirs] = useState<string[]>([]);
   const [selectedPath, setSelectedPath] = useState<string | null>(
     initialFile ?? null
   );
-  const [copied, setCopied] = useState(false);
-
   const folded = useMemo(() => new Set(collapsedDirs), [collapsedDirs]);
   useEffect(() => {
-    if (initialFile && files.some(file => file.path === initialFile)) setSelectedPath(initialFile);
-  }, [initialFile, files]);
-  const reading = useWorkspaceFile(live?.selected, selectedPath);
-  const selectedFile = reading ?? (selectedPath ? { path: selectedPath, lines: [t('正在读取…')] } : null);
+    if (initialFile) setSelectedPath(initialFile);
+  }, [initialFile]);
+  // Recheck the list before re-opening a selection. A failed refresh must not
+  // leave the previous file available for copying or quoting.
+  const listProblem = index.problem && t(index.denied
+    ? '文件列表不可用或已无权查看。' : '无法读取文件列表，请刷新重试。');
+  const reading = useWorkspaceFile(live?.selected, index.loading || listProblem ? null : selectedPath, refresh);
+  const fileProblem = reading?.problem && t(reading.problem === 'missing'
+    ? '文件不可用或已无权查看。' : '无法读取文件，请刷新重试。');
+  const loading = index.loading || (!!selectedPath && !!live?.selected && !listProblem && !reading);
+  const reader = useRef<HTMLDivElement>(null);
+  const position = useRef<{ path: string; top: number; left: number }>();
+  const reload = () => {
+    const node = reader.current;
+    if (node && selectedPath && reading && !fileProblem) {
+      position.current = { path: selectedPath, top: node.scrollTop, left: node.scrollLeft };
+    }
+    setRefresh(n => n + 1);
+  };
+  useLayoutEffect(() => {
+    const prior = position.current;
+    if (!prior || loading) return;
+    position.current = undefined;
+    if (prior.path === selectedPath && reading && !fileProblem) {
+      reader.current?.scrollTo(prior.left, prior.top);
+    }
+  }, [loading, selectedPath, reading, fileProblem]);
+  const refreshButton = <button type="button" className="rp-files__refresh"
+    title={t('刷新文件')} aria-label={t('刷新文件')} aria-busy={loading}
+    disabled={!live?.selected || loading} onClick={reload}>
+    <RefreshCw size={14} aria-hidden />
+  </button>;
 
   const toggleDir = (dir: string) => {
     setCollapsedDirs((prev) =>
@@ -78,12 +107,10 @@ export const RoppoFileManagerView: React.FC<{
     );
   };
 
+  const filter = query.trim().toLowerCase();
+  const matches = filter ? files.filter(f => f.path.toLowerCase().includes(filter)) : files;
   const renderTree = (dir = '', depth = 0): React.ReactNode => {
-    const rows = query.trim()
-      ? files.filter((f) =>
-          f.path.toLowerCase().includes(query.trim().toLowerCase())
-        ).map((f) => [f.path, false] as const)
-      : getEntries(dir);
+    const rows = filter ? matches.map(f => [f.path, false] as const) : getEntries(dir);
 
     return rows.map(([name, isFolder]) => {
       const fullPath = dir ? `${dir}/${name}` : name;
@@ -93,6 +120,10 @@ export const RoppoFileManagerView: React.FC<{
         <div key={fullPath}>
           <button
             type="button"
+            className="rp-files__entry"
+            aria-expanded={isFolder ? !isCollapsed : undefined}
+            aria-current={isCurrent ? 'true' : undefined}
+            disabled={index.loading}
             onClick={() =>
               isFolder ? toggleDir(fullPath) : setSelectedPath(fullPath)
             }
@@ -147,17 +178,17 @@ export const RoppoFileManagerView: React.FC<{
     });
   };
 
-  const showTree = wide || !selectedFile;
-  const showReader = wide || Boolean(selectedFile);
+  const showTree = wide || !selectedPath;
+  const showReader = wide || Boolean(selectedPath);
 
   return (
-    <div
+    <div className="rp-files"
       style={{
         display: 'grid',
         gridTemplateColumns: wide ? '230px minmax(0, 1fr)' : 'minmax(0, 1fr)',
         gap: 10,
         height: '100%',
-        minHeight: 420,
+        minHeight: 0,
       }}
     >
       {showTree && (
@@ -186,29 +217,35 @@ export const RoppoFileManagerView: React.FC<{
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t('筛选文件')}
               aria-label={t('筛选文件')}
-              style={{ flex: 1, fontSize: 12, color: 'var(--workspace-control-ink, #18181B)' }}
+              onKeyDown={event => {
+                if (event.key === 'Escape' && query && !event.nativeEvent.isComposing) {
+                  event.stopPropagation();
+                  setQuery('');
+                }
+              }}
+              style={{ flex: 1, minWidth: 0, fontSize: 12, color: 'var(--workspace-control-ink, #18181B)' }}
             />
-            <button
-              type="button"
-              title={t('刷新文件')}
-              aria-label={t('刷新文件')}
-              onClick={() => setQuery('')}
-              style={{ color: 'var(--workspace-subtle, #71717A)', display: 'inline-flex' }}
-            >
-              <RefreshCw size={12.5} />
-            </button>
+            {query && <button type="button" className="rp-files__clear" aria-label={t('清除筛选')}
+              title={t('清除筛选')} onClick={() => setQuery('')}><X size={14} aria-hidden /></button>}
+            {refreshButton}
           </div>
           <div
             className="clean-scroll"
             style={{ flex: 1, overflowY: 'auto', padding: 6 }}
+            aria-busy={index.loading}
           >
-            {renderTree()}
+            {listProblem ? <p role="alert" className="rp-files__notice">{listProblem}</p> :
+              matches.length ? renderTree() : <p role="status" className="rp-files__notice">
+                {t(index.loading ? '正在读取…' : filter ? '没有匹配的文件。' : '暂无文件。')}
+              </p>}
+            {index.truncated && <p className="rp-files__notice">{t('仅列出部分文件。')}</p>}
           </div>
         </div>
       )}
 
       {showReader && (
         <div
+          className="rp-files__reader"
           style={{
             border: '1px solid var(--workspace-border, #EFEFF2)',
             borderRadius: 15,
@@ -218,108 +255,28 @@ export const RoppoFileManagerView: React.FC<{
             overflow: 'hidden',
           }}
         >
-          {selectedFile ? (
+          {selectedPath && !(wide && listProblem) ? (
             <>
-              <header
-                style={{
-                  padding: '8px 11px',
-                  borderBottom: '1px solid var(--workspace-control-hover, #F2F2F5)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  background: 'var(--workspace-control-hover, #FAFAFB)',
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    minWidth: 0,
-                  }}
-                >
-                  {!wide && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedPath(null)}
-                      title={t('返回文件列表')}
-                      aria-label={t('返回文件列表')}
-                      style={{
-                        width: 24,
-                        height: 24,
-                        borderRadius: 999,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: 'var(--workspace-subtle, #52525B)',
-                        background: 'var(--workspace-control-hover, #EFEFF2)',
-                      }}
-                    >
-                      <ChevronLeft size={14} />
-                    </button>
-                  )}
-                  <FileText size={13.5} color="var(--workspace-subtle, #71717A)" />
-                  <span
-                    style={{
-                      fontSize: 12,
-                      fontWeight: 600,
-                      color: 'var(--workspace-control-ink, #18181B)',
-                      fontFamily: 'SF Mono, ui-monospace, monospace',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {selectedFile.path}
-                  </span>
+              <header className="rp-files__header">
+                <div className="rp-files__path">
+                  {!wide && <button type="button" onClick={() => setSelectedPath(null)}
+                    title={t('返回文件列表')} aria-label={t('返回文件列表')}>
+                    <ChevronLeft size={16} aria-hidden />
+                  </button>}
+                  <FileText size={14} aria-hidden />
+                  <bdi title={selectedPath}>{selectedPath}</bdi>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard
-                        ?.writeText(selectedFile.lines.join('\n'))
-                        .catch(() => {});
-                      setCopied(true);
-                      window.setTimeout(() => setCopied(false), 1500);
-                    }}
-                    style={{
-                      height: 24,
-                      padding: '0 8px',
-                      borderRadius: 999,
-                      border: '1px solid var(--workspace-border, #E4E4EA)',
-                      background: 'var(--workspace-control, #FFFFFF)',
-                      fontSize: 11,
-                      color: 'var(--workspace-control-ink, #3F3F46)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                    }}
-                  >
-                    {copied ? <Check size={11} /> : <Copy size={11} />}
-                    {t(copied ? '已复制' : '复制')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onInsertReference(`@${selectedFile.path} `)
-                    }
-                    style={{
-                      height: 24,
-                      padding: '0 9px',
-                      borderRadius: 999,
-                      background: 'var(--roppo-active, #18181B)',
-                      color: 'var(--roppo-on-active, #FFFFFF)',
-                      fontSize: 11,
-                      fontWeight: 500,
-                    }}
-                  >
-                    {t('引用')}
-                  </button>
+                <div className="rp-files__actions">
+                  {!wide && refreshButton}
+                  <CopyButton key={JSON.stringify([selectedPath, refresh])} className="rp-files__copy" showLabel
+                    value={reading?.text ?? ''} disabled={reading?.text === undefined}
+                    label={reading?.truncated ? t('复制预览') : undefined} />
+                  <button type="button" className="rp-files__quote" disabled={!reading || !!fileProblem}
+                    onClick={() => onInsertReference(`@${selectedPath} `)}>{t('引用')}</button>
                 </div>
               </header>
               <div
+                ref={reader}
                 className="clean-scroll"
                 style={{
                   flex: 1,
@@ -330,7 +287,11 @@ export const RoppoFileManagerView: React.FC<{
                   lineHeight: 1.65,
                 }}
               >
-                {selectedFile.lines.map((line, i) => (
+                {fileProblem || listProblem ? <p className="rp-files__notice" role="alert">
+                  {fileProblem || listProblem}
+                </p> : !reading || reading.binary ? <p className="rp-files__notice" role="status">
+                  {t(reading ? '二进制文件' : '正在读取…')}
+                </p> : reading.lines.map((line, i) => (
                   <div
                     key={i}
                     style={{
@@ -354,6 +315,7 @@ export const RoppoFileManagerView: React.FC<{
                     <code style={{ whiteSpace: 'pre' }}>{line || ' '}</code>
                   </div>
                 ))}
+                {reading?.truncated && <p className="rp-files__notice">{t('只显示文件开头，复制时仅包含预览内容。')}</p>}
               </div>
             </>
           ) : (
@@ -370,8 +332,8 @@ export const RoppoFileManagerView: React.FC<{
                 padding: 32,
               }}
             >
-              <FolderOpen size={24} strokeWidth={1.6} />
-              <span>{t('选择文件查看内容')}</span>
+              {listProblem ? <RefreshCw size={22} strokeWidth={1.6} /> : <FolderOpen size={24} strokeWidth={1.6} />}
+              <span>{t(listProblem ? '刷新以重新读取文件。' : '选择文件查看内容')}</span>
             </div>
           )}
         </div>

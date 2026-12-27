@@ -5,10 +5,14 @@ import { AlertCircle, Check, Copy } from 'lucide-react';
 export function CopyButton({
   value,
   label,
+  showLabel = false,
+  disabled = false,
   className = 'copy-button',
 }: {
   value: string;
   label?: string;
+  showLabel?: boolean;
+  disabled?: boolean;
   className?: string;
 }) {
   const t = useUiText();
@@ -23,6 +27,8 @@ export function CopyButton({
 
   const copy = async () => {
     const current = ++attempt.current;
+    window.clearTimeout(timer.current);
+    setState('idle');
     let result: 'copied' | 'failed';
     try {
       await navigator.clipboard.writeText(value);
@@ -31,7 +37,6 @@ export function CopyButton({
       result = 'failed';
     }
     if (attempt.current !== current) return;
-    window.clearTimeout(timer.current);
     setState(result);
     timer.current = window.setTimeout(() => setState('idle'), 1800);
   };
@@ -43,11 +48,13 @@ export function CopyButton({
       type="button"
       className={className}
       data-state={state}
+      disabled={disabled}
       aria-label={caption}
       title={caption}
       onClick={() => void copy()}
     >
       <Icon size={13} aria-hidden="true" />
+      {showLabel && <span aria-live="polite">{caption}</span>}
     </button>
   );
 }

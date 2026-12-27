@@ -4,43 +4,54 @@ import { chat, request, threadPath, WorkspaceRequestError } from './api';
 import type { Snapshot } from './contracts';
 import type { CommitEvidence } from '../../../shared/delivery-evidence';
 
-type FileIndex = { files: { path: string }[] };
+type FileIndex = { files: { path: string }[]; truncated?: boolean };
 type FileReading = { text?: string; truncated?: boolean; binary?: boolean };
+type FileContent = FileReading & { problem?: 'missing' | 'failed' };
+const inaccessible = (error: unknown) => error instanceof WorkspaceRequestError && [403, 404, 410].includes(error.status);
 const noFiles: FileIndex['files'] = [];
 const noDiffs: FileDiffSummary[] = [];
 
-export function useFileIndex(conversation: string | undefined, enabled: boolean) {
-  const [index, setIndex] = useState<{ conversation: string; files: FileIndex['files'] }>();
-  const [problem, setProblem] = useState('');
+export function useFileIndex(conversation: string | undefined, enabled: boolean, refresh = 0) {
+  const [index, setIndex] = useState<FileIndex & {
+    conversation: string; refresh: number; problem?: string; denied?: boolean;
+  }>();
   useEffect(() => {
-    if (!conversation || !enabled) return;
+    if (!conversation || !enabled) { setIndex(undefined); return; }
     const controller = new AbortController();
-    setProblem('');
-    request<FileIndex>(threadPath(conversation, '/workbench/files'), { signal: controller.signal })
-      .then(value => { if (!controller.signal.aborted) setIndex({ conversation, files: value.files }); })
-      .catch(error => { if (!controller.signal.aborted) setProblem(error.message); });
+    request<FileIndex>(threadPath(conversation, '/workbench/files'), { signal: controller.signal, cache: 'no-store' })
+      .then(value => {
+        if (!controller.signal.aborted) setIndex({ conversation, refresh, files: value.files, truncated: value.truncated });
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setIndex({ conversation, refresh, files: noFiles,
+          problem: error.message || '无法读取文件列表。', denied: inaccessible(error) });
+      });
     return () => controller.abort();
-  }, [conversation, enabled]);
-  return { files: index?.conversation === conversation ? index?.files ?? noFiles : noFiles, problem,
-    loading: enabled && !!conversation && index?.conversation !== conversation && !problem };
+  }, [conversation, enabled, refresh]);
+  const current = enabled && index?.conversation === conversation ? index : undefined;
+  const loading = enabled && !!conversation && current?.refresh !== refresh;
+  return { files: current?.files ?? noFiles, truncated: current?.truncated, loading,
+    problem: loading ? '' : current?.problem ?? '', denied: current?.denied };
 }
 
-export function useWorkspaceFile(conversation?: string, path?: string | null) {
-  const [reading, setReading] = useState<{ key: string; value: WorkspaceFileEntry }>();
-  const key = conversation + ':' + path;
+export function useWorkspaceFile(conversation?: string, path?: string | null, refresh = 0) {
+  const [reading, setReading] = useState<{ key: string; value: WorkspaceFileEntry & FileContent }>();
+  const key = JSON.stringify([conversation, path, refresh]);
   useEffect(() => {
+    setReading(undefined);
     if (!conversation || !path) return;
     const controller = new AbortController();
     const description = { path, language: path.includes('.') ? path.split('.').at(-1)?.toUpperCase() ?? '' : '', size: '' };
-    const commit = (lines: string[]) => {
-      if (!controller.signal.aborted) setReading({ key, value: { ...description, lines } });
+    const commit = (lines: string[], content: FileContent) => {
+      if (!controller.signal.aborted) setReading({ key, value: { ...description, ...content, lines } });
     };
     request<FileReading>(threadPath(conversation, '/workbench/file') + '?' + new URLSearchParams({ path }),
-      { signal: controller.signal }).then(value => {
+      { signal: controller.signal, cache: 'no-store' }).then(value => {
         const lines = value.binary ? ['二进制文件'] : (value.text ?? '').split('\n');
         if (value.truncated) lines.push('…');
-        commit(lines);
-      }).catch(error => commit([error.message]));
+        // Never copy a display placeholder, an error message or the truncation marker.
+        commit(lines, value.binary ? { binary: true } : { text: value.text, truncated: value.truncated });
+      }).catch(error => commit([error.message], { problem: inaccessible(error) ? 'missing' : 'failed' }));
     return () => controller.abort();
   }, [conversation, path, key]);
   return reading?.key === key ? reading.value : undefined;

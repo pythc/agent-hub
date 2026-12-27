@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 from playwright.sync_api import Page, expect, sync_playwright
 
 from workbench_activity import check_task_filters, evidence, insights, original, tasks, timeline
+from workbench_file_controls import file_controls
 from workbench_files import attachments, comparison, history, revisions
 from workbench_host import Workbench, button, local_host, open_pane, press
 
@@ -299,7 +300,7 @@ def approval(app: Workbench):
 SUITES = {
     'smoke': smoke, 'records': records, 'keyboard': keyboard, 'revisions': revisions, 'attachments': attachments,
     'timeline': timeline, 'insights': insights, 'evidence': evidence, 'comparison': comparison, 'history': history,
-    'tasks': tasks, 'original': original, 'approval': approval,
+    'files': file_controls, 'tasks': tasks, 'original': original, 'approval': approval,
 }
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('directory', type=Path, nargs='?', help='use an already running local workbench fixture')
