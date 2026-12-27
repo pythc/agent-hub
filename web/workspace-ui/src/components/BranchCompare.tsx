@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { ArrowUpRight, ChevronDown } from 'lucide-react';
 import type { RunInsights } from '../../../../src/chat-insight-contract';
 import { threadPath } from '../live/api';
-import { branchFacts, type CheckpointCompareProps, type WorkspaceBranch } from '../live/checkpoint-compare';
+import { branchFacts, type BranchResult, type CheckpointCompareProps, type WorkspaceBranch } from '../live/checkpoint-compare';
 import { checkpointDuration } from '../live/checkpoint-history';
 import type { Snapshot } from '../live/contracts';
 import { useUiText } from '../live/interfaceText';
@@ -22,11 +22,15 @@ const states: Record<string, string> = {
 
 function useOutcome(id: string) {
   const snapshot = useCheckpointRead<Snapshot>(threadPath(id));
-  const facts = snapshot.data?.conversation.id === id ? branchFacts(snapshot.data) : undefined;
-  const run = facts?.run.id;
+  const view = snapshot.data?.conversation.id === id ? snapshot.data : undefined;
+  const recent = view && branchFacts(view);
+  const run = recent?.run.id;
+  const details = useCheckpointRead<BranchResult>(run && recent?.partial
+    ? threadPath(id, '/work-detail?' + new URLSearchParams({ kind: 'run', id: run })) : undefined);
+  const facts = view && details.data ? branchFacts(view, details.data) : recent;
   const insights = useCheckpointRead<RunInsights>(run ? threadPath(id, '/insights?run=' + encodeURIComponent(run)) : undefined);
   const metrics = run && insights.data?.runId === run ? insights.data : undefined;
-  return { snapshot, insights, metrics, facts };
+  return { snapshot, details, insights, metrics, facts };
 }
 type Outcome = ReturnType<typeof useOutcome>;
 
@@ -84,7 +88,9 @@ function Results({ pair, rates }: { pair: WorkspaceBranch[]; rates?: UnitRates }
   const t = useUiText();
   const columns = [useOutcome(pair[0].id), useOutcome(pair[1].id)];
   const questions = columns.map(view => view.facts?.question);
-  const both = columns.every(view => !!view.facts);
+  const both = columns.every(view => view.facts && !view.facts.shortTitle);
+  const incomplete = columns.filter(view => view.facts?.partial);
+  const failed = incomplete.filter(view => view.details.problem || view.details.data);
   const has = (type: 'denied' | 'cancelled' | 'unknown') => columns.some(v => !!v.metrics?.tools[type]);
   const sameSeed = pair[0].seed && pair[1].seed ? pair[0].seed === pair[1].seed : undefined;
   const render = (label: string, value: (column: Outcome) => ReactNode, section = false) =>
@@ -122,9 +128,16 @@ function Results({ pair, rates }: { pair: WorkspaceBranch[]; rates?: UnitRates }
       : render('用户提问', ({ facts }) => <Excerpt text={facts?.question} />)}
     {render('最近回复', ({ facts }) => <Excerpt text={facts?.answer} />)}
     {render('交付文件', ({ facts }) => names(facts?.deliveries))}
-    {render('改动文件', ({ facts }) => names(facts?.files))}
-    {columns.some(view => view.facts?.partial) && <tr><td colSpan={3} className="cpv-hint">
-      {t('部分早期消息未载入，改动与交付仅显示当前页记录。')}
+    {render('改动文件', ({ facts }) => !facts?.fileCount ? names(facts?.files) : <>
+      {t(facts.fileCount === 1 ? '1 个文件' : '{n} 个文件').replace('{n}', String(facts.fileCount))}
+      {!!facts.files.length && names(facts.files)}
+      <p className="cpv-hint">{t('仅列出当前页的文件名。')}</p>
+    </>)}
+    {!!incomplete.length && <tr><td colSpan={3} className="cpv-hint">
+      {failed.length ? <>
+        {t('部分早期消息未载入，改动与交付仅显示当前页记录。')}
+        <button type="button" className="cp-action" onClick={() => failed.forEach(view => view.details.retry())}>{t('重试')}</button>
+      </> : t('正在补全本轮记录…')}
     </td></tr>}
     {render('模型', ({ metrics, insights, facts }) => insights.problem ? <>
       {t('用量暂不可用')}<button type="button" className="cp-action" onClick={insights.retry}>{t('重试')}</button>

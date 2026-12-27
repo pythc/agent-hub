@@ -1,4 +1,5 @@
 import type { Snapshot } from './contracts';
+import type { WorkResult } from '../../../shared/task-center';
 
 type Pin = { point: string; version: string };
 export type WorkspaceSnapshot = Pin & { kind: 'initial' | 'reply' | 'manual'; at: number };
@@ -75,24 +76,57 @@ export function workspaceChoice(from: Pin, to: Pin, paths: string[]): Checkpoint
   return { ...pin(to), onto: pin(from), paths: [...paths].sort() };
 }
 
-export function branchFacts(view: Snapshot) {
+type TranscriptRow = Snapshot['messages'][number] & {
+  handoff?: string; workerPatchReceipt?: true; steeringTurnId?: string; fileReview?: unknown; planningOnly?: true;
+};
+export type BranchResult = Pick<WorkResult, 'runId' | 'title' | 'documents' | 'reply' | 'changes'>;
+
+const fileReceipt = (id: string) => /^(direct-file|router-file|router-retained|pickup-file|worker-diff):/.test(id);
+function isReply(m: TranscriptRow) {
+  const text = m.text.trim();
+  return !m.recipient && !m.ticketId && !m.handoff && !m.decision && !m.imageShare && !m.fileReview
+    && !m.planningOnly && !m.workerPatchReceipt && m.speaker?.kind !== 'worker' && !m.fileChanges?.length
+    && !fileReceipt(m.id) && !!text && text !== m.deliveries?.map(file => file.name).join(', ');
+}
+
+/** The transcript carries filenames. For turns longer than its page, use the
+ * same whole-turn counts, published documents and excerpts as the task center. */
+export function branchFacts(view: Snapshot, result?: BranchResult) {
   if (!view.run) return;
   const run = view.run;
-  const rows = view.messages.filter(m => m.runId === run.id && !m.recipient && !m.opening);
-  const question = rows.find(m => m.role === 'user');
-  // Deliveries can be emitted after a reply, or survive an interrupted turn.
-  // The synthetic filename in such a receipt isn't an answer.
-  const answer = rows.findLast(m => m.role === 'assistant' && !m.commentary && !m.ticketId
-    && (!m.status || m.status === 'complete') && !m.fileChanges?.length && !m.id?.startsWith('router-file:')
-    && m.text.trim() && m.text !== m.deliveries?.map(file => file.name).join(', '));
-  const changes = new Set(rows.flatMap(m => m.fileChanges?.map(file => file.path) ?? []));
-  const deliveries = new Map(rows.flatMap(m => m.deliveries?.map(file => [file.id, file.name] as const) ?? []));
+  const rows: TranscriptRow[] = view.messages.filter(m => m.runId === run.id);
+  const visible = rows.filter(m => !m.opening && !m.commentary && !/^(card-preview|worker:failure):/.test(m.id));
+  const question = visible.find(m => m.role === 'user' && !m.recipient && !m.steeringTurnId);
+  const completed = visible.filter(m => m.role === 'assistant' && m.status === 'complete');
+  const answer = completed.findLast(isReply);
+  const published = new Map((view.deliveries ?? []).map(file => [file.id, file.name]));
+  const changes = new Map<string, string>();
+  const deliveries = new Map<string, string>();
+  // Worker handoffs contribute their visible files, never their private text.
+  for (const m of completed) {
+    for (const ref of m.deliveries ?? []) {
+      const name = published.get(ref.id);
+      if (name) deliveries.set(ref.id, name);
+    }
+    for (const file of m.fileChanges ?? []) {
+      if (file.id && file.path) changes.set(JSON.stringify([m.ticketId ?? m.speaker?.id ?? 'direct', file.path]), file.path);
+    }
+  }
+  const whole = result?.runId === run.id ? result : undefined;
+  const earlierReply = whole?.reply;
+  const excerpt = earlierReply && !fileReceipt(earlierReply.id) && !rows.some(m => m.id === earlierReply.id)
+    ? earlierReply.text + (earlierReply.truncated ? '…' : '') : undefined;
+  const shortTitle = !question && whole?.title.length === 600;
+  const total = whole?.changes.files ?? changes.size;
+  const files = changes.size > total ? [] : [...changes.values()];
   return {
     run,
-    question: question?.text,
-    answer: answer?.text,
-    files: [...changes],
-    deliveries: [...deliveries.values()],
-    partial: view.hasMore && (!question || rows[0] === view.messages[0]),
+    question: question?.text ?? (shortTitle ? whole?.title + '…' : whole?.title),
+    ...(shortTitle && { shortTitle: true }),
+    answer: answer?.text ?? excerpt,
+    files,
+    ...(total > files.length && { fileCount: total }),
+    deliveries: whole ? whole.documents.map(file => file.name) : [...deliveries.values()],
+    partial: !whole && view.hasMore && (!question || rows[0] === view.messages[0]),
   };
 }

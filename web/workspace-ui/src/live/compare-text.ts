@@ -45,6 +45,7 @@ export const compareText: Record<string, string> = {
   '分支起始文件版本不同。': 'The branches started from different file versions.',
   '用户提问': 'Prompt', '最近回复': 'Latest reply', '交付文件': 'Deliveries', '改动文件': 'Edits',
   '部分早期消息未载入，改动与交付仅显示当前页记录。': 'Only the current page of edits and deliveries is shown. Earlier messages were not loaded.',
+  '正在补全本轮记录…': 'Loading the full turn…', '仅列出当前页的文件名。': 'Only filenames on this page are listed.',
   '模型': 'Model', '用量暂不可用': 'Usage unavailable', '轮次耗时': 'Elapsed time',
   '调用失败': 'Failed calls', '工具耗时': 'Tool time', '并行执行': 'Overlap', '总 Token': 'Tokens',
   '缓存 Token': 'Cached input', '输入 Token': 'Input tokens', '输出 Token': 'Output tokens',
