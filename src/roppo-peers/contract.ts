@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { validPeerOutcome } from './outcome.ts'
 
 // Type-only imports on the client. Invitations are explicitly requested, never part of an inventory.
 export const peerLabel = z.string().trim().min(1).max(60).refine(s => !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(s))
@@ -123,13 +124,8 @@ export const peerReceiptFields = z.strictObject({
   state: z.enum(['accepted','stopped','unknown','rejected']), runId: runId.optional(),
   at: at.max(8_640_000_000_000_000), issue: peerIssue.optional(),
 })
-// Successful operations are only meaningful for the matching action and run.
-export const peerReceipt = peerReceiptFields.refine(row => {
-  if (row.action === 'stop' && !row.runId) return false
-  return row.state === 'unknown' || row.state === 'rejected' ||
-    (!!row.runId && !row.issue && row.state === (row.action === 'send' ? 'accepted' : 'stopped'))
-})
-export type PeerReceipt = z.infer<typeof peerReceipt>
+export type PeerReceipt = z.infer<typeof peerReceiptFields>
+export const peerReceipt = peerReceiptFields.refine(validPeerOutcome)
 export interface PeerReceiptPage {
   incomplete?: number
   receipts: PeerReceipt[]

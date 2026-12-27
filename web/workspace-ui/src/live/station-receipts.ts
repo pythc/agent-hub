@@ -1,3 +1,4 @@
+import { validPeerOutcome } from '../../../../src/roppo-peers/outcome.ts';
 import type { PeerReceipt, PeerReceiptPage, StationDrafts } from './station';
 
 export const validOperationId = (id: string) =>
@@ -34,9 +35,7 @@ export function sameReceipt(row: PeerReceipt, id: string, operationId: string, e
     row.conversation !== expected.conversation || row.agent !== expected.agent || row.action !== expected.action ||
     (expected.runId && expected.runId !== row.runId) ||
     (expected.state !== 'unknown' && expected.state !== row.state))) return false;
-  if (row.action === 'stop' && !row.runId) return false;
-  return row.state === 'unknown' || row.state === 'rejected' ||
-    (!!row.runId && !row.issue && row.state === (row.action === 'send' ? 'accepted' : 'stopped'));
+  return validPeerOutcome(row);
 }
 
 export type ReceiptDirection = 'sent' | 'received';

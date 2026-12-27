@@ -142,10 +142,11 @@ export class PeerReceipts {
   acknowledge(owner: string, pending: PeerReceipt, receipt: PeerReceipt) {
     const row = this.get('sent', owner, pending.id, pending.operationId)
     requirePeer(row && peerReceipt.safeParse(receipt).success && receipt.id === pending.id && receipt.operationId === pending.operationId &&
-      receipt.conversation === pending.conversation && receipt.agent === pending.agent && receipt.action === pending.action &&
-      (receipt.action === 'send'
-        ? receipt.state !== 'stopped' && (receipt.state !== 'accepted' || !!receipt.runId)
-        : receipt.state !== 'accepted' && receipt.runId === pending.runId), 'peer_unverified')
+      [row.receipt, receipt].every(value => value.conversation === pending.conversation &&
+        value.agent === pending.agent && value.action === pending.action &&
+        (value.action !== 'stop' || value.runId === pending.runId)) &&
+      (row.dispatched === false ? receipt.state === 'rejected' : receipt.issue !== 'peer_not_sent'),
+      'peer_unverified')
     if (row.receipt.state !== 'unknown' || receipt.state === 'unknown') return row.receipt
     row.receipt = { ...receipt, at: row.receipt.at }
     return this.host.store.atomic(() => this.save(row))

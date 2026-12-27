@@ -6,7 +6,7 @@ import { observeDirectAccess } from './direct-tool-results.ts'
 import type { ConnectorAccess } from './direct-mcp.ts'
 import type { ChatPermissions, ToolResult } from './chat-permissions.ts'
 import type { ChatRun } from './chat.ts'
-import { peerWriteIntent } from './roppo-peers/contract.ts'
+import { peerReceipt, peerWriteIntent } from './roppo-peers/contract.ts'
 import type { PeerAgentCommand, PeerReceipt, PeerScopes, PeerSnapshot, PeerTranscript } from './roppo-peers/contract.ts'
 
 const peerId = z.string().uuid()
@@ -67,10 +67,9 @@ function outcome(receipt: PeerReceipt): ToolResult {
 }
 
 function matches(receipt: PeerReceipt, action: 'send'|'stop', id: string, args: Record<string, unknown>) {
-  return receipt.agent && receipt.id === args.peerId && receipt.action === action && receipt.operationId === id &&
-    receipt.conversation === args.conversation && (action === 'send'
-      ? receipt.state !== 'stopped' && (receipt.state !== 'accepted' || !!receipt.runId)
-      : receipt.state !== 'accepted' && receipt.runId === args.runId)
+  return peerReceipt.safeParse(receipt).success && receipt.agent && receipt.id === args.peerId &&
+    receipt.action === action && receipt.operationId === id && receipt.conversation === args.conversation &&
+    (action !== 'stop' || receipt.runId === args.runId)
 }
 
 // Model-facing access is deliberately narrower than the paired-device settings API.

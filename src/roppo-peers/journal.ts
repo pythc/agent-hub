@@ -35,11 +35,10 @@ export function consentFor(action: PermissionAction, owner: string, id: string, 
     command.action === 'stop' ? command.runId : undefined, digest]) }
 }
 
+// The contract validates action, issue and run. A local preflight cancellation
+// cannot prove a terminal remote outcome, even with a well-formed operation ID.
 function terminal(receipt: PeerReceipt) {
-  if (receipt.state === 'rejected') return !!receipt.issue &&
-    receipt.issue !== 'peer_receipt_unknown' && receipt.issue !== 'peer_not_sent' &&
-    (receipt.action === 'stop' ? !!receipt.runId : receipt.runId === undefined)
-  return !!receipt.runId && !receipt.issue && receipt.state === (receipt.action === 'send' ? 'accepted' : 'stopped')
+  return receipt.state !== 'unknown' && receipt.issue !== 'peer_not_sent'
 }
 
 // The regular reconciliation path needs the original args. Only a positively
@@ -87,7 +86,7 @@ export function reservation(id: string, row: Row) {
 // Unsigned terminal receipts from the initial peer protocol had no portable
 // proof. Retain the original restore policy only for that exact envelope.
 export function legacyRefusal(id: string, row: Row) {
-  return row?.receipt?.state === 'rejected' && !!row.receipt.issue &&
+  return row?.receipt?.state === 'rejected' && terminal(row.receipt) &&
     receiptRow.safeParse(row).success && exactRequest(id,row)
 }
 

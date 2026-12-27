@@ -11,6 +11,8 @@ export function storedPeerReceipt(recordId: string, row: Partial<Row> | null | u
   if (!parsed.success) return
   const receipt = parsed.data
   if (key(row.direction, row.owner, receipt.id, receipt.operationId) !== recordId) return
+  if (row.dispatched !== undefined && (row.direction !== 'sent' || typeof row.dispatched !== 'boolean')) return
   if (row.dispatched === false && receipt.state !== 'unknown' && receipt.state !== 'rejected') return
+  if (receipt.issue === 'peer_not_sent' && row.dispatched !== false) return
   return receipt
 }

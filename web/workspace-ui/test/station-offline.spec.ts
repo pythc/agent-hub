@@ -62,6 +62,8 @@ describe('Local receipt verification', () => {
     reconcileDraft(drafts, verified)
     expect(drafts.get(id)?.get(conversation)).toBe(draft)
     reconcileDraft(drafts, { ...verified, agent: false, state: 'rejected' })
+    expect(drafts.get(id)?.get(conversation)).toBe(draft)
+    reconcileDraft(drafts, { ...pending, agent: false, state: 'rejected', issue: 'peer_busy' })
     expect(drafts.get(id)?.get(conversation)?.text).toBe('private')
     expect(drafts.get(id)?.get(conversation)?.pending).toBeUndefined()
     drafts.get(id)?.set(conversation, draft)

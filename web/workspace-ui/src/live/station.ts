@@ -1,3 +1,4 @@
+import { validPeerOutcome } from '../../../../src/roppo-peers/outcome.ts';
 import type {
   PeerConversation, PeerDevice, PeerGrant, PeerReceipt, PeerRunState, PeerScopes, PeerTranscript,
 } from '../../../../src/roppo-peers/contract.ts';
@@ -88,16 +89,14 @@ export function restoreRemoteDraft(initial: RemoteDraft | undefined, receipts: P
 }
 
 export function manualReceipt(result: PeerReceipt, id: string, conversation: string, operation: InFlight) {
-  return result?.agent === false && result.id === id && result.operationId === operation.operationId &&
+  return result?.agent === false && validPeerOutcome(result) && result.id === id && result.operationId === operation.operationId &&
     result.conversation === conversation && result.action === operation.action &&
     (operation.action !== 'stop' || !operation.runId || operation.runId === result.runId);
 }
 
 // Only an authoritative, matching receipt may clear a reservation. Never accept an unknown state.
 export function matchesOperation(result: PeerReceipt, id: string, conversation: string, operation: InFlight) {
-  return manualReceipt(result, id, conversation, operation) &&
-    (result.state === 'rejected' || (!!result.runId && !result.issue &&
-      result.state === (operation.action === 'send' ? 'accepted' : 'stopped')));
+  return manualReceipt(result, id, conversation, operation) && result.state !== 'unknown';
 }
 
 function checkedIds(draft?: RemoteDraft) {

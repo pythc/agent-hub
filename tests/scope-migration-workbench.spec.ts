@@ -50,7 +50,8 @@ function receipt(direction:Row['direction'],state:Row['receipt']['state']):Row{
   const command={action,conversation:randomUUID(),operationId:randomUUID(),
     ...(action==='stop'?{runId}:{text:'private text'})}
   return {owner,direction,digest:stableDigest([command,false]),...(direction==='sent'&&{dispatched:true,revision:randomUUID()}),
-    receipt:{id:randomUUID(),operationId:command.operationId,conversation:command.conversation,action,agent:false,state,at:Date.now(),runId}}
+    receipt:{id:randomUUID(),operationId:command.operationId,conversation:command.conversation,action,agent:false,state,at:Date.now(),runId,
+      ...(state==='rejected'&&{issue:'peer_busy' as const})}}
 }
 
 it('preserves pinned and legacy branch operations through migration, rollback and restart',async()=>{
@@ -165,6 +166,8 @@ it.each(['sent','received'] as const)('holds an unknown %s effect until confirme
   await expect(f.apply(plan.fingerprint)).rejects.toThrow('reconcile effects')
   expect(f.records()).toEqual(before)
   f.write(s=>saveReceipt(s,{...row,receipt:{...row.receipt,state:'rejected'}}))
+  expect(f.preview().canApply).toBe(false)
+  f.write(s=>saveReceipt(s,{...row,receipt:{...row.receipt,state:'rejected',issue:'peer_busy'}}))
   await expect(f.apply(plan.fingerprint)).rejects.toThrow('expired')
   const resolved=f.preview()
   expect(resolved.canApply).toBe(true)
