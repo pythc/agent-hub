@@ -7,7 +7,7 @@ import { patchHref, patchLink } from './patch-view.ts';
 export type PatchSource = { origin: RecordedLink; path: string; scope: string; since: number };
 export type PatchCheck = Exclude<ReferenceUpdate, { state: 'current' }> | { state: 'error' | 'retrying' };
 export type DraftPatch = PatchSource & { href: string; checked: number; notice?: PatchCheck };
-export type PatchMark = { start: number; end: number; patch: DraftPatch };
+export type PatchMark = { start: number; end: number; patch: DraftPatch; badge?: number; lead?: string; lineAdded?: boolean };
 
 type TextDraft = { text: string; patches?: PatchMark[] };
 type Destination = Omit<PatchSource, 'since'>;
@@ -53,8 +53,14 @@ export function insertReference(draft: TextDraft, value: string, source?: PatchS
   const marks = draft.patches ?? [];
   const patch = marks.find(mark => mark.patch.href === href)?.patch ??
     { ...source, href, checked: source.since };
-  if (!replace)
-    return { ...append, patches: [...marks, { start: prefix.length + start, end: prefix.length + end, patch }] };
+  if (!replace) {
+    // Keep the visible number stable when another quote is removed or moved.
+    let badge = marks.reduce((max, mark) => Math.max(max, mark.badge ?? 0), 0) + 1;
+    while (draft.text.includes('〔' + badge + '〕')) badge++;
+    return { ...append, patches: [...marks, {
+      start: prefix.length + start, end: prefix.length + end, patch, badge, lead: value.slice(0, start), lineAdded: prefix.length > draft.text.length,
+    }] };
+  }
 
   // A stale click must never append, replace a different quote, or overwrite a
   // concurrent manual edit. Check the identity again inside the draft reducer.

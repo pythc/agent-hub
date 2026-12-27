@@ -1,5 +1,6 @@
 import { useCallback, useReducer, type SetStateAction } from 'react';
 import type { ChatSkillItem, QuotedMessageRef } from '../data/harness';
+import { withoutReference } from './draft-display.ts';
 import { insertReference, moveMarks, type DraftPatch, type PatchMark, type PatchSource } from './draft-patches.ts';
 
 type Draft = {
@@ -61,8 +62,15 @@ export function reduceDrafts(previous: Drafts, change: Change): Drafts {
       // A rejected message and an independently started draft may have
       // quoted the very same location. Share one check and one notice.
       const active = new Map(draft.patches?.map(mark => [mark.patch.href, mark.patch]));
-      const restored = (rejectedPatches?.[index] ?? []).map(mark =>
-        ({ ...mark, patch: active.get(mark.patch.href) ?? mark.patch }));
+      const badges = new Set(draft.patches?.map(mark => mark.badge));
+      const restored = (rejectedPatches?.[index] ?? []).map(mark => {
+        let badge = mark.badge;
+        if (badge != null) {
+          while (badges.has(badge) || text.includes('〔' + badge + '〕')) badge++;
+          badges.add(badge);
+        }
+        return { ...mark, badge, patch: active.get(mark.patch.href) ?? mark.patch };
+      });
       value.patches = [...restored, ...(draft.patches ?? []).map(mark =>
         ({ ...mark, start: mark.start + shift, end: mark.end + shift }))];
     }
@@ -100,6 +108,10 @@ export function useConversationDrafts(id: string) {
   const insert = useCallback((text: string, source?: PatchSource, replace?: DraftPatch) => dispatch({
     type: 'edit', id, update: draft => ({ ...draft, ...insertReference(draft, text, source, replace) }),
   }), [id]);
+  const removePatch = useCallback((mark: PatchMark) => dispatch({
+    type: 'edit', id, update: draft => draft.patches?.includes(mark)
+      ? { ...draft, ...withoutReference(draft.text, mark, draft.patches) } : draft,
+  }), [id]);
   const updatePatch = useCallback((patch: DraftPatch, next: DraftPatch) => dispatch({
     type: 'edit', id, update: draft => draft.patches?.some(mark => mark.patch === patch)
       ? { ...draft, patches: draft.patches.map(mark => mark.patch === patch ? { ...mark, patch: next } : mark) }
@@ -108,7 +120,7 @@ export function useConversationDrafts(id: string) {
   const settle = useCallback((id: string, sent: Draft, received: boolean) =>
     dispatch({ type: 'settle', id, sent, received }), []);
   return {
-    ...current, adopt, remove, setText, settle, insert, updatePatch,
+    ...current, adopt, remove, setText, settle, insert, updatePatch, removePatch,
     resolveRejection: (text: string, index: number, insert: boolean) =>
       dispatch({ type: 'rejectAction', id, text, index, insert }),
     clear: () => dispatch({ type: 'clear' }),

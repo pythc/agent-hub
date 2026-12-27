@@ -3,7 +3,7 @@ import re
 from urllib.parse import urlencode, urlparse
 
 from playwright.sync_api import Page, expect
-from workbench_host import Workbench, button, open_pane, press
+from workbench_host import Workbench, button, inspect_links, open_pane, press
 
 
 def revisions(app: Workbench):
@@ -48,14 +48,17 @@ def revisions(app: Workbench):
         composer.fill('请保留原文')
         press(button(changes, '引用这处改动').last)
         expect(composer).to_be_focused()
-        draft = composer.input_value()
+        draft = inspect_links(composer)
         assert draft.startswith('请保留原文') and patches[-1]['id'] in draft
         assert 'notes.md' in draft and '第 2 处' in draft and '@@ -47,7 +47,7 @@' in draft
         patch = '#patch/' + patches[-1]['id'] + '/edit/h2'
         assert patch in draft
         press(button(changes, '批注改后第 50 行'))
         expect(composer).to_be_focused()
-        cited = composer.input_value()
+        short = composer.input_value()
+        assert '〔2〕' in short
+        expect(page.locator('.patch-draft-item')).to_have_count(2)
+        cited = inspect_links(composer)
         assert cited.startswith(draft.rstrip()) and patch + '/next/50' in cited and '改后第 50 行' in cited
         app.frame(page, 'changes-cited')
         press(button(changes, '本轮净变化'))
@@ -67,7 +70,7 @@ def revisions(app: Workbench):
         expect(composer).to_have_value('')
         composer.fill('历史草稿')
         button(page, '核对清单并交付两版记录').click()
-        expect(composer).to_have_value(cited)
+        expect(composer).to_have_value(short)
         # Cross-link the earlier edit through its exact checkpoint, preserving the newer draft.
         first = app.api(page, 'direct', '/patches?patchId=' + patches[0]['id']).json()['items'][0]
         press(inline.first.get_by_title('查看完整改动'))
@@ -79,7 +82,8 @@ def revisions(app: Workbench):
         press(checkpoint.locator('.cp-file').filter(has_text='查看改动'))
         expect(changes).to_contain_text('REVISION-A')
         expect(changes).not_to_contain_text('REVISION-C')
-        expect(composer).to_have_value(cited)
+        expect(composer).to_have_value(short)
+        assert inspect_links(composer) == cited
         assert not sent
         assert app.api(page, 'direct').json()['run']['id'] == app.fixture['run']
 
@@ -222,3 +226,63 @@ def attachments(app: Workbench):
         a.click()
         expect(a).to_have_count(0)
         assert all(not app.api(page, key, '/attachments').json()['attachments'] for key in ('direct', 'history'))
+
+
+def change_references(app: Workbench):
+    """Only a tracked quote can expand into a full patch link. No OS clipboard."""
+    with app.workspace() as page:
+        sent = []
+        page.on('request', lambda req: sent.append(req.post_data_json) if req.method == 'POST' and
+                urlparse(req.url).path.endswith(('/messages', '/approvals', '/steer')) else None)
+        field = page.locator('textarea.chat-composer-input')
+        field.fill('逐条核对')
+        press(page.locator('.rp-inline-changes').last.get_by_title('查看完整改动'))
+        pane = page.locator('#workspace-right-inspector .rp-changes')
+        expect(pane).to_contain_text('REVISION-C')
+        for n, comment in [(10, '甲保留'), (50, '乙请修改。')]:
+            press(button(pane, '批注改后第 %d 行' % n))
+            expect(field).to_be_focused()
+            page.keyboard.insert_text(comment)
+        short = field.input_value()
+        assert short == '逐条核对\n请审阅 〔1〕 甲保留\n请审阅 〔2〕 乙请修改。'
+        full = inspect_links(field)
+        assert '/edit/h1/next/10)' in full and '/edit/h2/next/50)' in full
+        # The selection is expanded for copying, using a private event buffer.
+        copied = field.evaluate("""field => {
+            field.select()
+            const clipboardData = new DataTransfer()
+            field.dispatchEvent(new ClipboardEvent('copy', {bubbles: true, cancelable: true, clipboardData}))
+            return clipboardData.getData('text/plain')
+        }""")
+        assert copied == full
+        app.frame(page, 'draft-references')
+        press(page.get_by_role('button', name=re.compile('^定位改动引用 1 ')))
+        quoted = pane.locator('button[data-side="next"][aria-current="location"]')
+        expect(quoted).to_have_text('10')
+        expect(quoted).to_be_focused()
+        expect(field).to_have_value(short)
+        press(page.get_by_role('button', name=re.compile('^移除改动引用 1 ')))
+        expect(field).to_be_focused()
+        expect(field).to_have_value('逐条核对\n甲保留\n请审阅 〔2〕 乙请修改。')
+        assert not sent
+
+        # Keyboard deletion of a complete marker removes that quote only.
+        press(button(pane, '批注改后第 10 行'))
+        expect(field).to_be_focused()
+        assert field.input_value().endswith('请审阅 〔3〕 ')
+        field.press('ArrowLeft')
+        field.press('Backspace')
+        expect(field).to_have_value('逐条核对\n甲保留\n请审阅 〔2〕 乙请修改。')
+        page.keyboard.insert_text('另附 〔1〕')
+        assert '另附 〔1〕' in field.input_value()
+        press(button(page, '展开改动链接'))
+        raw = field.input_value()
+        assert raw.count('#patch/') == 1 and '/edit/h2/next/50)' in raw and '另附 〔1〕' in raw
+        press(button(page, '收起改动链接'))
+        assert not sent
+        with page.expect_request('**/messages'):
+            press(button(page, '发送消息'))
+        expect(page.locator('.patch-draft')).to_have_count(0)
+        expect(field).to_have_value('')
+        assert [r['text'] for r in sent] == [raw.strip()]
+        expect(page.get_by_text('另附 〔1〕', exact=False).last).to_be_visible()

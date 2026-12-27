@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
-from workbench_host import Workbench, button, local_host, press, settled
+from workbench_host import Workbench, button, inspect_links, local_host, press, settled
 
 
 def number(pane, line, side='next', hunk=0):
@@ -64,7 +64,7 @@ def patch_ranges(app: Workbench):
         app.frame(page, 'range-original')
         press(button(pane, '批注所选行'))
         expect(composer).to_be_focused()
-        draft = composer.input_value()
+        draft = inspect_links(composer)
         assert draft.startswith('保留草稿\n') and '原文第 8–11 行' in draft
         assert '#patch/' + latest['id'] + '/edit/h1/old/8-11)' in draft
         assert 'line-8' not in draft and 'REVISION-B' not in draft
@@ -83,7 +83,7 @@ def patch_ranges(app: Workbench):
         press(button(pane, '返回引用'))
         expect(number(pane, 2)).to_be_focused()
         expect(pane).not_to_contain_text('REVISION-C')
-        expect(composer).to_have_value(draft)
+        assert inspect_links(composer) == draft
         assert not sent
 
     with app.workspace(width=320, lang='en') as page:
@@ -103,7 +103,7 @@ def patch_ranges(app: Workbench):
         expect(pane).not_to_be_visible()
         composer = page.locator('textarea.chat-composer-input')
         expect(composer).to_be_focused()
-        assert '/edit/h1/next/9-12)' in composer.input_value()
+        assert '/edit/h1/next/9-12)' in inspect_links(composer, en=True)
 
 
 if __name__ == '__main__':

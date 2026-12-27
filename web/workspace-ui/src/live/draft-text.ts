@@ -1,4 +1,7 @@
 export const draftText = {
+  '草稿中的改动引用': 'Change references in draft', '净变化': 'Net', '整个文件': 'Whole file',
+  '定位改动引用': 'Go to change reference', '移除改动引用': 'Remove change reference',
+  '收起改动链接': 'Collapse change links', '展开改动链接': 'Expand change links',
   '正在核对引用…': 'Checking quote…', '引用核对失败': 'Quote check failed', '无法核对引用': 'Can’t verify quote',
   '引用行有修改': 'Quoted line edited', '引用范围有修改': 'Quoted lines edited', '引用行已删除': 'Quoted line deleted',
   '选区有行被删除': 'Part of quote deleted', '选区有改动被还原': 'Part of quote reverted',

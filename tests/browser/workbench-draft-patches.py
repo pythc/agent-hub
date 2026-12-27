@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
-from workbench_host import Workbench, button, local_host
+from workbench_host import Workbench, button, inspect_links, local_host
 from workbench_patch_ranges import number
 
 
@@ -59,7 +59,8 @@ def prepare(page, phone=False):
     expect(field).to_be_focused()
     field.press_sequentially(' Preserve these words.')
     original = field.input_value()
-    assert '#patch/' in original and 'REVISION-B' not in original
+    full = inspect_links(field, en=phone)
+    assert 'REVISION-B' not in full and full.endswith(' Preserve these words.')
     assert not reads and not writes
     return field, original, page.locator('.draft-patch'), pane, reads, writes
 
@@ -103,6 +104,7 @@ def exercise(app):
         expect(update).to_be_visible()
         # Duplicating the same quote makes replacement ambiguous. This does
         # not change the rest of the draft or start a second check.
+        original = inspect_links(field, leave_open=True)
         field.fill(original + '\n' + original)
         expect(update).to_have_count(0)
         field.fill(original)
@@ -129,7 +131,7 @@ def exercise(app):
         button(overlay, 'Update draft quote').tap()
         expect(mobile).to_be_focused()
         expect(banner).to_have_count(0)
-        assert '#patch/' + latest + '/edit/h1/next/10-12)' in mobile.input_value()
+        assert '#patch/' + latest + '/edit/h1/next/10-12)' in inspect_links(mobile, en=True)
         assert not writes and not sends
         assert len([r for r in app.api(page, 'approval').json()['approvals'] if r['state'] == 'pending']) == 1
         print('Moved draft references verified', flush=True)

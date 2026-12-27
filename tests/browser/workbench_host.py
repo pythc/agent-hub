@@ -56,6 +56,21 @@ def press(control: Locator):
     control.press('Enter')
 
 
+def inspect_links(field: Locator, en=False, leave_open=False):
+    page = field.page
+    before = field.input_value()
+    assert '〔1〕' in before and '#patch/' not in before
+    press(button(page, 'Expand change links' if en else '展开改动链接'))
+    expect(field).to_be_focused()
+    original = field.input_value()
+    assert '#patch/' in original and '〔1〕' not in original
+    if not leave_open:
+        press(button(page, 'Collapse change links' if en else '收起改动链接'))
+        expect(field).to_be_focused()
+        expect(field).to_have_value(before)
+    return original
+
+
 def settled(page: Page):
     page.evaluate("""async () => {
         await document.fonts.ready;

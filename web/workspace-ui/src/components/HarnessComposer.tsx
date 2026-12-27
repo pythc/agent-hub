@@ -43,6 +43,8 @@ import { useWorkspaceData } from '../live/WorkspaceData';
 import { ChatComposerInput, ChatComposerSend, isComposerSend } from './ChatComposer';
 import { droppedAttachments, fileDrag } from './composer-drop';
 import { ComposerModelPicker } from './ComposerModelPicker';
+import { draftDisplay, withoutReference } from '../live/draft-display';
+import { PatchDraftBar } from './PatchDraftBar';
 import { DraftNotices } from './DraftNotices';
 import { RoppoTodoList } from './RoppoTodoList';
 import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
@@ -272,6 +274,34 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const marks = live?.composer.text === draft ? live.composer.patches : undefined;
+  const display = useMemo(() => marks?.length ? draftDisplay(draft, marks) : null, [draft, marks]);
+  const [expandedFor, setExpandedFor] = useState<string>();
+  const expanded = !!live && expandedFor === live.selected;
+  const compact = !expanded && display?.items.length ? display : null;
+  useEffect(() => {
+    if (!display?.items.length || !expanded) setExpandedFor(undefined);
+  }, [display?.items.length, expanded]);
+  const restoreCaret = useRef<{ draft: string; caret: number }>();
+  useLayoutEffect(() => {
+    const next = restoreCaret.current;
+    restoreCaret.current = undefined;
+    if (next?.draft === draft && document.activeElement === textareaRef.current)
+      textareaRef.current?.setSelectionRange(next.caret, next.caret);
+  }, [draft]);
+  const copyLinks = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!compact) return;
+    const { selectionStart, selectionEnd } = event.currentTarget;
+    const original = compact.copy(selectionStart, selectionEnd);
+    if (!original) return;
+    event.preventDefault();
+    event.clipboardData.setData('text/plain', original);
+    if (event.type === 'cut') {
+      const next = compact.edit(compact.text.slice(0, selectionStart) + compact.text.slice(selectionEnd));
+      restoreCaret.current = { draft: next, caret: selectionStart };
+      onDraftChange(next);
+    }
+  };
   const fileInputRef = useRef<HTMLInputElement>(null);
   const policyTrigger = useRef<HTMLButtonElement>(null);
   const policyOpen = paletteOpen && page === 'permissions';
@@ -532,6 +562,20 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
+    if (compact && live && marks && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey &&
+        (e.key === 'Backspace' || e.key === 'Delete') && e.currentTarget.selectionStart === e.currentTarget.selectionEnd) {
+      const pos = e.currentTarget.selectionStart;
+      const item = compact.items.find(m => e.key === 'Backspace' ? m.end === pos : m.start === pos);
+      if (item) {
+        e.preventDefault();
+        const next = withoutReference(draft, item.original, marks).text;
+        const line = compact.text.lastIndexOf('\n', item.start - 1) + 1;
+        const caret = compact.text.slice(line, item.start) === item.lead ? line : item.start;
+        restoreCaret.current = { draft: next, caret };
+        live.composer.removePatch(item.original);
+        return;
+      }
+    }
 
     if (paletteOpen && page === 'commands' && totalSlashItems > 0) {
       if (e.key === 'ArrowDown') {
@@ -1385,10 +1429,20 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
           )}
         </AnimatePresence>
 
-        {/* Textarea */}
+        {live && display && display.items.length > 0 && (
+          <PatchDraftBar key={'changes-' + live.selected} conversation={live.selected} items={display.items} raw={expanded}
+            toggle={() => {
+              setExpandedFor(expanded ? undefined : live.selected);
+              textareaRef.current?.focus({ preventScroll: true });
+            }}
+            onRemove={item => {
+              live.composer.removePatch(item.original);
+              textareaRef.current?.focus({ preventScroll: true });
+            }} />
+        )}
         <ChatComposerInput
           inputRef={textareaRef}
-          value={draft}
+          value={compact?.text ?? draft}
           placeholder={placeholder}
           onFocus={() => {
             if (draft.trim()) onListeningChange(true);
@@ -1397,9 +1451,11 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
             onListeningChange(false);
           }}
           onChange={(e) => {
-            onDraftChange(e.target.value);
+            onDraftChange(compact ? compact.edit(e.target.value) : e.target.value);
             onListeningChange(e.target.value.trim().length > 0);
           }}
+          onCopy={copyLinks}
+          onCut={copyLinks}
           onPaste={event => {
             const files = Array.from(event.clipboardData.files);
             if (files.length && live) {

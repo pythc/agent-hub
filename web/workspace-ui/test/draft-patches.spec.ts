@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { draftDisplay, withoutReference } from '../src/live/draft-display.ts'
 import { reduceDrafts } from '../src/live/conversation-drafts.ts'
 import { checkedPatch, draftMatch, insertReference, moveMarks, pendingRevision, type DraftPatch, type PatchSource } from '../src/live/draft-patches.ts'
 import { patchReferencePath } from '../src/live/patch-history.ts'
@@ -184,4 +185,46 @@ it('shares a single check after restoring an unsent quote alongside a repeated l
   expect(kept.patches).toHaveLength(2)
   expect(kept.patches![0]!.patch).toBe(kept.patches![1]!.patch)
   expect(draftMatch(kept, patch.href, newer, currentRows)).toBeUndefined()
+})
+
+it('keeps original review links on the wire while shortening the editable text and full selections', () => {
+  const plain = draftDisplay(inserted.text)
+  expect(plain.text).toBe(inserted.text)
+  const visible = draftDisplay(inserted.text, inserted.patches)
+  expect(visible.text).toBe('Private draft\nReview 〔1〕 ')
+  expect(visible.copy(0, visible.text.length)).toBe(inserted.text)
+  const [m] = visible.items
+  expect(visible.copy(m.start, m.end)).toBe(quote.slice('Review '.length).trimEnd())
+  expect(visible.copy(m.start + 1, m.end)).toBeUndefined()
+  expect(visible.edit(visible.text)).toBe(inserted.text)
+  expect(visible.edit(visible.text+'请核实')).toBe(inserted.text+'请核实')
+  expect(visible.edit('🧑‍🏫'+visible.text)).toBe('🧑‍🏫'+inserted.text)
+  expect(visible.edit(visible.text.replace('〔1〕','原文'))).toBe('Private draft\nReview 原文 ')
+  expect(visible.edit('')).toBe('')
+  expect(visible.edit('〔1〕')).toBe('〔1〕')
+  expect(visible.edit(visible.text+'〔1〕')).toBe(inserted.text+'〔1〕')
+  expect(draftDisplay(inserted.text+'〔1〕', inserted.patches).items).toHaveLength(0)
+  expect(draftDisplay('〔1〕').items).toHaveLength(0)
+})
+
+it('preserves prose between duplicate quotes, keeps stable numbers and never trims a preexisting break', () => {
+  const twins = insertReference(inserted, quote, source)
+  const single = withoutReference(twins.text, twins.patches![0]!, twins.patches!)
+  expect(single.text).toBe(inserted.text)
+  expect(draftDisplay(single.text, single.patches).text).toBe('Private draft\nReview 〔2〕 ')
+  const together = insertReference({ ...inserted, text: inserted.text+'甲' }, quote, source)
+  const text = together.text+'乙'
+  const view = draftDisplay(text, together.patches)
+  expect(view.text).toBe('Private draft\nReview 〔1〕 甲\nReview 〔2〕 乙')
+  expect(view.edit(view.text.replace('甲','看看'))).toBe(text.replace('甲','看看'))
+  expect(view.edit('〔2〕 '+view.text)).toBe('〔2〕 '+text)
+  expect(view.edit(view.text.replace('〔1〕 甲\nReview 〔2〕','合并'))).toBe('Private draft\nReview 合并 乙')
+  const removed = withoutReference(text, together.patches![0]!, together.patches!).text
+  expect(removed).toBe('Private draft\n甲\n'+quote+'乙')
+  expect(draftDisplay(removed, moveMarks(together.patches, text, removed)).text).toBe('Private draft\n甲\nReview 〔2〕 乙')
+  for (const before of ['第一行','第一行\n','已有 〔1〕','']) {
+    const out = insertReference({text:before}, quote, source)
+    expect(withoutReference(out.text, out.patches![0]!, out.patches!).text).toBe(before)
+    expect(draftDisplay(out.text, out.patches).items[0]!.badge).toBe(before.includes('〔1〕') ? 2 : 1)
+  }
 })

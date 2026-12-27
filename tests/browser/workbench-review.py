@@ -2,7 +2,7 @@
 
 Set CHROME_PATH for a system browser. Captures are optional and must stay private.
 The full suite creates two branches, uploads and removes two draft attachments,
-and declines the pending fixture edit.
+declines the pending fixture edit, and sends a quote to the local mock.
 """
 import argparse
 import json
@@ -16,7 +16,7 @@ from playwright.sync_api import Page, expect, sync_playwright
 
 from workbench_activity import approval_outcomes, check_task_filters, evidence, insights, original, panel_choice, tasks, timeline
 from workbench_file_controls import file_controls
-from workbench_files import attachments, comparison, history, revisions
+from workbench_files import attachments, change_references, comparison, history, revisions
 from workbench_host import Workbench, button, local_host, open_pane, press
 
 
@@ -301,6 +301,7 @@ SUITES = {
     'smoke': smoke, 'records': records, 'keyboard': keyboard, 'revisions': revisions, 'attachments': attachments,
     'timeline': timeline, 'insights': insights, 'evidence': evidence, 'comparison': comparison, 'history': history,
     'panels': panel_choice, 'outcomes': approval_outcomes, 'files': file_controls, 'tasks': tasks, 'original': original, 'approval': approval,
+    'change-references': change_references,
 }
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('directory', type=Path, nargs='?', help='use an already running local workbench fixture')
