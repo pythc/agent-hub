@@ -1,9 +1,11 @@
-import { useOpenTasks } from '../live/review-navigation';
+import { useOpenTasks, useWorkSearch } from '../live/review-navigation';
 import { useUiText } from '../live/interfaceText';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotionConfig } from 'framer-motion';
 import {
   CalendarClock,
+  CornerDownLeft,
+  Files,
   FolderOpen,
   GitFork,
   Inbox,
@@ -74,6 +76,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 }) => {
   const t = useUiText();
   const openTasks = useOpenTasks();
+  const workSearch = useWorkSearch();
   const reduced = useReducedMotionConfig();
   const panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => { if (panel.current) panel.current.inert = !open; }, [open]);
@@ -120,6 +123,22 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   useLayoutEffect(() => {
     if (open && searchOpen) searchInput.current?.focus({ preventScroll: true });
   }, [open, searchOpen]);
+
+  useEffect(() => {
+    // Never intercept shortcuts intended for editors, an active review or a remote surface.
+    const find = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.shiftKey ||
+          event.ctrlKey === event.metaKey || event.key.toLowerCase() !== 'k') return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      const target = event.target;
+      if (target instanceof Element && target !== searchInput.current &&
+          target.closest('input, textarea, select, [contenteditable], [role="textbox"], #workspace-right-inspector')) return;
+      event.preventDefault();
+      workSearch(open && searchOpen ? searchQuery.trim() : '');
+    };
+    window.addEventListener('keydown', find);
+    return () => window.removeEventListener('keydown', find);
+  }, [open, searchOpen, searchQuery, workSearch]);
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -215,10 +234,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   id="workspace-assistant-search"
                   type="search"
                   disabled={!searchOpen}
-                  aria-label="搜索助理"
+                  aria-label={t('搜索助理')}
                   value={searchQuery}
                   onChange={event => setSearchQuery(event.target.value)}
                   onKeyDown={event => {
+                    if (event.nativeEvent.isComposing) return;
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      if (!event.repeat) workSearch(searchQuery.trim());
+                      return;
+                    }
                     if (event.key !== 'Escape') return;
                     event.preventDefault();
                     closeSearch();
@@ -243,6 +268,15 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 {searchOpen ? <X size={14} aria-hidden="true" /> : <Search size={14} aria-hidden="true" />}
               </button>
             </div>
+
+            {searchOpen && <motion.button className="sidebar-open-records" type="button" aria-keyshortcuts="Control+k Meta+k"
+              title={t('查找工作记录') + ' (Ctrl K / ⌘ K)'}
+              initial={reduced ? false : { opacity: 0, y: -3 }} animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: .16 }} onClick={() => workSearch(searchQuery.trim())}>
+              <Files size={14} aria-hidden />
+              {t('查文件、交付和异常')}
+              <CornerDownLeft size={13} aria-hidden />
+            </motion.button>}
 
             {/* Hero Chief Coordinator ("Roppo") + 新建助理 Pill */}
             <div

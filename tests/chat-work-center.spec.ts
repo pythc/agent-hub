@@ -65,10 +65,23 @@ it('limits the work center and deep-linked results to the current visible owner 
   expect(visible.conversations.map(item=>item.id)).toEqual([direct.id])
   expect(visible.items).toMatchObject([{kind:'run',id:run,title:'Reconcile this result',state:'uncertain'}])
   expect(JSON.stringify(visible)).not.toMatch(/private|hidden/)
+  const lookup = server.url + '/api/chat/work-search'
+  const search = (input:object) => fetch(lookup, { method:'POST', headers:{...headers,'Content-Type':'application/json'}, body: JSON.stringify(input) })
+  expect((await fetch(lookup,{method:'POST',body:'{}'})).status).toBe(401)
+  const results = await search({ view:'issues' })
+  expect(results.status).toBe(200)
+  expect(results.headers.get('cache-control')).toContain('no-store')
+  const records = await results.json()
+  expect(records).toMatchObject({ items:[{ kind:'run', conversationId:direct.id, runId:run, outcome:'uncertain' }] })
+  expect(JSON.stringify(records)).not.toMatch(/private|hidden|permission/)
+  expect(await (await search({ q:'private body' })).json()).toEqual({ items:[] })
+  expect((await search({ q:'x'.repeat(121) })).status).toBe(400)
+  expect((await search({ owner:'someone' })).status).toBe(400)
   const detail = (cid:string) => server.url+'/api/chat/conversations/'+cid+'/work-detail?kind=run&id='+run
   const outcome = (cid:string) => server.url+'/api/chat/conversations/'+cid+'/checkpoints/outcome'
   expect((await fetch(outcome(direct.id))).status).toBe(401)
   for(const other of others){
+    expect((await search({conversation:other.id})).status).toBe(404)
     expect((await get(url+'?conversation='+other.id)).status).toBe(404)
     expect((await get(detail(other.id))).status).toBe(404)
     expect((await get(outcome(other.id))).ok).toBe(false)

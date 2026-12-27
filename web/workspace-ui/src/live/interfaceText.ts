@@ -13,6 +13,14 @@ import { useInterfacePreferences } from './interfacePreferences';
 // Translate static interface labels only. Model IDs, server messages and user data remain verbatim.
 const english: Record<string, string> = {
   ...stationEnglish,
+  '查找工作记录': 'Search activity', '查文件、交付和异常': 'Find files, deliveries and issues',
+  '全部会话': 'All chats', '交付': 'Delivery', '文件、工具、错误': 'File, tool or issue', '搜索工作记录': 'Search activity',
+  '记录已更新，请重新查找。': 'Records changed. Please run the search again.',
+  '无法访问这些记录，请检查会话或权限。': 'Check access to the conversation and try again.',
+  '请将关键词缩短至 120 个字符以内。': 'Use up to 120 characters.',
+  '记录类型': 'Record type', '刷新记录': 'Refresh records', '已显示 {n} 条记录': 'Showing {n} records',
+  '清空关键词': 'Clear keyword', '正在查找…': 'Searching…', '会话已不可用': 'Conversation unavailable',
+  '已发附件': 'Sent attachment', '模型请求': 'Model request',
   ...approvalText,
   ...composerText,
   '运行对比': 'Compare runs',

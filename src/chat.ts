@@ -71,6 +71,7 @@ import {ChatError} from './chat-errors.ts'
 import {chatRunControl} from './chat-run-control.ts'
 import {messageText,normalizeExcerpt,isReaction,chatReactionSchema,type AgentReaction,type ChatQuote,type ChatQuoteView} from './chat-interactions.ts'
 import {comparisonPage,intakeProfile,type ComparisonQuery,type IntakeProfile} from './run-comparison.ts'
+import {workSearchPage,type WorkSearchQuery} from './chat-work-search.ts'
 import {approvalPeerReceipt,fullEditRequest,requestEntries,resultForRun,workCenterPage,workChecks,type WorkQuery} from './chat-work-center.ts'
 import {commitEvidenceForRun} from './chat-commit-evidence.ts'
 import {taskActivities,type ChatTask} from './chat-task-activity.ts'
@@ -3045,6 +3046,9 @@ export class ChatSessions {
   }
   comparisons(owner:string,input:ComparisonQuery){
     return comparisonPage(this.host,this.listedConversations(owner),input)
+  }
+  workSearch(owner:string,input:WorkSearchQuery){
+    return workSearchPage(this.host,this.listedConversations(owner),input)
   }
   workCenter(owner:string,input:WorkQuery,localDesktop=false){
     // Resolve routing at most once in this synchronous read. Keep conversation

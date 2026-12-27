@@ -21,6 +21,7 @@ export type TaskTarget = {
 export type EvidenceTarget = { conversationId: string; deliveryId: string };
 
 export type ReviewRoute =
+  | { kind: 'search'; query: string }
   | { kind: 'comparison'; target?: ComparisonTarget }
   | { kind: 'tasks'; target?: TaskTarget }
   | { kind: 'calls'; target: CallTarget }
@@ -32,6 +33,11 @@ export const ReviewPage = createContext<{
   active: boolean;
   registerBack?: (back: () => void) => () => void;
 }>({ active: false });
+
+export function useWorkSearch() {
+  const open = useContext(ReviewNavigation);
+  return useCallback((query = '') => open({ kind: 'search', query }), [open]);
+}
 
 export function useOpenComparison() {
   const open = useContext(ReviewNavigation);

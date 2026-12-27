@@ -1,6 +1,7 @@
 import {maxTrail,trailLimit} from './chat-commit-trail.ts'
 import {comparisonQuery} from './run-comparison.ts'
 import {workQuery} from './chat-work-center.ts'
+import {workSearchQuery} from './chat-work-search.ts'
 import {flowHttp,FlowCompileError} from './flow-triggers.ts'
 import {siteIcon} from './chat-site-icons.ts'
 import {checkpointWorkspace,snapshotRoute,snapshotRequest} from './checkpoint-workspaces.ts'
@@ -1015,6 +1016,12 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
       if(path==='/api/chat/run-comparisons'&&req.method==='GET'){
         res.setHeader('cache-control','private, no-store')
         send(res,200,runtime.chat.comparisons(owner,comparisonQuery.parse(Object.fromEntries(query))));return
+      }
+      // Keep operator search terms out of URLs and access logs.
+      if(path==='/api/chat/work-search'&&req.method==='POST'){
+        res.setHeader('cache-control','private, no-store')
+        const input=workSearchQuery.parse(await operatorBody(req,1))
+        send(res,200,runtime.chat.workSearch(owner,input));return
       }
       if(path==='/api/chat/work-center'&&req.method==='GET'){
         res.setHeader('cache-control','private, no-store')

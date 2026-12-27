@@ -7,6 +7,7 @@ import type { ReceiptTarget } from '../live/station';
 import { MessageNavigation, type ReviewRoute } from '../live/review-navigation';
 import { WorkspaceReview } from './WorkspaceReview';
 
+const WorkSearch = lazy(() => import('./WorkSearch').then(m => ({ default: m.WorkSearch })));
 const RunComparison = lazy(() => import('./RunComparison').then(m => ({ default: m.RunComparison })));
 const CallViewer = lazy(() => import('./CallViewer').then(m => ({ default: m.CallViewer })));
 const TaskCenter = lazy(() => import('./TaskCenter').then(m => ({ default: m.TaskCenter })));
@@ -105,6 +106,7 @@ export function ReviewLinks({ children, center, select, openStation, openReceipt
       },
     };
     switch (route.kind) {
+      case 'search': return <WorkSearch query={route.query} {...links} />;
       case 'comparison': return <RunComparison target={route.target} />;
       case 'tasks': return <TaskCenter target={route.target} {...links}
         onOpenReceipt={target => { close(); openReceipt(target); }}

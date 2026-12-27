@@ -1,8 +1,8 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { motion, useReducedMotionConfig } from 'framer-motion';
-import { ChartNoAxesCombined, ChevronLeft, ClipboardList, FileClock, ListTree, X } from 'lucide-react';
+import { ChartNoAxesCombined, ChevronLeft, ClipboardList, FileClock, ListTree, Search, X } from 'lucide-react';
 import { useUiText } from '../live/interfaceText';
-import { useOpenComparison, ReviewNavigation, ReviewPage, type ReviewRoute } from '../live/review-navigation';
+import { useOpenComparison, useWorkSearch, ReviewNavigation, ReviewPage, type ReviewRoute } from '../live/review-navigation';
 import { AsyncPanel } from './AsyncPanel';
 import { useModalFocus } from './WorkPanel';
 import { RoppoButton, ROPPO_SPRING_GLIDE } from './ui/RoppoPrimitives';
@@ -12,6 +12,7 @@ import './workspace-review.css';
 type Entry = { id: number; route: ReviewRoute; opener?: HTMLElement };
 type Render = (route: ReviewRoute, close: () => void) => ReactNode;
 const pages = {
+  search: { icon: Search, title: '查找工作记录' },
   comparison: { icon: ChartNoAxesCombined, title: '运行对比' },
   tasks: { icon: ClipboardList, title: '任务中心' },
   calls: { icon: ListTree, title: '执行详情' },
@@ -46,6 +47,7 @@ function ReviewWindow({ trail, close, pop, renderPage }: {
   const t = useUiText();
   const dialog = useModalFocus();
   const compare = useOpenComparison();
+  const search = useWorkSearch();
   const titleId = useId();
   const reduced = useReducedMotionConfig();
   const current = trail[trail.length - 1];
@@ -115,6 +117,8 @@ function ReviewWindow({ trail, close, pop, renderPage }: {
             <h2 ref={heading} id={titleId} tabIndex={-1}>{t(title)}</h2>
           </div>
           <div className="work-tools">
+            {current.route.kind === 'tasks' && <RoppoButton size="icon" variant="ghost"
+              title={t('查找工作记录')} icon={<Search size={16} />} onClick={() => search()} />}
             {current.route.kind === 'tasks' && <button type="button" className="review-compare"
               title={t('运行对比')} onClick={() => compare()}>
               <ChartNoAxesCombined size={16} aria-hidden /><span>{t('运行对比')}</span>
