@@ -51,6 +51,20 @@ def missing_panel(app):
         print('Unavailable inspector isolated', flush=True)
 
 
+def missing_settings(app):
+    with app.workspace(allowed_console_error='Failed to fetch dynamically imported module: ' + app.base +
+                       '/workspace-ui/assets/SettingsDialog-') as page:
+        composer = page.locator('textarea.chat-composer-input')
+        composer.fill('不应被丢弃的草稿')
+        page.route('**/assets/SettingsDialog-*.js', lambda route:
+                   route.fulfill(status=503, headers={'x-workbench-test': '1'}, body='unavailable'))
+        page.locator('button[title="通用设置"]').click()
+        expect(page.get_by_role('status').filter(has_text='刷新页面')).to_be_visible()
+        expect(composer).to_have_value('不应被丢弃的草稿')
+        expect(open_pane(page, '文件改动')).to_contain_text('REVISION-B')
+        print('Unavailable settings preserve draft', flush=True)
+
+
 def typesetting(app, width, blocked=False):
     with app.workspace(width=width, lang='en' if width == 320 else 'zh') as page:
         messages = page.locator('.conversation-stage__messages')
@@ -131,6 +145,7 @@ with local_host(None) as fixture, sync_playwright() as pw:
         inspector(app, 1470)
         inspector(app, 390)
         missing_panel(app)
+        missing_settings(app)
         typesetting(app, 1470)
         typesetting(app, 320)
         typesetting(app, 390, blocked=True)

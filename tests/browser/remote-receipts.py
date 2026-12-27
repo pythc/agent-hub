@@ -121,7 +121,35 @@ def verify_code(operator, received, code):
     assert panel.locator('.station-receipt-switch button, .station-copy-id, .station-proof-open').evaluate_all(
         'buttons => buttons.every(e => e.getBoundingClientRect().height >= 40)')
     station.capture(page, 'receipt-removed')
-    button(panel, 'Check offline').tap()
+    page.keyboard.press('Escape')
+    expect(page.locator('dialog[open].settings-dialog')).to_have_count(0)
+
+    # Jump from the original approval after removal, without opening an
+    # unrelated device, issuing a remote request or auto-reading a clipboard.
+    tasks = page.locator('.sidebar-search__tasks')
+    if not tasks.is_visible():
+        page.locator('button.sidebar-edge-toggle[data-side="left"]').tap()
+    tasks.tap()
+    center = page.locator('dialog[open] .task-center')
+    button(center, 'Approvals').tap()
+    with page.expect_response('**/work-detail?kind=decision*') as response:
+        center.locator('button.task-row[data-kind=decision]').filter(has_text='Unconfirmed').tap()
+    assert response.value.json()['localReceipts'] is True
+    via_proxy = page.request.get(response.value.url, headers={'X-Forwarded-For': '127.0.0.1'})
+    assert via_proxy.ok and via_proxy.json()['localReceipts'] is False
+    expect(center.locator('.task-peer-id code')).to_have_text(received['operationId'])
+    station.capture(page, 'receipt-approval-unconfirmed')
+    with page.expect_request(lambda r: r.method == 'POST' and r.url.endswith(station.API)
+                             and r.post_data_json.get('action') == 'receipt_history') as lookup:
+        button(center, 'Check offline').tap()
+    assert lookup.value.post_data_json == dict(action='receipt_history', direction='sent',
+                                               id=received['id'], operationId=received['operationId'])
+    expect(page.locator('dialog[open]')).to_have_count(1)
+    expect(center).to_have_count(0)
+    expect(panel.locator('.station-operation code')).to_have_text(received['operationId'])
+    expect(panel.locator('.station-archive-query')).to_have_count(0)
+    expect(page.locator('.settings-nav button[aria-current=page]')).to_be_in_viewport(ratio=.9)
+    assert not operator.calls.count('import_receipt') and page.evaluate('window.readAttempts') == 0
     field = panel.get_by_role('textbox', name='Receipt code')
     expect(field).to_be_focused()
     station.capture(page, 'receipt-import')
@@ -165,6 +193,7 @@ def verify_code(operator, received, code):
     expect(center.locator('.task-peer-id code')).to_have_text(received['operationId'])
     expect(center.locator('.task-facts dd')).to_have_text(['Approved', 'Received by peer'])
     expect(button(center, 'Check receipt')).to_have_count(0)
+    expect(button(center, 'Check offline')).to_have_count(0)
     station.capture(page, 'receipt-approval')
 
 

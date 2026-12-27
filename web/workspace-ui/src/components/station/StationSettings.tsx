@@ -3,7 +3,7 @@ import { ArrowRight, ChevronRight, History, Laptop, MonitorSmartphone, RefreshCw
 import { DeviceSettings, type DeviceEditorHeader } from '../../../../shared/device-settings';
 import { useInterfacePreferences } from '../../live/interfacePreferences';
 import { useUiText } from '../../live/interfaceText';
-import { peerChatName, peerMarker, peerState, peerStates, type PeerDevice, type PeerGrant, type PeerInventory, type PeerReceipt, type StationDrafts } from '../../live/station';
+import { peerChatName, peerMarker, peerState, peerStates, type PeerDevice, type PeerGrant, type PeerInventory, type ReceiptTarget, type StationDrafts } from '../../live/station';
 import { actOnPeer, readPeers, usePeerAction, usePeerRead, usePeerTime } from '../../live/useStation';
 import { ReceiptHistory } from './ReceiptHistory';
 import { OfflineReceipts } from './OfflineReceipts';
@@ -11,7 +11,6 @@ import { deviceReceipts, needsCheck, validOperationId } from '../../live/station
 import { ConnectStation, GrantConversation } from './PairForms';
 import { CopyInvitation, DevicesGlyph, PeerProblem, PermissionSummary, useStationDate, Verification } from './StationParts';
 
-type ReceiptTarget = Pick<PeerReceipt, 'id' | 'operationId'>;
 type Page = { kind: 'home' | 'invite' | 'connect' }
   | { kind: 'receipts'; target?: ReceiptTarget }
   | { kind: 'grant'; id: string; invitation?: string }

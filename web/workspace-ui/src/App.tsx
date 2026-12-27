@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { roppoVariantFor, type MascotVariant } from './components/BlobMascot';
 import { AsyncPanel } from './components/AsyncPanel';
@@ -29,7 +29,7 @@ import { WorkspaceData } from './live/WorkspaceData';
 import type { CheckpointTarget } from './live/contracts';
 import type { ForkFromCheckpoint } from './live/checkpoint-history';
 import { DiffNavigationProvider } from './live/diff-navigation';
-import type { StationDrafts, StationTarget } from './live/station';
+import type { ReceiptTarget, StationDrafts, StationTarget } from './live/station';
 
 const RemoteStation = lazy(async () => ({
   default: (await import('./components/station/RemoteStation')).RemoteStation,
@@ -92,7 +92,9 @@ export const App: React.FC = () => {
   const [settingsTab, setSettingsTab] = useState<'general' | 'models' | 'connectors' | 'devices'>('general');
   const stationDrafts = useRef<StationDrafts>(new Map());
   const [stationTarget, setStationTarget] = useState<StationTarget>({});
-  const openSettings = (tab: typeof settingsTab) => {
+  const [settingsReceipt, setSettingsReceipt] = useState<ReceiptTarget>();
+  const openSettings = (tab: typeof settingsTab, receipt?: ReceiptTarget) => {
+    setSettingsReceipt(receipt);
     setSettingsTab(tab);
     setSettingsState('open');
   };
@@ -101,6 +103,7 @@ export const App: React.FC = () => {
     const toggleSettings = (event: KeyboardEvent) => {
       if (event.key !== ',' || !event[sendModifier.eventKey] || event.altKey || event.shiftKey || event.repeat || event.defaultPrevented) return;
       event.preventDefault();
+      setSettingsReceipt(undefined);
       setSettingsTab('general');
       setSettingsState(state => state === 'open' ? 'closed' : 'open');
     };
@@ -390,10 +393,12 @@ export const App: React.FC = () => {
           position: 'relative',
         }}
       >
-        <ReviewLinks center={center} select={selectBot} openStation={separateRoom ? undefined : (peer, conversation) => {
-          setStationTarget({ peer, conversation });
-          openInspectorTab('station');
-        }}>
+        <ReviewLinks center={center} select={selectBot}
+          openReceipt={target => openSettings('devices', target)}
+          openStation={separateRoom ? undefined : (peer, conversation) => {
+            setStationTarget({ peer, conversation });
+            openInspectorTab('station');
+          }}>
         <input
           ref={teamInput}
           type="file"
@@ -568,8 +573,9 @@ export const App: React.FC = () => {
         />}
 
         {settingsState !== 'idle' && (
-          <Suspense fallback={null}>
-            <SettingsDialog initialTab={settingsTab} stationDrafts={stationDrafts.current} onOpenStation={separateRoom ? undefined : id => {
+          <AsyncPanel onUnavailable={message => { setSettingsState('idle'); showToast(message); }}>
+            <SettingsDialog key={settingsReceipt && settingsReceipt.id + '/' + settingsReceipt.operationId}
+              initialTab={settingsTab} initialReceipt={settingsReceipt} stationDrafts={stationDrafts.current} onOpenStation={separateRoom ? undefined : id => {
               setSettingsState('closed');
               setStationTarget({ peer: id });
               openInspectorTab('station');
@@ -581,7 +587,7 @@ export const App: React.FC = () => {
               autoExpandDiff={autoExpandDiff} onChangeAutoExpandDiff={changeAutoExpandDiff}
               workflowDestination={separateRoom ? activeBot.name : undefined}
               onProfileChange={setUpdatedProfileName} onClearDrafts={clearWorkspaceDraft} />
-          </Suspense>
+          </AsyncPanel>
         )}
 
         {/* Workspace Feature Modals */}
@@ -655,7 +661,7 @@ export const App: React.FC = () => {
         <AnimatePresence>
           {toast && (
             <motion.div
-              key="global-toast"
+              key="global-toast" role="status"
               initial={{ opacity: 0, y: 14, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.96 }}

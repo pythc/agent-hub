@@ -7,6 +7,7 @@ export type {
   PeerRunState, PeerScopes, PeerSnapshot, PeerTranscript,
 } from '../../../../src/roppo-peers/contract.ts';
 
+export type ReceiptTarget = Pick<PeerReceipt, 'id' | 'operationId'>;
 export type StationTarget = { peer?: string; conversation?: string };
 export type InFlight = Pick<PeerReceipt, 'operationId' | 'action' | 'runId'> & { ownText?: boolean; at?: number };
 export type RemoteDraft = { text: string; pending?: InFlight; checked?: string | ReadonlySet<string> };

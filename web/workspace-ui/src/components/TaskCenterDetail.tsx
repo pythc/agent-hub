@@ -7,12 +7,14 @@ import { useOpenTasks, useReviewActive } from '../live/review-navigation';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { kindLabels, workError, workKey, workLabel, workTime } from '../live/task-center';
 import { fetchTask, taskDescriptor, type ActionProps, type TaskCommand, type TaskData } from '../live/task-details';
+import type { ReceiptTarget } from '../live/station';
 import type { WorkEntry } from '../../../shared/task-center';
 import { TaskCenterRequest } from './TaskCenterRequest';
 import { RunResult, TaskResult } from './TaskCenterResult';
 import { RoppoButton } from './ui/RoppoPrimitives';
 
 export type TaskLinks = {
+  onOpenReceipt(target: ReceiptTarget): void;
   onOpenStation?(peer: string, conversation: string): void;
   onSelectConversation(id: string, messageId?: string): void;
   onOpenChanges(target: { conversationId: string; runId?: string; patchId?: string }): void;
@@ -188,7 +190,7 @@ export function TaskCenterDetail({ entry, revision, source, onComplete, onRefres
       {(data.kind === 'goal' || data.kind === 'schedule') && <Schedule {...actionProps} data={data} />}
       {(data.kind === 'request' || data.kind === 'decision') && <TaskCenterRequest
         key={data.item.kind === 'question' ? data.item.question.version : entry.id} {...actionProps} item={data.item}
-        refresh={refresh} onOpenStation={links.onOpenStation} />}
+        refresh={refresh} onOpenReceipt={links.onOpenReceipt} onOpenStation={links.onOpenStation} />}
       {data.kind === 'run' && <RunResult {...actionProps} {...links} item={data.item} revision={revision} />}
       {data.kind === 'task' && <TaskResult {...actionProps} {...links} item={data.item} />}
     </>}

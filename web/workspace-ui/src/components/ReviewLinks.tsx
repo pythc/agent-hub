@@ -3,6 +3,7 @@ import { useReducedMotionConfig } from 'framer-motion';
 import { useOpenDiff } from '../live/diff-navigation';
 import { useUiText } from '../live/interfaceText';
 import { useWorkspaceData } from '../live/WorkspaceData';
+import type { ReceiptTarget } from '../live/station';
 import type { ReviewRoute } from '../live/review-navigation';
 import { WorkspaceReview } from './WorkspaceReview';
 
@@ -33,8 +34,9 @@ function reveal(node: HTMLElement, reduced: boolean) {
   ], { duration: 1650, easing: 'ease-out' });
 }
 
-export function ReviewLinks({ children, center, select, openStation }: {
+export function ReviewLinks({ children, center, select, openStation, openReceipt }: {
   children: ReactNode; center: RefObject<HTMLElement>; select: (id: string) => void;
+  openReceipt: (target: ReceiptTarget) => void;
   openStation?: (peer: string, conversation: string) => void;
 }) {
   const { current, selected, bots, report, locateMessage } = useWorkspaceData()!;
@@ -101,6 +103,7 @@ export function ReviewLinks({ children, center, select, openStation }: {
     switch (route.kind) {
       case 'comparison': return <RunComparison target={route.target} />;
       case 'tasks': return <TaskCenter target={route.target} {...links}
+        onOpenReceipt={target => { close(); openReceipt(target); }}
         onOpenStation={openStation && ((peer, conversation) => { close(); openStation(peer, conversation); })} />;
       case 'calls': return <CallViewer target={route.target} {...links} />;
       case 'evidence': return <EvidenceViewer target={route.target} {...links} />;

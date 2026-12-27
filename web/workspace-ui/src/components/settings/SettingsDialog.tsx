@@ -11,7 +11,7 @@ import { AccountSettings, GeneralSettings, type GeneralPreferences } from './Gen
 import { ConnectorSettings } from './ConnectorSettings';
 import type { DeviceEditorHeader } from '../../../../shared/device-settings';
 import { StationSettings } from '../station/StationSettings';
-import type { StationDrafts } from '../../live/station';
+import type { ReceiptTarget, StationDrafts } from '../../live/station';
 import { useInterfacePreferences } from '../../live/interfacePreferences';
 import { McpSettings } from './McpSettings';
 import { ModelSettings } from './ModelSettings';
@@ -46,6 +46,7 @@ interface SettingsProps extends GeneralPreferences {
   onOpenContext?: () => void;
   onOpenStation?: (id: string) => void;
   stationDrafts?: StationDrafts;
+  initialReceipt?: ReceiptTarget;
   onClose: () => void;
   onProfileChange: (displayName: string) => void;
   onClearDrafts: () => void;
@@ -63,12 +64,13 @@ export function SettingsDialog({ open, ...props }: SettingsProps & { open: boole
   );
 }
 
-function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileChange, onClearDrafts, onOpenContext, onOpenStation, stationDrafts, workflowDestination, onOpenWorkflow, onBuildWorkflow, ...preferences }: SettingsProps & {
+function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileChange, onClearDrafts, onOpenContext, onOpenStation, stationDrafts, initialReceipt, workflowDestination, onOpenWorkflow, onBuildWorkflow, ...preferences }: SettingsProps & {
   open: boolean; onExitComplete: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const scrollArea = useRef<HTMLDivElement>(null);
+  const activeTab = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const id = useId();
   const reduced = useReducedMotion();
@@ -97,7 +99,10 @@ function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileCh
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
   }, []);
-  useLayoutEffect(() => { if (scrollArea.current) scrollArea.current.scrollTop = 0; }, [current?.id]);
+  useLayoutEffect(() => {
+    if (scrollArea.current) scrollArea.current.scrollTop = 0;
+    activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  }, [current?.id, language]);
 
   const name = account.value?.user?.displayName ?? workspace?.user ?? 'Roppo';
   const panels: Record<SettingsTab, ReactNode> = {
@@ -107,7 +112,7 @@ function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileCh
     git: <GitSettings />,
     memory: <MemorySettings />,
     connectors: <ConnectorSettings openMcp={add => { setAddSearch(add); setQuery(''); select('mcp'); }} />,
-    devices: <StationSettings active={open} drafts={stationDrafts} onEditorHeader={setDeviceEditor} onOpen={onOpenStation} onSafety={() => select('safety')} />,
+    devices: <StationSettings active={open} initialReceipt={initialReceipt} drafts={stationDrafts} onEditorHeader={setDeviceEditor} onOpen={onOpenStation} onSafety={() => select('safety')} />,
     mcp: <McpSettings addSearch={addSearch} />,
     workflows: <WorkflowSettings onOpen={id => { onClose(); onOpenWorkflow(id); }}
       onBuild={async prompt => { await onBuildWorkflow(prompt); onClose(); }} />,
@@ -148,7 +153,7 @@ function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileCh
             <LayoutGroup id={id}>
               <nav className="settings-nav clean-scroll" aria-label="设置分组">
                 {visible.map(({ id: tab, title, Icon }) => (
-                  <button key={tab} type="button" aria-current={current?.id === tab ? 'page' : undefined}
+                  <button key={tab} type="button" ref={current?.id === tab ? activeTab : undefined} aria-current={current?.id === tab ? 'page' : undefined}
                     onClick={() => { setAddSearch(false); select(tab); }}>
                     {current?.id === tab && <motion.span className="settings-nav-selection" layoutId="active"
                       transition={noMotion ? { duration: 0 } : ROPPO_SPRING_GLIDE} aria-hidden="true" />}

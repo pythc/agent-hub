@@ -32,8 +32,8 @@ function moveInList(event: KeyboardEvent<HTMLDivElement>) {
   if (target) { event.preventDefault(); target.focus(); }
 }
 
-export function TaskCenter({ target, onSelectConversation, onOpenChanges, onOpenStation }: TaskLinks & {
-  target?: TaskTarget; onClose(): void;
+export function TaskCenter({ target, ...links }: TaskLinks & {
+  target?: TaskTarget;
 }) {
   const t = useUiText();
   const { language } = useInterfacePreferences();
@@ -194,7 +194,7 @@ export function TaskCenter({ target, onSelectConversation, onOpenChanges, onOpen
       <div className="task-content" hidden={narrow && !focused} tabIndex={-1} ref={detailRef}>
         {selected ? <TaskCenterDetail key={workKey(selected)} entry={selected}
           source={names.get(selected.conversationId)} revision={list.revision}
-          onSelectConversation={onSelectConversation} onOpenChanges={onOpenChanges} onOpenStation={onOpenStation}
+          {...links}
           onRefresh={reload} onComplete={message => {
             setNotice(message); list.refresh();
             if (selected.kind === 'request') { headingBack.current = true; setPicked(undefined); }

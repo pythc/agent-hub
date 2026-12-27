@@ -54,6 +54,11 @@ function Search({ scope, ...props }: Filtered) {
     setInvalid(false);
     input.current?.focus();
   };
+  // An explicit approval link is pinned to its own outgoing operation.
+  // Loading this local record never checks the network or reads the clipboard.
+  if (scope.id && scope.operationId && scope.direction === 'sent') return <div className="station-records station-enter">
+    <RecordList {...props} first={first} scope={scope} openImport />
+  </div>;
   return <div className="station-records station-enter">
     <p>{t(scope.direction === 'sent'
       ? '可用接收设备提供的回执码核对结果，无需重新连接。'
@@ -96,7 +101,8 @@ function Search({ scope, ...props }: Filtered) {
   </div>;
 }
 
-function RecordList({ view, scope, drafts, disabled, reload, chats, first }: Filtered & {
+function RecordList({ view, scope, drafts, disabled, reload, chats, first, openImport }: Filtered & {
+  openImport?: boolean;
   first: ReturnType<typeof usePeerRead<PeerReceiptPage>>;
 }) {
   const t = useUiText();
@@ -108,6 +114,7 @@ function RecordList({ view, scope, drafts, disabled, reload, chats, first }: Fil
   const [older, setOlder] = useState<PeerReceiptPage>();
   const [pageIssue, setPageIssue] = useState<string>();
   const [selected, setSelected] = useState<string>();
+  const openOnce = useRef(openImport);
   const [confirmed, setConfirmed] = useState<PeerReceipt[]>([]);
   const [latest, setLatest] = useState<string>();
   const dismiss = useCallback(() => setSelected(undefined), []);
@@ -131,7 +138,20 @@ function RecordList({ view, scope, drafts, disabled, reload, chats, first }: Fil
     setOlder(undefined);
     setPageIssue(undefined);
   }, [first.value, cancel]);
-  useLayoutEffect(() => { if (locked) dismiss(); }, [locked, dismiss]);
+  useLayoutEffect(() => {
+    if (locked) { dismiss(); return; }
+    if (!openOnce.current) return;
+    openOnce.current = false;
+    const match = initial?.receipts[0];
+    if (match?.state === 'unknown' && match.id === scope.id && match.operationId === scope.operationId)
+      setSelected(receiptKey(match));
+  }, [initial, locked, dismiss, scope.id, scope.operationId]);
+  useLayoutEffect(() => {
+    if (!openImport || !selected) return;
+    const element = document.activeElement;
+    if (element === document.body || element?.matches('.settings-rail-title h2, .station-settings'))
+      result.current?.querySelector<HTMLTextAreaElement>('.station-proof textarea')?.focus();
+  }, [openImport, selected]);
   useLayoutEffect(() => {
     if (scope.operationId && initial) result.current?.firstElementChild?.scrollIntoView({ block: 'nearest' });
   }, [initial, scope.operationId]);

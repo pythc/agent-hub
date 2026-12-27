@@ -1025,7 +1025,10 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         res.setHeader('cache-control','private, no-store')
         const input=z.object({kind:z.enum(['run','request','schedule','task','decision','goal']),id:z.string().min(1).max(1000)})
           .strict().parse(Object.fromEntries(query))
-        send(res,200,runtime.chat.workDetail(chatId,owner,input.kind,input.id));return
+        const detail=runtime.chat.workDetail(chatId,owner,input.kind,input.id)
+        // Display-only capability. Every receipt request still rechecks the local operator.
+        const localReceipts=!!(localDesktop&&browserOperator&&!req.headers.authorization&&account.status(req).user?.id===owner)
+        send(res,200,'peer' in detail && detail.peer ? {...detail,localReceipts} : detail);return
       }
       if(path==='/api/chat/workspace-bootstrap'&&req.method==='GET'){
         res.setHeader('cache-control','private, no-store')
