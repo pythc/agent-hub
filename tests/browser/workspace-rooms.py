@@ -98,6 +98,10 @@ def check(page, f):
     with page.expect_response('**/decisions'):
         page.keyboard.press('a')
     assert choices == ['按计划执行']
+    # The synthetic decision conflict should be announced, then clear
+    # without covering the next room's recipient and privacy controls.
+    conflict = page.get_by_role('status').filter(has_text='操作未完成，请稍后重试。')
+    expect(conflict).to_be_visible()
 
     room()
     field.fill('研究群的草稿')
@@ -118,6 +122,7 @@ def check(page, f):
     expect(chips).to_contain_text('draft.md')
     expect(private).to_have_attribute('aria-pressed', 'true')
     expect(send).to_be_enabled()
+    expect(conflict).not_to_be_visible()
     screen('room-draft')
     button(page, '回复 小李').last.click()
     room('交付群')
