@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { backupState, restoreState, verifyBackup } from '../src/backup.ts'
 import { claim, fixture, pair as connect, path as route, type Host } from './fixtures/roppo-peer.ts'
 
 const epoch = 'roppo-peer-epoch'
@@ -67,6 +68,7 @@ it('preserves a verified operation result across a live controller key change wi
 
 it.each([false, true])('signs a lost refusal only with the original responder, even offline (pre-pair restore = %s)', async restored => {
   const a = await fixture(), b = await fixture(), conversation = b.create()
+  const previous = restored ? await backupState(b.config, join(b.root, 'pre-pair')) : undefined
   const id = await pair(a, b, conversation), operationId = randomUUID()
   const operation = { id, operationId }
   b.runtime.chat.setApprovalMode(b.owner, 'full')
@@ -75,12 +77,15 @@ it.each([false, true])('signs a lost refusal only with the original responder, e
   intercept.mockRestore()
   expect((await b.inventory()).received[0]).toMatchObject({ ...operation, state: 'rejected' })
   await a.command({ action: 'forget', id })
-  if (restored) {
-    // Match a database restored to before the first pairing with the refusal preserved.
-    b.runtime.store.db.prepare("DELETE FROM records WHERE kind='settings' AND id=?").run(epoch)
-    b.runtime.store.db.prepare("DELETE FROM records WHERE kind='roppo-peer-grant'").run()
-  }
-  await b.restart(b.remove)
+  await b.restart(async () => {
+    b.remove()
+    if (previous) {
+      const rolled = await restoreState(b.config, previous.directory)
+      expect(rolled.retainedRemoteRefusals).toBe(1)
+      expect(verifyBackup(rolled.previous).schema).toBe(previous.schema)
+      expect(existsSync(b.file)).toBe(false)
+    }
+  })
   a.runtime.config.work.network = b.runtime.config.work.network = false
   const input = { action: 'export_receipt', ...operation }
   expect(await b.command(input, 409)).toEqual({ code: 'peer_unavailable' })
