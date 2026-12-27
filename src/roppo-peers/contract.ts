@@ -38,6 +38,11 @@ export const peerCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('decide'), id, accept: z.boolean(), verification }),
   z.strictObject({ action: z.literal('revoke'), id }),
   z.strictObject({ action: z.literal('forget'), id }),
+  // Local operator only. None of these actions belongs to peerOperation or to an agent.
+  z.strictObject({ action: z.literal('receipt_history'), direction: z.enum(['sent', 'received']),
+    id: id.optional(), operationId: id.optional(), before: z.number().int().positive().safe().optional() }),
+  z.strictObject({ action: z.literal('export_receipt'), id, operationId: id }),
+  z.strictObject({ action: z.literal('import_receipt'), id, operationId: id, proof: z.string().trim().min(1).max(4096) }),
   operations[0].extend({ id }), operations[1].extend({ id }), operations[2].extend({ id }),
   operations[3].extend({ id }), operations[4].extend({ id }),
 ])
@@ -112,7 +117,12 @@ export const peerReceipt = z.strictObject({
   state: z.enum(['accepted','stopped','unknown','rejected']), runId: runId.optional(), at, issue: peerIssue.optional(),
 })
 export type PeerReceipt = z.infer<typeof peerReceipt>
+export interface PeerReceiptPage {
+  receipts: PeerReceipt[]
+  next?: number
+}
 export interface PeerInventory {
+  offlineReceipts?: boolean
   network: boolean
   name: string
   upgradeOnSend?: boolean
