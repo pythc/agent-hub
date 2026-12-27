@@ -79,7 +79,7 @@ function history(host: Runtime, selected: DeliveryRow, before?: string) {
   return {history}
 }
 
-function inputs(host: Runtime, file: DeliveryRow, run: ChatRun, fromWorker: boolean) {
+function inputs(host: Runtime, file: DeliveryRow, run: Pick<ChatRun, 'id' | 'wordPreviews'>, fromWorker: boolean) {
   const result = new Map<string, DeliveryInput>()
   const upload = (id: string, kind: DeliveryInput['kind'], expected?: string) => {
     try {
@@ -209,7 +209,7 @@ export function deliveryEvidence(host: Runtime, chat: ChatConversation, id: stri
   return {
     version: selected,
     origin: {
-      messageId: message.id, runId: run.id, issuedAt: file.createdAt, ...(taskId && {taskId}),
+      messageId: message.id, runId: run.id, ...(run.schedule && {schedule:run.schedule}), issuedAt: file.createdAt, ...(taskId && {taskId}),
       mode: file.retained ? 'retained' : material.edited ? 'document' : file.ticketId ? 'worker' : 'assistant',
       ...(call && {call: {id: call.id, name: call.name}}),
       ...(message.handoff === 'files' && {handoffTo: message.recipient?.label}),

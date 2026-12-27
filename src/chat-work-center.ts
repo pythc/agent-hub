@@ -153,8 +153,12 @@ function approvalRows(host: Runtime, conversations: ChatConversation[], input: W
       if (!c || (cleaning && cleanup.blocked(record.kind, record.id, host.store.get(record.kind, record.id)))) continue
       if (record.kind === 'business-decision' &&
           !host.chat.businessDecisions(c.id, c.owner, { questionId: record.id })[0]?.answer) continue
+      const message = record.kind === 'chat-message' ? host.store.get<ChatMessage>('chat-message', record.id) : undefined
+      const source = message?.fileReview && host.chat.scheduleOccurrence(c.id, message.runId)
+      const title = record.label || record.tool
       items.push({ id: record.id, kind: 'decision', group: 'approvals', conversationId: c.id,
-        title: sidebarPreviewText(record.label || record.tool), at: record.createdAt, state: record.result,
+        ...(record.kind === 'chat-message' && { messageId: record.id }),
+        title: sidebarPreviewText(source ? title + ' · ' + source.schedule.name : title), at: record.createdAt, state: record.result,
         execution: record.kind === 'chat-permission' &&
           (record.state === 'uncertain' || (record.state === 'complete' &&
             currentToolName(record.tool) === 'workspace_shell' && unknownOperation(host, record.id))) ? 'uncertain' : undefined })
@@ -245,7 +249,8 @@ export function requestEntries(c: ChatConversation, cards: Notice[], harness: Vi
     } else if (item.kind === 'question') {
       add(item.id, 'question', item.question.question, item.question.runId, item.createdAt, item.messageId)
     } else if (item.kind === 'file') {
-      add(item.id, 'file', item.name, item.runId, item.createdAt, item.id)
+      const title = item.schedule ? item.name + ' · ' + item.schedule.name : item.name
+      add(item.id, 'file', title, item.runId, item.createdAt, item.id)
     } else {
       add(item.id, item.decision.defaultOption ? 'optional' : 'choice', item.decision.question, item.runId, item.createdAt, item.id)
     }
@@ -262,7 +267,10 @@ export function requestEntries(c: ChatConversation, cards: Notice[], harness: Vi
   return items
 }
 
-export function resultForRun(host: Runtime, c: ChatConversation, run: ChatRun, view: View,
+type ResultRun = Pick<ChatRun, 'id' | 'triggerId' | 'createdAt' | 'cancelled' | 'cancelRequested' | 'recovery'>
+type ScheduledView = { deliveries: View['deliveries']; schedule: NonNullable<WorkResult['schedule']>; state: string }
+
+export function resultForRun(host: Runtime, c: ChatConversation, run: ResultRun, view: View | ScheduledView,
   tasks: TaskActivity[], commits: WorkResult['commits']): WorkResult {
   const { store } = host
   const visible = (kind: string, id: string, body: unknown) => !host.memory.cleanup.blocked(kind, id, body)
@@ -289,6 +297,7 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ChatRun, v
       continue
     }
     if (m.status !== 'complete') continue
+    if ('schedule' in view && m.deliveries?.length) messageId = m.id
     for (const ref of m.deliveries ?? []) {
       const file = published.get(ref.id)
       if (file) documents.set(file.id, {id: file.id, name: file.name, size: file.size})
@@ -299,6 +308,7 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ChatRun, v
       paths.add(JSON.stringify([m.ticketId ?? m.speaker?.id ?? 'direct', patch.path]))
       edits.add(patch.id)
     }
+    if ('schedule' in view && !m.id.startsWith('reply:')) continue
     if (m.text.trim() && !m.recipient && !m.decision && !m.imageShare && m.speaker?.kind !== 'worker' && !m.handoff && !m.fileReview && !m.workerPatchReceipt) {
       const text = transcriptText(m.id, m.text)
       reply = {id: m.id, text: text.slice(0, 1800), truncated: text.length > 1800}
@@ -315,6 +325,11 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ChatRun, v
   const uncertain = unknownRuns(host, [c.id], [run.id]).has(run.id) ||
     !!store.db.prepare(`SELECT 1 FROM jobs WHERE kind IN ('router','direct')
       AND json_extract(payload,'$.triggerId')=? AND state='uncertain' LIMIT 1`).get(run.triggerId)
+  const summary = { runId: run.id, startedAt: run.createdAt, reply, uncertain,
+    tasks: tasks.map(({id,title,state}) => ({id,title,state})), documents: [...documents.values()],
+    changes: {edits: edits.size, files: paths.size}, workflows, commits }
+  if ('schedule' in view) return { ...summary, schedule: view.schedule, title: view.schedule.name,
+    state: uncertain ? 'uncertain' : view.state, messageId: reply?.id ?? messageId }
   const plan = view.publicPlans.find(p => p.todo && p.runId === run.id)
   const checklist = plan && visible('direct-todo', run.id, store.get('direct-todo', run.id))
     ? { live: plan.live, steps: plan.steps.map(({title,state}) => ({title,state})) } : undefined
@@ -328,10 +343,8 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ChatRun, v
           AND (json_extract(b.body,'$.state')='pending' OR EXISTS
             (SELECT 1 FROM jobs WHERE kind='router-batch' AND json_extract(payload,'$.batchId')=b.id AND state='pending'))
         LIMIT 1`).get(c.discussion,run.triggerId)) state = 'recorded'
-  return {runId: run.id, startedAt: run.createdAt, title, messageId, reply, uncertain, checklist, state,
-    pendingWork: view.run?.beforeWork, background: view.backgroundRuns.find(r => r.id === run.id)?.jobs,
-    tasks: tasks.map(({id,title,state}) => ({id,title,state})), documents: [...documents.values()],
-    changes: {edits: edits.size, files: paths.size}, workflows, commits}
+  return {...summary, title, messageId, checklist, state,
+    pendingWork: view.run?.beforeWork, background: view.backgroundRuns.find(r => r.id === run.id)?.jobs}
 }
 
 /** Historical verdicts only. Never read the evidence contents, re-run a

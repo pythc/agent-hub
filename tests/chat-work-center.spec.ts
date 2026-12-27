@@ -102,6 +102,13 @@ it('reads unanswered choices and private file reviews beyond the transcript wind
   expect(h.chat.workCenter(owner,{view:'approvals',result:'answered'}).items).toMatchObject([{id:messageId}])
   expect(h.chat.workCenter(owner,{view:'approvals',result:'denied'}).items).toMatchObject([{id:draft.messageId}])
   expect(h.chat.workDetail(c.id,owner,'decision',messageId)).toMatchObject({kind:'choice',decision:{answer:'List'}})
+  expect(h.chat.workDetail(c.id,owner,'decision',draft.messageId)).toMatchObject({kind:'file',published:false})
+  const revision=h.chat.deliverText(runId,{name:'draft.md',content:'Approved revision',requireApproval:true})
+  if(!('messageId' in revision))throw Error('Expected another draft')
+  h.chat.answerFileReview(c.id,owner,revision.messageId,'approved')
+  const file=h.chat.view(c.id,owner).deliveries.find(file=>file.name==='draft.md')!
+  expect(h.chat.workDetail(c.id,owner,'decision',revision.messageId))
+    .toMatchObject({kind:'file',published:true,runId,review:{fileId:file.id,state:'approved'}})
   expect(()=>h.chat.workDetail(direct.id,owner,'decision',messageId)).toThrow()
 })
 

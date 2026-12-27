@@ -2433,7 +2433,7 @@ it('asks the same Worker to repair missing files without publishing a partial de
   expect(h.store.db.prepare('SELECT count(*) AS n FROM chat_delivery_bytes').get()!.n).toBe(2)
 })
 
-it('edits a paused private schedule idempotently and keeps each delivery tied to its actual occurrence',()=>{
+it('edits a paused private schedule idempotently and keeps each delivery tied to its actual occurrence',async()=>{
   const {h}=fixture()
   h.scopes.command({action:'scope.put',operationId:'seed',expectedRevision:0,scope:{id:'local',tenantId:'local',name:'Local',managers:[JSON.stringify(['local','operator'])],sourceIds:['local'],workerIds:[],backendIds:['codex']}})
   const c=h.chat.create('owner'),other=h.chat.create('other')
@@ -2455,22 +2455,116 @@ it('edits a paused private schedule idempotently and keeps each delivery tied to
   const launch=(id:string,revision:number)=>h.proactive.command({action:'schedule.run',scopeId,id,expectedRevision:revision,operationId:randomUUID()},context) as {triggerId:string}
   const digest=launch('digest',3),second=launch('second',1)
   h.proactive.beforeTurn(digest.triggerId);h.proactive.beforeTurn(second.triggerId)
-  const review=h.chat.deliverText(digest.triggerId,{name:'notes.md',content:'reviewed bytes',requireApproval:true}) as {messageId:string}
+  const review=await h.activity.tool('chat_deliver_file',{triggerId:digest.triggerId},async()=>{
+    const draft=h.chat.deliverText(digest.triggerId,{name:'notes.md',content:'reviewed bytes',requireApproval:true})
+    if(!('messageId' in draft))throw Error('Expected a draft')
+    return {success:true,messageId:draft.messageId,callId:h.activity.currentToolId()!}
+  })
   expect(state().lastResult).toBeNull()
   h.chat.deliverText(second.triggerId,{name:'notes.md',content:'different bytes'})
   h.chat.reply('second-digest',second.triggerId,'Another task')
   h.chat.reply('initial',runId,'Schedule created')
   expect(state().lastResult).toBeNull()
+  const pending=()=>h.chat.workCenter('owner',{view:'attention'}).items.filter(item=>item.state==='file')
+  expect(pending()).toMatchObject([{kind:'request',id:review.messageId,runId:digest.triggerId}])
+  expect(JSON.stringify(pending())).not.toMatch(/reviewed bytes|Deliver a digest/)
+  expect(h.chat.view(c.id,'owner',undefined,undefined,undefined,undefined,undefined,true).pendingCards)
+    .toMatchObject([{kind:'file',id:review.messageId,runId:digest.triggerId}])
+  const detail=()=>h.chat.workDetail(c.id,'owner','request',review.messageId)
+  expect(()=>h.chat.workDetail(other.id,'other','request',review.messageId)).toThrow()
+  expect(()=>h.chat.workDetail(c.id,'other','request',review.messageId)).toThrow()
+  expect(detail()).toMatchObject({kind:'file',text:'reviewed bytes',runId:digest.triggerId,schedule:{id:'digest'}})
+  const linked=()=>h.chat.inspectCalls(c.id,'owner',{call:review.callId})
+  expect(linked).toThrow('Tool call unavailable')
+  expect(h.chat.workDetail(c.id,'owner','run',digest.triggerId)).toMatchObject({documents:[]})
+  const draft=h.store.get<{fileReview:{fileId:string}}>('chat-message',review.messageId)!.fileReview.fileId
+  expect(()=>h.chat.deliveryEvidence(c.id,'owner',draft)).toThrow()
+  expect(()=>h.chat.delivery(c.id,'owner',draft)).toThrow()
   h.chat.answerFileReview(c.id,'owner',review.messageId,'approved')
+  expect(pending()).toEqual([])
+  expect(detail).toThrow()
   expect(state().lastResult).toMatchObject({messageId:review.messageId,files:[{name:'notes.md',runId:digest.triggerId}]})
   h.chat.reply('first-digest',digest.triggerId,'Here is your digest.')
   const result=state().lastResult!
   expect(result).toMatchObject({messageId:'reply:first-digest',text:'Here is your digest.',files:[{name:'notes.md'}]})
+  const otherFile=h.chat.view(c.id,'owner').schedules.find(s=>s.id==='second')!.lastResult!.files[0]!
+  expect(h.chat.workCenter('owner',{view:'approvals'}).items).toMatchObject([{id:review.messageId,state:'approved'}])
+  const decision=()=>h.chat.workDetail(c.id,'owner','decision',review.messageId)
+  expect(decision()).toMatchObject({kind:'file',published:true,runId:digest.triggerId,
+    schedule:{id:'digest'},review:{state:'approved',fileId:draft}})
+  expect(h.chat.deliveryEvidence(c.id,'owner',draft)).toMatchObject({origin:{messageId:review.messageId,runId:digest.triggerId,
+    schedule:{id:'digest',name:'Digest'}},reviews:{approvedAt:expect.any(Number)}})
+  // The Router file tool is private. Do not substitute an unrelated tool from the creating turn.
+  expect(h.chat.deliveryEvidence(c.id,'owner',draft).origin.call).toBeUndefined()
+  expect(linked).toThrow('Tool call unavailable')
+  const turn=(id:string)=>h.chat.workDetail(c.id,'owner','run',id)
+  expect(turn(digest.triggerId)).toMatchObject({title:'Digest',runId:digest.triggerId,documents:[{id:draft}],
+    reply:{text:'Here is your digest.'}})
+  expect(turn(second.triggerId)).toMatchObject({runId:second.triggerId,schedule:{id:'second'},
+    documents:[{id:otherFile.id}],reply:{text:'Another task'}})
+  expect(turn(runId)).toMatchObject({documents:[]})
+  expect(()=>h.chat.workDetail(other.id,'other','run',digest.triggerId)).toThrow()
+  expect(h.chat.deliveryEvidence(c.id,'owner',otherFile.id).origin.runId).toBe(second.triggerId)
+  expect(()=>h.chat.deliveryEvidence(other.id,'other',draft)).toThrow()
   expect(Buffer.from(h.chat.delivery(c.id,'owner',result.files[0]!.id).bytes).toString()).toBe('reviewed bytes')
   expect(()=>h.chat.delivery(other.id,'other',result.files[0]!.id)).toThrow()
   launch('digest',3) // The previous run is still active; this occurrence skips.
   expect(state().lastRun?.state).toBe('skipped')
   expect(state().lastResult).toEqual(result)
+  const plan=()=>h.chat.workDetail(c.id,'owner','schedule','digest')
+  expect(plan()).toMatchObject({lastRun:{state:'skipped'},lastResult:{runId:digest.triggerId}})
+  h.store.put('router-cancelled',digest.triggerId,true)
+  expect(plan()).toMatchObject({lastResult:undefined})
+  expect(()=>turn(digest.triggerId)).toThrow()
+  expect(()=>h.chat.deliveryEvidence(c.id,'owner',draft)).toThrow()
+  expect(decision()).toMatchObject({published:false,review:{state:'approved'}})
+  expect(linked).toThrow('Tool call unavailable')
+  expect(h.chat.deliveryEvidence(c.id,'owner',otherFile.id).history.map(item=>item.id)).toEqual([otherFile.id])
+})
+
+it('restores separate pending scheduled revisions and rechecks both occurrence and anchor grants',async()=>{
+  const f=fixture(),{h}=f
+  h.scopes.command({action:'scope.put',operationId:'seed',expectedRevision:0,scope:{id:'local',tenantId:'local',name:'Local',
+    managers:[JSON.stringify(['local','operator'])],sourceIds:['local'],workerIds:[],backendIds:['codex']}})
+  const c=h.chat.create('owner'),{runId}=send(h,c.id)
+  const context=h.scopes.context(h.store.triggers.get(runId)!,'local:chat:'+c.id)!
+  const scopeId=context.route.scopeId
+  const launch=(id:string,notification='always')=>{
+    h.proactive.command({action:'schedule.put',scopeId,expectedRevision:0,operationId:randomUUID(),schedule:{
+      id,name:'Same name',prompt:'Create a report',triggerId:runId,mode:'standalone',notification,
+      timing:{kind:'daily',time:'12:00',timezone:'UTC',startAt:new Date(Date.now()+360000).toISOString()}}},context)
+    const run=h.proactive.command({action:'schedule.run',scopeId,id,expectedRevision:1,operationId:randomUUID()},context) as {triggerId:string}
+    h.proactive.beforeTurn(run.triggerId)
+    return run.triggerId
+  }
+  const one=launch('one'),two=launch('two'),silent=launch('silent','silent')
+  const stage=(trigger:string,content:string)=>{
+    const file=h.chat.deliverText(trigger,{name:'notes.md',content,requireApproval:true})
+    if(!('messageId' in file))throw Error('Expected a draft')
+    return file.messageId
+  }
+  const older=stage(one,'First draft'),sibling=stage(two,'Second schedule'),latest=stage(one,'Revised')
+  expect(()=>stage(silent,'Never publish')).toThrow()
+  await h.close()
+  hosts.splice(hosts.indexOf(h),1)
+  const restored=new Runtime(f.config,{model:f.model});hosts.push(restored)
+  const pending=()=>restored.chat.workCenter('owner',{view:'attention'}).items.filter(row=>row.state==='file')
+    .map(row=>row.id).sort()
+  const detail=(id:string)=>restored.chat.workDetail(c.id,'owner','request',id)
+  const approve=(id:string)=>restored.chat.answerFileReview(c.id,'owner',id,'approved')
+  expect(pending()).toEqual([sibling,latest].sort())
+  expect(detail(latest)).toMatchObject({text:'Revised',runId:one,schedule:{id:'one'}})
+  expect(detail(sibling)).toMatchObject({text:'Second schedule',runId:two,schedule:{id:'two'}})
+  expect(()=>approve(older)).toThrow()
+  expect(restored.chat.workDetail(c.id,'owner','decision',older)).toMatchObject({published:false,review:{state:'superseded'}})
+  restored.store.put('router-cancelled',one,true)
+  expect(pending()).toEqual([sibling])
+  expect(()=>detail(latest)).toThrow()
+  expect(()=>approve(latest)).toThrow()
+  restored.store.put('router-cancelled',runId,true)
+  expect(pending()).toEqual([])
+  expect(()=>approve(sibling)).toThrow()
+  expect(restored.chat.view(c.id,'owner').deliveries).toEqual([])
 })
 
 it('publishes a scheduled Worker file on that occurrence and reopens its message after a restart',async()=>{
@@ -2507,6 +2601,10 @@ it('publishes a scheduled Worker file on that occurrence and reopens its message
   expect(recovered.chat.view(c.id,'owner').schedules[0]!.lastResult).toEqual(result)
   expect(recovered.chat.view(c.id,'owner',undefined,undefined,result.messageId).messages.some(m=>m.id===result.messageId)).toBe(true)
   expect(Buffer.from(recovered.chat.delivery(c.id,'owner',result.files[0]!.id).bytes).toString()).toBe('Worker handover')
+  expect(recovered.chat.deliveryEvidence(c.id,'owner',result.files[0]!.id).origin)
+    .toMatchObject({mode:'worker',runId:occurrence.triggerId})
+  expect(recovered.chat.workDetail(c.id,'owner','run',occurrence.triggerId))
+    .toMatchObject({schedule:{id:'shift'},documents:[{id:result.files[0]!.id}]})
 })
 
 it('opens a fresh Chat and streams its saved reply after resetting a schedule that assigned a Worker',async()=>{

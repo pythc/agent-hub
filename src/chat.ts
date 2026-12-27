@@ -13,6 +13,7 @@ import {chatReviewStatus,type ChatResultReview} from './chat-result-review.ts'
 import {authorizedQuestion,type WorkerInquiry} from './worker-inquiry.ts'
 import type {InquiryTask,StatusQuestion} from './router-inquiry-context.ts'
 import {resourcePage} from './execution-limits.ts'
+import type {ScheduleOrigin} from '../web/shared/delivery-evidence.ts'
 import {chatScheduleCards,type ChatScheduleChange} from './chat-schedules.ts'
 import {clearSidebarPreviews,workspaceSidebarPreviews} from './chat-sidebar.ts'
 import {teamContext,contextReading,timelineContext} from './chat-team-context.ts'
@@ -55,6 +56,7 @@ import {ChatToolImages} from './chat-tool-images.ts'
 import {evidenceBytes} from './goal-artifacts.ts'
 import {ChatDeliveries,routerFileInput,type ChatDelivery} from './chat-deliveries.ts'
 import {linkCommitHistory} from './chat-commit-evidence.ts'
+import {deliveryRun,visibleDelivery} from './chat-delivery-links.ts'
 import {deliveryComparison,deliveryEvidence} from './chat-delivery-evidence.ts'
 import { parseTeamTemplate, type TeamTemplate } from './direct-team-template.ts'
 import { directTodoPlans } from './direct-todos.ts'
@@ -160,7 +162,7 @@ interface Message {
 export type {Conversation as ChatConversation, Message as ChatMessage, ChatRun}
 type PendingCard =
   | {kind:'choice';id:string;runId:string;createdAt:number;decision:ChatDecision}
-  | {kind:'file';id:string;runId:string;createdAt:number;name:string;review:FileReview}
+  | {kind:'file';id:string;runId:string;createdAt:number;name:string;review:FileReview;schedule?:ScheduleOrigin}
   | {kind:'approval';id:string;messageId:string;createdAt:number;request:ReturnType<typeof publicApproval>|ReturnType<typeof permissionCard>}
   | {kind:'question';id:string;messageId:string;createdAt:number;question:ReturnType<ChatSessions['businessDecisions']>[number]}
 type ChatRouterBinding=Pick<ModelRequest,'backendId'|'model'|'options'|'useConnectionDefault'>
@@ -1681,13 +1683,32 @@ export class ChatSessions {
     if(!triggerId.startsWith('scheduled:'))return false
     return !!this.originRun(triggerId)
   }
-  private fileTarget(triggerId:string){
-    if(!triggerId.startsWith('scheduled:'))return this.cardTarget(triggerId).c
-    const run=this.originRun(triggerId)
-    if(!run)throw new ChatError('delivery_missing','Scheduled Chat unavailable.',404)
-    const c=this.cardTarget(run.triggerId).c
+  private scheduledFileSource(triggerId:string){
+    const run=this.host.proactive.runForTrigger(triggerId)
+    if(!run||triggerId!=='scheduled:'+run.id||run.spec.notification==='silent'||run.spec.id!==run.scheduleId||
+       run.spec.scopeId!==run.scopeId||run.spec.revision!==run.revision)
+      throw new ChatError('delivery_missing','Scheduled Chat unavailable.',404)
+    const {c,run:anchor}=this.cardTarget(run.spec.triggerId)
+    if(anchor.id!==run.spec.triggerId||anchor.triggerId!==anchor.id||
+       this.host.memory.cleanup.blocked('chat-run',anchor.id,anchor))
+      throw new ChatError('delivery_missing','Scheduled Chat unavailable.',404)
+    // The anchor authorizes this Chat. The occurrence has its own authority,
+    // trigger hash, revocation state, and a distinct set of messages and files.
     this.host.routerIngress.authority(triggerId)
-    return c
+    const schedule:ScheduleOrigin={id:run.scheduleId,name:run.spec.name,at:run.startedAt??run.createdAt}
+    return {c,schedule,state:run.state,taskIds:run.taskIds}
+  }
+  scheduleOccurrence(conversationId:string,triggerId:string){
+    if(!triggerId?.startsWith('scheduled:'))return
+    try{
+      return this.host.scopes.readOnly(()=>this.host.memory.readOnly(()=>{
+        const {c,...source}=this.scheduledFileSource(triggerId)
+        if(c.id===conversationId)return source
+      }))
+    }catch{return}
+  }
+  private fileTarget(triggerId:string){
+    return triggerId.startsWith('scheduled:')?this.scheduledFileSource(triggerId).c:this.cardTarget(triggerId).c
   }
   async pickup(triggerId:string,text:string,signal:AbortSignal){
     const {c,run}=this.cardTarget(triggerId),store=this.host.store
@@ -1946,8 +1967,7 @@ export class ChatSessions {
   }
   private fileReviewMessage(id:string,owner:string,messageId:string){
     const c=this.get(id,owner),m=this.sourceMessage(c,messageId)
-    if(!m.fileReview)throw new ChatError('request_missing','File review not found.',404)
-    this.fileTarget(m.runId)
+    if(!m.fileReview||this.fileTarget(m.runId).id!==id)throw new ChatError('request_missing','File review not found.',404)
     return {message:m,review:m.fileReview}
   }
   fileReviewText(id:string,owner:string,messageId:string){
@@ -2972,7 +2992,7 @@ export class ChatSessions {
     const goals=this.conversationGoals(c)
     return {conversationPlans,goals,tasks:this.tasks(c,undefined,routerPlanIds,goals)}
   }
-  private visibleWorkActivities(c:Conversation,run?:ChatRun,onlyTickets?:Set<string>){
+  private visibleWorkActivities(c:Conversation,run?:Pick<ChatRun,'id'>,onlyTickets?:Set<string>){
     const {conversationPlans,goals,tasks}=this.conversationTasks(c)
     const visible=(kind:string,id:string,value:unknown)=>!this.host.memory.cleanup.blocked(kind,id,value)
     const publicPlans=conversationPlans.filter(p=>visible('chat-plan',p.id,p))
@@ -3005,6 +3025,8 @@ export class ChatSessions {
       .filter(item=>{
         if(item.kind==='approval')return allowed.has(item.request.runId)
         if(item.kind==='question')return allowed.has(item.question.runId)&&visible('business-decision',item.id)
+        // Only the specific file card passed the scheduled publication gate.
+        if(item.kind==='file'&&item.schedule)return true
         return allowed.has(item.runId)
       })
     return {cards,allowed}
@@ -3031,6 +3053,13 @@ export class ChatSessions {
     if(c.archived||c.roppoDelivery)throw missing()
     if(kind==='decision'){
       const record=this.approvalRecord(id,owner,item)
+      if(record.kind==='file'){
+        const message=this.host.store.get<Message>('chat-message',item)!
+        const run=deliveryRun(this.host,c.id,message.runId)
+        const file=record.review.state==='approved'&&record.review.fileId&&visibleDelivery(this.host,c.id,record.review.fileId)
+        const published=!!(run&&file&&file.runId===message.runId&&message.deliveries?.some(ref=>ref.id===file.id))
+        return {...record,published,schedule:run?.schedule,...(published&&{runId:message.runId})}
+      }
       return record.kind==='approval'?{...record,request:fullEditRequest(this.host,id,record.request)}:record
     }
     if(kind==='task'){
@@ -3058,8 +3087,22 @@ export class ChatSessions {
     if(kind==='schedule'){
       const plan=this.publicSchedules(c).find(row=>row.id===item)
       if(!plan)throw missing()
-      const {name,revision,timing,active,nextAt,lastRun,closed}=plan
-      return {name,revision,timing,active,nextAt,lastRun,closed}
+      const {name,revision,timing,active,nextAt,lastRun,closed,lastResult:receipt}=plan
+      // The latest attempt may have been skipped. Only open the occurrence
+      // that published this result, even after the schedule is edited.
+      const output=receipt&&this.host.store.get<Message>('chat-message',receipt.messageId)
+      const lastResult=receipt&&output&&output.conversationId===c.id&&!this.host.memory.cleanup.blocked('chat-message',output.id,output)&&
+        this.scheduleOccurrence(c.id,output.runId)?.schedule.id===plan.id
+        ?{runId:output.runId,at:receipt.at}:undefined
+      return {name,revision,timing,active,nextAt,lastRun,closed,lastResult}
+    }
+    if(item.startsWith('scheduled:')){
+      const source=this.scheduleOccurrence(c.id,item)
+      if(!source)throw missing()
+      const run={id:item,triggerId:item,createdAt:source.schedule.at}
+      const tasks=this.visibleWorkActivities(c,run,new Set(source.taskIds))
+      const deliveries=this.deliveries.list(c.id).filter(file=>file.runId===item)
+      return resultForRun(this.host,c,run,{deliveries,schedule:source.schedule,state:source.state},tasks,[])
     }
     const run=this.host.store.get<ChatRun>('chat-run',item)
     if(!run||run.conversationId!==c.id||run.feedback||run.roppoDelivery||this.host.memory.cleanup.blocked('chat-run',item,run))
@@ -3211,6 +3254,13 @@ export class ChatSessions {
     for(const row of rows){
       const m=JSON.parse(String(row.body)) as Message
       if(closedRuns.has(m.runId)||this.host.memory.cleanup.blocked('chat-message',m.id,m))continue
+      if(m.runId?.startsWith('scheduled:')){
+        if(!m.fileReview||m.decision||m.planningOnly||m.role!=='assistant'||m.status!=='complete')continue
+        const source=this.scheduleOccurrence(c.id,m.runId)
+        if(source)cards.push({id:m.id,runId:m.runId,createdAt:m.createdAt,kind:'file',name:m.text,
+          review:m.fileReview,schedule:source.schedule})
+        continue
+      }
       if(m.planningOnly){
         if(planning?.state!=='question'||planning.messageId!==m.id||planning.turns.at(-1)!==m.runId)continue
       }else{

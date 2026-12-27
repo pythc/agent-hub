@@ -1,3 +1,5 @@
+import type { ScheduleOrigin } from './delivery-evidence.ts'
+
 /** Metadata only. The original, permission-checked record is fetched on selection. */
 export const workViews = ['all', 'attention', 'running', 'scheduled', 'history', 'approvals'] as const
 export type WorkView = typeof workViews[number]
@@ -27,6 +29,7 @@ export interface WorkPage {
 
 export interface WorkResult {
   runId: string
+  schedule?: ScheduleOrigin
   title: string
   messageId?: string
   startedAt: number

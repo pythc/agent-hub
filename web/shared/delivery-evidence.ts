@@ -26,6 +26,12 @@ export interface DeliveryInput {
   sha256: string
 }
 
+export interface ScheduleOrigin {
+  id: string
+  name: string
+  at: number
+}
+
 export interface DeliveryEvidence {
   version: DeliveryVersion & {
     name: string
@@ -34,6 +40,7 @@ export interface DeliveryEvidence {
   }
   origin: {
     messageId: string
+    schedule?: ScheduleOrigin
     runId: string
     call?: { id: string; name: string }
     handoffTo?: string

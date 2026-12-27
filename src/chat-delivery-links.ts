@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatRun } from './chat.ts'
+import type { ScheduleOrigin } from '../web/shared/delivery-evidence.ts'
 import type { ChatDelivery } from './chat-deliveries.ts'
 import type { RetainedChatFile } from './chat-retained-artifacts.ts'
 import { internalChatTools } from './chat-visible-tools.ts'
@@ -70,8 +71,15 @@ export function deliveryCall(host: Runtime, file: DeliveryRow) {
   return call
 }
 
-export function deliveryRun(host: Runtime, conversationId: string, runId?: string) {
+type DeliveryRun = Pick<ChatRun, 'id' | 'wordPreviews'> & { schedule?: ScheduleOrigin }
+
+export function deliveryRun(host: Runtime, conversationId: string, runId?: string): DeliveryRun | undefined {
   if (!runId) return
+  if (runId.startsWith('scheduled:')) {
+    const source = host.chat.scheduleOccurrence(conversationId, runId)
+    // Never inherit the creating turn's uploads, previews, tasks or tool calls.
+    return source && { id: runId, schedule: source.schedule }
+  }
   const run = host.store.get<ChatRun>('chat-run', runId)
   if (run?.id === runId && run.conversationId === conversationId && !host.memory.cleanup.blocked('chat-run', runId, run)) return run
 }
