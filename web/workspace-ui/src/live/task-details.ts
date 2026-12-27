@@ -5,7 +5,7 @@ import type { ScheduleOrigin } from '../../../shared/delivery-evidence';
 import type { WorkCheckRound, WorkEntry, WorkResult } from '../../../shared/task-center';
 
 export type RequestRecord = { createdAt?: number } & (
-  | { kind: 'approval'; peer?: PeerReceipt; peerCallId?: string; localReceipts?: boolean; request: Approval & { runId: string; executionState?: string; answerText?: string } }
+  | { kind: 'approval'; peer?: PeerReceipt; peerCallId?: string; localReceipts?: boolean; request: Approval & { runId: string; executionState?: string; executionRecorded?: false; answerText?: string } }
     & { decision?: { state: 'approved' | 'denied' | 'answered'; at: number }; executionEndedAt?: number }
   | { kind: 'choice'; answeredAt?: number; decision: { question: string; options: { label: string; detail?: string }[];
       defaultOption?: string; answer?: string; replyRunId?: string } }

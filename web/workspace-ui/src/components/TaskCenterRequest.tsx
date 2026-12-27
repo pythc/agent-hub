@@ -136,7 +136,8 @@ export function TaskCenterRequest({ item, entry, disabled, submit, refresh, onOp
   const callId = item.kind === 'approval' ? item.peerCallId : undefined;
   const localReceipts = item.kind === 'approval' ? item.localReceipts : undefined;
   const execution = peer?.state === 'accepted' ? 'remote_accepted' : peer?.state === 'stopped' ? 'remote_stopped'
-    : peer?.state === 'rejected' ? 'failed' : approval?.executionState === 'approved' ? 'ready' : approval?.executionState;
+    : peer?.state === 'rejected' ? 'failed' : approval?.executionRecorded === false ? 'unrecorded'
+    : approval?.executionState === 'approved' ? 'ready' : approval?.executionState;
   const busy = disabled || expired;
   return <>
     {expiresAt && !historical && <small role={expired ? 'alert' : undefined}>

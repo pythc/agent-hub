@@ -551,6 +551,32 @@ it('reconciles interrupted shell jobs against the approved ticket even when the 
   expect(calls()).toBe(0)
 })
 
+it('distinguishes a historical grant from a recorded shell outcome without creating a new hold', () => {
+  const {h, calls} = fixture()
+  const c = h.chat.create(owner, undefined, 'direct')
+  const {runId} = h.chat.send(c.id,owner,{clientMessageId:randomUUID(),text:'Historical command'})
+  h.store.jobState('direct:'+runId,'done')
+  const id = 'historical-grant'
+  const grant = {id,phase:'complete',approved:true,createdAt:Date.now(),automatic:false,tool:'workspace_shell',
+    actor:{conversationId:c.id,runId},args:{},facts:{command:'historical command'}}
+  const decisions = () => h.chat.workCenter(owner,{view:'approvals'}).items
+  for (const partial of [{},{receipt:{success:true,contentItems:[]}},{jobId:'foreign'}]) {
+    h.store.put('work','foreign',{ticketId:'another',state:'completed',exitCode:0})
+    h.store.put('chat-permission',id,{...grant,...partial})
+    expect(decisions()).toMatchObject([{id,state:'approved',execution:'unrecorded'}])
+    expect(h.chat.workDetail(c.id,owner,'decision',id)).toMatchObject({
+      request:{state:'approved',executionState:'complete',executionRecorded:false}})
+    expect(h.chat.workCenter(owner,{view:'attention'}).items).toEqual([])
+  }
+  h.store.put('chat-permission',id,{...grant,receipt:{success:true,contentItems:[
+    {type:'inputText',text:JSON.stringify({state:'completed',exitCode:0})}]}})
+  const detail = h.chat.workDetail(c.id,owner,'decision',id)
+  expect(detail).toMatchObject({request:{executionState:'complete'}})
+  expect(detail).not.toHaveProperty('request.executionRecorded',false)
+  expect(decisions()[0]?.execution).toBeUndefined()
+  expect(calls()).toBe(0)
+})
+
 it('pins each comparison to the visible turn and keeps approval, mixed tools and final checks separate', () => {
   const { h, calls } = fixture()
   const { id } = h.chat.create(owner,undefined,'direct')

@@ -66,7 +66,8 @@ function operationState(host: Runtime, id: string) {
   if (action.phase === 'uncertain' && action.tool !== 'roppo_remote') return 'uncertain'
   if (action.jobId && host.memory.cleanup.blocked('work', action.jobId,
     host.store.historyFence.current().roots.size ? host.store.get('work', action.jobId) : undefined)) return
-  const state = permissionCard(action, host.store).executionState
+  const {executionState:state, executionRecorded} = permissionCard(action, host.store)
+  if (executionRecorded === false) return 'unrecorded'
   if (state === 'complete' && action.tool === 'roppo_remote')
     return action.args?.action === 'send' ? 'remote_accepted' : action.args?.action === 'stop' ? 'remote_stopped' : 'uncertain'
   if (state === 'approved') return 'ready'

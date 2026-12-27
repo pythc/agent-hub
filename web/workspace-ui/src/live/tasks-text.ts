@@ -1,5 +1,5 @@
 export const tasksText: Record<string, string> = {
-  未发出: 'Not sent', 远端已接收: 'Received by peer', 等待执行: 'Awaiting execution', 核对远端回执: 'Check receipt',
+  结果未记录: 'No outcome recorded', 未发出: 'Not sent', 远端已接收: 'Received by peer', 等待执行: 'Awaiting execution', 核对远端回执: 'Check receipt',
   '请在发起操作的设备上核对回执。': 'Check this receipt on the device that sent the request.',
   '拟改 1 处': '1 proposed edit', '拟改 {n} 处': '{n} proposed edits',
   '仅查询，不会重发。': 'Checks without resending.',

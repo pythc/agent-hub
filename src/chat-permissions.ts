@@ -476,7 +476,7 @@ export class ChatPermissions {
   }
 }
 
-type ShellOutcome = {id?:string; ticketId?:string; state?:string; exitCode?:number; output?:string}
+type ShellOutcome = {id?:string; kind?:string; ticketId?:string; state?:string; exitCode?:number; output?:string}
 function shellReceipt(a: PermissionAction): ShellOutcome | undefined {
   if (currentToolName(a.tool) !== 'workspace_shell') return
   try { return JSON.parse(a.receipt?.contentItems[0]?.text ?? 'null') ?? undefined } catch { return }
@@ -500,6 +500,7 @@ export function permissionCard(a: PermissionAction, store?:Store) {
     facts.oldLines = fragmentLineCount(a.args.oldText)
     facts.newLines = fragmentLineCount(a.args.newText)
   }
+  let executionRecorded = true
   let executionState: Phase | 'failed' | 'not_sent' =
     a.phase === 'complete' && a.receipt?.success === false ? 'failed' : a.phase
   if (a.phase === 'cancelled' && a.tool === 'roppo_remote' && a.approved === true &&
@@ -516,11 +517,16 @@ export function permissionCard(a: PermissionAction, store?:Store) {
     const receipt = shellReceipt(a)
     const jobId = a.jobId ?? receipt?.id
     const job = jobId && store?.get<ShellOutcome>('work',jobId)
-    const shell = job && job.ticketId === (a.actor.ticketId ?? 'direct:' + a.actor.runId) ? job : receipt
+    const shell = job && (job.kind === undefined || job.kind === 'shell') && (job.id === undefined || job.id === jobId) &&
+      job.ticketId === (a.actor.ticketId ?? 'direct:' + a.actor.runId) ? job : receipt
     if (shell?.state === 'interrupted') executionState = 'uncertain'
     else if (shell?.state === 'cancelled') executionState = 'cancelled'
     else if (shell?.state === 'failed' || (typeof shell?.exitCode === 'number' && shell.exitCode !== 0)) executionState = 'failed'
     else if (shell?.state === 'running' || shell?.state === 'starting') executionState = 'executing'
+    // On older approvals 'complete' can mean only that the grant was consumed.
+    // Preserve the historical phase without reporting a successful command.
+    else if (executionState === 'complete' && shell?.state !== 'completed' &&
+        shell?.state !== 'succeeded' && shell?.exitCode !== 0) executionRecorded = false
   }
   const state =
     a.phase === 'pending'
@@ -537,6 +543,7 @@ export function permissionCard(a: PermissionAction, store?:Store) {
     workerId: a.actor.workerId,
     createdAt: a.createdAt,
     executionState,
+    ...(!executionRecorded && {executionRecorded:false as const}),
     clone:cloneReceipt(a),
     automatic:a.automatic,
     notice: a.notice,
