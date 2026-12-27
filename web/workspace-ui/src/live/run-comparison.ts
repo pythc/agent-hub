@@ -6,6 +6,16 @@ export type Breakdown = 'model' | 'version' | 'date' | 'tool';
 type Cohort = { key: string; first: Row; count: number; strict: boolean };
 export type SampleGroup = { key: string; name?: string; items: Row[] };
 
+/** Use the same local calendar days as the usage view, including today.
+ * Calendar subtraction also covers daylight-saving changes. */
+export function comparisonSince(days: number, now = Date.now()) {
+  if (!days) return;
+  const start = new Date(now);
+  start.setDate(start.getDate() - days + 1);
+  start.setHours(0, 0, 0, 0);
+  return start.getTime();
+}
+
 export function repeatedInputs(rows: readonly Row[]): Cohort[] {
   const strict = new Map<string, Cohort>();
   const questions = new Map<string, Cohort>();

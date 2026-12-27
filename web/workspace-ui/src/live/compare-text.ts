@@ -1,4 +1,5 @@
 export const compareText: Record<string, string> = {
+  '有补充指令': 'Additional instructions',
   '估算费用': 'Estimate cost', '已设定单价': 'Rates set', '自填单价': 'Your rates',
   '每百万 Token 的美元单价。所有模型按同一组单价估算，实际费用以账单为准。':
     'USD per million tokens. One set of rates applies to all models. Your bill may differ.',

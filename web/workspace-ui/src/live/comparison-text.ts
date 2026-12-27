@@ -17,7 +17,8 @@ const english: Record<string, string> = {
   '所选记录中没有可列出的工具。': 'No tools recorded for this selection.',
   '未记录或不完整': 'Unknown or partial', '工作模式': 'Mode', '接收时的版本': 'Version at intake',
   '时间上限': 'Time limit', '不限时': 'No limit', '接收时的权限': 'Access at intake',
-  '完全访问': 'Full access', '按需询问': 'Ask when needed', '模型记录': 'Recorded models',
+  '本轮时间上限': 'Turn time limit', '模型调用上限': 'Model call limit', '模型未记录': 'Model not recorded',
+  '模型记录': 'Recorded models',
   '记录不完整': 'Partial', '模型重试': 'Model retries', '审批数 / 等待': 'Approvals / wait',
   '同意 / 拒绝 / 待审阅': 'Approved / denied / pending', '输入 / 输出': 'Input / output',
   '未命名': 'Untitled', '活跃时间': 'Active time', '本轮明细达到上限，部分统计不完整。': 'This run reached the detail limit. Some counts are partial.',
@@ -36,10 +37,10 @@ const english: Record<string, string> = {
     'Overlapping calls of the same tool count once per run. Median and P90 require complete timing.',
   '同首问和设置': 'Same prompt and settings', '相同文字': 'Matching text',
   '混合汇总': 'Combine different questions', '逐条查看': 'Browse individual runs',
-  '首条纯文字、权限、时间上限及记录的运行设置一致。外部状态仍可能不同。':
-    'First text, access, timeout and recorded settings match. External state may differ.',
-  '仅提问文字相同，历史、权限或文件可能不同。':
-    'Only the question text matches. History, permissions or files may differ.',
+  '首问、权限、时间上限和记录的运行设置一致。模型、版本和外部状态可能不同。':
+    'First prompt, access, time limits and recorded settings match. Models, versions and external state may differ.',
+  '仅本轮开头的提问相同。补充指令、历史、权限或文件可能不同。':
+    'Only the opening prompt matches. Later instructions, history, access and files may differ.',
   '包含不同问题，仅供观察整体变化。': 'This overview can include different questions. Use it to explore trends.',
   '选择相同提问后，可按模型、版本、日期或工具对比。':
     'Choose a repeated question to compare by model, version, date or tool.',
@@ -48,6 +49,8 @@ const english: Record<string, string> = {
   '选择对比样本': 'Choose runs to compare', '原样本组已不可用': 'Selection no longer available',
   '会话范围': 'Conversation scope', '当前会话': 'This chat', '所有会话': 'All chats',
   '统计时间范围': 'Date range', '近 {n} 天': 'Last {n} days', '不限时间': 'All time',
+  '按模型对比时，名称相同的模型会合并，即使连接不同。模型名称缺失或不全的记录单独归组。':
+    'Model groups use recorded names across connections. Runs with missing or partial model names form a separate group.',
   '部分记录已不可用，请刷新或切换会话范围。': 'Some records are unavailable. Refresh or change the scope.',
   '加载对比记录失败。': 'Could not load runs.', '已载入 {n} 条': '{n} loaded', '载入更早记录': 'Load earlier runs',
   '搜索问题、模型、版本或工具': 'Search prompts, models, versions or tools',
@@ -68,8 +71,8 @@ const english: Record<string, string> = {
     'Only the current final verdict counts for each goal. A run may have multiple goals. A dash means no verdict. File approvals are separate.',
   '结果筛选只影响下方记录。需要关注包括失败、部分成功、未知、拒绝、取消或验收问题。选中工具后只筛选该工具的调用。':
     'Outcome filters apply to the list below. Attention covers failures, mixed or unknown results, denials, cancellations and review issues. Selecting a tool limits the filter to its calls.',
-  '只统计已载入的可见请求，不含已归档会话。时间按请求接收日起算。':
-    'Includes loaded, visible requests by intake date. Archived chats are excluded.',
+  '只统计已载入的可见请求，不含已归档会话。按接收时间所在的本地日期统计，最近几天包含今天。':
+    'Includes visible requests loaded from unarchived chats. Ranges use local intake dates and include today.',
   '耗时从首次已记录的活动到最后一次活动，可能包含审批等待。只用已结束、失败或取消且计时完整的样本计算分布。':
     'Time runs from the first to the last recorded activity and can include waits. Distributions use fully timed closed runs, including failures and cancellations.',
   'P90 使用升序排列的第 90 百分位向上取整。样本较少时，它可能等于最大值。':

@@ -87,7 +87,7 @@ function Results({ pair, swapped, rates }: { pair: WorkspaceBranch[]; swapped: b
   const second = useOutcome(pair[swapped ? 0 : 1].id);
   const columns = swapped ? [second, first] : [first, second];
   const questions = columns.map(view => view.turn?.question);
-  const both = columns.every(view => view.turn && !view.turn.questionTruncated);
+  const both = columns.every(view => view.turn && !view.turn.questionTruncated && !view.turn.steered);
   const has = (type: 'mixed' | 'running' | 'pending' | 'denied' | 'cancelled' | 'unknown') => columns.some(v => !!v.metrics?.tools[type]);
   const sameSeed = pair[0].seed && pair[1].seed ? pair[0].seed === pair[1].seed : undefined;
   const render = (label: string, value: (column: Outcome) => ReactNode, section = false) =>
@@ -123,7 +123,10 @@ function Results({ pair, swapped, rates }: { pair: WorkspaceBranch[]; swapped: b
     </td></tr>}
     {both && questions.every(Boolean) && questions[0] === questions[1]
       ? <tr><th scope="row">{t('提问文本')}</th><td colSpan={2}><Excerpt text={questions[0]} /></td></tr>
-      : render('用户提问', ({ turn }) => <Excerpt text={turn?.questionTruncated ? turn.question + '…' : turn?.question} />)}
+      : render('用户提问', ({ turn }) => <>
+        <Excerpt text={turn?.questionTruncated ? turn.question + '…' : turn?.question} />
+        {turn?.steered && <span className="cpv-hint">{t('有补充指令')}</span>}
+      </>)}
     {render('最近回复', ({ turn }) => <Excerpt text={turn?.answerTruncated ? turn.answer + '…' : turn?.answer} />)}
     {render('交付文件', ({ turn }) => names(turn?.deliveries))}
     {render('改动文件', ({ turn }) => !turn || turn.fileCount <= turn.files.length ? names(turn?.files) : <>
@@ -131,7 +134,9 @@ function Results({ pair, swapped, rates }: { pair: WorkspaceBranch[]; swapped: b
       <p className="cpv-hint">{t('已列出前 {n} 个，共 {total} 个文件。')
         .replace('{n}', String(turn.files.length)).replace('{total}', String(turn.fileCount))}</p>
     </>)}
-    {render('模型', ({ metrics }) => metrics?.models.join(', ') || undefined, true)}
+    {render('模型', ({ metrics }) => metrics && (metrics.models.length
+      ? <>{metrics.models.join(', ')}{metrics.modelsIncomplete && <span className="cpv-hint"> · {t('部分记录')}</span>}</>
+      : t('未记录')), true)}
     {render('轮次耗时', ({ metrics }) => duration(metrics?.elapsedMs))}
     {render('调用次数', ({ metrics }) => number(metrics?.tools.count))}
     {render('调用失败', ({ metrics }) => number(metrics?.tools.failed))}
@@ -147,7 +152,8 @@ function Results({ pair, swapped, rates }: { pair: WorkspaceBranch[]; swapped: b
     {render('输入 Token', ({ metrics }) => number(metrics?.usage.inputTokens))}
     {render('缓存 Token', ({ metrics }) => number(metrics?.usage.cachedInputTokens))}
     {render('输出 Token', ({ metrics }) => number(metrics?.usage.outputTokens))}
-    {render('统计范围', ({ metrics }) => metrics && t(metrics.partial ? '部分记录' : '完整记录'))}
+    {render('统计范围', ({ metrics }) => metrics && t(metrics.partial || metrics.modelsIncomplete ||
+      !metrics.models.length ? '部分记录' : '完整记录'))}
     <tr><td className="cpv-hint" colSpan={3}>
       {t('并行时长指多个工具同时运行的时间。缓存命中已计入输入 Token，缺失值显示为「—」。')}
     </td></tr>

@@ -15,6 +15,7 @@ import { storedToolIdentity } from './tool-names.ts'
 import { ChatError } from './chat-errors.ts'
 import { visibleRun } from './chat-calls.ts'
 import { runInsights } from './chat-insights.ts'
+import { comparisonModels } from './comparison-models.ts'
 import type { RunInsights } from './chat-insight-contract.ts'
 import type { BranchOutcome, BranchTurn } from '../web/shared/branch-outcome.ts'
 import { isResultReply, workViews, type WorkEntry, type WorkGroup, type WorkPage, type WorkCheckRound, type WorkResult } from '../web/shared/task-center.ts'
@@ -294,7 +295,7 @@ type TurnResult = Omit<WorkResult, 'tasks' | 'workflows' | 'commits' | 'checklis
 // Both the task center and the comparison must reconcile the same approval
 // receipts, recovery state, completed replies and visible file references.
 function turnResult(host: Runtime, c: ChatConversation, run: ResultRun, view: View | ScheduledView,
-  compare = false): { result: TurnResult; files: string[] } {
+  compare = false): { result: TurnResult; files: string[]; steered?: true } {
   const { store } = host
   const visible = (kind: string, id: string, body: unknown) => !host.memory.cleanup.blocked(kind, id, body)
   const published = new Map(view.deliveries.filter(file => visible('chat-delivery', file.id, file)).map(file => [file.id, file]))
@@ -303,6 +304,7 @@ function turnResult(host: Runtime, c: ChatConversation, run: ResultRun, view: Vi
   const edits = new Set<string>()
   const files: string[] = []
   const titleLimit = compare ? 16_000 : 600, replyLimit = compare ? 16_000 : 1800
+  let steered: true | undefined
   let title = '', titleTruncated = false, messageId: string | undefined, reply: WorkResult['reply']
   // Use the whole turn, not the current 100-message transcript window.
   for (const row of store.db.prepare(`SELECT body FROM records WHERE kind='chat-message'
@@ -315,6 +317,7 @@ function turnResult(host: Runtime, c: ChatConversation, run: ResultRun, view: Vi
     const m: ChatMessage = JSON.parse(String(row.body))
     if (!visible('chat-message', m.id, m)) continue
     if (m.role === 'user') {
+      if (compare && m.steeringTurnId) steered = true
       if (!messageId && !m.steeringTurnId && !m.recipient) {
         messageId = m.id
         title = m.text.slice(0, titleLimit)
@@ -359,7 +362,7 @@ function turnResult(host: Runtime, c: ChatConversation, run: ResultRun, view: Vi
           AND (json_extract(b.body,'$.state')='pending' OR EXISTS
             (SELECT 1 FROM jobs WHERE kind='router-batch' AND json_extract(payload,'$.batchId')=b.id AND state='pending'))
         LIMIT 1`).get(c.discussion,run.triggerId)) state = 'recorded'
-  return {files, result: {...summary, title, ...(titleTruncated && {titleTruncated}), messageId, state,
+  return {files, steered, result: {...summary, title, ...(titleTruncated && {titleTruncated}), messageId, state,
     pendingWork: view.run?.beforeWork, background: view.backgroundRuns.find(r => r.id === run.id)?.jobs}}
 }
 
@@ -391,16 +394,16 @@ export function branchOutcome(host: Runtime, c: ChatConversation): BranchOutcome
   if (!view.run) return {conversationId, turn:null}
   const run = visibleRun(host,c.id,view.run.id)
   if (!run || run.roppoDelivery) throw unavailable()
-  const {result,files} = turnResult(host,c,run,view,true)
+  const {result,files,steered} = turnResult(host,c,run,view,true)
   const metrics: RunInsights & {acceptance?: BranchTurn['metrics']['acceptance']} = runInsights(host,c.id,c.owner,run.id)
   const {tools,usage,elapsedMs,partial,truncated,acceptance} = metrics
-  const models = [...new Set(usage.models.map(m => m.model).filter((name):name is string => !!name))]
+  const {models,modelsIncomplete} = comparisonModels(metrics)
   return {conversationId, turn:{
     id:run.id, state:result.state, uncertain:result.uncertain, background:result.background,
-    question:result.title, questionTruncated:result.titleTruncated, answer:result.reply?.text,
+    question:result.title, questionTruncated:result.titleTruncated, steered, answer:result.reply?.text,
     ...(result.reply?.truncated && {answerTruncated:true}),
     deliveries:result.documents.map(file => file.name), files, fileCount:result.changes.files,
-    metrics:{elapsedMs, partial:partial || usage.modelsTruncated, truncated, models, acceptance,
+    metrics:{elapsedMs, partial:partial || modelsIncomplete, truncated, models, modelsIncomplete, acceptance,
       tools:{count:tools.count, failed:tools.failed, mixed:tools.mixed, pending:tools.pending, running:tools.running, denied:tools.denied,
         cancelled:tools.cancelled, unknown:tools.unknown, activeMs:tools.activeMs, parallelMs:tools.parallelMs},
       usage:{partial:usage.partial, inputTokens:usage.inputTokens, cachedInputTokens:usage.cachedInputTokens,

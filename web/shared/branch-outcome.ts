@@ -14,6 +14,7 @@ export interface BranchTurn {
   background?: number
   question: string
   questionTruncated?: true
+  steered?: true
   answer?: string
   answerTruncated?: true
   deliveries: string[]
@@ -21,6 +22,7 @@ export interface BranchTurn {
   fileCount: number
   metrics: Pick<RunInsights, 'elapsedMs' | 'partial' | 'truncated'> & {
     models: string[]
+    modelsIncomplete?: boolean
     tools: Pick<RunInsights['tools'], 'count' | 'failed' | 'mixed' | 'pending' | 'running' | 'denied' | 'cancelled' | 'unknown' | 'activeMs' | 'parallelMs'>
     usage: Pick<RunInsights['usage'], 'partial' | 'inputTokens' | 'cachedInputTokens' | 'outputTokens' | 'totalTokens'>
     acceptance?: { passed: number; failed: number; other: number }

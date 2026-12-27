@@ -7,7 +7,7 @@ import { useInterfacePreferences } from '../live/interfacePreferences';
 import { useOpenCall, useOpenTasks, useReviewActive, type ComparisonTarget } from '../live/review-navigation';
 import { useComparisonHistory } from '../live/useComparisonHistory';
 import {
-  breakdown, byScope, callCounts, finished, matchesResult, repeatedInputs, summarize,
+  breakdown, byScope, callCounts, comparisonSince, finished, matchesResult, repeatedInputs, summarize,
   type Breakdown, type ResultFilter, type Row,
 } from '../live/run-comparison';
 import { estimatedCost, formatEstimatedCost, type UnitRates } from '../live/usage-price';
@@ -70,7 +70,7 @@ function Metrics({ rows, axis, metric, rates, group, onGroup }: {
         acceptance: [s.count, s.reviewedRuns, s.reviewedRuns ? pair(s.accepted, s.rejected) : '—',
           s.reviewedRuns ? s.insufficient : '—'],
         result: [s.count, pair(s.completed, s.failed), pair(s.cancelled, s.unknown), pair(s.failedTools, s.toolCount)],
-        retry: [s.count, pair(s.afterRetry, s.retried), s.retriesKnown ? pair(s.retryCount, s.retriesKnown) : '—',
+        retry: [s.count, s.retriesKnown ? pair(s.afterRetry, s.retried) : '—', s.retriesKnown ? pair(s.retryCount, s.retriesKnown) : '—',
           withN(duration(s.waiting.median, t), s.waiting.count)],
         usage: [s.count, format(s.tokens.median), s.costs ? withN(formatEstimatedCost(s.costs.median), s.costs.count) : '—', s.tokens.count],
         delivery: [s.count, s.deliveries, pair(s.approved, s.denied), s.pending],
@@ -115,12 +115,18 @@ function Sample({ row, tool, date, expanded, toggle, rates, save }: {
     !tool && verdict?.other && t('{n} 项证据不足', verdict.other),
   ].filter(Boolean);
   const target = { conversationId: row.conversationId, runId: row.runId };
+  const models = row.models.join(' + ');
+  const modelLabel = !models ? t('模型未记录') : row.modelsIncomplete ? t('记录不完整') + ' · ' + models : models;
+  const limit = (ms?: number) => ms === 0 ? t('不限时') : duration(ms ?? null, t);
   const details = [
-    [t('工作模式'), [row.mode === 'direct' ? 'Direct' : 'Team', t(origins[row.origin])].join(' · ')],
+    [t('工作模式'), [row.mode === 'direct' ? 'Direct' : 'Team', t(origins[row.origin]),
+      row.steered && t('有补充指令')].filter(Boolean).join(' · ')],
     [t('接收时的版本'), row.version ?? '—'],
-    [t('时间上限'), row.budgetMs === 0 ? t('不限时') : duration(row.budgetMs ?? null, t)],
-    [t('接收时的权限'), row.permission ? t(row.permission === 'full' ? '完全访问' : '按需询问') : '—'],
-    [t('模型记录'), [...row.models, row.modelsIncomplete && t('记录不完整')].filter(Boolean).join(' + ') || '—'],
+    [t(row.modelBudgetMs === undefined ? '时间上限' : '本轮时间上限'), limit(row.budgetMs)],
+    ...(row.modelBudgetMs !== undefined && row.modelBudgetMs !== row.budgetMs
+      ? [[t('模型调用上限'), limit(row.modelBudgetMs)]] : []),
+    [t('接收时的权限'), row.permission ? t(row.permission === 'full' ? '无需审批' : '请求批准') : '—'],
+    [t('模型记录'), models ? modelLabel : '—'],
     [t('失败调用 / 调用'), pair(row.failedTools, row.toolCount)],
     [t('部分成功 / 未知'), pair(row.mixedTools ?? 0, row.unknownTools ?? 0)],
     [t('拒绝 / 取消'), pair(row.deniedTools ?? 0, row.cancelledTools ?? 0)],
@@ -137,7 +143,7 @@ function Sample({ row, tool, date, expanded, toggle, rates, save }: {
   return <li className="rc-sample" data-run={row.runId}>
     <button type="button" className="rc-open" aria-expanded={expanded} onClick={toggle}>
       <span><bdi>{row.title || row.conversation || t('未命名')}</bdi>
-        <small>{date.format(row.at)} · <bdi>{row.models.join(' + ') || row.conversation || '—'}</bdi></small>
+        <small>{date.format(row.at)} · <bdi>{modelLabel}</bdi></small>
       </span>
       <span data-attention={row.state === 'failed' || row.state === 'unknown'}>{t(states[row.state])}</span>
       <span>{duration(row.elapsedMs, t)}</span>
@@ -198,7 +204,7 @@ export function RunComparison({ target }: { target?: ComparisonTarget }) {
   }), [language]);
   const [activeOnly, setActiveOnly] = useState(!!target);
   const [days, setDays] = useState(30);
-  const since = useMemo(() => days ? Date.now() - days * 86_400_000 : undefined, [days]);
+  const since = comparisonSince(days);
   const history = useComparisonHistory(activeOnly ? target?.conversationId : undefined, since);
   const [key, setKey] = useState<string>();
   const [axis, setAxis] = useState<Breakdown>('model');
@@ -255,8 +261,8 @@ export function RunComparison({ target }: { target?: ComparisonTarget }) {
     </optgroup>;
   };
   const subtitle = selection?.strict
-    ? '首条纯文字、权限、时间上限及记录的运行设置一致。外部状态仍可能不同。'
-    : selection ? '仅提问文字相同，历史、权限或文件可能不同。'
+    ? '首问、权限、时间上限和记录的运行设置一致。模型、版本和外部状态可能不同。'
+    : selection ? '仅本轮开头的提问相同。补充指令、历史、权限或文件可能不同。'
     : scope === 'mixed' ? '包含不同问题，仅供观察整体变化。'
     : cohorts.length ? '选择相同提问后，可按模型、版本、日期或工具对比。'
     : '已载入的记录还没有相同提问。可载入更早的样本或选择混合汇总。';
@@ -346,7 +352,8 @@ export function RunComparison({ target }: { target?: ComparisonTarget }) {
         {t(history.busy ? '正在加载…' : '载入更早记录')}</button>}
       <details className="rc-help">
         <summary>{t('如何统计')}</summary>
-        <p>{t('只统计已载入的可见请求，不含已归档会话。时间按请求接收日起算。')}</p>
+        <p>{t('只统计已载入的可见请求，不含已归档会话。按接收时间所在的本地日期统计，最近几天包含今天。')}</p>
+        <p>{t('按模型对比时，名称相同的模型会合并，即使连接不同。模型名称缺失或不全的记录单独归组。')}</p>
         <p>{t('结果筛选只影响下方记录。需要关注包括失败、部分成功、未知、拒绝、取消或验收问题。选中工具后只筛选该工具的调用。')}</p>
         <p>{t('耗时从首次已记录的活动到最后一次活动，可能包含审批等待。只用已结束、失败或取消且计时完整的样本计算分布。')}</p>
         <p>{t('P90 使用升序排列的第 90 百分位向上取整。样本较少时，它可能等于最大值。')}</p>

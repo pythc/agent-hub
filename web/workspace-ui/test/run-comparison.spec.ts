@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { breakdown, byScope, distribution, matchesResult, repeatedInputs, summarize, type Row } from '../src/live/run-comparison';
+import { breakdown, byScope, comparisonSince, distribution, matchesResult, repeatedInputs, summarize, type Row } from '../src/live/run-comparison';
 
 const base: Row = {
   runId: 'turn', conversationId: 'chat', at: 0, title: 'Question', conversation: 'Research',
@@ -23,6 +23,14 @@ it('uses opaque exact inputs, keeping similar titles and new contexts distinct',
   expect(byScope(mixed, 'key1', 'othER')).toHaveLength(1);
   expect(byScope(mixed, 'mixed', 'direct_read')).toHaveLength(4);
   expect(byScope(mixed, 'gone', '')).toHaveLength(0);
+});
+
+it('includes today and starts at local midnight across month, year and daylight-saving boundaries', () => {
+  expect(comparisonSince(0)).toBeUndefined();
+  expect(comparisonSince(7, new Date(2026, 11, 27, 12).getTime())).toBe(new Date(2026, 11, 21).getTime());
+  expect(comparisonSince(7, new Date(2027, 0, 1).getTime())).toBe(new Date(2026, 11, 26).getTime());
+  expect(comparisonSince(7, new Date(2026, 2, 10, 15).getTime())).toBe(new Date(2026, 2, 4).getTime());
+  expect(comparisonSince(30, new Date(2026, 10, 2, 23, 59).getTime())).toBe(new Date(2026, 9, 4).getTime());
 });
 
 it('computes medians and nearest-rank p90 over known time spans, preserving real zeros', () => {

@@ -10,10 +10,13 @@ export interface ComparisonRow {
   state: 'complete' | 'working' | 'waiting' | 'failed' | 'cancelled' | 'unknown';
   version?: string;
   budgetMs?: number;
+  /** Direct model timeout, separate from the outer request deadline. */
+  modelBudgetMs?: number;
   permission?: 'ask' | 'full';
   /** Opaque within a host session. Only plain messages can be grouped by input.
    * Matching recorded settings do not imply identical external state or context. */
   question?: string;
+  steered?: true;
   conditions?: string;
   models: string[];
   modelsIncomplete: boolean;

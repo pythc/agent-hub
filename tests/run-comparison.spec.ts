@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { configSchema } from '../src/config.ts'
+import { apiBackendDefinition } from '../src/backend-config.ts'
 import { Runtime } from '../src/runtime.ts'
 import { serve } from '../src/server.ts'
 import type { ChatConversation, ChatRun } from '../src/chat.ts'
@@ -98,6 +99,130 @@ it('matches unabridged plain text and recorded first-turn settings only', () => 
   expect(row(old).version).toBeUndefined()
   expect(row(old).conditions).toBeUndefined()
   expect(JSON.stringify(page)).not.toMatch(/a different budget|extra|intake|triggerId|settings/)
+})
+
+it('compares model choices under matching intake settings, without merging changes in scheduling, effort or limits', () => {
+  const {h, calls} = fixture()
+  h.config.directTurnTimeoutMs = 0
+  h.config.backends.codex = { kind:'codex', defaults:{effort:'low'}, limits:{timeoutMs:30_000} }
+  h.config.execution.direct = { parallelConnectorReads:false, assistantScheduling:'manual', prompt:'private instructions' }
+  const ask = (model: string) => send(h, 'Check the same question', owner,
+    h.chat.create(owner, undefined, 'direct', {backendId:'codex', model}).id)
+  const first = ask('alpha')
+  const peer = ask('beta')
+  h.config.execution.direct.parallelConnectorReads = true
+  const parallel = ask('alpha')
+  h.config.execution.direct.assistantScheduling = 'adaptive'
+  const adaptive = ask('alpha')
+  h.config.backends.codex.defaults!.effort = 'high'
+  const effort = ask('alpha')
+  h.config.backends.codex.limits!.timeoutMs = 75_000
+  const changed = ask('alpha')
+  const legacy = ask('alpha')
+  h.config.execution.direct.timeoutMs = 96_000
+  const overBudget = ask('alpha')
+  h.store.put('chat-run', legacy.id, {...legacy, intake: {
+    version:first.intake!.version, budgetMs:0, initial:true, settings:first.intake!.settings,
+  }})
+  const page = h.chat.comparisons(owner, {})
+  const row = (run:ChatRun) => page.rows.find(r => r.runId === run.id)!
+  expect(row(first).conditions).toBeTruthy()
+  expect(row(first).conditions).toBe(row(peer).conditions)
+  expect(new Set([first,parallel,adaptive,effort,changed].map(run => row(run).conditions)).size).toBe(5)
+  expect(row(first)).toMatchObject({budgetMs:0, modelBudgetMs:30_000})
+  expect(row(changed)).toMatchObject({budgetMs:0, modelBudgetMs:75_000})
+  expect(row(legacy).question).toBe(row(first).question)
+  expect(row(legacy).conditions).toBeUndefined()
+  expect(row(legacy).modelBudgetMs).toBeUndefined()
+  expect(row(overBudget).conditions).toBeUndefined()
+  expect(row(overBudget).modelBudgetMs).toBeUndefined()
+  expect(JSON.stringify([first.intake,page])).not.toMatch(/private instructions|assistantScheduling|parallelConnectorReads/)
+  expect(calls()).toBe(0)
+})
+
+it('uses applied API parameters and deadlines while excluding connection credentials from comparisons', () => {
+  const {h, calls} = fixture()
+  const api = h.config.backends.fixture = apiBackendDefinition.parse({
+    kind:'openai-chat', baseUrl:'http://127.0.0.1:1/v1', model:'alpha',
+    parameters:{temperature:0.2}, headers:{'X-Local':'private header'},
+  })
+  const ask = () => send(h, 'API question', owner, h.chat.create(owner, undefined, 'direct', {backendId:'fixture', model:'alpha'}).id)
+  const first = ask()
+  api.headers!['X-Local'] = 'replacement header'
+  const same = ask()
+  api.parameters.temperature = 0.9
+  const hotter = ask()
+  api.requestTimeoutMs = 7000
+  const shorter = ask()
+  const page = h.chat.comparisons(owner, {})
+  const key = (run:ChatRun) => page.rows.find(r => r.runId === run.id)?.conditions
+  expect(key(first)).toBeTruthy()
+  expect(key(same)).toBe(key(first))
+  expect(key(hotter)).toBeTruthy()
+  expect(key(shorter)).toBeTruthy()
+  expect(new Set([first,hotter,shorter].map(key)).size).toBe(3)
+  expect(JSON.stringify([first.intake,page])).not.toMatch(/private header|replacement header|X-Local|127\.0\.0\.1|temperature/)
+  expect(calls()).toBe(0)
+})
+
+it('demotes a steered first prompt to a text match without copying the added instructions', async () => {
+  const {h} = fixture()
+  const plain = send(h), edited = send(h)
+  const see = () => h.chat.comparisons(owner, {}).rows
+  expect(new Set(see().map(row => row.conditions)).size).toBe(1)
+  const steering = {turnId:'active', send:vi.fn(async (_text:string) => {})}
+  vi.spyOn(h.direct, 'steeringTurn').mockReturnValue(steering)
+  await h.chat.steer(edited.conversationId, owner, {runId:edited.id, expectedTurnId:'active',
+    clientMessageId:randomUUID(), text:'An additional private instruction'})
+  const unrelated = {id:'mismatched', role:'user', text:'unrelated', steeringTurnId:'foreign',
+    conversationId:edited.conversationId, runId:plain.id}
+  h.store.put('chat-message',unrelated.id,unrelated)
+  const rows = see(), original = rows.find(row => row.runId === plain.id)!
+  const changed = rows.find(row => row.runId === edited.id)!
+  expect(original.conditions).toBeTruthy()
+  expect(original.steered).toBeUndefined()
+  expect(changed.steered).toBe(true)
+  expect(changed.question).toBe(original.question)
+  expect(changed.conditions).toBeUndefined()
+  const result = h.chat.checkpointWorkspaces.outcome(edited.conversationId, owner)
+  expect(result.turn).toMatchObject({id:edited.id, steered:true, question:original.title})
+  expect(h.chat.checkpointWorkspaces.outcome(plain.conversationId, owner).turn?.steered).toBeUndefined()
+  expect(JSON.stringify([rows,result])).not.toMatch(/additional private instruction|unrelated/)
+})
+
+it('keeps a partially named set out of complete model groups even with fully reported tokens', () => {
+  const {h} = fixture()
+  const run = send(h)
+  h.store.jobState('direct:'+run.id, 'done')
+  const branch = () => h.chat.checkpointWorkspaces.outcome(run.conversationId, owner).turn!.metrics
+  expect(branch()).toMatchObject({models:[], modelsIncomplete:true, partial:true})
+  for (const model of ['recorded', undefined]) {
+    const id = randomUUID()
+    h.store.put('chat-call',id,{id,model,conversationId:run.conversationId,runId:run.id,
+      name:'direct',kind:'direct',state:'completed',startedAt:100,endedAt:200})
+    h.usage.begin(id,'direct')
+    h.usage.attempt(id,0,'completed')
+    h.usage.record(id,0,{id:'step',inputTokens:10,outputTokens:1})
+    h.usage.finish(id,'completed')
+    const expected = {models:['recorded'], modelsIncomplete:!model}
+    expect(h.chat.comparisons(owner, {}).rows[0]).toMatchObject(expected)
+    expect(branch()).toMatchObject({...expected, partial:!model, usage:{partial:false,totalTokens:model ? 11 : 22}})
+  }
+})
+
+it('keeps the leading calendar boundary and excludes future imports from a recent time range', () => {
+  const {h} = fixture()
+  const now = Date.now(), since = now - 86_400_000
+  const at = (createdAt:number) => {
+    const run = send(h)
+    h.store.put('chat-run',run.id,{...run,createdAt})
+    return run.id
+  }
+  at(since - 1)
+  const first = at(since)
+  const last = at(now)
+  at(now + 86_400_000)
+  expect(h.chat.comparisons(owner,{since}).rows.map(row => row.runId)).toEqual([last,first])
 })
 
 it('pages equal timestamps by exact turn and reapplies cleanup fences to messages and jobs', () => {

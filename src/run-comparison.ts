@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { apiOptions, connectionDefaults } from './agent-options.ts'
+import { boundedBackendOptions } from './backend-admission.ts'
+import { agentOptionsSchema, isApiBackend } from './backend-config.ts'
+import { comparisonModels } from './comparison-models.ts'
 import { HOST_VERSION } from './plugin-market-contract.ts'
 import { stableDigest } from './sources.ts'
 import type { Config } from './config.ts'
@@ -22,8 +26,10 @@ export type ComparisonQuery = z.infer<typeof comparisonQuery>
 export type IntakeProfile = {
   version: string
   budgetMs: number
+  modelBudgetMs?: number
   initial: boolean
   settings?: string
+  settingsVersion?: 2
 }
 
 // Version, deadline and access are properties of admission. Never reconstruct
@@ -31,13 +37,41 @@ export type IntakeProfile = {
 export function intakeProfile(config: Config, conversation: ChatConversation, run: ChatRun): IntakeProfile {
   const direct = run.executionMode === 'direct'
   const initial = !conversation.sequence && !conversation.fork && !conversation.directSession?.threadId
-  const budgetMs = run.router?.options?.timeoutMs ?? (direct ? config.directTurnTimeoutMs ?? config.turnTimeoutMs : config.turnTimeoutMs)
-  const settings = direct && initial && !run.remotePeer && !conversation.project &&
+  const budgetMs = (direct ? config.directTurnTimeoutMs : run.router?.options?.timeoutMs) ?? config.turnTimeoutMs
+  const base = { version: HOST_VERSION, budgetMs, initial }
+  if (!direct) return base
+  const comparable = initial && !run.remotePeer && !conversation.project &&
     !conversation.roppoProfile && !conversation.directSeed && !conversation.fileSelection && !conversation.team && !run.teamTemplateDigest &&
     !run.goalWake && !run.roppoDelivery && !run.resumeAssistantId && !run.startPlan && !run.skill
-    ? stableDigest([budgetMs, run.directApprovalMode, run.permissionEpoch, !!run.localUi,
-        run.locale, run.timeZone, config.work, run.router?.options]) : undefined
-  return { version: HOST_VERSION, budgetMs, initial, settings }
+  const profile = config.execution.direct
+  const id = run.router?.backendId ?? profile?.backend ?? config.execution.backend
+  const backend = config.backends[id] ?? (id === 'codex' ? {kind:'codex' as const} : undefined)
+  if (!backend || backend.kind === 'plugin') return base
+  try {
+    // Match the registry's Direct defaults and ceilings, without resolving an
+    // endpoint, reading credentials or altering whether the turn is admitted.
+    const options = boundedBackendOptions(id, {...backend, defaults:connectionDefaults(backend.defaults,true)},
+      run.router?.options, budgetMs || Infinity)
+    const modelBudgetMs = options.timeoutMs ?? budgetMs
+    if (!comparable) return {...base, modelBudgetMs}
+    // Compare settings across model choices. Harness switches (e.g. parallel
+    // connector reads) live outside AgentOptions. Persist only the digest.
+    const controls = Object.fromEntries(Object.entries(profile ?? {}).filter(([key]) =>
+      key !== 'backend' && key !== 'model' && !Object.hasOwn(agentOptionsSchema.shape, key)))
+    const api = isApiBackend(backend) ? apiOptions(backend, options) : undefined
+    const execution = api ? {
+      parameters:api.parameters, maxOutputTokens:api.maxOutputTokens, maxSteps:api.maxSteps,
+      maxToolCalls:api.maxToolCalls, maxContextBytes:api.maxContextBytes, outputFormat:api.outputFormat,
+      requestTimeoutMs:api.requestTimeoutMs, compaction:api.compaction,
+    } : {effort:options.effort === undefined ? config.effort : options.effort}
+    const settings = stableDigest([conversation.sourceId, id, backend.kind, budgetMs, modelBudgetMs,
+      run.directApprovalMode, run.permissionEpoch, !!run.localUi, run.locale, run.timeZone,
+      config.work, controls, options, execution])
+    return {...base, modelBudgetMs, settings, settingsVersion:2}
+  } catch {
+    // Unsupported or over-budget settings cannot establish a strict match.
+    return base
+  }
 }
 
 const salt = randomUUID()
@@ -106,25 +140,27 @@ function waitsForPage(host: Runtime, rows: ChatRun[]) {
   return groups
 }
 
-function reviewsForPage(host: Runtime, turns: ChatRun[]) {
+function messagesForPage(host: Runtime, turns: ChatRun[]) {
   const runs = new Map(turns.map(run => [run.id, run]))
   const groups = new Map(turns.map(run => [run.id, {
-    deliveries: 0, reviews: { approved: 0, denied: 0, pending: 0 },
+    deliveries: 0, reviews: { approved: 0, denied: 0, pending: 0 }, steered: undefined as true | undefined,
   }]))
   const ids = JSON.stringify([...new Set(turns.map(run => run.conversationId))])
   const allowed = JSON.stringify([...runs.keys()])
   const fence = host.store.historyFence.current()
-  // Only count files actually published on visible message cards. Internal
-  // Office preview bytes also have a delivery id, but were never sent in Chat.
+  // Read the existence of follow-up instructions without their contents.
+  // Only count published message files, excluding internal Office previews.
   const counted = new Set<string>()
   const items = host.store.db.prepare(`SELECT id,json_extract(body,'$.conversationId') AS conversation,
     json_extract(body,'$.runId') AS run,json_extract(body,'$.fileReview.state') AS state,
+    json_extract(body,'$.role')='user' AND json_type(body,'$.steeringTurnId')='text' AS steered,
     CASE WHEN json_extract(body,'$.role')='assistant' AND json_extract(body,'$.status')='complete'
       AND json_type(body,'$.deliveries')='array' THEN json_extract(body,'$.deliveries') END AS files
     FROM records WHERE kind='chat-message'
     AND json_extract(body,'$.conversationId') IN (SELECT value FROM json_each(?))
     AND json_extract(body,'$.runId') IN (SELECT value FROM json_each(?))
-    AND (json_type(body,'$.fileReview')='object' OR json_type(body,'$.deliveries')='array')
+    AND (json_type(body,'$.fileReview')='object' OR json_type(body,'$.deliveries')='array'
+      OR json_type(body,'$.steeringTurnId')='text')
     AND id NOT GLOB 'card-preview:*' AND id NOT GLOB 'worker:failure:*'
     AND json_extract(body,'$.opening') IS NULL AND json_extract(body,'$.commentary') IS NULL`).iterate(ids, allowed)
   for (const row of items) {
@@ -133,6 +169,7 @@ function reviewsForPage(host: Runtime, turns: ChatRun[]) {
     const conversation = runs.get(run)?.conversationId
     if (!group || !conversation || conversation !== row.conversation || host.memory.cleanup.blocked(
       'chat-message', id, fence.roots.size ? host.store.get('chat-message', id) : undefined)) continue
+    if (row.steered) group.steered = true
     if (row.state === 'approved' || row.state === 'denied' || row.state === 'pending')
       group.reviews[row.state]++
     if (typeof row.files !== 'string') continue
@@ -180,9 +217,10 @@ export function comparisonPage(host: Runtime, conversations: ChatConversation[],
     json_extract(r.body,'$.createdAt') AS at FROM records r
     WHERE r.kind='chat-run' AND json_extract(r.body,'$.conversationId') IN (SELECT value FROM json_each(?))
     AND json_extract(r.body,'$.feedback') IS NULL AND json_extract(r.body,'$.roppoDelivery') IS NULL
-    AND json_extract(r.body,'$.goalWake') IS NULL AND json_extract(r.body,'$.createdAt')>=?
+    AND json_extract(r.body,'$.goalWake') IS NULL AND json_extract(r.body,'$.createdAt') BETWEEN ? AND ?
     AND (? IS NULL OR (json_extract(r.body,'$.createdAt'), r.id)<(?,?))
-    ORDER BY at DESC, r.id DESC`).iterate(ids, input.since ?? 0, before?.[0] ?? null, before?.[0] ?? null, before?.[1] ?? null)
+    ORDER BY at DESC, r.id DESC`).iterate(ids, input.since ?? 0, input.since === undefined ? Number.MAX_SAFE_INTEGER : Date.now(),
+      before?.[0] ?? null, before?.[0] ?? null, before?.[1] ?? null)
   let next: string | undefined
   for (const row of items) {
     const conversation = scope.get(String(row.conversation))
@@ -204,23 +242,25 @@ export function comparisonPage(host: Runtime, conversations: ChatConversation[],
   const runs = turns.map(sample => sample.run)
   const jobs = requestJobStates(host, [...new Set(runs.map(r => r.conversationId))], runs.map(r => r.id))
   const waits = waitsForPage(host, runs)
-  const reviews = reviewsForPage(host, runs)
+  const records = messagesForPage(host, runs)
   const acceptance = acceptanceForRuns(host, turns)
   const rows = turns.map(({ conversation: c, run, message }): ComparisonRow => {
     const stats = inspectRunMetrics(host, c, run.id, 512, acceptance)
     const { tools, usage } = stats
     const wait = waits.get(run.id)
-    const review = reviews.get(run.id)!
+    const review = records.get(run.id)!
     const state = stateOf(run, jobs.get(run.id), wait, !!review.reviews.pending)
     const plain = !run.remotePeer && !run.skill && !message.skill && !message.quote && !message.attachments?.length &&
       !run.startPlan && !run.planApproval && !run.planningId && !run.resumeAssistantId && !message.steeringTurnId &&
       !message.decision && !!message.text.trim()
     const question = plain ? groupKey(c.owner, message.text) : undefined
     const source = origin(c, run, message)
-    const conditions = question && source === 'initial' && run.intake?.settings
+    // Older records lack the scheduling and connection settings. They can
+    // still match by prompt, never by reconstructed present-day settings.
+    const conditions = question && !review.steered && source === 'initial' &&
+      run.intake?.settingsVersion === 2 && run.intake.settings
       ? groupKey(question, run.intake.settings) : undefined
     const models = usage.models
-    const modelNames = [...new Set(models.map(m => m.model).filter((name): name is string => !!name))].sort()
     const completeModels = !stats.truncated && !usage.modelsTruncated
     const retries = completeModels && models.length && models.every(m => m.retries !== undefined)
       ? models.reduce((n, m) => n + m.retries!, 0) : null
@@ -229,9 +269,8 @@ export function comparisonPage(host: Runtime, conversations: ChatConversation[],
       conversationId: c.id, runId: run.id, at: run.createdAt,
       title: sidebarPreviewText(message.text), conversation: sidebarPreviewText(c.title),
       mode: run.executionMode ?? 'team', origin: source, state,
-      version: run.intake?.version, budgetMs: run.intake?.budgetMs,
-      permission: run.directApprovalMode, question, conditions, models: modelNames,
-      modelsIncomplete: !completeModels || models.some(m => !m.model),
+      version: run.intake?.version, budgetMs: run.intake?.budgetMs, modelBudgetMs: run.intake?.modelBudgetMs,
+      permission: run.directApprovalMode, question, conditions, ...comparisonModels(stats),
       tools: tools.groups.map(g => ({
         name: g.name, count: g.count, failed: g.failed, mixed: g.mixed, unknown: g.unknown,
         denied: g.denied, cancelled: g.cancelled, activeMs: g.activeMs, measured: g.measured ?? 0,
