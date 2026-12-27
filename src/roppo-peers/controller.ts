@@ -216,7 +216,7 @@ export class PeerController {
     if (command.action === 'receipt') {
       pending = this.receipts.lookup('sent', owner, id, command.operationId, !!agent)
       if (pending.state !== 'unknown') {
-        if (!agent) this.host.permissions.confirmRemoteEffect(owner, row.generation, pending)
+        this.host.permissions.confirmRemoteEffect(owner, row.generation, pending)
         return pending
       }
     }
@@ -243,7 +243,9 @@ export class PeerController {
       const parsed = peerReceipt.safeParse(reply.data)
       requirePeer(parsed.success && pending, 'peer_unverified')
       const receipt = this.receipts.acknowledge(owner, pending, parsed.data)
-      if (!agent && command.action === 'receipt') this.host.permissions.confirmRemoteEffect(owner, row.generation, receipt)
+      // Reconcile the saved operation before rechecking whether the caller
+      // still has permission to read it. An expiring grant can block that read.
+      if (command.action === 'receipt') this.host.permissions.confirmRemoteEffect(owner, row.generation, receipt)
       // The signed outcome belongs to the original operation. Expiry, removal or
       // failure to update presence cannot undo it or reauthorize this link.
       try { this.seen(row) } catch { /* Presence is best effort for receipts. */ }

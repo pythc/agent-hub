@@ -839,3 +839,68 @@ it('treats legacy owner-only device tombstones as unavailable and never replaces
   expect((await pair(a,b,[conversation])).snapshot.conversations).toHaveLength(1)
   expect(b.calls).toHaveLength(1)
 }, 30_000)
+
+it('reconciles an agent receipt at expiry without returning it to the expired agent', async () => {
+  const a = await fixture(),
+    b = await fixture(),
+    local = a.create(),
+    conversation = b.create()
+  const { id, snapshot } = await pair(a, b, [conversation], { send: true, agent: true }, true)
+  const tool = 'roppo_remote'
+  let run = '',
+    proof: { success: boolean } | undefined
+  const permission = () =>
+    a.runtime.permissions.forChat(local).find((item) => item.tool === tool && item.actor.runId === run)
+  let drop = true,
+    query = false
+  const original = b.runtime.peers.receive.bind(b.runtime.peers)
+  const clock = vi.spyOn(Date, 'now')
+  a.model(async (request) => {
+    await request.onTool!(tool, { action: 'send', peerId: id, conversation, text: 'real authorization' }, 'send')
+    if (permission()?.phase === 'uncertain') {
+      query = true
+      clock.mockReturnValue(snapshot.peer.expiresAt - 1000)
+      proof = await request.onTool!(
+        tool,
+        { action: 'receipt', peerId: id, operationId: permission()!.args.operationId },
+        'query',
+      )
+    }
+    return 'done'
+  })
+  run = a.send(local, 'test receipt')
+  await a.wait(() => !!permission())
+  vi.spyOn(b.runtime.peers, 'receive').mockImplementation(async (socket, raw) => {
+    const reply = await original(socket, raw)
+    if (reply.operation.endsWith('/request/response')) {
+      if (drop) {
+        drop = false
+        throw Error('First response interrupted after commit')
+      }
+      if (query) clock.mockReturnValue(snapshot.peer.expiresAt)
+    }
+    return reply
+  })
+  const ack = await a.request('/api/chat/conversations/' + local + '/approvals', {
+    id: permission()!.id,
+    value: 'accept',
+  })
+  await a.settle(run)
+  const action = permission()!
+  const item = a.runtime.chat.workCenter(a.owner, { view: 'approvals' }).items[0]
+  const detail = a.runtime.chat.workDetail(local, a.owner, 'decision', action.id)
+  const inventory = await a.inventory()
+  await a.restart()
+
+  expect(ack.status).toBe(200)
+  expect(drop).toBe(false)
+  expect(query).toBe(true)
+  expect(proof?.success).toBe(false)
+  expect(inventory.receipts).toMatchObject([{ state: 'accepted', agent: true }])
+  expect(inventory.peers[0]?.state).toBe('expired')
+  expect(detail).toMatchObject({ peer: { state: 'accepted' } })
+  expect(item).toMatchObject({ id: action.id, state: 'approved', execution: 'remote_accepted' })
+  expect(action.phase).toBe('complete')
+  expect(permission()?.phase).toBe('complete')
+  expect((await b.inventory()).received).toHaveLength(1)
+}, 60_000)
