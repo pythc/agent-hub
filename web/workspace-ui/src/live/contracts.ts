@@ -138,7 +138,7 @@ export interface Message extends PlanMessage {
   opening?: boolean;
   imageShare?: string;
   ticketId?: string;
-  quote?: { messageId: string; text?: string; excerpt?: string; role?: 'user' | 'assistant'; label?: string; speaker?: string; speakerId?: string };
+  quote?: { messageId: string; text?: string; excerpt?: string; role?: 'user' | 'assistant'; label?: string; speaker?: string; speakerId?: string; remotePeer?: true; unavailable?: boolean };
   speaker?: { id: string; label: string; kind: string };
   recipient?: { id: string };
   attachments?: Attachment[];

@@ -176,8 +176,132 @@
   color: var(--c-muted);
 }
 .message-actions .message-result:hover { color: var(--text-primary); background: var(--c-hover); }
-.message-actions .message-result:focus-visible { outline: 2px solid var(--workspace-focus); }
+.message-actions .message-result:focus-visible { outline: 2px solid var(--workspace-focus, var(--accent-blue)); }
 @media (pointer: coarse) { .message-actions .message-result { min-height: 34px; } }
 @media (prefers-reduced-motion: no-preference) {
   .message-actions .message-result { transition: color .14s, background-color .14s; }
+}
+
+/* Keep the user's text unobstructed and the actions reachable without hover. */
+.conversation-stage__user-actions {
+  position: absolute;
+  inset-inline-end: 100%;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  padding-inline-end: 4px;
+  min-height: 40px;
+  gap: 1px;
+  color: var(--c-muted);
+}
+.conversation-stage__user-actions .icon-button,
+.conversation-stage .composer-remove-quote {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  touch-action: manipulation;
+}
+.conversation-stage :is(.conversation-stage__user-actions, .message-actions) .icon-button,
+.conversation-stage :is(.composer-remove-quote, button.conversation-quote) {
+  -webkit-tap-highlight-color: transparent;
+}
+.conversation-stage :is(.conversation-stage__user-actions, .message-actions) .icon-button:active,
+.conversation-stage .composer-remove-quote:active {
+  background: var(--c-hover);
+  color: var(--text-primary);
+}
+.conversation-stage .composer-remove-quote { color: var(--workspace-subtle, var(--text-secondary)); }
+.conversation-stage :is(.conversation-stage__user-actions button,.composer-remove-quote):focus-visible {
+  outline: 2px solid var(--workspace-focus, var(--accent-blue));
+  outline-offset: 1px;
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(.user-bubble:not(:hover,:focus-within)) .conversation-stage__user-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .conversation-stage :is(.conversation-stage__user-actions button,.composer-remove-quote):hover {
+    background: var(--c-hover);
+    color: var(--text-primary);
+  }
+}
+@media (pointer: coarse) {
+  .conversation-stage__user-actions .icon-button,
+  .conversation-stage .composer-remove-quote,
+  .conversation-stage .message-actions .icon-button {
+    width: 33px;
+    min-width: 33px;
+    height: 34px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-settings-reduced-motion], [data-appearance-motion='on']) .conversation-stage__user-actions {
+    transition: opacity .14s;
+  }
+  :root:not([data-settings-reduced-motion], [data-appearance-motion='on']) .conversation-stage :is(.icon-button,.composer-remove-quote):active {
+    transform: scale(.94);
+  }
+}
+
+/* A quoted reply is the jump target itself. Unavailable originals stay plain text. */
+.conversation-stage .conversation-quote {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: min(340px, 100%);
+  min-width: 0;
+  margin: 0 0 6px;
+  padding: 2px 6px 2px 11px;
+  color: var(--c-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: start;
+  background: none;
+  border: 0;
+  border-inline-start: 3px solid var(--c-line);
+  border-radius: 0;
+}
+.conversation-stage .user-bubble .conversation-quote {
+  margin: 0;
+  padding-inline-start: 9px;
+  color: inherit;
+  font-size: 12px;
+  border-inline-start: 2px solid rgb(255 255 255 / .55);
+}
+.conversation-quote__source {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+.conversation-quote__source svg { flex-shrink: 0; }
+.conversation-quote__source bdi, .conversation-quote__sample {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.conversation-quote__sample { opacity: .93; }
+.conversation-stage button.conversation-quote {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.conversation-stage button.conversation-quote:active { background: var(--c-hover); }
+.conversation-stage .user-bubble button.conversation-quote:active { background: rgb(255 255 255 / .13); }
+.conversation-stage button.conversation-quote:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .conversation-stage button.conversation-quote:hover { background: var(--c-hover); }
+  .conversation-stage .user-bubble button.conversation-quote:hover { background: rgb(255 255 255 / .13); }
+}
+@media (any-pointer: coarse) {
+  .user-bubble .conversation-stage__user-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }

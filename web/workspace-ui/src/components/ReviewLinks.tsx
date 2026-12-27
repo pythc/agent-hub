@@ -1,10 +1,10 @@
-import { lazy, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { lazy, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useReducedMotionConfig } from 'framer-motion';
 import { useOpenDiff } from '../live/diff-navigation';
 import { useUiText } from '../live/interfaceText';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import type { ReceiptTarget } from '../live/station';
-import type { ReviewRoute } from '../live/review-navigation';
+import { MessageNavigation, type ReviewRoute } from '../live/review-navigation';
 import { WorkspaceReview } from './WorkspaceReview';
 
 const RunComparison = lazy(() => import('./RunComparison').then(m => ({ default: m.RunComparison })));
@@ -45,7 +45,11 @@ export function ReviewLinks({ children, center, select, openStation, openReceipt
   const reduced = useReducedMotionConfig();
   const [jump, setJump] = useState<Jump>();
   const locating = useRef<Jump>();
+  const showMessage = useCallback((conversationId: string, messageId: string) => {
+    setJump({ kind: 'message', conversationId, messageId });
+  }, []);
   useEffect(() => {
+    if (jump !== locating.current || selected !== jump?.conversationId) locating.current = undefined;
     if (!jump) return;
     if (jump.conversationId !== selected) {
       setJump(undefined);
@@ -109,5 +113,7 @@ export function ReviewLinks({ children, center, select, openStation, openReceipt
       case 'evidence': return <EvidenceViewer target={route.target} {...links} />;
     }
   }
-  return <WorkspaceReview selected={selected} renderPage={renderPage}>{children}</WorkspaceReview>;
+  return <MessageNavigation.Provider value={showMessage}>
+    <WorkspaceReview selected={selected} renderPage={renderPage}>{children}</WorkspaceReview>
+  </MessageNavigation.Provider>;
 }

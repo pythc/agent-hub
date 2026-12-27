@@ -91,6 +91,9 @@ function message(value: Message, id: string): ChatMessageItem {
       scope: value.ticketId ?? value.speaker?.id ?? 'direct', changes: [...value.fileChanges] } }),
     senderName: value.speaker?.kind === 'worker' ? value.speaker.label : undefined,
     quote: value.quote && {
+      messageId: value.quote.unavailable ? undefined : value.quote.messageId,
+      origin: value.quote.unavailable ? 'unavailable' : value.quote.remotePeer ? 'remote'
+        : value.quote.role === 'user' ? 'self' : undefined,
       speaker: value.quote.speakerId === 'direct' ? agentDisplayName : value.quote.label || value.quote.speaker
         || (value.quote.role === 'assistant' ? agentDisplayName : ''),
       text: value.quote.excerpt ?? value.quote.text ?? '',

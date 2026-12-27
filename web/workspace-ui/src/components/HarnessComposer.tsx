@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotionConfig } from 'framer-motion';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -38,6 +38,7 @@ import {
 import { approvalOptions } from '../live/approval-options';
 import { useInterfacePreferences } from '../live/interfacePreferences';
 import { useUiText } from '../live/interfaceText';
+import { quoteSpeaker } from '../live/peer-label';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { ChatComposerInput, ChatComposerSend, isComposerSend } from './ChatComposer';
 import { droppedAttachments, fileDrag } from './composer-drop';
@@ -254,6 +255,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
 
   const live = useWorkspaceData();
   const t = useUiText();
+  const reduceMotion = useReducedMotionConfig();
   const { language } = useInterfacePreferences();
   const effortLabel = formatEffortLabel(effort, language);
   const approvalLabel = t(approvalMode === 'full' ? '无需审批' : '请求批准');
@@ -413,9 +415,9 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
       (r) =>
         !q ||
         r.text.toLowerCase().includes(q) ||
-        r.speaker.toLowerCase().includes(q)
+        quoteSpeaker(r, t).toLowerCase().includes(q)
     );
-  }, [referenceCandidates, refQuery]);
+  }, [referenceCandidates, refQuery, t]);
 
   const clearSlashDraft = () => {
     if (paletteSource === 'slash' && draft.startsWith('/')) {
@@ -1090,7 +1092,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                             color: 'var(--workspace-control-ink, #18181B)',
                           }}
                         >
-                          {item.speaker}
+                          {quoteSpeaker(item, t)}
                         </div>
                         <div
                           style={{
@@ -1163,9 +1165,10 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
         <AnimatePresence initial={false}>
           {(quotedMessage || planMode || activeSkill || teamName || attachments.length > 0) && (
             <motion.div
-              initial={{ height: 0, opacity: 0 }}
+              initial={reduceMotion ? false : { height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
+              transition={reduceMotion ? { duration: 0 } : undefined}
               style={{
                 overflow: 'hidden',
                 marginBottom: 5,
@@ -1200,10 +1203,11 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                 {quotedMessage && (
                   <motion.div
                     key="quoted"
-                    initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                    className="composer-quote"
+                    initial={reduceMotion ? false : { opacity: 0, y: -6, scale: 0.98 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                    transition={ROPPO_SPRING_SNAPPY}
+                    transition={reduceMotion ? { duration: 0 } : ROPPO_SPRING_SNAPPY}
                     style={{
                       padding: '6px 10px',
                       borderRadius: 11,
@@ -1223,7 +1227,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                           color: 'var(--workspace-subtle, #52525B)',
                         }}
                       >
-                        {t('引用')} · {quotedMessage.speaker}
+                        {t('引用')} · {quoteSpeaker(quotedMessage, t)}
                       </div>
                       <div
                         style={{
@@ -1239,8 +1243,13 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => onChangeQuotedMessage(null)}
-                      style={{ color: 'var(--workspace-subtle, #8E8E95)', flexShrink: 0 }}
+                      className="composer-remove-quote"
+                      aria-label={t('取消引用')}
+                      title={t('取消引用')}
+                      onClick={() => {
+                        onChangeQuotedMessage(null);
+                        textareaRef.current?.focus({ preventScroll: true });
+                      }}
                     >
                       <X size={13} />
                     </button>

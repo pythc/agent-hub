@@ -570,7 +570,8 @@ export class ChatSessions {
     const plain=messageText(message.text)||[...(message.attachments??[]),...(message.deliveries??[])].map(a=>a.name).join(' · ')
     const text=quote.excerpt??plain
     const speaker=message.speaker?.kind==='worker'?this.worker(message.speaker.id):message.speaker?this.router(message.runId):undefined
-    return {messageId:message.id,text,role:message.role,label:speaker?.label??'',speakerId:speaker?.id}
+    return {messageId:message.id,text,role:message.role,label:speaker?.label??'',speakerId:speaker?.id,
+      ...(message.role==='user'&&message.remotePeer&&{remotePeer:true as const})}
   }
   references(id:string,owner:string,query:string){
     const c=this.get(id,owner),results:ChatQuoteView[]=[]

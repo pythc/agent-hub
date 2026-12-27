@@ -50,11 +50,14 @@
 }
 .conversation-gap button { color: var(--text-primary); font-weight: 550; padding-block: 4px; }
 .conversation-gap button:hover { text-decoration: underline; }
-[data-workspace-anchor]:focus-visible {
-  outline: 2px solid var(--accent-blue);
-  outline-offset: 4px;
-  border-radius: 6px;
+/* Review links focus the exact source, including taps where :focus-visible
+   and reduced-motion users would otherwise get no persistent marker. */
+[data-workspace-anchor]:focus:not(:has(> .user-bubble)),
+[data-workspace-anchor]:focus > .user-bubble {
+  outline: 2px solid var(--workspace-focus, var(--accent-blue));
+  outline-offset: 3px;
 }
+[data-workspace-anchor]:focus:has(> .user-bubble) { outline: 0; }
 .conversation-stage .peer-sender {
   max-width: 76%;
   margin: 0 5px 5px 0;

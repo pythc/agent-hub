@@ -26,6 +26,7 @@ export type ReviewRoute =
   | { kind: 'calls'; target: CallTarget }
   | { kind: 'evidence'; target: EvidenceTarget };
 
+export const MessageNavigation = createContext<((conversationId: string, messageId: string) => void) | null>(null);
 export const ReviewNavigation = createContext<(route: ReviewRoute) => void>(() => {});
 export const ReviewPage = createContext<{
   active: boolean;

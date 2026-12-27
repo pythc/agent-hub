@@ -5,7 +5,7 @@ import {
   type PeerTranscript, type StationDrafts,
 } from '../src/live/station.ts'
 import { deviceReceipts, needsCheck, sameReceipt, validOperationId } from '../src/live/station-receipts.ts'
-import { peerMessageLabel } from '../src/live/peer-label.ts'
+import { peerMessageLabel, quoteSpeaker } from '../src/live/peer-label.ts'
 import { actOnPeer, readPeers } from '../src/live/useStation.ts'
 
 const peer: PeerDevice = {
@@ -22,6 +22,14 @@ const active = { id: 'current', createdAt: 1, state: 'running' as const }
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Remote Roppo controls', () => {
+  it('localizes verified roles without translating a display name or echoing an unavailable speaker', () => {
+    const t = (value: string) => 'translated:' + value
+    expect(quoteSpeaker({ speaker: '你' }, t)).toBe('你')
+    expect(quoteSpeaker({ origin: 'self', speaker: '' }, t)).toBe('translated:你')
+    expect(quoteSpeaker({ origin: 'remote', speaker: '你' }, t)).toBe('translated:来自远端')
+    expect(quoteSpeaker({ origin: 'unavailable', speaker: 'private' }, t)).toBe('translated:原消息已不可用')
+  })
+
   it('extracts a localizable sender only when the host marked the user message', () => {
     const text = '[Remote operator · Office [1]]\nOne\nTwo'
     expect(peerMessageLabel(text)).toBeUndefined()

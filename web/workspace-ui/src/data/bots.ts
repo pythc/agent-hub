@@ -77,6 +77,8 @@ export interface ChatMessageItem {
   };
   /** Optional quoted message block from /ref */
   quote?: {
+    messageId?: string;
+    origin?: 'self' | 'remote' | 'unavailable';
     speaker: string;
     text: string;
   };

@@ -145,6 +145,7 @@ export interface AttachedFileItem {
 
 export interface QuotedMessageRef {
   messageId: string;
+  origin?: 'self' | 'remote';
   role: 'user' | 'bot';
   speaker: string;
   text: string;

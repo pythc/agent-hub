@@ -3,6 +3,7 @@ export const composerText = {
   '更换团队模板': 'Change team template', '引用消息': 'Quote message', '先规划再执行': 'Plan first',
   '对话操作与 / 命令菜单': 'Chat actions and slash commands', '返回对话操作': 'Back to chat actions',
   '选择消息附件': 'Choose attachments', '技能': 'Skills', '没有匹配的命令或技能': 'No commands or skills found',
+  '来自远端': 'Remote sender', '原消息已不可用': 'Original message unavailable', '定位原消息': 'Go to original message', '你': 'You', '引用此消息到输入框': 'Quote this message', '取消引用': 'Remove quote', '复制内容': 'Copy content',
   '移除附件': 'Remove attachment', '移除团队模板': 'Remove team template', '引用': 'Quote',
   '搜索当前对话的消息...': 'Search this chat…', '当前对话没有可引用的消息': 'No messages to quote',
   '排到下一轮': 'Queue for next turn', '插入当前轮': 'Add to current turn',
