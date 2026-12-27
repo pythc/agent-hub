@@ -16,21 +16,27 @@ export function ensurePatchIndex(host:Runtime){
 
 // Message sequence is unique within a conversation. A single message may itself contain
 // more than one page of file patches, so the cursor includes its immutable array index.
-function* entries(host:Runtime,conversation:string,input:PatchQuery,receipt?:string){
+type Cutoff={sequence:number;message:string;index:number}
+function* entries(host:Runtime,conversation:string,input:PatchQuery,receipt?:string,after?:Cutoff){
   const [seq,position=0]=input.before?.split(':').map(Number)??[]
   const find=input.q?.trim().toLowerCase()
+  const range=after ? "AND (json_extract(body,'$.sequence')>=? OR json_type(body,'$.sequence') IS NOT 'integer')"
+    : seq==null?'':"AND json_extract(body,'$.sequence')<=?"
+  const bound=after?.sequence??seq
   const rows=host.store.db.prepare(`SELECT id,body FROM records WHERE ${receipts}
-    AND json_extract(body,'$.conversationId')=? ${seq==null?'':"AND json_extract(body,'$.sequence')<=?"}
+    AND json_extract(body,'$.conversationId')=? ${range}
     AND (? IS NULL OR json_extract(body,'$.runId')=?) ${receipt?'AND id=?':''}
-    ORDER BY json_extract(body,'$.sequence') DESC`)
+    ORDER BY json_extract(body,'$.sequence') ${after?'ASC':'DESC'}`)
   const complete=host.store.historyFence.current().roots.size>0
-  for(const row of rows.iterate(conversation,...(seq==null?[]:[seq]),input.runId??null,input.runId??null,...(receipt?[receipt]:[]))){
+  for(const row of rows.iterate(conversation,...(bound==null?[]:[bound]),input.runId??null,input.runId??null,...(receipt?[receipt]:[]))){
     const m=JSON.parse(String(row.body)) as ChatMessage
-    if(m.conversationId!==conversation || !m.runId || !m.fileChanges)continue
-    const ordered=Number.isSafeInteger(m.sequence)
+    if(m.conversationId!==conversation || (!m.runId&&!after) || !m.fileChanges)continue
+    const ordered=!!m.runId&&Number.isSafeInteger(m.sequence)&&(!after||m.sequence!==after.sequence||m.id===after.message)
     const hidden=!ordered||m.id!==row.id||host.memory.cleanup.blocked('chat-message',m.id,m)
     const author=m.speaker?.label??'', scope=m.ticketId??m.speaker?.id??'direct'
-    for(let i=m.fileChanges.length-1;i>=0;i--){
+    for(let j=0;j<m.fileChanges.length;j++){
+      const i=after?j:m.fileChanges.length-1-j
+      if(after&&m.id===after.message&&i<=after.index)continue
       const file=m.fileChanges[i]??{path:'',hunks:[]}
       if((seq!=null&&m.sequence===seq&&i>=position) ||
         (input.path&&file.path!==input.path) ||
@@ -41,10 +47,15 @@ function* entries(host:Runtime,conversation:string,input:PatchQuery,receipt?:str
         complete?host.store.get('chat-worker-patch',file.id):undefined)
       const {id,path,added,removed,binary,change,previousPath,hunkCount,bytes}=file
       const version={id,path,added,removed,binary,change,previousPath,hunkCount,bytes,
-        messageId:m.id,scope,author,runId:m.runId,at:m.createdAt,cursor:m.sequence+':'+i}
+        messageId:m.id,scope,author,runId:m.runId??'',at:m.createdAt,cursor:m.sequence+':'+i}
       yield {version,blocked,ordered}
     }
   }
+}
+
+// A citation may predate the visible pages, other turns and multiple renames.
+export function subsequentEdits(host:Runtime,conversation:string,after:Cutoff){
+  return entries(host,conversation,{},undefined,after)
 }
 
 export function patchHistory(host:Runtime,conversation:string,input:PatchQuery,receipt?:string){
@@ -74,6 +85,12 @@ function legacyRenameFrom(text:string,destination:string,source:string){
   return !destination.endsWith(sep+path)||join(destination.slice(0,-path.length),file.previousPath)===source
 }
 
+export function legacyRenameQuery(host:Runtime){
+  return host.store.db.prepare(`SELECT 1 FROM records WHERE kind='chat-worker-patch'
+    AND id=? AND json_extract(body,'$.conversationId')=? AND json_extract(body,'$.messageId')=?
+    AND json_extract(body,'$.ticketId')=? AND instr(json_extract(body,'$.text'),char(10)||'rename from ')>0`)
+}
+
 export function turnPatch(host:Runtime,conversation:string,id:string,read:ReadPatch,through=false):PatchNet & {count?:number; latest?:string}{
   const anchor=read(id)
   const message=host.store.get<ChatMessage>('chat-message',anchor.messageId)
@@ -86,9 +103,7 @@ export function turnPatch(host:Runtime,conversation:string,id:string,read:ReadPa
   const scope=message.ticketId??message.speaker?.id??'direct'
   // Legacy receipts predate change/previousPath. Only inspect possible rename
   // headers via the usual permission-checked read, not every unrelated patch.
-  const possibleRename=host.store.db.prepare(`SELECT 1 FROM records WHERE kind='chat-worker-patch'
-    AND id=? AND json_extract(body,'$.conversationId')=? AND json_extract(body,'$.messageId')=?
-    AND json_extract(body,'$.ticketId')=? AND instr(json_extract(body,'$.text'),char(10)||'rename from ')>0`)
+  const possibleRename=legacyRenameQuery(host)
   let anchored=false
   for(const {version,blocked,ordered} of entries(host,conversation,{runId:message.runId})){
     // A quoted net change ends at the receipt seen by its author. Later edits

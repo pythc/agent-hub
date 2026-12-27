@@ -97,6 +97,7 @@ import {ChatError} from './chat.ts'
 import {goalControl,observationControl} from './roppo-goals.ts'
 import {roppoAssistantCreate,roppoRoomRename,roppoUserPost,roppoCreate,roppoMembers} from './chat-roppos.ts'
 import {listWorkbenchFiles,readWorkbenchFile} from './chat-workbench-files.ts'
+import {patchReferenceStatus,referenceQuery} from './chat-patch-reference.ts'
 import {callQuery} from './chat-calls.ts'
 import {runInsights} from './chat-insights.ts'
 import {chatTerminalRequest,terminalPath} from './chat-terminal-http.ts'
@@ -1254,6 +1255,13 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         if(action==='reveal'){await revealLocalFile(file);send(res,200,{revealed:true})}
         else send(res,200,await readWorkbenchFile(file))
         return
+      }
+      const citation=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/patches\/([a-f0-9-]{36})\/reference$/)
+      if(citation){
+        if(req.method!=='GET'){send(res,405,{code:'method_not_allowed'});return}
+        res.setHeader('cache-control','private, no-store')
+        const input=referenceQuery.parse(Object.fromEntries(query))
+        send(res,200,patchReferenceStatus(runtime,citation[1]!,owner,citation[2]!,input));return
       }
       const changes=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/patches(?:\/([a-f0-9-]{36})\/net)?$/)
       if(changes){

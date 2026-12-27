@@ -12,6 +12,7 @@ import { useUiText } from '../live/interfaceText';
 import { patchGroups, patchReference, usePatchDetail, usePatchHistory, type PatchVersion } from '../live/patch-history';
 import type { PatchLine, PatchPosition } from '../live/patch-view';
 import { PatchBody, PatchExcerpt } from './PatchBody';
+import { PatchReferenceNotice, type FollowedEdit } from './PatchReferenceNotice';
 import { CopyButton } from './preserved/CopyButton';
 import { RoppoSegmented } from './ui/RoppoPrimitives';
 import './file-changes.css';
@@ -177,6 +178,12 @@ function History({ conversation, latest, target, insert }: {
   const [run, setRun] = useState(target?.runId ?? '');
   const [path, setPath] = useState(target?.path);
   const [focus, setFocus] = useState(target?.patchId);
+  // Only chat references specify an explicit edit/net view. Opening an edit
+  // from a checkpoint or another tool should not imply someone commented on it.
+  const origin = target?.patchId && target.net != null
+    ? { patchId: target.patchId, net: target.net, position: target.position } : undefined;
+  const [followed, setFollowed] = useState<FollowedEdit>();
+  const display = followed?.latest ?? target;
   const [through, setThrough] = useState(!!target?.net && !!target.patchId);
   const [net, setNet] = useState(through);
   const [split, setSplit] = useState(() => preferences.read('patch-split', false));
@@ -236,8 +243,19 @@ function History({ conversation, latest, target, insert }: {
   const hasFilter = !!run || !!path || !!filter || !!focus;
   const reset = () => {
     setQuery(''); setFilter(''); setRun(''); setPath(undefined); setFocus(undefined);
-    setOpened(undefined); setSelections({}); setNet(false); setThrough(false); setUnread(false);
+    setOpened(undefined); setSelections({}); setNet(false); setThrough(false); setUnread(false); setFollowed(undefined);
   };
+  const openReference = (next?: FollowedEdit) => {
+    const link = next?.latest ?? origin;
+    if (!link) return;
+    reset(); setSearching(false); setFollowed(next);
+    setFocus(link.patchId); setThrough(link.net); setNet(link.net);
+  };
+  const cited = !!origin && focus === display?.patchId && net === display?.net && (!net || through);
+  // Keep the quoted file in view even if dozens of other files changed later.
+  const displayedRows = cited && requested ? [requested, ...rows.filter(row => row !== requested)] : rows;
+  const back = followed && <button type="button" className="rp-changes__link"
+    onClick={() => openReference()}>{t('返回引用')}</button>;
   const switchMode = (toNet: boolean) => {
     const row = rows.find(r => r.key === active) ?? rows[0];
     if (toNet) {
@@ -294,7 +312,7 @@ function History({ conversation, latest, target, insert }: {
     </label>}
     <div className="rp-changes__overview">
       <div className="rp-changes__scope">
-        {through ? <span>{t('引用时的净变化')}{rows[0] ? ' · '+stamp(rows[0].versions[0].at) : ''}</span> :
+        {through ? <span>{rows[0] ? stamp(rows[0].versions[0].at) : t('已选轮次')}</span> :
         <Picker value={run} label={t('选择轮次')} display={runText} onPick={value => {
           setRun(value); setFocus(undefined); setOpened(undefined);
           if (!value) setNet(false);
@@ -306,7 +324,7 @@ function History({ conversation, latest, target, insert }: {
         </Picker>}
         {path && <button className="rp-changes__link" type="button" onClick={() => { setPath(undefined); setOpened(undefined); }}>
           <bdi>{path}</bdi><X size={12} /></button>}
-        {state.fresh ? <button type="button" className="rp-changes__link" onClick={() => { reset(); void state.load(); }}>
+        {state.fresh && (!cited || followed) ? <button type="button" className="rp-changes__link" onClick={() => { reset(); void state.load(); }}>
           <RefreshCw size={13} />{t('有新改动')}</button> : hasFilter && <button type="button" className="rp-changes__link" onClick={reset}>
           {t('查看全部')}</button>}
       </div>
@@ -314,7 +332,7 @@ function History({ conversation, latest, target, insert }: {
         {rows.length > 1 ? <Picker label={t('跳转到文件')} display={listLabel}
           value={active ?? ''} onPick={choose}>
           <option value="">{t('收起全部')}</option>
-          {rows.map(({key, versions}) => <option key={key} value={key}>{versions[0].path} · {versions[0].author}</option>)}
+          {displayedRows.map(({key, versions}) => <option key={key} value={key}>{versions[0].path} · {versions[0].author}</option>)}
         </Picker> : <span>{listLabel}</span>}
         <span>·</span><span>{total}{state.before ? ' ('+t('已加载')+')' : ''}</span>
         {!net && <button type="button" className="rp-changes__link" aria-pressed={unread}
@@ -325,8 +343,8 @@ function History({ conversation, latest, target, insert }: {
     </div>
     {net && <p className="rp-changes__muted rp-changes__explain">
       {t('仅合并所选轮次已记录的编辑。未记录的工作区变化不在内。')}</p>}
-    {state.focusMissing && <p role="status" className="rp-changes__status">{t('此版本已不可用，请选择其他记录。')}</p>}
-    {rows.map(row => {
+    {state.focusMissing && <p role="status" className="rp-changes__status">{t('此版本已不可用，请选择其他记录。')}{back}</p>}
+    {displayedRows.map(row => {
       const { key, versions } = row;
       const selected = selectedIn(row), open = key === active;
       return <section className="rp-change-file" data-path={selected.path} key={key}>
@@ -344,16 +362,19 @@ function History({ conversation, latest, target, insert }: {
             {versions.every(item => viewed.has(item.id)) && <Check size={14} aria-label={t('已看')} />}
           </>}
         </button>
+        {open && cited && origin && focus === selected.id &&
+          <PatchReferenceNotice key={selected.id+mode} conversation={conversation} revision={latest} origin={origin}
+            followed={followed} open={openReference} />}
         {open && <VersionBody key={selected.id+mode} conversation={conversation} selected={selected} versions={versions}
-          through={through} position={target?.patchId === selected.id && focus === selected.id &&
-            Boolean(target.net) === net ? target.position : undefined}
+          through={through} position={display?.patchId === selected.id && focus === selected.id &&
+            Boolean(display.net) === net && (!net || through) ? display.position : undefined}
           onPick={id => setSelections(old => ({ ...old, [key]: id }))} split={split} net={net}
           reviewed={viewed.has(selected.id)} mark={() => toggleViewed(selected.id)} insert={insert}
           onHistory={() => switchMode(false)} />}
       </section>;
     })}
     {state.error ? <p className="rp-changes__status" role="alert">{t('无法读取改动。')}
-      <button type="button" className="rp-changes__link" onClick={() => void state.load(state.before)}>{t('重试')}</button></p>
+      <button type="button" className="rp-changes__link" onClick={() => void state.load(state.before)}>{t('重试')}</button>{back}</p>
       : loading ? <p className="rp-changes__status" role="status">{t('正在读取改动…')}</p>
       : !rows.length && !state.focusMissing && <p className="rp-changes__status" role="status">
         {unread ? t('已加载的改动都看过了。') : hasFilter ? t('没有匹配的改动。') : t('还没有文件改动。')}</p>}

@@ -1,8 +1,7 @@
 import { parseHunks, type PatchHunk } from '../../../../src/worker-patch.ts';
+import type { RecordedLink as PatchLink, ReferenceLine as PatchLine, ReferencePosition as PatchPosition } from '../../../../src/patch-reference.ts';
 
-export type PatchLine = { side: 'old' | 'next'; number: number };
-export type PatchPosition = { hunk: number; line?: PatchLine };
-export type PatchLink = { patchId: string; net: boolean; position?: PatchPosition };
+export type { PatchLine, PatchPosition, PatchLink };
 
 // No host, conversation, file path, query, or action can be supplied by a link.
 // The ID is only ever looked up in the currently open conversation on user click.
