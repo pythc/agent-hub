@@ -1,8 +1,9 @@
-import { Component, Suspense, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { motion, useReducedMotionConfig } from 'framer-motion';
 import { ChartNoAxesCombined, ChevronLeft, ClipboardList, FileClock, ListTree, X } from 'lucide-react';
 import { useUiText } from '../live/interfaceText';
 import { useOpenComparison, ReviewNavigation, ReviewPage, type ReviewRoute } from '../live/review-navigation';
+import { AsyncPanel } from './AsyncPanel';
 import { useModalFocus } from './WorkPanel';
 import { RoppoButton, ROPPO_SPRING_GLIDE } from './ui/RoppoPrimitives';
 import './assistant-work.css';
@@ -37,12 +38,6 @@ export function WorkspaceReview({ children, selected, renderPage }: {
     {children}
     {trail.length > 0 && <ReviewWindow trail={trail} pop={pop} close={close} renderPage={renderPage} />}
   </ReviewNavigation.Provider>;
-}
-
-class PageBoundary extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
-  render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
 function ReviewWindow({ trail, close, pop, renderPage }: {
@@ -131,11 +126,7 @@ function ReviewWindow({ trail, close, pop, renderPage }: {
           const active = page === current;
           return <ReviewPage.Provider key={page.id} value={{ active, registerBack }}>
             <div className="review-page" data-view={page.route.kind} hidden={!active}>
-              <PageBoundary fallback={<p className="review-placeholder" role="alert">{t('无法打开详情，请关闭后重试。')}</p>}>
-                <Suspense fallback={<p className="review-placeholder" role="status">{t('正在加载…')}</p>}>
-                  {renderPage(page.route, close)}
-                </Suspense>
-              </PageBoundary>
+              <AsyncPanel>{renderPage(page.route, close)}</AsyncPanel>
             </div>
           </ReviewPage.Provider>;
         })}

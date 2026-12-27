@@ -18,7 +18,13 @@
   flex: 1;
   overflow: hidden;
 }
-.review-placeholder { margin: auto; padding: var(--work-pad); color: var(--work-muted); }
+.review-placeholder, .workspace-panel-notice {
+  margin: auto;
+  padding: var(--work-pad, 16px);
+  color: var(--work-muted, var(--text-secondary));
+  font-size: calc(13px + var(--workspace-font-delta, 0px));
+  text-align: center;
+}
 @media (max-width: 700px) {
   .review-window .work-surface {
     width: 100vw;

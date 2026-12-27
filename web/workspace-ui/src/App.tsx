@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { roppoVariantFor, type MascotVariant } from './components/BlobMascot';
+import { AsyncPanel } from './components/AsyncPanel';
 import { ReviewLinks } from './components/ReviewLinks';
 import { ChatStage } from './components/ChatStage';
 import type { WorkflowCanvasFrame } from '../../chat/workflows/canvas-frame';
@@ -515,14 +516,14 @@ export const App: React.FC = () => {
           onInteract={() => { touchedInspector.current = true; }}
           onSelectTab={setInspectorActiveTab}
           onOpenTab={openInspectorTab}
-          station={inspectorTabs.includes('station') && <Suspense fallback={null}>
+          station={inspectorTabs.includes('station') && <AsyncPanel>
             <RemoteStation active={inspectorOpen && inspectorActiveTab === 'station' && settingsState !== 'open'}
               drafts={stationDrafts.current} target={stationTarget} navigate={setStationTarget} manage={() => openSettings('devices')} sendShortcut={sendShortcut} />
-          </Suspense>}
+          </AsyncPanel>}
           workflowLibrary={
-            <Suspense fallback={null}>
+            <AsyncPanel>
               <WorkflowSettings key={selected} onOpen={openWorkflow} onBuild={buildWorkflow} />
-            </Suspense>
+            </AsyncPanel>
           }
           workflowCanvas={currentCanvas && <iframe
             key={currentCanvas.openKey ?? currentCanvas.id}

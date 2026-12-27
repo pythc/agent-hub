@@ -1,16 +1,33 @@
-import { memo } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
 import { normalizeMath, remarkDisplayMath } from '../../../../shared/math';
 import type { ChatMessageItem } from '../../data/bots';
 import { CopyButton } from './CopyButton';
 import { InlineLink, workspaceReference, type OpenWorkspaceReference, type WorkspaceReference } from './InlineLink';
-import 'katex/dist/katex.min.css';
 import './chat-markdown.css';
 
 type Attachments = ChatMessageItem['attachments'];
+type Typesetting = typeof import('./MathTypesetting');
+let loaded: Typesetting | undefined;
+let pending: Promise<Typesetting> | undefined;
+
+// Let the parser identify real math (including math fences) instead of
+// guessing from dollar amounts and escaped or code-quoted text. Ordinary
+// messages never request the typesetter. Keep readable TeX on load failure.
+function useTypesetting(text: string) {
+  const root = useRef<HTMLDivElement>(null);
+  const [engine, setEngine] = useState(() => loaded);
+  useEffect(() => {
+    if (engine || !root.current?.querySelector('.language-math, .math-inline, .math-display')) return;
+    let current = true;
+    pending ??= import('./MathTypesetting').then(module => (loaded = module));
+    void pending.then(module => { if (current) setEngine(module); }, () => { pending = undefined; });
+    return () => { current = false; };
+  }, [text, engine]);
+  return { root, plugins: engine?.plugins };
+}
 
 function attachedFile(url: string, reference: WorkspaceReference | undefined, files: Attachments) {
   const direct = files?.find(file => file.url === url || file.previewUrl === url);
@@ -37,6 +54,7 @@ const renderCodeBlock: NonNullable<Components['pre']> = ({ node, children }) => 
   const language = Array.isArray(classes)
     ? classes.find((name): name is string => typeof name === 'string' && name.startsWith('language-'))?.slice(9)
     : undefined;
+  if (language === 'math') return <pre tabIndex={0}>{children}</pre>;
   const content = code.children[0];
   const value = content?.type === 'text' ? content.value.replace(/\n$/, '') : '';
   return (
@@ -69,11 +87,12 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   reviewLinks?: boolean;
   inertReferences?: boolean;
 }) {
+  const { root, plugins } = useTypesetting(text);
   return (
-    <div className="roppo-markdown">
+    <div ref={root} className="roppo-markdown">
       <Markdown
         remarkPlugins={[remarkGfm, remarkMath, remarkDisplayMath]}
-        rehypePlugins={[[rehypeKatex, { trust: false, strict: 'ignore', maxExpand: 1000 }]]}
+        rehypePlugins={plugins}
         urlTransform={(url, key) => inertReferences ? '' : markdownUrl(url, key, files)}
         components={{
           a: ({ href, children }) => (

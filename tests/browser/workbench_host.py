@@ -107,7 +107,7 @@ class Workbench:
         return response
 
     @contextmanager
-    def workspace(self, key='direct', width=1470, lang='zh'):
+    def workspace(self, key='direct', width=1470, lang='zh', *, allowed_console_error=None):
         mobile = width < 600
         theme = 'dark' if mobile else 'light'
         context = self.browser.new_context(
@@ -125,7 +125,8 @@ class Workbench:
             errors = []
             page.on('pageerror', lambda exc: errors.append(str(exc)[:200]))
             page.on('console', lambda msg: errors.append(msg.text[:200])
-                    if msg.type == 'error' and not msg.text.startswith('Failed to load resource:') else None)
+                    if msg.type == 'error' and not msg.text.startswith('Failed to load resource:')
+                    and not (allowed_console_error and allowed_console_error in msg.text) else None)
             page.on('response', lambda r: errors.append((r.status, urlparse(r.url).path))
                     if r.status >= 400 and not r.headers.get('x-workbench-test') else None)
             page.goto(self.base + '/chat#conversation/' + self.fixture[key], wait_until='domcontentloaded', timeout=45000)

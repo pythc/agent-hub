@@ -23,7 +23,7 @@ const english: Record<string, string> = {
   '未能加载原消息，请重试。':'Could not load the original message. Try again.',
   '中间还有消息':'Some messages are omitted', '继续加载':'Load more', '回到最新':'Jump to latest',
   任务中心:"Activity", 执行详情:"Execution details", 成果来源:"File history", 返回:"Back",
-  "无法打开详情，请关闭后重试。":"Details unavailable. Close and try again.",
+  '面板加载失败，请刷新页面后重试。': 'Could not open this panel. Refresh the page to try again.',
   '发送到远程 Roppo': 'Send to remote Roppo',
   '停止远程任务': 'Stop remote task',
   '远程操作': 'Remote action',

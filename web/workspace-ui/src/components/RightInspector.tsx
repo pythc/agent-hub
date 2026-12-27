@@ -2,7 +2,8 @@ import { useOpenDiff } from '../live/diff-navigation';
 import { useUiText } from '../live/interfaceText';
 import type { CheckpointTarget } from '../live/contracts';
 import type { ForkFromCheckpoint } from '../live/checkpoint-history';
-import { RoppoCheckpointsView } from './CheckpointRail';
+import { AsyncPanel } from './AsyncPanel';
+import { RoppoFileDiffView } from './FileChanges';
 import { agentDisplayName } from '../data/bots';
 import { timelineAssistants, timelineCalls } from '../live/projection';
 import { useWorkspaceData } from '../live/WorkspaceData';
@@ -32,19 +33,19 @@ import {
   ContextUsageSnapshot,
   FileDiffSummary,
 } from '../data/harness';
-import {
-  RoppoBrowserView,
-  RoppoCollabTimelineView,
-  RoppoCommitTrailView,
-  RoppoContextUsageView,
-  RoppoFileDiffView,
-  RoppoFileManagerView,
-  RoppoTerminalView,
-} from './RightWorkbenchTools';
 import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
 import { RIGHT_PANEL_MIN_WIDTH as MIN_WIDTH } from '../workspace-layout';
 import { InspectorTabs } from './InspectorTabs';
 import { SidebarToggle } from './SidebarToggle';
+
+const workbench = () => import('./RightWorkbenchTools');
+const RoppoFileManagerView = React.lazy(() => workbench().then(m => ({ default: m.RoppoFileManagerView })));
+const RoppoTerminalView = React.lazy(() => workbench().then(m => ({ default: m.RoppoTerminalView })));
+const RoppoBrowserView = React.lazy(() => workbench().then(m => ({ default: m.RoppoBrowserView })));
+const RoppoCheckpointsView = React.lazy(() => import('./CheckpointRail').then(m => ({ default: m.RoppoCheckpointsView })));
+const RoppoContextUsageView = React.lazy(() => import('./ContextUsageView').then(m => ({ default: m.RoppoContextUsageView })));
+const RoppoCommitTrailView = React.lazy(() => import('./CommitTrail').then(m => ({ default: m.RoppoCommitTrailView })));
+const RoppoCollabTimelineView = React.lazy(() => import('./preserved/AgentBranches').then(m => ({ default: m.AgentBranches })));
 
 export type InspectorTabId =
   | 'home'
@@ -553,73 +554,75 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </div>
               )}
 
-              {activeTab === 'files' && (
-                <RoppoFileManagerView
-                  key={live?.selected}
-                  wide={isWide}
-                  initialFile={initialFile?.conversation === live?.selected ? initialFile?.path : undefined}
-                  onInsertReference={onInsertReference}
-                />
-              )}
-              {activeTab === 'terminal' && (
-                <RoppoTerminalView key={live?.selected} onInsertReference={onInsertReference} />
-              )}
-              {activeTab === 'diff' && (
-                <RoppoFileDiffView
-                  diffs={diffs}
-                  onInsertReference={onInsertReference}
-                />
-              )}
-              {activeTab === 'browser' && (
-                <RoppoBrowserView key={live?.selected} onInsertReference={onInsertReference} />
-              )}
-              {activeTab === 'checkpoints' && (
-                <RoppoCheckpointsView
-                  key={live?.selected + ':' + (checkpointTarget?.point ?? '')}
-                  target={checkpointTarget}
-                  onForkFromCheckpoint={onForkFromCheckpoint}
-                  onSelectAssistant={onSelectAssistant}
-                />
-              )}
-              {activeTab === 'context' && (
-                <RoppoContextUsageView
-                  usage={usage}
-                  onCompactContext={onCompactContext}
-                />
-              )}
-              {activeTab === 'commits' && <RoppoCommitTrailView key={live?.selected} />}
-              {activeTab === 'branches' && live && round && round.choices.length > 1 && (
-                <div className="rp-timeline-picker">
-                  <RoppoSelect ariaLabel={t('时间线回合')} value={round.id}
-                    onChange={id => live.chooseTimeline(id === round.autoId ? undefined : id)}
-                    options={round.choices.map(item => ({
-                      value: item.id,
-                      label: new Date(item.createdAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', hour12:false}) +
-                        ' · ' + (item.title || t('协作时间线')),
-                      hint: [item.background && t('后台运行中'), item.assistants.length
-                        ? item.assistants.length + ' ' + t('位子助理') : t('仅主助理')].filter(Boolean).join(' · '),
-                    }))} />
-                </div>
-              )}
-              {activeTab === 'branches' && <RoppoCollabTimelineView
-                key={(live?.selected ?? 'demo') + ':' + (round?.id ?? '')}
-                {...(live ? {
-                  conversationId: live.selected,
-                  assistants: liveAssistants,
-                  rootName: live.current?.conversation.agentName ?? agentDisplayName,
-                  calls: liveCalls,
-                  start: round?.start ?? 0,
-                  end: round?.end,
-                  running: round?.running,
-                  leadRunning: round?.leadRunning,
-                  totals: live.timeline,
-                  primaryUsage: {
-                    inputTokens: leadWindow?.inputTokens ?? undefined,
-                    cachedInputTokens: leadWindow?.cachedInputTokens ?? undefined,
-                    capacity: leadWindow?.capacity ?? undefined,
-                  },
-                } : {})}
-              />}
+              <AsyncPanel key={activeTab}>
+                {activeTab === 'files' && (
+                  <RoppoFileManagerView
+                    key={live?.selected}
+                    wide={isWide}
+                    initialFile={initialFile?.conversation === live?.selected ? initialFile?.path : undefined}
+                    onInsertReference={onInsertReference}
+                  />
+                )}
+                {activeTab === 'terminal' && (
+                  <RoppoTerminalView key={live?.selected} onInsertReference={onInsertReference} />
+                )}
+                {activeTab === 'diff' && (
+                  <RoppoFileDiffView
+                    diffs={diffs}
+                    onInsertReference={onInsertReference}
+                  />
+                )}
+                {activeTab === 'browser' && (
+                  <RoppoBrowserView key={live?.selected} onInsertReference={onInsertReference} />
+                )}
+                {activeTab === 'checkpoints' && (
+                  <RoppoCheckpointsView
+                    key={live?.selected + ':' + (checkpointTarget?.point ?? '')}
+                    target={checkpointTarget}
+                    onForkFromCheckpoint={onForkFromCheckpoint}
+                    onSelectAssistant={onSelectAssistant}
+                  />
+                )}
+                {activeTab === 'context' && (
+                  <RoppoContextUsageView
+                    usage={usage}
+                    onCompactContext={onCompactContext}
+                  />
+                )}
+                {activeTab === 'commits' && <RoppoCommitTrailView key={live?.selected} />}
+                {activeTab === 'branches' && live && round && round.choices.length > 1 && (
+                  <div className="rp-timeline-picker">
+                    <RoppoSelect ariaLabel={t('时间线回合')} value={round.id}
+                      onChange={id => live.chooseTimeline(id === round.autoId ? undefined : id)}
+                      options={round.choices.map(item => ({
+                        value: item.id,
+                        label: new Date(item.createdAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', hour12:false}) +
+                          ' · ' + (item.title || t('协作时间线')),
+                        hint: [item.background && t('后台运行中'), item.assistants.length
+                          ? item.assistants.length + ' ' + t('位子助理') : t('仅主助理')].filter(Boolean).join(' · '),
+                      }))} />
+                  </div>
+                )}
+                {activeTab === 'branches' && <RoppoCollabTimelineView
+                  key={(live?.selected ?? 'demo') + ':' + (round?.id ?? '')}
+                  {...(live ? {
+                    conversationId: live.selected,
+                    assistants: liveAssistants,
+                    rootName: live.current?.conversation.agentName ?? agentDisplayName,
+                    calls: liveCalls,
+                    start: round?.start ?? 0,
+                    end: round?.end,
+                    running: round?.running,
+                    leadRunning: round?.leadRunning,
+                    totals: live.timeline,
+                    primaryUsage: {
+                      inputTokens: leadWindow?.inputTokens ?? undefined,
+                      cachedInputTokens: leadWindow?.cachedInputTokens ?? undefined,
+                      capacity: leadWindow?.capacity ?? undefined,
+                    },
+                  } : {})}
+                />}
+              </AsyncPanel>
             </div>
           </div>
           </AnimatePresence>

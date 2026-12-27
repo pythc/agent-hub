@@ -834,12 +834,7 @@ export const RoppoTerminalView: React.FC<{
 };
 
 // ============================================================================
-// 3. File changes and shared patch renderer
-// ============================================================================
-export { RoppoFileDiffView } from './FileChanges';
-
-// ============================================================================
-// 4. EMBEDDED BROWSER (browser.tsx — Multi-Tab + Nav Controls + Take Control)
+// 3. EMBEDDED BROWSER (browser.tsx — Multi-Tab + Nav Controls + Take Control)
 // ============================================================================
 export const RoppoBrowserView: React.FC<{
   onInsertReference: (text: string) => void;
@@ -1115,18 +1110,3 @@ export const RoppoBrowserView: React.FC<{
     </div>
   );
 };
-
-// ============================================================================
-// 6. CONTEXT USAGE (ContextUsageInspector.tsx — Full Composition + Host Budget)
-// ============================================================================
-export { RoppoContextUsageView } from './ContextUsageView';
-
-// ============================================================================
-// 7. COMMIT TRAIL (commit-trail-panel.tsx — Repo/Branch + SVG Commit Graph)
-// ============================================================================
-export { RoppoCommitTrailView } from './CommitTrail';
-
-// ============================================================================
-// 8. COLLABORATION TIMELINE (AgentBranches.tsx — branch rp-branch layout)
-// ============================================================================
-export { AgentBranches as RoppoCollabTimelineView } from './preserved/AgentBranches';
