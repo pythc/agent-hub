@@ -85,6 +85,8 @@ python3 -m http.server 4173 --bind 127.0.0.1 --directory .local/agentic-web
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
+| 审阅任务、比较改动或在副本试用旧版本 | [审阅任务和对比运行](docs/guides/workbench.md) |
+| 操作另一台电脑上的 Roppo | [配对设备和共享指定会话](docs/guides/roppo-peers.md) |
 | 在终端里接着聊 | [CLI 安装与登录](docs/guides/cli.md) |
 | 查看议题、消息或已登录的网页 | [GitHub、Linear、Slack 和 MCP](docs/guides/connectors.md) · [浏览器与桌面](docs/guides/browser.md) |
 | 查找模型、数据集或比赛 | [Hugging Face](docs/guides/connectors.md#hugging-face) · [Kaggle](docs/guides/connectors.md#kaggle) |

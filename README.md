@@ -85,6 +85,8 @@ python3 -m http.server 4173 --bind 127.0.0.1 --directory .local/agentic-web
 
 | I want to… | Start here |
 | --- | --- |
+| Review a run, compare changes or try a saved version in a copy | [Review work and compare runs](docs/guides/workbench.md) |
+| Use Roppo on another computer | [Pair devices and share selected chats](docs/guides/roppo-peers.md) |
 | Continue a chat in my terminal | [CLI setup and login](docs/guides/cli.md) |
 | Work with issues, messages, or signed-in sites | [GitHub, Linear, Slack, and MCP](docs/guides/connectors.md) · [Browser and desktop](docs/guides/browser.md) |
 | Find models, datasets, or competitions | [Hugging Face](docs/guides/connectors.md#hugging-face) · [Kaggle](docs/guides/connectors.md#kaggle) |
