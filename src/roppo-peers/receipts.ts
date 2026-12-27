@@ -1,3 +1,4 @@
+import { ChatError } from '../chat-errors.ts'
 import type { ChatRun } from '../chat.ts'
 import type { Runtime } from '../runtime.ts'
 import { stableDigest } from '../sources.ts'
@@ -11,10 +12,16 @@ export class PeerReceipts {
   constructor(private host: Runtime) {}
 
   list(direction: Direction, owner: string) {
-    return this.host.store.db.prepare(
-      "SELECT body FROM records WHERE kind=? AND json_extract(body,'$.owner')=? AND json_extract(body,'$.direction')=? " +
-      'ORDER BY rowid DESC LIMIT 50',
-    ).all(kind, owner, direction).map(row => (JSON.parse(String(row.body)) as Row).receipt)
+    const filter = "FROM records WHERE kind=? AND json_extract(body,'$.owner')=? AND json_extract(body,'$.direction')=? "
+    const { db } = this.host.store
+    const recent = db.prepare('SELECT rowid,body ' + filter + 'ORDER BY rowid DESC LIMIT 50').all(kind, owner, direction)
+    // An unrelated, newer command must not hide a possibly unconfirmed write.
+    const older = direction === 'sent' && recent.length === 50
+      ? db.prepare('SELECT rowid,body ' + filter +
+        "AND rowid<? AND json_extract(body,'$.receipt.state')='unknown' ORDER BY rowid DESC")
+        .all(kind, owner, direction, recent.at(-1)!.rowid!)
+      : []
+    return recent.concat(older).map(row => (JSON.parse(String(row.body)) as Row).receipt)
   }
 
   private get(direction: Direction, owner: string, id: string, operationId: string) {
@@ -65,15 +72,7 @@ export class PeerReceipts {
   lookup(direction: Direction, owner: string, id: string, operationId: string, agent: boolean) {
     const row = this.get(direction, owner, id, operationId)
     requirePeer(row && (!agent || row.receipt.agent), 'peer_receipt_unknown')
-    const r = row.receipt
-    if (direction === 'received' && r.state === 'unknown' && r.action === 'stop' && r.runId) {
-      const run = this.host.store.get<ChatRun>('chat-run', r.runId)
-      if (run?.conversationId === r.conversation && run.cancelled) {
-        row.receipt = { ...r, state: 'stopped', issue: undefined }
-        return this.host.store.atomic(() => this.save(row))
-      }
-    }
-    return r
+    return row.receipt
   }
 
   acknowledge(owner: string, pending: PeerReceipt, receipt: PeerReceipt) {
@@ -109,14 +108,24 @@ export class PeerReceipts {
       return this.save(row)
     })
     if (command.action !== 'stop' || pending.state !== 'unknown') return pending
-    // A stop may span a provider cancellation. Commit the intent before invoking it.
-    // On disconnect or restart lookup() can inspect that exact run without repeating a stop.
+    // A stop may span a provider cancellation. The durable intent above
+    // prevents repeats, and the terminal receipt commits with this exact stop.
+    let issue: PeerReceipt['issue'] = 'peer_run_changed'
     try {
-      const { cancelled } = await this.host.chat.cancel(command.conversation, owner, command.runId)
-      row.receipt = cancelled
-        ? { ...pending, state: 'stopped', issue: undefined }
-        : { ...pending, state: 'rejected', issue: 'peer_run_changed' }
-      return store.atomic(() => this.save(row))
-    } catch { return pending }
+      const { cancelled } = await this.host.chat.cancel(command.conversation, owner, command.runId, () => {
+        this.save({ ...row, receipt: { ...pending, state: 'stopped', issue: undefined } })
+      })
+      if (cancelled) return this.lookup('received', owner, grant.id, command.operationId, agent)
+    } catch (error) {
+      // Only explicit preflight failures before any cancellation are refusals.
+      // Stopping an interjection may already have affected its parent.
+      if (!(error instanceof ChatError)) return pending
+      const run = store.get<ChatRun>('chat-run', command.runId)
+      if (run?.cancelRequested || run?.cancelled || run?.interjection?.state === 'stop') return pending
+      if (error.code === 'merge_in_progress') issue = 'peer_busy'
+      else if (error.code === 'conversation_missing' || error.code === 'conversation_reset') issue = 'peer_conversation_unavailable'
+      else if (error.code !== 'run_missing') return pending
+    }
+    return store.atomic(() => this.save({ ...row, receipt: { ...pending, state: 'rejected', issue } }))
   }
 }

@@ -233,16 +233,19 @@ export class PeerController {
         throw new PeerError(reply.error)
       }
       if (command.action === 'refresh') return this.snapshot(row, reply.data)
-      this.seen(row)
       if (command.action === 'view') {
         const parsed = peerTranscript.safeParse(reply.data)
         requirePeer(parsed.success && parsed.data.conversation.id === command.conversation, 'peer_unverified')
+        this.seen(row)
         return parsed.data
       }
       const parsed = peerReceipt.safeParse(reply.data)
       requirePeer(parsed.success && pending, 'peer_unverified')
       const receipt = this.receipts.acknowledge(owner, pending, parsed.data)
       if (!agent && command.action === 'receipt') this.host.permissions.confirmRemoteEffect(owner, row.generation, receipt)
+      // The signed outcome belongs to the original operation. Expiry, removal or
+      // failure to update presence cannot undo it or reauthorize this link.
+      try { this.seen(row) } catch { /* Presence is best effort for receipts. */ }
       return receipt
     } catch (error) {
       const code = issue(error)

@@ -97,30 +97,42 @@ export function transcript(host: Runtime, link: SharedSessions, id: string, befo
   if (!cursor && view.hasMore && view.messages[0] && view.messages[0].sequence > floor + 1)
     cursor = view.messages[0].sequence
   const { run } = view
-  return peerTranscript.parse({
+  const status = {
     conversation: summary, run: run && { id: run.id, state: run.state, createdAt: run.createdAt } || undefined,
     pending: view.pendingCards.length + view.harnessCards.length + (view.systemPermissions?.length ?? 0),
-    approval: host.chat.directApprovalMode(link.owner), messages, before: cursor,
-  })
+    approval: host.chat.directApprovalMode(link.owner),
+  }
+  const sendIssue = sendBlocker(host, link, status)
+  return peerTranscript.parse({ ...status, canSend: !sendIssue, sendIssue, messages, before: cursor })
 }
 
-export function validateWrite(host: Runtime, link: SharedSessions, command: PeerWrite) {
-  requirePeer(link.grant.scopes[command.action], 'peer_scope')
-  const { conversation, run, pending, approval } = transcript(host, link, command.conversation)
-  const done = !run || ['completed', 'failed', 'cancelled'].includes(run.state)
-  if (command.action === 'stop') {
-    requirePeer(!done && run?.id === command.runId && run.state !== 'cancel_requested', 'peer_run_changed')
-    return
-  }
-  requirePeer(conversation.executionMode === 'direct', 'peer_scope')
-  requirePeer(approval === 'ask', 'peer_approval_required')
-  requirePeer(!pending, 'peer_input_pending')
+const finished = (run: PeerTranscript['run']) => !run || ['completed', 'failed', 'cancelled'].includes(run.state)
+
+function sendBlocker(
+  host: Runtime, link: SharedSessions,
+  { conversation, run, approval, pending }: Pick<PeerTranscript, 'conversation' | 'run' | 'approval' | 'pending'>,
+): PeerTranscript['sendIssue'] {
+  if (!link.grant.scopes.send || conversation.executionMode !== 'direct') return 'peer_scope'
+  if (approval !== 'ask') return 'peer_approval_required'
+  if (pending) return 'peer_input_pending'
+  if (!finished(run)) return 'peer_busy'
   // A queued local message or background turn can be older than the latest reply.
   const busy = host.store.db.prepare(
     "SELECT 1 FROM jobs j JOIN records r ON r.kind='chat-run' AND r.id=json_extract(j.payload,'$.triggerId') " +
     "WHERE j.kind='direct' AND j.state IN ('pending','running','background') AND json_extract(r.body,'$.conversationId')=?",
-  ).get(command.conversation)
-  requirePeer(done && !busy, 'peer_busy')
+  ).get(conversation.id)
+  if (busy) return 'peer_busy'
+}
+
+export function validateWrite(host: Runtime, link: SharedSessions, command: PeerWrite) {
+  requirePeer(link.grant.scopes[command.action], 'peer_scope')
+  // Recompute on the host inside the admission transaction, even after a recent view.
+  const { run, canSend, sendIssue } = transcript(host, link, command.conversation)
+  if (command.action === 'stop') {
+    requirePeer(!finished(run) && run?.id === command.runId && run.state !== 'cancel_requested', 'peer_run_changed')
+    return
+  }
+  requirePeer(canSend, sendIssue ?? 'peer_scope')
 }
 
 export function submit(host: Runtime, link: SharedSessions, command: Extract<PeerWrite, { action: 'send' }>, agent: boolean) {

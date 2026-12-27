@@ -3649,7 +3649,7 @@ export class ChatSessions {
     this.host.store.put('chat-send-cancelled',id+':'+clientMessageId,{conversationId:id,clientMessageId})
     return {cancelled:true}
   }
-  async cancel(id:string,owner:string,runId:string){
+  async cancel(id:string,owner:string,runId:string,onCancelled?:()=>void){
     // A stop already accepted for the original task must survive cancellation of its acknowledgement.
     const c=this.get(id,owner),input=this.host.store.get<ChatRun>('chat-run',runId)
     if(input?.conversationId===id && input.executionMode==='direct' && !input.cancelRequested &&
@@ -3663,7 +3663,12 @@ export class ChatSessions {
     if(!pending)return {cancelled:true}
     if(pending.run.executionMode==='direct')await this.host.direct.cancel(runId)
     else await this.host.cancelRouter(pending.run.triggerId,pending.c.discussion)
-    this.host.store.put('chat-run',runId,{...this.host.store.get<ChatRun>('chat-run',runId)!,cancelRequested:true,cancelled:true})
+    // Commit a caller's receipt with this exact completion. A subsequent local
+    // cancellation of the same run cannot prove an earlier request succeeded.
+    this.host.store.atomic(()=>{
+      this.host.store.put('chat-run',runId,{...this.host.store.get<ChatRun>('chat-run',runId)!,cancelRequested:true,cancelled:true})
+      onCancelled?.()
+    })
     return {cancelled:true}
   }
 }

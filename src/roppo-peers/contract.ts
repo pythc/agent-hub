@@ -89,13 +89,15 @@ export const peerTranscript = z.strictObject({
   run: z.strictObject({ id: runId, createdAt: at, state: runState }).optional(),
   pending: z.number().int().nonnegative(),
   approval: approve,
+  canSend: z.boolean().optional(),
+  sendIssue: z.enum(['peer_scope','peer_approval_required','peer_input_pending','peer_busy']).optional(),
   messages: z.array(z.strictObject({
     sequence: at, runId, role: z.enum(['user','assistant']), at, text: z.string().max(12_000),
     status: z.enum(['complete','streaming','interrupted','failed']), truncated: z.boolean().optional(),
     remotePeer: z.literal(true).optional(),
   }).refine(message => !message.remotePeer || message.role === 'user')).max(24),
   before: z.number().int().positive().optional(),
-})
+}).refine(view => (view.canSend === false) === !!view.sendIssue)
 export type PeerTranscript = z.infer<typeof peerTranscript>
 export const peerIssue = z.enum([
   'peer_network_disabled','peer_account_required','peer_invalid','peer_unavailable','peer_expired',

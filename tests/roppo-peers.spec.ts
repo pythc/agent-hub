@@ -285,6 +285,7 @@ it('confines opt-in file tools to the managed project and requires a fresh local
   expect(denials).toEqual(Array(8).fill(true))
   const preview = await a.command({ action: 'view', id, conversation })
   expect(preview.pending).toBeGreaterThan(0)
+  expect(preview).toMatchObject({ canSend: false, sendIssue: 'peer_input_pending' })
   expect(JSON.stringify(preview)).not.toContain('before')
   expect(JSON.stringify(preview)).not.toContain(b.root)
   expect((await a.command({ action: 'approve', id, conversation, approvalId: pending()!.id }, 400)).code).toBe('peer_invalid')
@@ -516,6 +517,7 @@ it('shares scoped text pages with an approval-time floor and allows Team monitor
   await b.settle(recent)
   const authorized = await a.command({ action: 'view', id: grant.id, conversation: direct })
   expect(authorized.messages.map((m: any) => m.text)).toEqual(['after approval', '已收到，正在本机处理。'])
+  expect(authorized).toMatchObject({ canSend: false, sendIssue: 'peer_scope' })
   for (let i = 0; i < 25; i++) b.runtime.chat.reply('extra-' + i, recent, 'item ' + i)
   b.runtime.chat.reply('long', recent, 'x'.repeat(13_000))
   const { id, snapshot } = await pair(a, b, [direct, team], { history: true, send: true })
@@ -529,6 +531,7 @@ it('shares scoped text pages with an approval-time floor and allows Team monitor
   expect(second.messages[0].text).toBe('not yet shared')
   expect(second.messages.at(-1).sequence).toBeLessThan(first.messages[0].sequence)
   expect(second.before).toBeUndefined()
+  expect(await a.command({ ...read, conversation: team })).toMatchObject({ canSend: false, sendIssue: 'peer_scope' })
   const teamSend = await a.command({ action: 'send', id, conversation: team, operationId: randomUUID(), text: 'no' })
   expect(teamSend).toMatchObject({ state: 'rejected', issue: 'peer_scope' })
 }, 30_000)
@@ -579,4 +582,173 @@ it('deduplicates concurrent signed commands on the target itself across fresh st
   await b.command({ action: 'revoke', id })
   expect((await transmit()).error).toBe('peer_revoked')
   expect(b.calls).toHaveLength(1)
+}, 30_000)
+
+it.each(['send', 'receipt'] as const)('keeps a verified %s result that arrives at expiry without extending access', async action => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const { id, snapshot } = await pair(a, b, [conversation], { send: true })
+  const input = { action: 'send', id, conversation, operationId: randomUUID(), text: 'only once' }
+  const receive = b.runtime.peers.receive.bind(b.runtime.peers)
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(snapshot.peer.expiresAt - 1000)
+  let dropped = false
+  vi.spyOn(b.runtime.peers, 'receive').mockImplementation(async (socket, raw) => {
+    const reply = await receive(socket, raw)
+    if (reply.operation.endsWith('/request/response')) {
+      if (action === 'receipt' && !dropped) {
+        dropped = true
+        throw Error('Simulate losing the first receipt')
+      }
+      clock.mockReturnValue(snapshot.peer.expiresAt)
+    }
+    return reply
+  })
+  if (action === 'receipt') expect(await a.command(input)).toMatchObject({ state: 'unknown' })
+  const reply = await a.command(action === 'send' ? input : { action, id, operationId: input.operationId })
+  expect(reply).toMatchObject({ state: 'accepted', operationId: input.operationId, runId: expect.any(String) })
+  expect((await b.inventory()).received).toMatchObject([{ state: 'accepted', runId: reply.runId }])
+  const inventory = await a.inventory()
+  expect(inventory.receipts).toEqual([reply])
+  expect(inventory.peers[0]).toMatchObject({ state: 'expired', lastSeen: snapshot.peer.lastSeen })
+  expect(await a.command(input, 409)).toEqual({ code: 'peer_expired' })
+  expect(await a.command({ action: 'view', id, conversation }, 409)).toEqual({ code: 'peer_expired' })
+  await a.restart()
+  expect((await a.inventory()).receipts).toEqual([reply])
+}, 30_000)
+
+it('drops a signed view if a concurrent refresh has learned of revocation', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  await b.settle(b.send(conversation, 'private after revocation'))
+  const { id } = await pair(a, b, [conversation], { history: true })
+  const receive = b.runtime.peers.receive.bind(b.runtime.peers)
+  let withdrew = false
+  vi.spyOn(b.runtime.peers, 'receive').mockImplementation(async (socket, raw) => {
+    const reply = await receive(socket, raw)
+    if (reply.operation.endsWith('/request/response') && !withdrew) {
+      withdrew = true
+      await b.command({ action: 'revoke', id })
+      expect((await a.command({ action: 'refresh', id })).peer.state).toBe('revoked')
+    }
+    return reply
+  })
+  expect(await a.command({ action: 'view', id, conversation }, 409)).toEqual({ code: 'peer_revoked' })
+  expect((await a.inventory()).peers[0]?.state).toBe('revoked')
+}, 30_000)
+
+it.each(['provider', 'commit'] as const)('keeps a merge refusal distinct from an uncertain stop after %s failure', async failure => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const { id } = await pair(a, b, [conversation], { stop: true })
+  b.model(async req => new Promise<string>((_resolve, reject) => {
+    req.signal!.addEventListener('abort', () => reject(Error('Stopped')), { once: true })
+  }))
+  const runId = b.send(conversation, 'running')
+  await b.wait(() => b.calls.length === 1)
+  const stop = { action: 'stop', id, conversation, runId, operationId: randomUUID() }
+  const { store } = b.runtime
+  const ticketId = randomUUID()
+  const { discussion } = store.get<{ discussion: string }>('chat-conversation', conversation)!
+  const { triggerId } = store.get<{ triggerId: string }>('chat-run', runId)!
+  store.put('worker-assignment', ticketId, { ticketId, discussion, parentTrigger: triggerId, workerId: 'fixture' })
+  store.put('run', ticketId, { phase: 'merging' })
+  const rejected = await a.command(stop)
+  expect(rejected).toMatchObject({ state: 'rejected', issue: 'peer_busy' })
+  expect(store.get<{ cancelRequested?: boolean }>('chat-run', runId)?.cancelRequested).toBeFalsy()
+  expect(b.state(runId)?.state).toBe('running')
+  store.put('run', ticketId, { phase: 'idle' })
+  const later = { ...stop, operationId: randomUUID() }
+  if (failure === 'provider') {
+    // The same error after cancellation was admitted is not a preflight refusal.
+    vi.spyOn(b.runtime.direct, 'cancel').mockRejectedValueOnce(new ChatError('merge_in_progress', 'After admission'))
+  } else {
+    store.db.exec("CREATE TEMP TRIGGER fail_stop BEFORE UPDATE OF body ON records " +
+      "WHEN NEW.kind='roppo-peer-receipt' AND json_extract(NEW.body,'$.receipt.state')='stopped' " +
+      "BEGIN SELECT RAISE(ABORT,'Fixture receipt write failed'); END")
+  }
+  expect(await a.command(later)).toMatchObject({ state: 'unknown' })
+  const interrupted = store.get<{ cancelRequested?: boolean; cancelled?: boolean }>('chat-run', runId)
+  expect(interrupted?.cancelRequested).toBe(true)
+  expect(interrupted?.cancelled).toBeFalsy()
+  if (failure === 'commit') store.db.exec('DROP TRIGGER fail_stop')
+  await b.runtime.chat.cancel(conversation, b.owner, runId)
+  expect(b.state(runId)?.state).toBe('cancelled')
+  await b.restart()
+  expect(await a.command(stop)).toEqual(rejected)
+  expect(b.runtime.peers.receipts.lookup('received', b.owner, id, stop.operationId, false))
+    .toMatchObject({ state: 'rejected', issue: 'peer_busy' })
+  expect(await a.command({ action: 'receipt', id, operationId: later.operationId })).toMatchObject({ state: 'unknown' })
+  expect((await b.inventory()).received).toHaveLength(2)
+}, 30_000)
+
+it('reports the send gate for older background work even when the latest reply completed', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const { id } = await pair(a, b, [conversation], { send: true })
+  const first = b.send(conversation, 'first')
+  await b.settle(first)
+  const second = b.send(conversation, 'second')
+  await b.settle(second)
+  const view = { action: 'view', id, conversation }
+  b.runtime.store.jobState('direct:' + first, 'background')
+  const busy = await a.command(view)
+  expect(busy.run).toMatchObject({ id: second, state: 'completed' })
+  expect(busy).toMatchObject({ canSend: false, sendIssue: 'peer_busy' })
+  const write = { ...view, action: 'send', operationId: randomUUID(), text: 'wait' }
+  expect(await a.command(write)).toMatchObject({ state: 'rejected', issue: busy.sendIssue })
+  b.runtime.store.jobState('direct:' + first, 'done')
+  const ready = await a.command(view)
+  expect(ready.canSend).toBe(true)
+  expect(ready.sendIssue).toBeUndefined()
+  expect(await a.command(write)).toMatchObject({ state: 'rejected', issue: 'peer_busy' })
+  b.runtime.chat.setApprovalMode(b.owner, 'full')
+  expect(await a.command(view)).toMatchObject({ canSend: false, sendIssue: 'peer_approval_required' })
+  expect(await a.command({ ...write, operationId: randomUUID() }))
+    .toMatchObject({ state: 'rejected', issue: 'peer_approval_required' })
+  expect(b.calls).toHaveLength(2)
+}, 30_000)
+
+it('keeps older unknown outgoing operations discoverable without including another owner', async () => {
+  const a = await fixture(), id = randomUUID(), conversation = randomUUID()
+  const receipts = a.runtime.peers.receipts
+  const reserve = (owner: string) => receipts.reserve(owner, id, {
+    action: 'send', operationId: randomUUID(), conversation, text: 'test',
+  }, false)
+  const pending = reserve(a.owner)
+  reserve('other')
+  for (let i = 0; i < 51; i++) {
+    const current = reserve(a.owner)
+    receipts.acknowledge(a.owner, current, { ...current, state: 'rejected', issue: 'peer_busy' })
+  }
+  const list = (await a.inventory()).receipts
+  expect(list).toHaveLength(51)
+  expect(list.filter(row => row.state === 'unknown')).toEqual([pending])
+  expect(list.at(-1)).toEqual(pending)
+  const resolved = receipts.acknowledge(a.owner, pending, { ...pending, state: 'rejected', issue: 'peer_busy' })
+  expect((await a.inventory()).receipts).toHaveLength(50)
+  expect(receipts.lookup('sent', a.owner, id, pending.operationId, false)).toEqual(resolved)
+}, 30_000)
+
+it.each(['direct', 'team'] as const)('reconciles the exact %s stop after a mismatched signed response and restart', async mode => {
+  const a = await fixture(), b = await fixture('host'), conversation = b.create(false, mode)
+  const { id } = await pair(a, b, [conversation], { stop: true })
+  b.model(async req => new Promise<string>((_resolve, reject) => {
+    req.signal!.addEventListener('abort', () => reject(Error('Stopped')), { once: true })
+  }))
+  const runId = b.send(conversation, 'running')
+  await b.wait(() => b.calls.length === 1)
+  const stop = { action: 'stop', id, conversation, runId, operationId: randomUUID() }
+  const journal = b.runtime.peers.receipts
+  const apply = journal.apply.bind(journal)
+  vi.spyOn(journal, 'apply').mockImplementationOnce(async (...args) => ({
+    ...await apply(...args), runId: 'unrelated-run',
+  }))
+  const cancel = vi.spyOn(b.runtime.chat, 'cancel')
+  const unknown = await a.command(stop)
+  expect(unknown).toMatchObject({ runId, state: 'unknown' })
+  expect((await a.inventory()).receipts).toEqual([unknown])
+  expect(await a.command(stop)).toEqual(unknown)
+  expect(cancel).toHaveBeenCalledTimes(1)
+  expect((await b.inventory()).received).toMatchObject([{ state: 'stopped', runId }])
+  await b.restart()
+  const recovered = await a.command({ action: 'receipt', id, operationId: stop.operationId })
+  expect(recovered).toMatchObject({ state: 'stopped', runId, operationId: stop.operationId })
+  expect(await a.command(stop)).toEqual(recovered)
+  expect(b.runtime.store.get('chat-run', runId)).toMatchObject({ cancelled: true })
 }, 30_000)
