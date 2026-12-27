@@ -1,7 +1,6 @@
 import type { WorkEntry, WorkPage } from '../../../shared/task-center.ts';
-
-import { needsAttention, outcome, receiptMetadata, visibleCall, type Outcome } from './call-summary.ts';
-import type { Call } from './contracts.ts';
+import { callNeedsAttention, callOutcome, type CallOutcome } from '../../../../src/chat-insight-contract.ts';
+import { receiptMetadata, visibleCall, type ObservedCall } from './call-observation.ts';
 
 export interface ResultSnapshot {
   messages: {
@@ -9,7 +8,7 @@ export interface ResultSnapshot {
     speaker?: { kind: string }; recipient?: object; opening?: boolean; commentary?: boolean; imageShare?: string;
     fileChanges?: unknown[]; deliveries?: unknown[]; decision?: object;
   }[];
-  calls: Pick<Call, 'id' | 'name' | 'runId' | 'kind' | 'state' | 'permission' | 'webBatch' | 'nativeBatch'>[];
+  calls: ObservedCall[];
   reply?: { runId: string; state: string } | null;
   workflowResults?: Record<string, unknown[]>;
   publicPlans?: { runId: string; steps: unknown[] }[];
@@ -18,7 +17,7 @@ export interface ResultSnapshot {
 export type ReplyResult = { runId: string; changed: boolean; delivered: boolean; note?: string };
 
 // An execution observation may precede a final decision or a reconciled receipt.
-const alertText: Partial<Record<Outcome, string>> = {
+const alertText: Partial<Record<CallOutcome, string>> = {
   failed: '有调用失败', partial: '有调用部分完成', interrupted: '有调用中断', denied: '有调用被拒绝',
   uncertain: '调用时未确认结果', cancelled: '有调用已取消', pending: '调用曾等待审批',
 };
@@ -37,8 +36,8 @@ export function resultLinks(view?: ResultSnapshot | null) {
   for (const call of view.calls) {
     if (!visibleCall(call)) continue;
     const info = mark(call.runId);
-    const state = outcome({ ...call, ...receiptMetadata(call) });
-    if (!needsAttention(state)) continue;
+    const state = callOutcome({ ...call, ...receiptMetadata(call) });
+    if (!callNeedsAttention(state)) continue;
     const note = alertText[state];
     info.note = info.note && info.note !== note ? '有调用需留意' : note;
   }

@@ -1,4 +1,4 @@
-import { internalChatTools } from '../../../../src/chat-visible-tools.ts';
+import { receiptMetadata, visibleCall } from './call-observation';
 import { callNeedsAttention, callOutcome, type CallOutcome } from '../../../../src/chat-insight-contract.ts';
 import type { CallDetail, CallTiming } from './call-details';
 import type { Call, Run } from './contracts';
@@ -17,17 +17,8 @@ export const outcomeLabels: Record<Outcome, string> = {
 // precise reason, particularly when a write must not be retried.
 export const outcome = (call: Observation): Outcome => callOutcome(call);
 
-export function receiptMetadata(call: Pick<Call, 'kind' | 'name' | 'webBatch'>): Pick<Observation, 'nativeBatch' | 'reported'> {
-  if (call.webBatch) {
-    const nativeBatch = { completed: 0, failed: 0, skipped: 0 };
-    for (const item of call.webBatch.items) nativeBatch[item.status]++;
-    return { nativeBatch };
-  }
-  return call.kind === 'tool' && call.name.startsWith('opencode/') ? { reported: true } : {};
-}
+export { receiptMetadata, visibleCall };
 export const needsAttention = callNeedsAttention;
-export const visibleCall = (call: { kind?: string; name: string; id: string }) =>
-  call.kind === 'tool' && !internalChatTools.has(call.name) && !call.id.startsWith('capture:');
 
 const interval = (start?: number, end?: number) =>
   start !== undefined && end !== undefined && Number.isFinite(start) && Number.isFinite(end) && end >= start
