@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { breakdown, byScope, distribution, repeatedInputs, summarize, type Row } from '../src/live/run-comparison';
+import { breakdown, byScope, distribution, matchesResult, repeatedInputs, summarize, type Row } from '../src/live/run-comparison';
 
 const base: Row = {
   runId: 'turn', conversationId: 'chat', at: 0, title: 'Question', conversation: 'Research',
@@ -64,4 +64,42 @@ it('uses one measured interval union per run, independently of overlapping tool 
   expect(summarize(group.items, undefined, group.name)).toMatchObject({
     toolCount: 12, failedTools: 4, length: { median: 3000, count: 1, p90: 3000 },
   });
+});
+
+it('filters mixed batches and unknowns without counting denials or cancellations as tool failures', () => {
+  const row: Row = { ...base, toolCount: 5, mixedTools: 1, unknownTools: 1, deniedTools: 1, cancelledTools: 1,
+    tools: [
+      { name: 'fetch_batch', count: 1, failed: 0, mixed: 1, measured: 1, activeMs: 10 },
+      { name: 'read', count: 4, failed: 1, unknown: 1, cancelled: 1, denied: 1, measured: 2, activeMs: 20 },
+    ] };
+  expect(matchesResult(row, 'attention', 'fetch_batch')).toBe(true);
+  expect(matchesResult(row, 'mixed', 'fetch_batch')).toBe(true);
+  expect(matchesResult(row, 'mixed', 'read')).toBe(false);
+  for (const key of ['unknown','cancelled','denied','failed'] as const) {
+    expect(matchesResult(row, key)).toBe(true);
+    expect(matchesResult(row, key, 'read')).toBe(true);
+    expect(matchesResult(row, key, 'fetch_batch')).toBe(false);
+  }
+  expect(summarize([row], undefined, 'fetch_batch')).toMatchObject({
+    toolCount: 1, mixedTools: 1, unknownTools: 0, failedTools: 0, cancelledTools: 0, deniedTools: 0,
+  });
+  expect(summarize([row])).toMatchObject({
+    toolCount: 5, mixedTools: 1, unknownTools: 1, failedTools: 1, cancelledTools: 1, deniedTools: 1,
+  });
+});
+
+it('keeps final verdicts per goal separate from counts of reviewed runs and approved files', () => {
+  const plain = { ...base, toolCount: 0, failedTools: 0, tools: [] };
+  const accepted = { ...plain, acceptance: { passed: 2, failed: 0, other: 0 } };
+  const rejected = { ...plain, acceptance: { passed: 0, failed: 1, other: 1 } };
+  expect(summarize([plain, accepted, rejected])).toMatchObject({
+    count: 3, approved: 3, reviewedRuns: 2, accepted: 2, rejected: 1, insufficient: 1,
+  });
+  expect(matchesResult(plain, 'noVerdict')).toBe(true);
+  expect(matchesResult(plain, 'attention')).toBe(false);
+  expect(matchesResult(accepted, 'noVerdict')).toBe(false);
+  expect(matchesResult(accepted, 'attention')).toBe(false);
+  expect(matchesResult(rejected, 'attention')).toBe(true);
+  expect(matchesResult(rejected, 'unaccepted')).toBe(true);
+  expect(matchesResult(rejected, 'failed')).toBe(false);
 });

@@ -6,7 +6,10 @@ import { amount, duration } from '../live/insight-format';
 import { useInterfacePreferences } from '../live/interfacePreferences';
 import { useOpenCall, useOpenTasks, useReviewActive, type ComparisonTarget } from '../live/review-navigation';
 import { useComparisonHistory } from '../live/useComparisonHistory';
-import { breakdown, byScope, finished, repeatedInputs, summarize, type Breakdown, type Row } from '../live/run-comparison';
+import {
+  breakdown, byScope, callCounts, finished, matchesResult, repeatedInputs, summarize,
+  type Breakdown, type ResultFilter, type Row,
+} from '../live/run-comparison';
 import { estimatedCost, formatEstimatedCost, type UnitRates } from '../live/usage-price';
 import { toolActionTitle } from '../live/call-labels';
 import { PriceAssumptions } from './PriceAssumptions';
@@ -17,7 +20,14 @@ const states = {
 };
 const origins = { initial: '首问', continuation: '续问', project: '项目', branch: '分支', remote: '远程操作', other: '其他来源' };
 const axes = { model: '按模型', version: '按版本', date: '按日期', tool: '按工具' };
-const measures = { time: '耗时', result: '请求结果', retry: '重试与等待', usage: '用量', delivery: '交付与审阅' };
+const measures = {
+  time: '耗时', result: '请求结果', retry: '重试与等待', usage: '用量', delivery: '交付与审阅',
+  calls: '工具结果', acceptance: '验收',
+};
+const filters: Record<ResultFilter, string> = {
+  all: '所有结果', attention: '需要关注', failed: '失败', mixed: '部分成功', unknown: '结果未知',
+  denied: '调用被拒绝', cancelled: '已取消', unaccepted: '验收未通过或证据不足', noVerdict: '未记录验收',
+};
 type Measure = keyof typeof measures;
 const columns = {
   time: ['样本', '耗时中位数', 'P90', '计时样本'],
@@ -26,6 +36,8 @@ const columns = {
   usage: ['样本', 'Token 中位数', '估价中位数', '用量样本'],
   delivery: ['样本', '发布文件', '同意 / 拒绝', '待审阅'],
   tool: ['调用', '活跃中位数', 'P90', '失败调用'],
+  calls: ['调用', '失败 / 部分成功', '拒绝 / 取消', '结果未知'],
+  acceptance: ['样本', '有验收的样本', '通过 / 未通过', '证据不足'],
 };
 const format = (value: number | null) => value === null ? '—' : amount(value);
 const pair = (first: number, last: number) => amount(first) + ' / ' + amount(last);
@@ -37,7 +49,7 @@ function Metrics({ rows, axis, metric, rates, group, onGroup }: {
   group?: string; onGroup(key?: string): void;
 }) {
   const t = useComparisonText();
-  const measure = axis === 'tool' ? 'tool' : metric;
+  const measure = axis === 'tool' && metric !== 'calls' ? 'tool' : metric;
   const groups = useMemo(() => breakdown(rows, axis).map(g => ({
     ...g, stats: summarize(g.items, rates, axis === 'tool' ? g.name : undefined),
   })), [rows, axis, rates]);
@@ -54,6 +66,9 @@ function Metrics({ rows, axis, metric, rates, group, onGroup }: {
       const fields = {
         time: [s.count, ...elapsed, count],
         tool: [s.toolCount, withN(elapsed[0], count), elapsed[1], s.failedTools],
+        calls: [s.toolCount, pair(s.failedTools, s.mixedTools), pair(s.deniedTools, s.cancelledTools), s.unknownTools],
+        acceptance: [s.count, s.reviewedRuns, s.reviewedRuns ? pair(s.accepted, s.rejected) : '—',
+          s.reviewedRuns ? s.insufficient : '—'],
         result: [s.count, pair(s.completed, s.failed), pair(s.cancelled, s.unknown), pair(s.failedTools, s.toolCount)],
         retry: [s.count, pair(s.afterRetry, s.retried), s.retriesKnown ? pair(s.retryCount, s.retriesKnown) : '—',
           withN(duration(s.waiting.median, t), s.waiting.count)],
@@ -72,7 +87,9 @@ function Metrics({ rows, axis, metric, rates, group, onGroup }: {
             <i style={{ transform: 'scaleX(' + median / scale + ')' }} />
           </span>}
         </span>
-        {fields.map((field, i) => <span key={i} className="rc-cell"><small>{t(columns[measure][i])}</small>{field}</span>)}
+        {fields.map((field, i) => <span key={i} className="rc-cell">
+          <small>{t(columns[measure][i])}</small>{field}
+        </span>)}
       </button>;
     })}
   </>;
@@ -86,6 +103,17 @@ function Sample({ row, tool, date, expanded, toggle, rates, save }: {
   const tasks = useOpenTasks();
   const calls = useOpenCall();
   const latest = row.tools.find(sample => sample.name === tool);
+  const outcome = callCounts(row, tool);
+  const verdict = row.acceptance;
+  const highlights = [
+    outcome.failed && t('{n} 次调用失败', outcome.failed),
+    outcome.mixed && t('{n} 批部分成功', outcome.mixed),
+    outcome.unknown && t('{n} 次调用未知', outcome.unknown),
+    outcome.denied && t('{n} 次被拒绝', outcome.denied),
+    outcome.cancelled && t('{n} 次已取消', outcome.cancelled),
+    !tool && verdict?.failed && t('{n} 项验收未通过', verdict.failed),
+    !tool && verdict?.other && t('{n} 项证据不足', verdict.other),
+  ].filter(Boolean);
   const target = { conversationId: row.conversationId, runId: row.runId };
   const details = [
     [t('工作模式'), [row.mode === 'direct' ? 'Direct' : 'Team', t(origins[row.origin])].join(' · ')],
@@ -94,8 +122,12 @@ function Sample({ row, tool, date, expanded, toggle, rates, save }: {
     [t('接收时的权限'), row.permission ? t(row.permission === 'full' ? '完全访问' : '按需询问') : '—'],
     [t('模型记录'), [...row.models, row.modelsIncomplete && t('记录不完整')].filter(Boolean).join(' + ') || '—'],
     [t('失败调用 / 调用'), pair(row.failedTools, row.toolCount)],
+    [t('部分成功 / 未知'), pair(row.mixedTools ?? 0, row.unknownTools ?? 0)],
+    [t('拒绝 / 取消'), pair(row.deniedTools ?? 0, row.cancelledTools ?? 0)],
     [t('模型重试'), format(row.retries)],
     [t('审批数 / 等待'), row.approvals ? row.approvals + ' / ' + duration(row.waitingMs, t) : '0 / —'],
+    [t('验收通过 / 未通过 / 证据不足'), verdict
+      ? [verdict.passed, verdict.failed, verdict.other].map(amount).join(' / ') : t('未记录')],
     [t('发布文件'), amount(row.deliveries)],
     [t('同意 / 拒绝 / 待审阅'), [row.reviews.approved, row.reviews.denied, row.reviews.pending].join(' / ')],
     [t('输入 / 输出'), [format(row.tokens.inputTokens), format(row.tokens.outputTokens),
@@ -107,12 +139,10 @@ function Sample({ row, tool, date, expanded, toggle, rates, save }: {
       <span><bdi>{row.title || row.conversation || t('未命名')}</bdi>
         <small>{date.format(row.at)} · <bdi>{row.models.join(' + ') || row.conversation || '—'}</bdi></small>
       </span>
-      <span data-attention={row.state === 'failed' || row.state === 'unknown'}>
-        {t(states[row.state])}
-        {!!row.failedTools && <small>{t('失败调用')} {row.failedTools}</small>}
-      </span>
+      <span data-attention={row.state === 'failed' || row.state === 'unknown'}>{t(states[row.state])}</span>
       <span>{duration(row.elapsedMs, t)}</span>
       <ChevronDown size={15} aria-hidden />
+      {!!highlights.length && <small className="rc-problems">{highlights.join(' · ')}</small>}
     </button>
     {expanded && <div className="rc-details">
       <div className="rc-title"><bdi>{[...new Set([row.conversation, row.title].filter(Boolean))].join(' · ')}</bdi></div>
@@ -133,6 +163,8 @@ function Sample({ row, tool, date, expanded, toggle, rates, save }: {
 const hints = {
   time: '条形深色为中位数，浅色为 P90。点击某一行可查看对应样本。',
   result: '仅统计请求作业。已结束不代表验收通过，进行中和等待中的请求仍计入样本。',
+  calls: '每批调用计一次。部分成功表示同一批里有成功项，也有失败或跳过的项。',
+  acceptance: '每个目标只计当前有效的最终验收。一轮可能有多个目标。没有记录时显示横线，文件审批单独统计。',
   retry: '等待只统计有明确决定时间的人工审批，重叠只计一次。重试取自有记录的模型尝试。',
   usage: '用量和估价只计入数据完整的已结束样本，包括失败和取消。',
   delivery: '按发布文件和文件审阅记录分别计数。审阅通过不代表外部系统已经确认。',
@@ -173,7 +205,7 @@ export function RunComparison({ target }: { target?: ComparisonTarget }) {
   const [metric, setMetric] = useState<Measure>('time');
   const [group, setGroup] = useState<string>();
   const [filter, setFilter] = useState('');
-  const [failures, setFailures] = useState(false);
+  const [result, setResult] = useState<ResultFilter>('all');
   const [rates, setRates] = useState<UnitRates>();
   const [expanded, setExpanded] = useState<string>();
   const pane = useRef<HTMLDivElement>(null);
@@ -187,9 +219,12 @@ export function RunComparison({ target }: { target?: ComparisonTarget }) {
   const filtered = useMemo(() => byScope(rows, scope, filter), [rows, scope, filter]);
   const total = useMemo(() => summarize(filtered), [filtered]);
   const items = useMemo(() => group && breakdown(filtered, axis).find(item => item.key === group), [group, filtered, axis]);
-  const samples = (items ? items.items : filtered).filter(row => !failures ||
-    row.state === 'failed' || row.state === 'unknown' || row.failedTools);
-  const clearGroup = () => { setExpanded(undefined); setGroup(undefined); setFailures(false); };
+  const selectedTool = axis === 'tool' && items ? items.name : undefined;
+  const shownMetric = axis === 'tool' && metric !== 'calls' ? 'time' : metric;
+  const availableMeasures = Object.entries(measures).filter(([id]) =>
+    axis !== 'tool' || id === 'calls' || id === 'time');
+  const samples = (items ? items.items : filtered).filter(row => matchesResult(row, result, selectedTool));
+  const clearGroup = () => { setExpanded(undefined); setGroup(undefined); setResult('all'); };
   const reset = (choice?: string) => { clearGroup(); setKey(choice); setFilter(''); };
   function chooseGroup(value?: string) {
     clearGroup();
@@ -265,42 +300,54 @@ export function RunComparison({ target }: { target?: ComparisonTarget }) {
           <input type="search" placeholder={t('搜索问题、模型、版本或工具')} value={filter} maxLength={160}
             aria-label={t('筛选已载入的记录')} onChange={event => { setFilter(event.target.value); clearGroup(); }} />
         </label>
-        {showMetric && <select aria-label={t('分组方式')} value={axis}
+        {showMetric && <select className="rc-metric" value={shownMetric} aria-label={t('对比指标')}
+          onChange={event => setMetric(event.target.value as Measure)}>
+          {availableMeasures.map(([id, label]) => <option value={id} key={id}>{t(label)}</option>)}
+        </select>}
+        {showMetric && <select className="rc-axis" aria-label={t('分组方式')} value={axis}
           onChange={event => { setAxis(event.target.value as Breakdown); clearGroup(); }}>
           {Object.entries(axes).map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
         </select>}
       </div>
-      {showMetric && axis !== 'tool' &&
+      {showMetric &&
         <div role="group" aria-label={t('对比指标')} className="rc-measures">
-          {Object.entries(measures).map(([id, label]) =>
-            <button type="button" key={id} aria-pressed={metric === id} onClick={() => setMetric(id as Measure)}>
+          {availableMeasures.map(([id, label]) =>
+            <button type="button" key={id} data-metric={id} aria-pressed={shownMetric === id} onClick={() => setMetric(id as Measure)}>
               {t(label)}
             </button>)}
         </div>}
       {showMetric && filtered.length > 0 && <div className="rc-plot" ref={chart}>
         <Metrics rows={filtered} axis={axis} metric={metric} rates={rates} group={group} onGroup={chooseGroup} />
-        <p className="rc-note">{t(hints[axis === 'tool' ? 'tool' : metric])}</p>
+        <p className="rc-note">{t(hints[axis === 'tool' && shownMetric === 'time' ? 'tool' : shownMetric])}</p>
         {total.truncated > 0 && <p className="rc-note">{t('{n} 条记录只有部分明细。', total.truncated)}</p>}
         {axis !== 'tool' && metric === 'usage' && <PriceAssumptions onChange={setRates} rates={rates} />}
       </div>}
       <div className="rc-index">
         <h3 aria-live="polite">{t('运行记录')} · {samples.length}</h3>
         {items && <button type="button" onClick={() => chooseGroup()}>{t('取消分组筛选')}</button>}
-        <button type="button" aria-pressed={failures} onClick={() => setFailures(value => !value)}>
-          {t('仅失败或未知')}</button>
+        <select aria-label={t('筛选运行结果')} value={result}
+          onChange={event => { setExpanded(undefined); setResult(event.target.value as ResultFilter); }}>
+          {Object.entries(filters).filter(([value]) => !selectedTool || !['unaccepted', 'noVerdict'].includes(value))
+            .map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+        </select>
       </div>
       {samples.length ? <ul className="rc-rows">
         {samples.map(row => <Sample row={row} key={row.runId} date={date} rates={rates}
-          tool={axis === 'tool' && items ? items.name : undefined} save={save}
+          tool={selectedTool} save={save}
           expanded={row.runId === expanded} toggle={() => setExpanded(row.runId === expanded ? undefined : row.runId)} />)}
       </ul> : <div className="rc-message" role="status">{t('没有符合条件的记录')}
-        <button type="button" onClick={() => reset('')}>{t('清除筛选')}</button>
+        <button type="button" onClick={() => {
+          if (result !== 'all') setResult('all');
+          else if (filter) setFilter('');
+          else reset('');
+        }}>{t('清除筛选')}</button>
       </div>}
       {history.page.next && <button type="button" className="rc-older" disabled={history.busy} onClick={() => history.more()}>
         {t(history.busy ? '正在加载…' : '载入更早记录')}</button>}
       <details className="rc-help">
         <summary>{t('如何统计')}</summary>
         <p>{t('只统计已载入的可见请求，不含已归档会话。时间按请求接收日起算。')}</p>
+        <p>{t('结果筛选只影响下方记录。需要关注包括失败、部分成功、未知、拒绝、取消或验收问题。选中工具后只筛选该工具的调用。')}</p>
         <p>{t('耗时从首次已记录的活动到最后一次活动，可能包含审批等待。只用已结束、失败或取消且计时完整的样本计算分布。')}</p>
         <p>{t('P90 使用升序排列的第 90 百分位向上取整。样本较少时，它可能等于最大值。')}</p>
         <p>{t('版本、时间上限和权限取自接收时的记录。未观测到的数据用横线表示。')}</p>

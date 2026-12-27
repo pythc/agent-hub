@@ -72,6 +72,38 @@ export function finished(row: Row) {
   return row.state === 'complete' || row.state === 'failed' || row.state === 'cancelled';
 }
 
+export type ResultFilter = 'all' | 'attention' | 'failed' | 'mixed' | 'unknown' | 'denied' | 'cancelled' | 'unaccepted' | 'noVerdict';
+
+// The selected tool scopes both counts and issue filters. Goal reviews
+// describe the whole request, independent of any individual invocation.
+export function callCounts(row: Row, tool?: string) {
+  if (tool === undefined) return {
+    count: row.toolCount, failed: row.failedTools, mixed: row.mixedTools ?? 0, unknown: row.unknownTools ?? 0,
+    denied: row.deniedTools ?? 0, cancelled: row.cancelledTools ?? 0,
+  };
+  const picked = row.tools.find(item => item.name === tool);
+  return {
+    count: picked?.count ?? 0, failed: picked?.failed ?? 0, mixed: picked?.mixed ?? 0, unknown: picked?.unknown ?? 0,
+    denied: picked?.denied ?? 0, cancelled: picked?.cancelled ?? 0,
+  };
+}
+
+export function matchesResult(row: Row, filter: ResultFilter, tool?: string): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'noVerdict') return !row.acceptance;
+  const unaccepted = !!(row.acceptance?.failed || row.acceptance?.other);
+  if (filter === 'unaccepted') return unaccepted;
+  const calls = callCounts(row, tool);
+  const failed = !!calls.failed || (!tool && row.state === 'failed');
+  const unknown = !!calls.unknown || (!tool && row.state === 'unknown');
+  const cancelled = !!calls.cancelled || (!tool && row.state === 'cancelled');
+  if (filter === 'failed') return failed;
+  if (filter === 'unknown') return unknown;
+  if (filter === 'cancelled') return cancelled;
+  if (filter === 'mixed' || filter === 'denied') return calls[filter] > 0;
+  return failed || unknown || cancelled || !!calls.mixed || !!calls.denied || (!tool && unaccepted);
+}
+
 export function summarize(items: readonly Row[], rates?: UnitRates, tool?: string) {
   const closed = items.filter(finished);
   const toolSamples = tool === undefined ? [] : items.flatMap(row =>
@@ -79,15 +111,20 @@ export function summarize(items: readonly Row[], rates?: UnitRates, tool?: strin
   const length = tool === undefined ? distribution(closed.map(row => row.elapsedMs))
     : distribution(toolSamples.map(({ row, sample }) =>
       finished(row) && !row.truncated && sample.measured === sample.count ? sample.activeMs : null));
-  const toolCount = tool === undefined ? items.reduce((n, row) => n + row.toolCount, 0)
-    : toolSamples.reduce((n, {sample}) => n + sample.count, 0);
-  const failedTools = tool === undefined ? items.reduce((n, row) => n + row.failedTools, 0)
-    : toolSamples.reduce((n, {sample}) => n + sample.failed, 0);
+  const counts = items.map(row => callCounts(row, tool));
+  const total = (field: keyof ReturnType<typeof callCounts>) => counts.reduce((n, sample) => n + sample[field], 0);
+  const reviewed = items.flatMap(row => row.acceptance ? [row.acceptance] : []);
   const retried = closed.filter(row => row.retries !== null && row.retries > 0);
   const tokens = distribution(closed.map(row => row.tokens.partial ? null : row.tokens.totalTokens));
   const costs = rates && distribution(closed.map(row => estimatedCost(row.tokens, rates)));
   return {
-    count: items.length, closed: closed.length, length, toolCount, failedTools, tokens, costs,
+    count: items.length, closed: closed.length, length, tokens, costs,
+    toolCount: total('count'), failedTools: total('failed'), mixedTools: total('mixed'),
+    unknownTools: total('unknown'), cancelledTools: total('cancelled'), deniedTools: total('denied'),
+    reviewedRuns: reviewed.length,
+    accepted: reviewed.reduce((n, r) => n + r.passed, 0),
+    rejected: reviewed.reduce((n, r) => n + r.failed, 0),
+    insufficient: reviewed.reduce((n, r) => n + r.other, 0),
     completed: items.filter(row => row.state === 'complete').length,
     failed: items.filter(row => row.state === 'failed').length,
     cancelled: items.filter(row => row.state === 'cancelled').length,

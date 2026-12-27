@@ -34,7 +34,7 @@ const english: Record<string, string> = {
     'Published files and file approvals are counted separately. Approval does not confirm external delivery.',
   '每轮同名工具的重叠区间只计一次。中位数和 P90 仅使用计时完整的轮次。':
     'Overlapping calls of the same tool count once per run. Median and P90 require complete timing.',
-  '同首问和设置': 'Same first question and settings', '相同文字': 'Matching text',
+  '同首问和设置': 'Same prompt and settings', '相同文字': 'Matching text',
   '混合汇总': 'Combine different questions', '逐条查看': 'Browse individual runs',
   '首条纯文字、权限、时间上限及记录的运行设置一致。外部状态仍可能不同。':
     'First text, access, timeout and recorded settings match. External state may differ.',
@@ -50,10 +50,24 @@ const english: Record<string, string> = {
   '统计时间范围': 'Date range', '近 {n} 天': 'Last {n} days', '不限时间': 'All time',
   '部分记录已不可用，请刷新或切换会话范围。': 'Some records are unavailable. Refresh or change the scope.',
   '加载对比记录失败。': 'Could not load runs.', '已载入 {n} 条': '{n} loaded', '载入更早记录': 'Load earlier runs',
-  '搜索问题、模型、版本或工具': 'Search questions, models, versions or tools',
+  '搜索问题、模型、版本或工具': 'Search prompts, models, versions or tools',
   '筛选已载入的记录': 'Filter loaded runs', '分组方式': 'Group by', '对比指标': 'Measure',
   '{n} 条记录只有部分明细。': '{n} runs have partial details.', '运行记录': 'Runs', '取消分组筛选': 'All groups',
-  '仅失败或未知': 'Failures or unknowns', '如何统计': 'How this is measured',
+  '如何统计': 'How this is measured', '筛选运行结果': 'Filter outcomes', '所有结果': 'All outcomes',
+  '需要关注': 'Needs attention', '部分成功': 'Mixed results', '调用被拒绝': 'Denied calls',
+  '验收未通过或证据不足': 'Failed or inconclusive reviews', '未记录验收': 'No final review', '验收': 'Validation',
+  '工具结果': 'Tool outcomes', '失败 / 部分成功': 'Failed / mixed', '拒绝 / 取消': 'Denied / cancelled',
+  '有验收的样本': 'Reviewed runs', '通过 / 未通过': 'Passed / failed', '证据不足': 'Inconclusive',
+  '部分成功 / 未知': 'Mixed / unknown', '验收通过 / 未通过 / 证据不足': 'Goals passed / failed / inconclusive',
+  '未记录': 'Not recorded', '{n} 次调用失败': 'Failed calls · {n}', '{n} 批部分成功': 'Mixed batches · {n}',
+  '{n} 次调用未知': 'Unknown calls · {n}', '{n} 次被拒绝': 'Denied · {n}', '{n} 次已取消': 'Cancelled · {n}',
+  '{n} 项验收未通过': 'Failed reviews · {n}', '{n} 项证据不足': 'Inconclusive reviews · {n}',
+  '每批调用计一次。部分成功表示同一批里有成功项，也有失败或跳过的项。':
+    'Batches count once. A mixed batch contains successful and failed or skipped items.',
+  '每个目标只计当前有效的最终验收。一轮可能有多个目标。没有记录时显示横线，文件审批单独统计。':
+    'Only the current final verdict counts for each goal. A run may have multiple goals. A dash means no verdict. File approvals are separate.',
+  '结果筛选只影响下方记录。需要关注包括失败、部分成功、未知、拒绝、取消或验收问题。选中工具后只筛选该工具的调用。':
+    'Outcome filters apply to the list below. Attention covers failures, mixed or unknown results, denials, cancellations and review issues. Selecting a tool limits the filter to its calls.',
   '只统计已载入的可见请求，不含已归档会话。时间按请求接收日起算。':
     'Includes loaded, visible requests by intake date. Archived chats are excluded.',
   '耗时从首次已记录的活动到最后一次活动，可能包含审批等待。只用已结束、失败或取消且计时完整的样本计算分布。':

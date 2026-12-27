@@ -22,7 +22,7 @@
 .rc-wrap select { padding: 0 5px 0 0; text-overflow: ellipsis; }
 .rc-wrap :is(button, summary) { min-height: 32px; }
 .rc-wrap button:disabled { opacity: .55; cursor: default; }
-.rc-wrap :is(.rc-settings, .rc-actions, .rc-intro, .rc-index, .rc-measures, .rc-search, .rc-search label, .rc-filters) {
+.rc-wrap :where(.rc-settings, .rc-actions, .rc-intro, .rc-index, .rc-measures, .rc-search, .rc-search label, .rc-filters) {
   display: flex;
   align-items: center;
   gap: 8px 18px;
@@ -39,9 +39,10 @@
 .rc-note, .rc-help p { font-size: .95em; margin: 3px 0 9px; }
 .rc-intro button { margin-left: auto; }
 .rc-search { border-bottom: 1px solid var(--work-line); }
-.rc-search label { gap: 8px; flex: 1; }
+.rc-wrap .rc-search label { gap: 8px; flex: 1; }
 .rc-search input { width: 100%; }
-.rc-search select { max-width: 42%; }
+.rc-axis { max-width: 42%; }
+.rc-metric { display: none; }
 .rc-measures { flex-wrap: wrap; }
 .rc-wrap .rc-measures { gap: 0 20px; }
 .rc-measures button { min-height: 41px; color: var(--work-muted); border-bottom: 2px solid transparent; }
@@ -78,11 +79,16 @@
 .rc-chart i:first-child { opacity: .32; }
 .rc-group[aria-pressed=true] { background: var(--rc-hover); box-shadow: inset 2px 0 currentColor; }
 .rc-group small, .rc-open small { font-size: .93em; font-weight: 400; color: var(--work-muted); }
-.rc-cell small { display: none; }
+@media (min-width: 701px) {
+  .rc-cell small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 .rc-plot > .rc-note { margin-top: 10px; }
 
 .rc-wrap .rc-index { margin-top: 12px; flex-wrap: wrap; gap: 4px 10px; padding: 4px 0; }
 .rc-index h3 { margin-right: auto; }
+.rc-index select { max-width: min(100%, 17em); text-align: end; }
+.rc-index select option { text-align: start; }
+.rc-plot :is(.rc-cell, .rc-labels span), .rc-details dd { overflow-wrap: anywhere; min-width: 0; }
 .rc-rows { padding: 0; list-style: none; }
 .rc-sample { border-top: 1px solid var(--work-line); }
 .rc-open {
@@ -96,7 +102,14 @@
 }
 .rc-open span:first-child { text-align: left; display: grid; min-width: 0; }
 .rc-open small { display: block; margin-top: 2px; }
-.rc-open span[data-attention=true], .rc-open span:nth-child(2) small { color: var(--workspace-danger); }
+.rc-open span[data-attention=true], .rc-open .rc-problems { color: var(--workspace-danger); }
+.rc-open .rc-problems {
+  grid-column: 1 / -1;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
 .rc-open[aria-expanded=true] svg { transform: rotate(180deg); }
 .rc-details { padding: 3px 4px 14px; }
 .rc-title { margin-bottom: 10px; }
@@ -127,10 +140,17 @@
   .rc-filters > select { min-width: 145px; }
   .rc-wrap .rc-settings { margin-left: auto; gap: 7px; }
   .rc-settings select { max-width: 38vw; }
-  .rc-wrap .rc-intro { gap: 0 8px; }
+  .rc-wrap .rc-intro { gap: 0 8px; min-height: 36px; }
   .rc-wrap :is(button, select, input, summary) { min-height: 40px; }
-  .rc-wrap .rc-measures { gap: 0 14px; }
-  .rc-wrap .rc-search { gap: 10px; }
+  .rc-wrap .rc-measures { display: none; }
+  .rc-index select { max-width: 52%; }
+  .rc-wrap .rc-open .rc-problems { margin-top: 2px; }
+  .rc-wrap .rc-search { flex-wrap: wrap; gap: 0 10px; border: none; }
+  .rc-wrap .rc-search label { flex: 1 0 100%; gap: 8px; border-bottom: 1px solid var(--work-line); }
+  .rc-wrap .rc-metric { display: block; max-width: 54%; font-weight: 600; }
+  .rc-axis { margin-left: auto; }
+  .rc-plot { margin-top: 0; }
+  .rc-wrap .rc-note { margin-bottom: 5px; }
   .rc-labels { display: none; }
   .rc-group {
     grid-template-columns: minmax(0, .6fr) repeat(3, minmax(0, 1fr));
@@ -140,8 +160,8 @@
     padding-block: 12px;
   }
   .rc-name { grid-column: 1 / -1; }
-  .rc-cell { display: grid; gap: 2px; }
-  .rc-cell small { display: inline; font-size: .87em; }
+  .rc-cell { display: grid; gap: 2px; align-self: stretch; align-content: space-between; }
+  .rc-cell small { font-size: .9em; }
   .rc-details dl { grid-template-columns: minmax(0, 1fr); }
   .rc-open { grid-template-columns: minmax(0, 1fr) minmax(0, .4fr) auto; gap: 3px 10px; }
   .rc-open span:nth-child(3) { grid-area: 2 / 1; text-align: left; font-size: .91em; color: var(--work-muted); }
