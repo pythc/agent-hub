@@ -217,7 +217,7 @@
   animation: rp-changes-appear 160ms ease-out;
 }
 .rp-patch-notice + .rp-change-file__body :is(.rp-patch__group, button, a, select) {
-  scroll-margin-top: calc(var(--patch-notice-height, 48px) + 10px);
+  scroll-margin-top: calc(var(--patch-notice-height, 48px) + var(--patch-range-height, 0px) + 10px);
 }
 .rp-patch-notice > span { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
 .rp-patch-notice strong { color: var(--changes-fg); font-weight: 550; }

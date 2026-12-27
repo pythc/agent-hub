@@ -1,14 +1,18 @@
 import { parseHunks, type PatchHunk } from '../../../../src/worker-patch.ts';
-import type { RecordedLink as PatchLink, ReferenceLine as PatchLine, ReferencePosition as PatchPosition } from '../../../../src/patch-reference.ts';
+import { validPatchCoordinates, type RecordedLink as PatchLink, type ReferenceLine as PatchLine, type ReferencePosition as PatchPosition } from '../../../../src/patch-reference.ts';
 
 export type { PatchLine, PatchPosition, PatchLink };
 
 // No host, conversation, file path, query, or action can be supplied by a link.
 // The ID is only ever looked up in the currently open conversation on user click.
 export function patchLink(href: string): PatchLink | undefined {
-  const match = /^#patch\/([\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})\/(edit|net)(?:\/h([1-9]\d{0,5})(?:\/(old|next)\/([1-9]\d{0,9}))?)?$/.exec(href);
+  const match = /^#patch\/([\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})\/(edit|net)(?:\/h([1-9]\d{0,5})(?:\/(old|next)\/([1-9]\d{0,9})(?:-([1-9]\d{0,9}))?)?)?$/.exec(href);
   if (!match) return;
-  const line = match[4] ? { side: match[4] as PatchLine['side'], number: Number(match[5]) } : undefined;
+  const line: PatchLine | undefined = match[4] ? { side: match[4] as PatchLine['side'], number: Number(match[5]) } : undefined;
+  if (line && match[6]) {
+    line.end = Number(match[6]);
+    if (line.end <= line.number) return;
+  }
   const position = match[3] ? { hunk: Number(match[3]) - 1, line } : undefined;
   return { patchId: match[1]!, net: match[2] === 'net', position };
 }
@@ -16,12 +20,13 @@ export function patchLink(href: string): PatchLink | undefined {
 export function patchHref(id: string, net: boolean, hunk?: number, line?: PatchLine) {
   const path = '#patch/' + id + (net ? '/net' : '/edit');
   if (hunk === undefined) return path;
-  return path + '/h' + (hunk + 1) + (line ? '/' + line.side + '/' + line.number : '');
+  const span = line?.end == null ? '' : '-' + line.end;
+  return path + '/h' + (hunk + 1) + (line ? '/' + line.side + '/' + line.number + span : '');
 }
 
 export type PatchCell = { kind: 'add' | 'remove' | 'same'; code: string; old?: number; next?: number; marker?: string };
 type Row = [PatchCell | undefined, PatchCell?];
-type Block = { hunk: PatchHunk; index: number; rows: Row[]; offset: number };
+type Block = { hunk: PatchHunk; index: number; rows: Row[]; offset: number; verified: boolean };
 const pageSize = 360;
 
 // In split mode align each contiguous replacement run before emitting its next
@@ -65,6 +70,7 @@ export function patchPages(text: string, split: boolean) {
   const hunks = binary ? [] : parseHunks(text);
   const pages: Block[][] = [[]];
   const positions: number[] = [];
+  const verified = validPatchCoordinates(text, hunks);
   let used = 0, incomplete = false;
   for (const [index, hunk] of hunks.entries()) {
     const { rows, complete } = patchRows(hunk, split);
@@ -74,15 +80,19 @@ export function patchPages(text: string, split: boolean) {
     for (let offset = 0; offset < rows.length; offset += pageSize) {
       if (offset) { pages.push([]); used = 0; }
       const chunk = rows.slice(offset, offset + pageSize);
-      pages.at(-1)!.push({ hunk, index, rows: chunk, offset });
+      pages.at(-1)!.push({ hunk, index, rows: chunk, offset, verified });
       used += chunk.length;
     }
   }
-  return { pages, positions, binary, summary, incomplete, hunks };
+  return { pages, positions, binary, summary, incomplete, hunks, verified };
 }
 
 export function patchPageFor(pages: Block[][], position: PatchPosition) {
   const { hunk, line } = position;
-  return pages.findIndex(page => page.some(block => block.index === hunk && (!line ||
-    block.rows.some(pair => pair.some(cell => cell?.[line.side] === line.number)))));
+  const locate = (number?: number) => pages.findIndex(page => page.some(block => block.index === hunk &&
+    (line?.end == null || block.verified) && (!line ||
+      block.rows.some(pair => pair.some(cell => cell?.[line.side] === number)))));
+  // A partial or malformed range must not fall back to its first line.
+  if (line?.end != null && (line.end <= line.number || locate(line.end) < 0)) return -1;
+  return locate(line?.number);
 }

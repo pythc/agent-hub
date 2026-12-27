@@ -155,8 +155,6 @@ function VersionBody({ conversation, selected, versions, onPick, net, through, p
           onClick={() => reference()}>{t('引用')}</button>}
       </div>
     </div>
-    {detail?.state === 'changed' && /^@@ /m.test(detail.text) &&
-      <p className="rp-changes__line-hint">{t('点行号添加批注')}</p>}
     {!detail ? <p className="rp-changes__status" role="status">{t('正在读取改动…')}</p>
       : detail.state === 'error' ? <p className="rp-changes__status" role="alert">{t('无法读取改动。')}
         <button type="button" className="rp-changes__link" onClick={retry}>{t('重试')}</button></p>

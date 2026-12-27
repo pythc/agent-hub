@@ -3,17 +3,20 @@ import { z } from 'zod'
 import type { ChatMessage } from './chat.ts'
 import { ChatError } from './chat-errors.ts'
 import { legacyRenameQuery, subsequentEdits, turnPatch } from './chat-patches.ts'
-import { mapReferenceLine, type RecordedLink, type ReferenceUpdate } from './patch-reference.ts'
+import { containsReferenceRange, mapReferenceLine, type RecordedLink, type ReferenceUpdate } from './patch-reference.ts'
 import type { Runtime } from './runtime.ts'
 import { netRecordedPatches, patchNetBytes, patchNetLimit } from './worker-patch-net.ts'
 import { splitWorkerPatch } from './worker-patch.ts'
 
+const coordinate=z.string().regex(/^[1-9]\d{0,9}$/).transform(Number).optional()
 export const referenceQuery=z.object({
   kind:z.enum(['edit','net']),
   hunk:z.string().regex(/^(0|[1-9]\d{0,5})$/).transform(Number).optional(),
   side:z.enum(['old','next']).optional(),
-  line:z.string().regex(/^[1-9]\d{0,9}$/).transform(Number).optional(),
-}).strict().refine(q=>q.side==null?q.line==null:q.line!=null&&q.hunk!=null)
+  line:coordinate,
+  end:coordinate,
+}).strict().refine(q=>q.side==null?q.line==null&&q.end==null
+  :q.line!=null&&q.hunk!=null&&(q.end==null||q.end>q.line))
 
 const missing={state:'unavailable',reason:'missing'} as const
 const large={state:'unavailable',reason:'large'} as const
@@ -41,7 +44,7 @@ export function patchReferenceStatus(host:Runtime,conversation:string,owner:stri
   const possibleRename=legacyRenameQuery(host)
   const net=input.kind==='net'
   const position=input.hunk==null?undefined:{hunk:input.hunk,
-    line:input.side&&input.line?{side:input.side,number:input.line}:undefined}
+    line:input.side&&input.line?{side:input.side,number:input.line,end:input.end}:undefined}
   let path=anchor.path, sameRun=true, renamed=false
   let latest:RecordedLink|undefined
   const texts:string[]=[]
@@ -58,6 +61,8 @@ export function patchReferenceStatus(host:Runtime,conversation:string,owner:stri
   let binary=source[0]!.file.binary
   const original=net?turnPatch(host,conversation,id,read,true):{state:'changed' as const,text:anchor.text}
   if(original.state!=='changed')return original.state==='unavailable'&&original.reason==='large'?large:missing
+  if(position?.line?.end!=null&&!containsReferenceRange(original.text,position))
+    return {state:'unavailable',reason:'range'}
   for(const {version,blocked} of subsequentEdits(host,conversation,cutoff)){
     if(++inspected>8192)return large
     if(version.scope!==scope)continue

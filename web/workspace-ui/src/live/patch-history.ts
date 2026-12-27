@@ -153,8 +153,10 @@ export function patchReference(version: PatchVersion, t: (key: string) => string
   const range = hunk?.header?.match(/^@@ .+? @@/)?.[0];
   const anchor = index === undefined ? ''
     : ' · ' + t('第 {n} 处').replace('{n}', String(index + 1)) + (range ? ' ' + range : '');
-  const position = line ? ' · ' + t(line.side === 'old' ? '原文第 {n} 行' : '改后第 {n} 行')
-    .replace('{n}', String(line.number)) : '';
+  const label = line?.end != null
+    ? t(line.side === 'old' ? '原文第 {n}–{end} 行' : '改后第 {n}–{end} 行')
+    : t(line?.side === 'old' ? '原文第 {n} 行' : '改后第 {n} 行');
+  const position = line ? ' · ' + label.replace('{n}', String(line.number)).replace('{end}', String(line.end)) : '';
   const link = patchHref(version.id, net, index, line);
   return t('请审阅') + ' ' + path + ' [' + reference + anchor + position + '](' + link + ') ';
 }

@@ -227,6 +227,24 @@ it('bounds work for a long history even if every subsequent entry is in the same
   }finally{await close()}
 })
 
+it('preserves a quoted span across revisions and never highlights its endpoints alone after an intervening edit',async()=>{
+  const {record,follow,close}=fixture()
+  try{
+    const original=record(first)
+    const range={...net,line:1,end:3}
+    expect(follow(original,range)).toEqual({state:'current'})
+    expect(follow(original,{...range,end:4})).toEqual({state:'unavailable',reason:'range'})
+    record(second)
+    const latest=record(third)
+    for(const kind of ['edit','net'] as const){
+      expect(follow(original,{...range,kind})).toMatchObject({state:'updated',outcome:'edited',
+        latest:{patchId:latest,net:kind==='net',position:{hunk:0,line:{side:'next',number:2,end:4}}}})
+    }
+    const changed=record(change('@@ -2,3 +2,4 @@\n start\n+unrelated\n final\n last\n','4567890..5678901'))
+    expect(follow(original,range)).toEqual({state:'updated',outcome:'separated',latest:{patchId:changed,net:true}})
+  }finally{await close()}
+})
+
 it('requires ownership, accepts only coordinates, and never returns patch content from the reference lookup',async()=>{
   const {host,conversation,owner,record,close}=fixture()
   let server:Awaited<ReturnType<typeof serve>>|undefined
@@ -243,6 +261,11 @@ it('requires ownership, accepts only coordinates, and never returns patch conten
     for(const bad of ['kind=edit&line=1','kind=net&side=next&line=1','kind=net&hunk=-1','kind=edit&path=x']){
       expect((await fetch(url(conversation)+'?'+bad,auth)).status).toBe(400)
     }
+    for(const bad of ['1','2','3.5','-3','10&path=x'])
+      expect((await fetch(endpoint+'&end='+bad,auth)).status).toBe(400)
+    const range=await fetch(endpoint+'&end=3',auth)
+    expect(await range.json()).toMatchObject({state:'updated',latest:{position:{hunk:0,line:{side:'next',number:2,end:3}}}})
+    expect(await (await fetch(endpoint+'&end=4',auth)).json()).toEqual({state:'unavailable',reason:'range'})
     const response=await fetch(endpoint,auth)
     expect(response.headers.get('cache-control')).toContain('no-store')
     const status=await response.json()
