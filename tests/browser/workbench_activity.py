@@ -264,3 +264,59 @@ def original(app: Workbench):
         expect(loaded).to_have_count(240)
         assert loaded.all_text_contents() == [f'后续消息 {i:03}' for i in range(1, 241)]
         expect(original).to_have_count(1)
+
+
+def panel_choice(app: Workbench):
+    """Background updates must respect an explicit panel, search, or close."""
+    for width in (1470, 390):
+        with app.workspace(width=width) as page:
+            counter = 0
+            url = app.base + '/api/chat/conversations/' + app.fixture['direct'] + '?withPending='
+            def new_assistant(route):
+                response = route.fetch()
+                view = response.json()
+                view['assistants'] = [{
+                    'id': 'background-' + str(counter), 'runId': app.fixture['run'],
+                    'name': '校对', 'task': '核对结果', 'state': 'running', 'createdAt': 1700000000000,
+                }]
+                route.fulfill(response=response, json=view)
+            page.route(url + '*', new_assistant)
+            def update():
+                nonlocal counter
+                counter += 1
+                with page.expect_response(lambda r: r.url.startswith(url)) as result:
+                    page.evaluate("""() => {
+                      window.dispatchEvent(new Event('pagehide'));
+                      window.dispatchEvent(new Event('pageshow'));
+                    }""")
+                assert result.value.json()['assistants'][0]['id'] == 'background-' + str(counter)
+                page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+                settled(page)
+            pane = page.locator('#workspace-right-inspector')
+            toggle = page.locator('button[aria-controls="workspace-right-inspector"]')
+            if width > 1000:
+                update()
+                expect(pane.get_by_role('tab', name='协作时间线')).to_have_attribute('aria-selected', 'true')
+                pane.get_by_title('打开新标签页', exact=True).click()
+            else:
+                update()
+                expect(pane).not_to_be_visible()
+                toggle.tap()
+            search = pane.get_by_role('textbox', name='搜索工具或工作区文件')
+            expect(search).to_be_visible()
+            search.fill('补丁')
+            update()
+            expect(search).to_have_value('补丁')
+            expect(search).to_be_focused()
+            search.fill('')
+            open_pane(page, '文件改动')
+            expect(pane).to_contain_text('REVISION-B')
+            update()
+            expect(pane.get_by_role('tab', name='文件改动')).to_have_attribute('aria-selected', 'true')
+            toggle.click()
+            expect(toggle).to_have_attribute('aria-expanded', 'false')
+            expect(pane).to_have_count(0)
+            update()
+            expect(pane).to_have_count(0)
+            toggle.click()
+            expect(pane.get_by_role('tab', name='文件改动')).to_have_attribute('aria-selected', 'true')

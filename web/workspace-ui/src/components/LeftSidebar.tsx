@@ -1,7 +1,7 @@
 import { useOpenTasks } from '../live/review-navigation';
 import { useUiText } from '../live/interfaceText';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotionConfig } from 'framer-motion';
 import {
   CalendarClock,
   FolderOpen,
@@ -74,6 +74,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 }) => {
   const t = useUiText();
   const openTasks = useOpenTasks();
+  const reduced = useReducedMotionConfig();
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { if (panel.current) panel.current.inert = !open; }, [open]);
   const [alexHovered, setAlexHovered] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -173,13 +176,14 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       {open && (
         <motion.aside
           key="roppo-left-sidebar"
+          ref={panel}
           id="workspace-left-sidebar"
           className="conversation-sidebar"
           initial={{ width: 0, opacity: 0 }}
           animate={{ width, opacity: 1 }}
           exit={{ width: 0, opacity: 0, pointerEvents: 'none' }}
           transition={
-            resizing
+            resizing || reduced
               ? { duration: 0 }
               : { type: 'spring', stiffness: 420, damping: 36, mass: 0.85 }
           }
@@ -224,7 +228,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </div>
               {!searchOpen && <button type="button" className="sidebar-search__toggle sidebar-search__tasks"
                 title={t('任务中心')} aria-label={t('任务中心')} onClick={() => openTasks()}>
-                <Inbox size={15} aria-hidden />
+                <Inbox size={15} aria-hidden />{t('任务中心')}
               </button>}
               <button
                 ref={searchToggle}
@@ -260,7 +264,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   type="button"
                   onClick={() => onSelectBot(coordinator.id)}
                   aria-current={isAlexActive ? 'page' : undefined}
-                  whileTap={{ scale: 0.96 }}
+                  whileTap={reduced ? undefined : { scale: 0.96 }}
                   transition={{ duration: 0.16 }}
                   style={{
                     width: 98,
@@ -300,7 +304,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       initial={{ opacity: 0, x: -10, scale: 0.96 }}
                       animate={{ opacity: 1, x: 0, scale: 1 }}
                       exit={{ opacity: 0, x: -6, scale: 0.97 }}
-                      transition={{
+                      transition={reduced ? { duration: 0 } : {
                         type: 'spring',
                         stiffness: 440,
                         damping: 30,
@@ -368,11 +372,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
               <motion.button
                 type="button"
-                whileHover={{
+                whileHover={reduced ? undefined : {
                   y: -0.5,
                   boxShadow: '0 3px 10px rgba(0,0,0,0.055)',
                 }}
-                whileTap={{ scale: 0.98 }}
+                whileTap={reduced ? undefined : { scale: 0.98 }}
                 onClick={onNewAssistant}
                 style={{
                   width: '100%',

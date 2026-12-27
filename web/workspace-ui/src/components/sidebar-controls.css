@@ -121,7 +121,28 @@
   background: color-mix(in srgb, var(--text-primary) 18%, transparent);
 }
 
-.sidebar-search__tasks { inset-inline-end: 46px; }
+.sidebar-search__tasks {
+  inset-inline-end: 46px;
+  display: inline-flex;
+  inline-size: auto;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 9px;
+  background: transparent;
+  color: var(--workspace-control-ink, #48484d);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-settings-reduced-motion], [data-appearance-motion="on"]) .sidebar-search__tasks {
+    transition: background-color 150ms ease, transform 150ms cubic-bezier(.22,.75,.25,1);
+  }
+  :root:not([data-settings-reduced-motion], [data-appearance-motion="on"]) .sidebar-search__tasks:active {
+    transform: scale(.97);
+  }
+}
 @media (pointer: coarse) {
   .sidebar-search__tasks::before { content: ""; position: absolute; inset: -6px -3px; }
 }

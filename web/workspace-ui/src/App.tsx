@@ -85,6 +85,7 @@ export const App: React.FC = () => {
   }, [compact, drawer]);
   const [inspectorTabs, setInspectorTabs] = useState<InspectorTabId[]>(['home']);
   const [inspectorActiveTab, setInspectorActiveTab] = useState<InspectorTabId>('home');
+  const touchedInspector = useRef(false);
   const [companionOpen, setCompanionOpen] = useState(false);
   const [settingsState, setSettingsState] = useState<'idle' | 'open' | 'closed'>('idle');
   const [settingsTab, setSettingsTab] = useState<'general' | 'models' | 'connectors' | 'devices'>('general');
@@ -147,6 +148,14 @@ export const App: React.FC = () => {
   const workspace = useWorkspace(showToast, teamView);
   const [canvas, setCanvas] = useState<{ id: string; fresh: boolean; conversation?: string | null; openKey?: string }>();
   const currentCanvas = canvas?.conversation === workspace.selected ? canvas : undefined;
+  const visibleTab = !currentCanvas && inspectorActiveTab === 'workflow' ? 'home' : inspectorActiveTab;
+  const visibleTabs = useMemo(() => {
+    if (currentCanvas) return inspectorTabs;
+    const tabs = inspectorTabs.filter((id): boolean => id !== 'workflow');
+    // A canvas belongs to one conversation. Other conversations must still have a
+    // selected, keyboard-accessible tab even if the launcher was closed there.
+    return tabs.includes(visibleTab) ? tabs : [...tabs, visibleTab];
+  }, [inspectorTabs, currentCanvas, visibleTab]);
   const [appearance] = useAppearance();
   useWorkspaceReminders(workspace.current);
   const clearWorkspaceDraft = () => {
@@ -254,6 +263,7 @@ export const App: React.FC = () => {
     onRename={name => rooms.rename(rooms.roomId, name)} onError={report} />;
 
   const openInspectorTab = useCallback((tab: InspectorTabId) => {
+    touchedInspector.current = true;
     if (compact) setDrawer('right');
     else setInspectorOpen(true);
     setInspectorTabs(prev => prev.includes(tab) ? prev : [...prev, tab]);
@@ -262,11 +272,12 @@ export const App: React.FC = () => {
   const closeInspectorTab = useCallback((tab: InspectorTabId) => {
     if (tab === 'workflow') setCanvas(undefined);
     if (tab === 'station') setStationTarget({});
-    const remaining = inspectorTabs.filter(item => item !== tab);
+    const remaining = visibleTabs.filter(item => item !== tab);
     const next = remaining.length ? remaining : ['home'] as InspectorTabId[];
-    setInspectorTabs(next);
-    setInspectorActiveTab(value => value === tab ? next[Math.min(inspectorTabs.indexOf(tab), next.length - 1)] : value);
-  }, [inspectorTabs]);
+    // Keep a hidden canvas for its own conversation. Never select a hidden neighbor.
+    setInspectorTabs(!currentCanvas && inspectorTabs.includes('workflow') ? [...next, 'workflow'] : next);
+    if (visibleTab === tab) setInspectorActiveTab(next[Math.min(visibleTabs.indexOf(tab), next.length - 1)]);
+  }, [inspectorTabs, visibleTabs, visibleTab, currentCanvas]);
   const [checkpointTarget, setCheckpointTarget] = useState<CheckpointTarget>();
   const openCheckpoint = (target: CheckpointTarget) => {
     if (target.conversation !== selected || separateRoom) return;
@@ -304,15 +315,16 @@ export const App: React.FC = () => {
     const previous = lastAssistant.current;
     if (assistantIds.length && (workspace.isRunning || previous?.conversation === selected) &&
         (previous?.conversation !== selected || previous.run !== runId || assistantIds.some(id => !previous.ids.has(id)))) {
-      // Background activity must not cover a pending question on a small screen.
-      if (!compact && inspectorActiveTab !== 'station') openInspectorTab('branches');
-      else if (compact && !drawer) {
-        setInspectorTabs(prev => prev.includes('branches') ? prev : [...prev, 'branches']);
+      // Offer the timeline only on the untouched desktop launcher. A background
+      // update must never replace a tool, take focus or reopen a closed panel.
+      if (!compact && !separateRoom && inspectorOpen && !touchedInspector.current &&
+          inspectorActiveTab === 'home' && inspectorTabs.length === 1) {
+        setInspectorTabs(['home', 'branches']);
         setInspectorActiveTab('branches');
       }
     }
     lastAssistant.current = { conversation: selected, run: runId, ids: new Set(assistantIds) };
-  }, [runId, assistantIds, snapshotReady, selected, workspace.isRunning, openInspectorTab, compact, drawer, inspectorActiveTab]);
+  }, [runId, assistantIds, snapshotReady, selected, workspace.isRunning, compact, separateRoom, inspectorOpen, inspectorTabs, inspectorActiveTab]);
 
   const handleSendMessage = (payload: {
     steering?: { runId: string; expectedTurnId: string };
@@ -495,8 +507,9 @@ export const App: React.FC = () => {
           maximized={chatHidden}
           onToggleMaximize={compact ? undefined : () => setRightMaximized(v => !v)}
           reserveLeftToggle={!leftSidebarOpen && chatHidden}
-          tabs={currentCanvas ? inspectorTabs : inspectorTabs.filter(tab => tab !== 'workflow')}
-          activeTab={inspectorActiveTab === 'workflow' && !currentCanvas ? 'home' : inspectorActiveTab}
+          tabs={visibleTabs}
+          activeTab={visibleTab}
+          onInteract={() => { touchedInspector.current = true; }}
           onSelectTab={setInspectorActiveTab}
           onOpenTab={openInspectorTab}
           station={inspectorTabs.includes('station') && <Suspense fallback={null}>

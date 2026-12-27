@@ -8,9 +8,10 @@ import { timelineAssistants, timelineCalls } from '../live/projection';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { RoppoSelect } from './ui/RoppoPrimitives';
 import { snapshotDiffs, useFileIndex } from '../live/workbench';
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotionConfig } from 'framer-motion';
 import {
+  ChartGantt,
   ChevronRight,
   CircleGauge,
   FileCode2,
@@ -73,6 +74,7 @@ interface RightInspectorProps {
   tabs: InspectorTabId[];
   activeTab: InspectorTabId;
   onSelectTab: (tab: InspectorTabId) => void;
+  onInteract: () => void;
   onOpenTab: (tab: InspectorTabId) => void;
   onCloseTab: (tab: InspectorTabId) => void;
   onToggleOpen: () => void;
@@ -94,7 +96,7 @@ const TAB_META: Record<InspectorTabId, { label: string; Icon: LucideIcon }> = {
   checkpoints: { label: '检查点', Icon: GitFork },
   context: { label: '上下文用量', Icon: CircleGauge },
   commits: { label: '提交轨迹', Icon: GitCommitHorizontal },
-  branches: { label: '协作时间线', Icon: Workflow },
+  branches: { label: '协作时间线', Icon: ChartGantt },
   workflowLibrary: { label: '工作流列表', Icon: Workflow },
   workflow: { label: '工作流画布', Icon: Workflow },
   station: { label: '远程 Roppo', Icon: MonitorSmartphone },
@@ -141,6 +143,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   tabs,
   activeTab,
   onSelectTab,
+  onInteract,
   onOpenTab,
   onCloseTab,
   onToggleOpen,
@@ -171,6 +174,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const [handleHover, setHandleHover] = useState(false);
   const dragStartRef = useRef<{ x: number; startW: number } | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { if (panel.current) panel.current.inert = !open; }, [open]);
   const tabGroup = useId();
   const reduced = useReducedMotionConfig();
 
@@ -246,12 +251,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
   return (
     <>
-      <SidebarToggle side="right" open={open} onToggle={onToggleOpen} />
+      <SidebarToggle side="right" open={open} onToggle={() => { onInteract(); onToggleOpen(); }} />
       <AnimatePresence initial={false}>
       {open && (
         <motion.aside
           key="roppo-right-workbench"
+          ref={panel}
           id="workspace-right-inspector"
+          onPointerDownCapture={onInteract}
+          onFocusCapture={onInteract}
           initial={maximized || reduced ? { opacity: 0 } : { width: 0, opacity: 0 }}
           animate={
             maximized
@@ -324,7 +332,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </div>
           )}
 
-          <div
+          {/* Isolate the tab highlight's shared layout from the sidebar exit. */}
+          <AnimatePresence initial={false}>
+          <div key="workbench-content"
             style={{
               width: '100%',
               height: '100%',
@@ -612,6 +622,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               />}
             </div>
           </div>
+          </AnimatePresence>
         </motion.aside>
       )}
       </AnimatePresence>
