@@ -13,7 +13,7 @@ import { sizeLabel } from '../live/projection';
 import { useReviewActive, useReviewBack } from '../live/review-navigation';
 import { useOpenTasks } from '../live/task-navigation';
 import { EvidencePreview, supportsPreview } from './EvidencePreview';
-import { EvidenceVerification } from './EvidenceVerification';
+import { EvidenceCoverage, EvidenceVerification } from './EvidenceVerification';
 import { PatchBody } from './PatchBody';
 import { CopyButton } from './preserved/CopyButton';
 import './evidence-viewer.css';
@@ -278,6 +278,7 @@ function FileHistory(props: ViewerProps) {
         <p className="evidence-note">{t(file.integrity === 'retained'
           ? '此链接保留交付时的摘要，不会自动换成新版本。'
           : '交付时保存的副本，不随工作区修改。')}</p>
+        <EvidenceCoverage coverage={data.reviews.coverage} conversationId={target.conversationId} />
       </header>
       {comparison
         ? <Comparison key={comparison} path={path + '?compare=' + encodeURIComponent(comparison)}

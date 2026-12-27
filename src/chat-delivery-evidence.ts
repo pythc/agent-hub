@@ -2,13 +2,11 @@ import { createHash } from 'node:crypto'
 import { createTwoFilesPatch } from 'diff'
 import type { DeliveryComparison, DeliveryEvidence, DeliveryInput, DeliveryVersion } from '../web/shared/delivery-evidence.ts'
 import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
-import { projectEvidence } from './chat-commit-evidence.ts'
+import { deliveryChecks, reviewSource } from './chat-delivery-checks.ts'
 import { deliveryCall, deliveryMessage, deliveryRun, taskSource, visibleDelivery, type DeliveryRow } from './chat-delivery-links.ts'
 import { ChatError } from './chat-errors.ts'
 import type { OpenedChatArtifact } from './chat-retained-artifacts.ts'
-import type { GoalDelivery, VerificationRound } from './goal-verification.ts'
 import type { Runtime } from './runtime.ts'
-import { stableDigest } from './sources.ts'
 
 const missing = () => new ChatError('delivery_missing', 'Delivery unavailable.', 404)
 const pageSize = 16
@@ -130,57 +128,22 @@ function inputs(host: Runtime, file: DeliveryRow, run: Pick<ChatRun, 'id' | 'wor
   return { inputs: [...result.values()], edited: !!doc }
 }
 
-function reviewedGoal(host: Runtime, file: DeliveryRow) {
-  const ticketId = file.ticketId!
-  const proposal = host.store.get<GoalDelivery>('goal-delivery',ticketId)
-  const index = proposal?.files?.indexOf(file.id) ?? -1
-  if (!proposal || proposal.ticketId !== ticketId || index < 0 ||
-      host.memory.cleanup.blocked('goal-delivery',ticketId,proposal)) return
-  const goal = host.goals.get(proposal.goalId)
-  if (!goal || goal.scopeId !== proposal.scopeId || !goal.taskIds.includes(ticketId) ||
-      host.memory.cleanup.blocked('router-goal',goal.id,goal)) return
-  return {proposal,goal,index}
-}
-
-function verification(host: Runtime, chat: ChatConversation, file: DeliveryRow, sha256: string,
-  review: ReturnType<typeof reviewedGoal>) {
-  const ticketId = file.ticketId!
-  const result: DeliveryEvidence['reviews'] = {}
-  const inspection = host.store.get<{ticketId:string;fileId:string;content:string}>('chat-file-inspection',file.id)
-  if (inspection?.ticketId === ticketId && inspection.fileId === file.id &&
-      !host.memory.cleanup.blocked('chat-file-inspection',file.id,inspection)) {
-    try {
-      const read = JSON.parse(inspection.content)
-      if (read?.sha256 === sha256 && read.bytes === file.size) result.inspected = true
-    } catch { /* Do not report unreadable legacy evidence. */ }
+function previousCheck(host: Runtime, chat: ChatConversation, selected: DeliveryRow, message: ChatMessage,
+  source: NonNullable<ReturnType<typeof reviewSource>>) {
+  // Check only the already authorized proposal, independent of the history
+  // page. Name, time, a matching digest or a different turn cannot prove lineage.
+  if (!selected.originalPath || selected.provenance?.assignmentId !== source.proposal.assignmentId) return
+  for (const id of source.files) {
+    const file = visibleDelivery(host, chat.id, id)
+    if (!file || file.ticketId !== selected.ticketId || file.runId !== selected.runId ||
+        file.provenance?.assignmentId !== selected.provenance.assignmentId ||
+        file.provenance.pathKey !== selected.provenance.pathKey ||
+        file.originalPath !== selected.originalPath || file.name !== selected.name || file.retained) continue
+    const prior = deliveryMessage(host, file)
+    if (!prior || prior.sequence >= message.sequence) continue
+    const old = inspect(host, file, version(file, prior, file))
+    if (deliveryChecks(host, chat, file, old, true, source).coverage.state === 'passed') return file.id
   }
-  if (!review) return result
-  const {proposal,goal,index} = review
-  result.project = projectEvidence(host,chat,proposal)
-  const node = goal.nodes?.find(n => n.ticketId === ticketId)
-  const roundId = goal.finalRoundId ?? node?.roundId
-  const round = roundId && host.store.get<VerificationRound>('goal-verification',roundId)
-  if (!round || round.id !== roundId || round.goalId !== goal.id || round.scopeId !== goal.scopeId ||
-      round.entryId !== goal.entryId || !round.ticketIds.includes(ticketId) || (round.nodeId && round.nodeId !== node?.id) ||
-      host.memory.cleanup.blocked('goal-verification',round.id,round)) return result
-  const task = round.snapshot.tasks.find(item => item.ticketId === ticketId)
-  if (!task || task.reportHash !== stableDigest(proposal) || task.assignmentId !== proposal.assignmentId ||
-      task.inputRevision !== proposal.inputRevision) return result
-  const evidence = round.snapshot.evidence.find(e => e.ticketId === ticketId && e.kind === 'execution' && e.key === 'host-execution')
-  if (evidence) {
-    try {
-      // This records inclusion in a historical task review, not a test of the file
-      // or current acceptance. Never attribute a task-wide green check to a file.
-      const checked = JSON.parse(evidence.content)?.chatDeliveries?.[index]
-      if (checked?.sha256 === sha256 && checked.bytes === file.size && checked.name === file.name) {
-        const current = host.store.tickets.get(ticketId)?.assignments.at(-1)?.id === task.assignmentId &&
-          (host.scopes.ownership(ticketId)?.dataRevision ?? 1) === task.inputRevision
-        result.acceptance = {at: round.finishedAt ?? round.at, state: current ? round.state : 'stale',
-          cited: round.checks.some(check => check.evidenceIds.includes(evidence.id))}
-      }
-    } catch { /* Historical rounds need exact, readable delivery evidence. */ }
-  }
-  return result
 }
 
 function subject(host: Runtime, chat: ChatConversation, id: string) {
@@ -193,14 +156,21 @@ function subject(host: Runtime, chat: ChatConversation, id: string) {
 
 export function deliveryEvidence(host: Runtime, chat: ChatConversation, id: string, before?: string): DeliveryEvidence {
   const {file,message,run} = subject(host,chat,id)
-  const worker = !!file.ticketId && !!taskSource(host,chat.id,file.ticketId,run.id)
-  const review = worker ? reviewedGoal(host,file) : undefined
+  const assignment = file.provenance?.assignmentId
+  const worker = !!file.ticketId && !!taskSource(host,chat.id,file.ticketId,run.id) &&
+    (!assignment || host.store.tickets.get(file.ticketId)?.assignments.at(-1)?.id === assignment)
+  const source = worker ? reviewSource(host,file) : undefined
+  const review = source?.files.includes(id) ? source : undefined
   const taskId = review ? 'goal:' + review.goal.id : undefined
   const selected = inspect(host,file,version(file,message,file))
   const available = selected.integrity !== 'missing' && selected.integrity !== 'mismatch'
   const call = !file.ticketId || worker ? deliveryCall(host,file) : undefined
   const material = inputs(host,file,run,worker)
-  const reviews = worker && selected.sha256 && available ? verification(host,chat,file,selected.sha256,review) : {}
+  const reviews = deliveryChecks(host,chat,file,selected,worker,review)
+  if (source && !review && reviews.coverage.state === 'unchecked') {
+    const previous = previousCheck(host,chat,file,message,source)
+    if (previous) reviews.coverage = {state:'previous',deliveryId:previous}
+  }
   if (available && message.fileReview?.state === 'approved' && message.fileReview.fileId === id)
     reviews.approvedAt = message.fileReview.resolvedAt
   const changes = host.store.db.prepare(`SELECT id,body FROM records WHERE kind='chat-message'

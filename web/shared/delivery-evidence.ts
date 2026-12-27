@@ -32,6 +32,17 @@ export interface ScheduleOrigin {
   at: number
 }
 
+// Only a cited file with matching bytes can carry a pass or failure. A project
+// test, a release approval and the enclosing review each have a different scope.
+export type DeliveryCoverage =
+  | { state: 'unchecked' | 'unknown' | 'different' | 'commit' | 'pending' | 'running' }
+  | {
+      state: 'passed' | 'failed'
+      method: 'program' | 'agent' | 'both'
+      rule?: 'file_exists' | 'text_contains' | 'json_equals' | 'xlsx_cell_equals'
+    }
+  | { state: 'previous'; deliveryId: string }
+
 export interface DeliveryEvidence {
   version: DeliveryVersion & {
     name: string
@@ -51,9 +62,11 @@ export interface DeliveryEvidence {
   }
   inputs: DeliveryInput[]
   reviews: {
+    coverage: DeliveryCoverage
     approvedAt?: number
     inspected?: boolean
     acceptance?: {
+      scope: 'task' | 'step'
       at: number
       state: 'pending' | 'running' | 'passed' | 'failed' | 'insufficient' | 'errored' | 'stale'
       cited: boolean
