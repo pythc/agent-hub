@@ -197,7 +197,19 @@ function patchReader(host: Runtime) {
 
 const count = (n: unknown, limit = Number.MAX_SAFE_INTEGER): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= limit
+// Keep the first source index of an immutable file ID even across pages.
+// Distinct versions can share a name, timestamps and even byte counts.
 const uuid = z.string().uuid()
+function* references<T extends {id?: string}>(rows: T[], start: number) {
+  const seen = new Set<string>()
+  for (const [i,ref] of rows.entries()) {
+    const id = ref?.id
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    if (i >= start && uuid.safeParse(id).success) yield [i,ref,id] as const
+  }
+}
+
 function* messageHits(host:Runtime, owner:string, scope:Scope, message:ChatMessage,
     view:WorkSearchView, match:Match, start:number, patch: ReturnType<typeof patchReader>): Generator<[number,WorkSearchHit]> {
   const {conversationId,conversation} = scope
@@ -209,15 +221,14 @@ function* messageHits(host:Runtime, owner:string, scope:Scope, message:ChatMessa
   if (!scheduled && !scope.run(runId)) return
   if (message.role === 'user') {
     if (view === 'deliveries' || scheduled || !Array.isArray(message.attachments)) return
-    for (let i=start; i<message.attachments.length; i++) {
-      const ref = message.attachments[i]
-      if (!ref || !text(ref.name) || !uuid.safeParse(ref.id).success || !match('上传 附件 文件 upload attachment file',ref.name)) continue
+    for (const [i,ref,id] of references(message.attachments,start)) {
+      if (!text(ref.name) || !match('上传 附件 文件 upload attachment file',ref.name)) continue
       // A draft, task copy or an attachment mentioned by another turn is not an upload here.
       let row
-      try { row = host.chat.uploads.download(conversationId,owner,ref.id) }
+      try { row = host.chat.uploads.download(conversationId,owner,id) }
       catch (error) { if (error instanceof ChatError) continue; throw error }
-      if (row.id === ref.id && row.triggerId === runId && row.name === ref.name)
-        yield [i,{...source,kind:'upload',attachmentId:ref.id,name:ref.name,
+      if (row.id === id && row.triggerId === runId && row.name === ref.name)
+        yield [i,{...source,kind:'upload',attachmentId:id,name:ref.name,
           ...(count(row.bytes,chatUploadLimits.maxBytes) && {size:row.bytes})}]
     }
     return
@@ -225,23 +236,20 @@ function* messageHits(host:Runtime, owner:string, scope:Scope, message:ChatMessa
   if (message.role !== 'assistant' || message.status !== 'complete') return
   const changes = Array.isArray(message.fileChanges) ? message.fileChanges : []
   if (!scheduled && view !== 'deliveries' && changes.length) {
-    for (let i=start; i<changes.length; i++) {
-      const ref = changes[i]
-      if (!ref?.id || !uuid.safeParse(ref.id).success || !text(ref.path,4096)) continue
+    for (const [i,ref,id] of references(changes,start)) {
+      if (!text(ref.path,4096)) continue
       const previousPath = text(ref.previousPath,4096) ? ref.previousPath : undefined
       if (!match('文件改动 修改 补丁 file patch diff',ref.path,previousPath)) continue
-      if (!patch(ref.id,conversationId,messageId,ref.path)) continue
-      yield [i,{...source,kind:'patch',patchId:ref.id,path:ref.path,...(previousPath && {previousPath}),
+      if (!patch(id,conversationId,messageId,ref.path)) continue
+      yield [i,{...source,kind:'patch',patchId:id,path:ref.path,...(previousPath && {previousPath}),
         ...(!ref.binary && count(ref.added) && {added:ref.added}),
         ...(!ref.binary && count(ref.removed) && {removed:ref.removed})}]
     }
   }
   if (!Array.isArray(message.deliveries)) return
-  for (let i=Math.max(0,start-changes.length); i<message.deliveries.length; i++) {
-    const ref = message.deliveries[i]
-    if (!ref || !text(ref.name) || !uuid.safeParse(ref.id).success ||
-        !match('文件 交付 产物 成果 file delivery artifact',ref.name)) continue
-    const file = visibleDelivery(host,conversationId,ref.id)
+  for (const [i,ref,id] of references(message.deliveries,start-changes.length)) {
+    if (!text(ref.name) || !match('文件 交付 产物 成果 file delivery artifact',ref.name)) continue
+    const file = visibleDelivery(host,conversationId,id)
     if (!file || file.runId !== runId || file.name !== ref.name || !deliveryRun(host,conversationId,runId) ||
         deliveryMessage(host,file)?.id !== messageId) continue
     if (file.retained && (!file.reference || file.reference.sha256 !== (file.provenance?.sha256 ?? file.sha256) ||

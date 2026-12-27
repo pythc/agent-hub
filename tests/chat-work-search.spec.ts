@@ -199,6 +199,11 @@ it('continues inside a single diff, preserving previous names, multiple revision
   expect(search({q:'private-new'})).toEqual({items:[]})
   expect(JSON.stringify(first)).not.toContain('private-old')
   expect(changes()).toBe(count)
+  // Publication can replay an earlier reference in the same batch. It must
+  // not come back as a second version just beyond the cursor.
+  const receipt=h.store.get<ChatMessage>('chat-message',selected.messageId)!
+  const files=receipt.fileChanges!
+  h.store.put('chat-message',receipt.id,{...receipt,fileChanges:[...files.slice(0,20),files[5],...files.slice(20)]})
   clear(['chat-worker-patch',selected.patchId])
   const second=search({...input,before:first.next})
   expect(second.items).toHaveLength(20)
@@ -227,9 +232,12 @@ it('searches sent uploads and published versions only, checking exact turn, atta
   const run=send(c,[input.id])
   const userId='user:'+run
   const user=h.store.get<ChatMessage>('chat-message',userId)!
-  h.store.put('chat-message',userId,{...user,attachments:[input,draft,wrong]})
+  h.store.put('chat-message',userId,{...user,attachments:[input,draft,wrong,input]})
   const deliver=(raw:string)=>h.chat.deliverDirect(run,'report.txt',Buffer.from(raw)).url.split('/').at(-1)!
   const one=deliver('private-first'), two=deliver('private-second')
+  const published=h.store.list<ChatMessage>('chat-message').find(m=>m.deliveries?.[0]?.id===one)!
+  const file=published.deliveries![0]!
+  h.store.put('chat-message',published.id,{...published,deliveries:[file,file]})
   const pending=h.chat.deliverText(run,{name:'hidden-unpublished.txt',content:'private-review',requireApproval:true})
   expect(pending).toHaveProperty('messageId')
   const count=changes()
