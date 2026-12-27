@@ -207,7 +207,8 @@ export class DirectRemote {
       try {
         const value = await this.bridge.agentRequest(this.owner, peer.id, peer.revision, this.source, command, signal)
         if ('state' in value && matches(value, request.action, operationId, row.args)) return outcome(value)
-      } catch { /* Reconcile the original receipt without replaying the write. */ }
+      } catch { /* Check whether the controller crossed the dispatch boundary. */ }
+      if (this.permissions.get(approvalId)?.remoteDispatch === 'reserved') throw failure()
       return { ...reply({ state:'unknown', operationId, next:'Use receipt. Never submit again.' }, false), permission:'uncertain' }
     })
   }

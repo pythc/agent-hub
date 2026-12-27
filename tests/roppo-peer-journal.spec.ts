@@ -1,0 +1,119 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it } from 'vitest'
+import { ChatPermissions, type PermissionActor } from '../src/chat-permissions.ts'
+import { PeerReceipts } from '../src/roppo-peers/receipts.ts'
+import { key, kind, type Row } from '../src/roppo-peers/journal.ts'
+import type { PeerReceipt, PeerWrite } from '../src/roppo-peers/contract.ts'
+import type { Runtime } from '../src/runtime.ts'
+import { Store } from '../src/store.ts'
+
+const cleanup: (() => void)[] = []
+afterEach(() => { for (const fn of cleanup.splice(0)) fn() })
+
+/** Reopen a real on-disk database at each boundary, without asking a live peer. */
+function claim(stop = false) {
+  const path = mkdtempSync(join(tmpdir(), 'peer-journal-'))
+  const owner = 'local', id = randomUUID(), revision = randomUUID()
+  const actor: PermissionActor = { conversationId: randomUUID(), runId: 'source', workerId:'router', triggerId:'source', mode:'full' }
+  const identity = { conversation:randomUUID(), operationId:randomUUID() }
+  const command: PeerWrite = stop ? { ...identity, action:'stop', runId:'remote' } :
+    { ...identity, action:'send', text:'review this draft privately' }
+  function open() {
+    const store = new Store(join(path, 'db.sqlite'))
+    const permissions = new ChatPermissions(store)
+    return { store, permissions, receipts:new PeerReceipts({ store, permissions } as Runtime) }
+  }
+  let current = open()
+  cleanup.push(() => { current.store.close(); rmSync(path, { recursive:true, force:true }) })
+  const { store, permissions, receipts } = current
+  store.put('chat-conversation', actor.conversationId, { owner })
+  const operation = permissions.action(() => actor, 'roppo_remote', { ...command, peerId:id, revision }, {},
+    async () => { throw Error('No automatic replay permitted') })
+  const request = operation.claim()
+  if (request.state !== 'pending') throw Error('Host must ask')
+  const approvalId = request.id
+  permissions.decide(approvalId, true, () => {})
+  expect(operation.claim()).toEqual({ state:'approved', id:approvalId })
+  const reserve = () => receipts.reserve(owner, id, command, true)
+  const begin = () => receipts.begin(owner, id, command, revision, actor.runId)
+  const receiptKey = key('sent', owner, id, identity.operationId)
+  const reopen = () => {
+    current.store.close()
+    current = open()
+    const action = current.permissions.get(approvalId)!
+    const row = current.store.get<Row>(kind, receiptKey)
+    return { ...current, action, row }
+  }
+  return { ...current, owner, id, actor, command, approvalId, revision, reserve, begin, receiptKey, reopen, operation }
+}
+
+it.each([false, true])('releases an approval interrupted before the payload, reservation present = %s', reserved => {
+  const f = claim()
+  if (reserved) f.reserve()
+  const { action, row, receipts } = f.reopen()
+  expect(action).toMatchObject({ phase:'cancelled', receipt:{ permission:'cancelled', success:false } })
+  if (reserved) {
+    expect(row?.receipt).toMatchObject({ state:'rejected', issue:'peer_not_sent' })
+    expect(receipts.existing('sent', f.owner, f.id, f.command, true)).toEqual(row?.receipt)
+  } else expect(row).toBeUndefined()
+  expect(f.reopen().action).toEqual(action)
+})
+
+it('closes an interrupted manual handshake and leaves old unmarked claims unresolved', () => {
+  const f = claim()
+  f.store.put('chat-permission', f.approvalId, { ...f.permissions.get(f.approvalId), remoteDispatch:undefined })
+  f.receipts.reserve(f.owner, f.id, f.command, false)
+  const { action, row } = f.reopen()
+  expect(action.phase).toBe('uncertain')
+  expect(row?.receipt).toMatchObject({ state:'rejected', agent:false, issue:'peer_not_sent' })
+})
+
+it('binds the origin, human approval and payload to the unique reservation in one transaction', () => {
+  const f = claim()
+  f.reserve()
+  const begin = (run:string, revision:string, command:PeerWrite) =>
+    f.receipts.begin(f.owner, f.id, command, revision, run)
+  expect(() => begin('other', f.revision, f.command)).toThrow()
+  expect(() => begin(f.actor.runId, 're-paired', f.command)).toThrow()
+  expect(() => begin(f.actor.runId, f.revision, { ...f.command, action:'send', text:'other' })).toThrow()
+  expect(() => f.receipts.begin(f.owner, f.id, f.command, f.revision)).toThrow()
+  expect(() => f.store.atomic(() => { f.begin(); throw Error('transaction rollback') })).toThrow('transaction rollback')
+  expect(f.permissions.get(f.approvalId)?.remoteDispatch).toBe('reserved')
+  expect(f.store.get<Row>(kind, f.receiptKey)?.dispatched).toBe(false)
+  f.begin()
+  expect(() => f.begin()).toThrow()
+  const { action, row } = f.reopen()
+  expect(action).toMatchObject({ phase:'uncertain', remoteDispatch:'started' })
+  expect(row?.receipt.state).toBe('unknown')
+  expect(JSON.stringify(row)).not.toContain('review this draft privately')
+  expect(f.reopen().action).toEqual(action)
+})
+
+it.each(['accepted','stopped','rejected'] as const)('reconciles a locally saved %s outcome after restart with no live link', state => {
+  const f = claim(state !== 'accepted')
+  const pending = f.reserve()
+  f.begin()
+  const receipt: PeerReceipt = { ...pending, state, runId:'remote', issue:state==='rejected' ? 'peer_run_changed' : undefined }
+  f.receipts.acknowledge(f.owner, pending, receipt)
+  const { action } = f.reopen()
+  expect(action).toMatchObject({ phase:'complete', receipt:{ success:state!=='rejected' } })
+  expect(JSON.parse(action.receipt!.contentItems[0]!.text!)).toEqual(receipt)
+  expect(f.reopen().action).toEqual(action)
+})
+
+it.each(['id','operationId','revision','owner','digest','direction','agent','runId'] as const)(
+  'does not reconcile a saved receipt with a mismatched %s', field => {
+    const f = claim(true)
+    const pending = f.reserve()
+    f.begin()
+    f.receipts.acknowledge(f.owner, pending, { ...pending, state:'stopped', issue:undefined })
+    const row = f.store.get<Row>(kind, f.receiptKey)!
+    const altered = field in row ? { ...row, [field]:'other' } :
+      { ...row, receipt:{ ...row.receipt, [field]:field==='agent' ? false : randomUUID() } }
+    f.store.put(kind, f.receiptKey, altered)
+    expect(f.reopen().action.phase).toBe('uncertain')
+  },
+)

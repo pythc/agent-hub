@@ -53,6 +53,7 @@ function fixture() {
         if (!original) throw Error('invalid operation')
         return original
       }
+      expect(permissions.startRemoteEffect(owner, id, revision, run, command)).toBe(true)
       const receipt:PeerReceipt = { id, operationId:command.operationId, conversation:command.conversation,
         action:command.action, runId:command.action==='stop'?command.runId:'remote-run', state:command.action==='send'?'accepted':'stopped', at:Date.now(), agent:true }
       writes.push(receipt)

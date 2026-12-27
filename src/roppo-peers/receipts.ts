@@ -3,12 +3,7 @@ import type { Runtime } from '../runtime.ts'
 import { stableDigest } from '../sources.ts'
 import { PeerError, requirePeer, type PeerReceipt, type PeerWrite } from './contract.ts'
 import { submit, validateWrite, type SharedSessions } from './sessions.ts'
-
-type Direction = 'sent' | 'received'
-type Row = { owner: string; direction: Direction; digest: string; receipt: PeerReceipt }
-const kind = 'roppo-peer-receipt'
-const key = (direction: Direction, owner: string, id: string, operationId: string) =>
-  stableDigest([direction, owner, id, operationId])
+import { kind, key, saveReceipt, type Direction, type Row } from './journal.ts'
 
 /** The same operation ID can only name the same command, grant and author.
  * Operator text stays out of the receipt and the general audit feed. */
@@ -27,11 +22,7 @@ export class PeerReceipts {
   }
 
   private save(row: Row) {
-    const { direction, owner, receipt } = row
-    const { id, operationId, action, agent, state, conversation, issue } = receipt
-    this.host.store.put(kind, key(direction, owner, id, operationId), row)
-    this.host.store.audit({ event: 'roppo-peer-command', direction, owner, id, operationId, action, agent, state, conversation, issue })
-    return receipt
+    return saveReceipt(this.host.store, row)
   }
 
   private row(direction: Direction, owner: string, id: string, command: PeerWrite, agent: boolean): Row {
@@ -55,7 +46,19 @@ export class PeerReceipts {
   reserve(owner: string, id: string, command: PeerWrite, agent: boolean) {
     return this.host.store.atomic(() => {
       requirePeer(!this.existing('sent', owner, id, command, agent), 'peer_operation_conflict')
-      return this.save(this.row('sent', owner, id, command, agent))
+      return this.save({ ...this.row('sent', owner, id, command, agent), dispatched: false })
+    })
+  }
+
+  /** One transaction binds the reservation and, for an assistant, its exact human approval. */
+  begin(owner: string, id: string, command: PeerWrite, revision: string, fromRunId?: string) {
+    this.host.store.atomic(() => {
+      const row = this.get('sent', owner, id, command.operationId)
+      const agent = fromRunId !== undefined
+      requirePeer(row?.dispatched === false && row.receipt.state === 'unknown' && row.receipt.agent === agent &&
+        row.digest === stableDigest([command, agent]), 'peer_operation_conflict')
+      if (agent) requirePeer(this.host.permissions.startRemoteEffect(owner, id, revision, fromRunId, command), 'peer_scope')
+      this.host.store.put(kind, key('sent', owner, id, command.operationId), { ...row, dispatched: true, revision })
     })
   }
 

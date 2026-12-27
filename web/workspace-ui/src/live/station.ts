@@ -124,6 +124,7 @@ const errors: Record<string, string> = {
   peer_denied: '对方已拒绝本次配对。',
   peer_route_changed: '连接配置已更改，请重新配对。',
   peer_device_unavailable: '请检查 SSH 设备授权和主机指纹，或核对本机转发端口。',
+  peer_not_sent: '连接在发送前中断。本次操作未发出。',
   peer_offline: '无法连接远端。任务可能仍在运行，请检查设备和连接。',
   peer_unverified: '无法核对设备身份，请确认目标与配对码一致。',
   peer_already_paired: '配对码已使用，请查看设备列表。',

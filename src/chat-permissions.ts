@@ -3,7 +3,8 @@ import { HostedApprovalGate, type HostedApproval } from '#roppo-harness'
 import { stableDigest } from './sources.ts'
 import { terminalFacts, terminalInput } from './terminal-contract.ts'
 import type { ToolConnection } from './connector-config.ts'
-import type { PeerReceipt } from './roppo-peers/contract.ts'
+import type { PeerReceipt, PeerWrite } from './roppo-peers/contract.ts'
+import { closeUnsentReservations, dispatchedReceipt } from './roppo-peers/journal.ts'
 import type { Store } from './store.ts'
 import type { ToolContent } from './model.ts'
 import type { ApprovalOrigin } from './approvals.ts'
@@ -44,6 +45,8 @@ export interface PermissionAction {
   effectId?:string
   effectTarget?:string
   connectorReceiptId?:string
+  /** Explicit absence of dispatch is known only for approvals claimed by a peer-aware controller. */
+  remoteDispatch?: 'reserved' | 'started'
   /** Optional host tool invocation. Never used for decisions, retries or effect identity. */
   publicationCallId?:string
 }
@@ -126,8 +129,38 @@ export function chatShellCallKey(actor: PermissionActor, callId: string) {
 /** A decision authorizes one immutable operation at a particular task origin. No effect runs on the HTTP response path. */
 export class ChatPermissions {
   constructor(private store: Store, private currentToolId?: () => string | undefined) {
-    for (const action of store.list<PermissionAction>(kind))
+    closeUnsentReservations(store)
+    for (const action of store.list<PermissionAction>(kind)) {
+      if (action.phase !== 'executing' && action.phase !== 'uncertain') continue
+      if (action.tool === 'roppo_remote' && action.remoteDispatch === 'reserved') {
+        this.cancelUnsent(action)
+        continue
+      }
       if (action.phase === 'executing') this.save({ ...action, phase: 'uncertain' })
+      if (action.tool === 'roppo_remote') this.recoverRemoteEffect(action)
+    }
+  }
+  private cancelUnsent(action: PermissionAction) {
+    this.save({ ...action, phase: 'cancelled', receipt: result('cancelled', action.id, 'The operation was not sent.') })
+  }
+  // The caller holds the same transaction that marks the outgoing write as dispatched.
+  startRemoteEffect(owner: string, peerId: string, revision: string, fromRunId: string, command: PeerWrite) {
+    const rows = this.store.db.prepare(`SELECT body FROM records WHERE kind='chat-permission'
+      AND json_extract(body,'$.tool')='roppo_remote' AND json_extract(body,'$.args.operationId')=?`).all(command.operationId)
+    if (rows.length !== 1) return false
+    const action = JSON.parse(String(rows[0]!.body)) as PermissionAction
+    if (action.phase !== 'executing' || action.remoteDispatch !== 'reserved' || action.automatic || !action.approved ||
+        action.actor.runId !== fromRunId || stableDigest(action.args) !== stableDigest({ ...command, peerId, revision }) ||
+        this.store.get<{ owner: string }>('chat-conversation', action.actor.conversationId)?.owner !== owner) return false
+    this.save({ ...action, remoteDispatch: 'started' })
+    return true
+  }
+  private recoverRemoteEffect(action: PermissionAction) {
+    if (action.remoteDispatch !== 'started' || typeof action.args.revision !== 'string') return
+    const owner = this.store.get<{ owner: string }>('chat-conversation', action.actor.conversationId)?.owner
+    if (!owner) return
+    const saved = dispatchedReceipt(this.store, owner, action.args)
+    if (saved) this.confirmRemoteEffect(owner, action.args.revision, saved)
   }
   bindConnectorReceipt(id:string,connectorReceiptId:string) {
     this.store.atomic(()=>{
@@ -379,7 +412,8 @@ export class ChatPermissions {
         // can be its source. Pending and replayed calls never replace this ID.
         const publicationCallId = (tool === 'github_git' && args.action === 'push' || tool === 'draft_pr_publish')
           ? this.currentToolId?.() : undefined
-        return { action: this.save({ ...action, phase: 'executing', ...(publicationCallId && { publicationCallId }) }) }
+        return { action: this.save({ ...action, phase: 'executing',
+          ...(tool === 'roppo_remote' && { remoteDispatch: 'reserved' as const }), ...(publicationCallId && { publicationCallId }) }) }
       })
       if (claim.reply) return claim.pendingId
         ? { state: 'pending' as const, id: claim.pendingId, result: claim.reply }
@@ -403,9 +437,15 @@ export class ChatPermissions {
                 })}] }
               : { ...result('complete', id), success: receipt.success }
         this.save({ ...action, phase: receipt.permission==='uncertain'?'uncertain':'complete', receipt: short, ...(shell?.id ? {jobId:shell.id} : {}) })
+        if (tool === 'roppo_remote' && receipt.permission === 'uncertain') this.recoverRemoteEffect(action)
       },
-      notExecuted: id => this.save({ ...this.get(id)!, phase: 'cancelled', receipt: result('cancelled',id,'The operation was not sent.') }),
-      uncertain: id => this.save({ ...this.get(id)!, phase: 'uncertain' }),
+      notExecuted: id => this.cancelUnsent(this.get(id)!),
+      uncertain: id => {
+        const action = this.get(id)!
+        if (tool === 'roppo_remote' && action.remoteDispatch === 'reserved') return this.cancelUnsent(action)
+        this.save({ ...action, phase: 'uncertain' })
+        if (tool === 'roppo_remote') this.recoverRemoteEffect(action)
+      },
     }
   }
   cancel(id: string) {

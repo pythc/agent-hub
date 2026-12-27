@@ -102,7 +102,7 @@ export const peerIssue = z.enum([
   'peer_revoked','peer_denied','peer_route_changed','peer_device_unavailable','peer_offline',
   'peer_unverified','peer_already_paired','peer_not_ready','peer_scope','peer_conversation_unavailable',
   'peer_approval_required','peer_input_pending','peer_run_changed','peer_operation_conflict',
-  'peer_receipt_unknown','peer_send_failed','peer_busy',
+  'peer_receipt_unknown','peer_send_failed','peer_busy','peer_not_sent',
 ])
 export type PeerIssue = z.infer<typeof peerIssue>
 export const peerReceipt = z.strictObject({

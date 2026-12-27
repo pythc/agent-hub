@@ -40,6 +40,7 @@ export const stationEnglish = {
   "对方已拒绝本次配对。": "The other device denied pairing.",
   "连接配置已更改，请重新配对。": "Connection settings changed. Pair again.",
   "请检查 SSH 设备授权和主机指纹，或核对本机转发端口。": "Check SSH access and the host fingerprint or the forwarded local port.",
+  "连接在发送前中断。本次操作未发出。": "The connection closed before dispatch. This request was never sent.",
   "无法连接远端。任务可能仍在运行，请检查设备和连接。": "Cannot reach the other device. Its task may still be running. Check the device and the connection.",
   "无法核对设备身份，请确认目标与配对码一致。": "Cannot verify identity. Make sure the device matches the pairing code.",
   "配对码已使用，请查看设备列表。": "Code already used. Check the device list.",
