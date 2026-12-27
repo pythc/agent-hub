@@ -8,6 +8,8 @@ import { deviceReceipts, needsCheck, sameReceipt, validOperationId } from '../sr
 import { peerMessageLabel, quoteSpeaker } from '../src/live/peer-label.ts'
 import { actOnPeer, readPeers } from '../src/live/useStation.ts'
 
+const origin = 'https://operator.example:4463'
+const endpoint = origin + '/api/settings/roppo-peers'
 const peer: PeerDevice = {
   id: 'b', name: 'Office', port: 4100, controller: 'Laptop', route: { localPort: 4150 }, state: 'active',
   scopes: { send: true, stop: true, history: false, agent: true, workspace: true }, agent: false,
@@ -104,6 +106,7 @@ describe('Remote Roppo requests and recovery', () => {
   it('sends private inputs only in same-origin POST bodies, never in URLs, without a transparent retry', async () => {
     const send = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}))
     vi.stubGlobal('fetch', send)
+    vi.stubGlobal('location', new URL('/chat#conversation/private', origin))
     const controller = new AbortController()
     await readPeers(controller.signal)
     await actOnPeer({ action: 'preview', invitation: 'sensitive' }, controller.signal)
@@ -112,8 +115,9 @@ describe('Remote Roppo requests and recovery', () => {
       controller.signal)).rejects.toThrow('lost')
     expect(send).toHaveBeenCalledTimes(3)
     for (const [url, init] of send.mock.calls) {
-      expect(url).toBe('/api/settings/roppo-peers')
-      expect(init).toMatchObject({ credentials: 'same-origin', cache: 'no-store', mode: 'same-origin', redirect: 'error' })
+      expect(url).toBe(endpoint)
+      expect(init).toMatchObject({ credentials: 'same-origin', cache: 'no-store', referrerPolicy: 'no-referrer',
+        mode: init.method === 'POST' ? 'cors' : 'same-origin', redirect: 'error' })
     }
     expect(send.mock.calls[0]![1].body).toBeUndefined()
     expect(send.mock.calls[1]![1]).toMatchObject({ method: 'POST', body: JSON.stringify({ action: 'preview', invitation: 'sensitive' }) })
@@ -249,10 +253,11 @@ describe('Remote operation history', () => {
   it('sends exactly one receipt request without an operator command, run, message, or identity override', async () => {
     const send = vi.fn(async (_path: string, _init: RequestInit) => Response.json({ ...accepted, agent: true }))
     vi.stubGlobal('fetch', send)
+    vi.stubGlobal('location', new URL('/chat', origin))
     const request = { action: 'receipt' as const, id: peer.id, operationId }
     const result = await actOnPeer(request, new AbortController().signal)
     expect(send).toHaveBeenCalledOnce()
-    expect(send.mock.calls[0]?.[0]).toBe('/api/settings/roppo-peers')
+    expect(send.mock.calls[0]?.[0]).toBe(endpoint)
     expect(send.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify(request), cache: 'no-store' })
     expect(result.agent).toBe(true)
   })

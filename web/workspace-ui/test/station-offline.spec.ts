@@ -74,6 +74,7 @@ describe('Local receipt verification', () => {
   it('uses only a local POST per operator gesture with no permission, network, or replay parameters', async () => {
     const fetch = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}))
     vi.stubGlobal('fetch', fetch)
+    vi.stubGlobal('location', new URL('http://[::1]:4012/chat#conversation/example'))
     const signal = new AbortController().signal
     const history = { action: 'receipt_history', ...sent, before: 7 } as const
     const create = { action: 'export_receipt', id, operationId } as const
@@ -81,8 +82,9 @@ describe('Local receipt verification', () => {
     for (const command of [history, create, check]) await actOnPeer(command, signal)
     expect(fetch).toHaveBeenCalledTimes(3)
     for (const [path, init] of fetch.mock.calls) {
-      expect(path).toBe('/api/settings/roppo-peers')
-      expect(init).toMatchObject({ mode: 'same-origin', method: 'POST', cache: 'no-store', redirect: 'error' })
+      expect(path).toBe('http://[::1]:4012/api/settings/roppo-peers')
+      expect(init).toMatchObject({ credentials: 'same-origin', mode: 'cors', method: 'POST',
+        cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' })
     }
     expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([history, create, check])
   })
