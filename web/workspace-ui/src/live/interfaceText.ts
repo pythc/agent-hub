@@ -1,6 +1,7 @@
 import { composerText } from './composer-text';
 import { approvalText } from './approval-options';
 import { tasksText } from './tasks-text';
+import { runSourcesEnglish } from './run-sources-text';
 import { evidenceUiEnglish } from './evidenceui-text';
 import { traceText } from './trace-text';
 import { diffText } from './diff-text';
@@ -266,6 +267,7 @@ const english: Record<string, string> = {
   '保留委托': 'Keep goal',
   '小 Roppo · 互动预览':'Roppo · Preview', '小 Roppo · 颜色':'Roppo · Colors',
   '在这里试试颜色和动作，不会更改助理设置':'Try colors and moves without changing your assistant.',
+  ...runSourcesEnglish,
 };
 const original = (label: string) => label;
 const translate = (label: string) => Object.hasOwn(english, label) ? english[label] : label;

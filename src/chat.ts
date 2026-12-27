@@ -76,6 +76,7 @@ import {comparisonPage,intakeProfile,type ComparisonQuery,type IntakeProfile} fr
 import {workSearchPage,type WorkSearchQuery} from './chat-work-search.ts'
 import {approvalPeerReceipt,fullEditRequest,requestEntries,resultForRun,workCenterPage,workChecks,type WorkQuery} from './chat-work-center.ts'
 import {commitEvidenceForRun} from './chat-commit-evidence.ts'
+import {hasRunSources} from './chat-run-sources.ts'
 import {taskActivities,type ChatTask} from './chat-task-activity.ts'
 import {taskCallLimit, taskCallScope, taskExecutionDetail,type TaskExecutionDetail} from './chat-task-detail.ts'
 import {retainedGoalDelivery} from './goal-acceptance.ts'
@@ -3156,7 +3157,9 @@ export class ChatSessions {
       throw missing()
     const view=this.view(id,owner,undefined,undefined,undefined,run.id)
     const tasks=this.visibleWorkActivities(c,{run,onlyTickets:new Set(view.tasks.map(t=>t.id))})
-    return resultForRun(this.host,c,run,view,tasks,commitEvidenceForRun(this.host,id,run.id))
+    const result=resultForRun(this.host,c,run,view,tasks,commitEvidenceForRun(this.host,id,run.id))
+    if(result.reply&&hasRunSources(this.host,c,run,result.reply.id))result.hasSources=true
+    return result
   }
   async closeExpiredReview(id:string,owner:string,ticketId:string,reviewId:string){
     const c=this.get(id,owner),ticket=this.host.store.tickets.get(ticketId)

@@ -42,6 +42,8 @@ export interface WorkResult {
   background?: number
   pendingWork?: boolean
   reply?: { id: string; text: string; truncated: boolean }
+  /** An eligible turn has a retained record. The detail is rechecked on expansion. */
+  hasSources?: true
   checklist?: { live: boolean; steps: { title: string; state: string }[] }
   tasks: { id: string; title: string; state: string }[]
   documents: { id: string; name: string; size: number }[]

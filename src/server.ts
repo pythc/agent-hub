@@ -101,6 +101,7 @@ import {listWorkbenchFiles,readWorkbenchFile} from './chat-workbench-files.ts'
 import {patchReferenceStatus,referenceQuery} from './chat-patch-reference.ts'
 import {callQuery} from './chat-calls.ts'
 import {runInsights} from './chat-insights.ts'
+import {runSources} from './chat-run-sources.ts'
 import {chatTerminalRequest,terminalPath} from './chat-terminal-http.ts'
 import {openWorkerPatch,sendWorkerPatch,revealLocalFile,revealRetainedDelivery,sendRetainedDelivery} from './chat-file-http.ts'
 import {heartbeatChange} from './heartbeat.ts'
@@ -1206,6 +1207,11 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         const parsed=callQuery.safeParse({...scope,search})
         if(!parsed.success){send(res,400,{code:'validation_error',error:'Invalid call query.'});return}
         send(res,200,runtime.chat.inspectCalls(chatId,owner,parsed.data));return
+      }
+      if(chatId && req.method==='GET' && path==='/api/chat/conversations/'+chatId+'/run-sources'){
+        res.setHeader('Cache-Control','private, no-store')
+        const {run,reply}=z.strictObject({run:z.string().min(1).max(256),reply:z.string().min(1).max(512)}).parse(Object.fromEntries(query))
+        send(res,200,runSources(runtime,chatId,owner,run,reply));return
       }
       if(chatId && req.method==='GET' && path==='/api/chat/conversations/'+chatId+'/insights'){
         const {run}=z.object({run:z.string().min(1).max(256).optional()}).strict().parse(Object.fromEntries(query))

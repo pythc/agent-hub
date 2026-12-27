@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowUpRight, ChevronRight, Download, FileDiff, FileText, GitCommitHorizontal, ListTree, Workflow } from 'lucide-react';
 import type { RunInsights } from '../../../../src/chat-insight-contract';
 import type { WorkResult } from '../../../shared/task-center';
+import { RunSourceDisclosure } from './RunSources';
 import { request, threadPath } from '../live/api';
 import { useUiText } from '../live/interfaceText';
 import { useOpenCall, useOpenEvidence, useOpenTasks, useReviewActive } from '../live/review-navigation';
@@ -149,6 +150,8 @@ export function RunResult({ entry, item, onOpenChanges, onSelectConversation, su
       <button className="task-text-action" type="button" onClick={() => onSelectConversation(conversationId, reply.id)}>
         {t('定位回复')}<ArrowUpRight size={14} aria-hidden />
       </button>
+      {item.hasSources && <RunSourceDisclosure conversationId={conversationId} runId={runId} replyId={reply.id}
+        revision={revision} onSelectConversation={onSelectConversation} />}
     </>}
   </>;
 }

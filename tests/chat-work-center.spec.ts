@@ -102,6 +102,41 @@ it('limits the work center and deep-linked results to the current visible owner 
   expect(calls()).toBe(0)
 })
 
+it('only discloses an exact, owner-visible skill selection and never its instructions or the current file', async () => {
+  const {h, calls, start} = fixture()
+  const c = h.chat.create(owner, undefined, 'direct')
+  const other = h.chat.create('someone', undefined, 'direct')
+  const skill = {id:'snapshot',name:'Release checklist',instructions:'confidential instructions',file:'/inaccessible/example.md'}
+  const {runId} = h.chat.send(c.id, owner, {clientMessageId:randomUUID(), text:'Review', skillId:skill.id}, () => skill)
+  const replyId = 'reply:direct:' + runId
+  h.chat.preparationActivity(runId, 'chat_skill_load', skill, 'worker')
+  h.chat.preparationActivity(runId, 'chat_skill_load', {...skill,id:'other'})
+  h.chat.reply('direct:'+runId, runId, 'Done')
+  h.store.jobState('direct:'+runId, 'done')
+  const server = await start()
+  const headers = {authorization: 'Bearer ' + readFileSync(server.tokenPath,'utf8').trim()}
+  const url = (cid:string) => server.url+'/api/chat/conversations/'+cid+'/run-sources?'+new URLSearchParams({run:runId,reply:replyId})
+  const get = () => fetch(url(c.id), {headers})
+  expect((await fetch(url(c.id))).status).toBe(401)
+  expect((await fetch(url(other.id), {headers})).status).toBe(404)
+  expect((await fetch(url(c.id)+'&extra=a',{headers})).status).toBe(400)
+  const expected = {runId,replyId,memories:[],experience:[],skill:{name:skill.name,loaded:false}}
+  const first = await get()
+  expect(first.headers.get('cache-control')).toContain('no-store')
+  expect(await first.json()).toEqual(expected)
+  h.chat.preparationActivity(runId,'chat_skill_load',skill)
+  expect(await (await get()).json()).toEqual({...expected,skill:{name:skill.name,loaded:true}})
+  const run = h.store.get<Record<string,unknown>>('chat-run',runId)!
+  for (const state of [{cancelled:true},{roppoDelivery:{}},{remotePeer:{}},{feedback:[]},{directReplyIndex:1}]) {
+    h.store.put('chat-run',runId,{...run,...state})
+    expect((await get()).status).toBe(404)
+  }
+  h.store.put('chat-run',runId,run)
+  h.store.jobState('direct:'+runId,'uncertain')
+  expect((await get()).status).toBe(404)
+  expect(calls()).toBe(0)
+})
+
 it('reads unanswered choices and private file reviews beyond the transcript window until the original endpoint closes them', () => {
   const { h } = fixture()
   const c = h.chat.create(owner), direct = h.chat.create(owner, undefined, 'direct')

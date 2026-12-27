@@ -9,6 +9,8 @@ import { backupState, restoreState } from '../src/backup.ts'
 import { Runtime } from '../src/runtime.ts'
 import { configSchema } from '../src/config.ts'
 import type { ModelRequest } from '../src/model.ts'
+import { runSources } from '../src/chat-run-sources.ts'
+import type { WorkResult } from '../web/shared/task-center.ts'
 
 const cleanup:(()=>Promise<void>)[]=[]
 afterEach(async()=>{for(const dispose of cleanup.splice(0))await dispose()})
@@ -252,6 +254,110 @@ it('does not confuse a changed answer with objective evidence',async()=>{
 
 const program={action:'create',when:'Input is a sequence of signed quantities',method:'Add magnitudes',exception:'Skip if signs carry meaning',
   program:'return value.reduce((s,x)=>s+Math.abs(x),0)',input:'[-2,3]',expected:'5'}
+it('separates offered, chosen and executed sources on a completed result, and revalidates the original evidence',async()=>{
+  let version=''
+  const f=fixture(async r=>{
+    const p=JSON.parse(r.input)
+    if(p.current)return JSON.stringify({lessons:[lesson]})
+    if(p.message===request){
+      version=(await tool(r,program,'roppo_method')).id
+      await tool(r,{action:'reflect'})
+    }
+    if(p.message==='choose a method'){
+      const id=p.privateExperience[0].id
+      await tool(r,{action:'inspect',id})
+      await tool(r,{action:'use',id})
+      await tool(r,{action:'run',id:version,input:'[-917,123]'},'roppo_method')
+      await tool(r,{action:'use',id:version})
+      await tool(r,{action:'reject',id:version})
+    }
+    return 'report with a private marker'
+  })
+  const source=f.send(request);await f.settle();await review(f)
+  const exposed=f.send('another task');await f.settle()
+  const selected=f.send('choose a method');await f.settle()
+  const result=(id:string)=>f.h.chat.workDetail(f.bot,f.owner,'run',id) as WorkResult
+  const read=(id:string)=>runSources(f.h,f.bot,f.owner,id,'reply:direct:'+id)
+  expect(result(source).hasSources).toBeUndefined()
+  expect(result(selected).hasSources).toBe(true)
+  expect(JSON.stringify(result(selected))).not.toContain(lesson.method)
+  expect(read(exposed).experience).toHaveLength(2)
+  for(const entry of read(exposed).experience)expect(entry).toMatchObject({offered:true,inspected:false,executions:0})
+  const detail=read(selected)
+  expect(detail.experience).toEqual([
+    {method:lesson.method,messageId:'user:'+source,origin:'past_request',offered:true,inspected:true,choice:'use',executions:0,compared:false},
+    {method:program.method,origin:'saved_method',offered:true,inspected:false,choice:'reject',executions:1,version,compared:false},
+  ])
+  expect(JSON.stringify(detail)).not.toMatch(/report with a private marker|program|inputHash|outputHash|quote|exception|\[-917|testHash|return value|batch manifest/)
+  expect(()=>runSources(f.h,f.other,f.owner,selected,detail.replyId)).toThrow()
+  expect(()=>runSources(f.h,f.bot,'other',selected,detail.replyId)).toThrow()
+  expect(()=>runSources(f.h,f.bot,f.owner,exposed,detail.replyId)).toThrow()
+  await f.restart()
+  expect(read(selected)).toEqual(detail)
+  f.h.store.db.prepare("DELETE FROM records WHERE kind='chat-message' AND id=?").run('user:'+source)
+  expect(read(selected).experience).toEqual([])
+})
+
+it('identifies an unverified assistant report and hides it when the experience library is disabled',async()=>{
+  const f=fixture(async r=>{
+    const input=JSON.parse(r.input)
+    if(input.current)return JSON.stringify({lessons:[lesson]})
+    if(input.message==='review the total'){
+      await tool(r,{action:'reflect'})
+      return 'The batch manifest has an unverified total.'
+    }
+    return 'ok'
+  })
+  const source=f.send('review the total');await f.settle();await review(f)
+  const run=f.send('another task');await f.settle()
+  const read=()=>runSources(f.h,f.bot,f.owner,run,'reply:direct:'+run)
+  expect(read().experience).toMatchObject([{origin:'unverified_report',messageId:'reply:direct:'+source,offered:true}])
+  expect(JSON.stringify(read())).not.toContain('unverified total')
+  f.h.config.roppoMemory={enabled:true,writeMode:'adaptive',interestThreshold:2,maxCallsPerDay:3,workLog:false}
+  expect(read().experience).toEqual([])
+  expect((f.h.chat.workDetail(f.bot,f.owner,'run',run) as WorkResult).hasSources).toBeUndefined()
+})
+
+it('links exact retained notebook revisions only, never copying personal notes or recreating deleted records',async()=>{
+  const f=fixture(async()=> 'done')
+  const source=f.send('请记住，实验室的代号是白桦。');await f.settle()
+  f.send('请记住，实验室的别名是柳叶。只在私聊里用。');await f.settle()
+  const run=f.send('实验室的代号和别名分别是什么？');await f.settle()
+  const read=()=>runSources(f.h,f.bot,f.owner,run,'reply:direct:'+run)
+  const changes=()=>f.h.store.db.prepare('SELECT total_changes() AS n').get()?.n
+  const count=changes()
+  expect(read().memories).toEqual([{kind:'fact',messageId:'user:'+source,revision:1}])
+  expect(JSON.stringify(read())).not.toMatch(/白桦|柳叶|实验室|private|\.text/)
+  expect(changes()).toBe(count)
+  await f.snapshot()
+  f.revoke('忘掉实验室的代号')
+  expect(read().memories).toEqual([])
+  await f.restart(true)
+  expect(read().memories).toEqual([])
+  const head=f.h.store.get('memory-revocation-head','current')!
+  f.h.store.put('memory-revocation-head','current',{seq:0,hash:''})
+  const pending=changes()
+  try{
+    expect(read).toThrow(/reconciliation/)
+    expect(changes()).toBe(pending)
+  }finally{f.h.store.put('memory-revocation-head','current',head)}
+  f.h.store.db.prepare("DELETE FROM records WHERE kind='roppo-notebook' AND id=?").run(f.bot)
+  const after=changes()
+  expect(read().memories).toEqual([])
+  expect(changes()).toBe(after)
+})
+it('keeps shared profile references local to their source conversation and honors changes in visibility',async()=>{
+  const f=fixture(async()=> 'done')
+  const source=f.send('我叫林湾');await f.settle()
+  const run=f.send('你记得我的称呼吗？');await f.settle()
+  const other=f.send('你记得我的称呼吗？',f.other);await f.settle()
+  const read=(bot=f.bot,id=run)=>runSources(f.h,bot,f.owner,id,'reply:direct:'+id)
+  expect(read().memories).toEqual([{kind:'profile',messageId:'user:'+source,revision:1}])
+  expect(JSON.stringify(read())).not.toContain('林湾')
+  expect(read(f.other,other).memories).toEqual([])
+  f.h.store.put('settings','chat-personalization:'+f.owner,{preferences:{name:'设置优先'}})
+  expect(read().memories).toEqual([])
+})
 it('creates, tests and forks private tools, retains old versions and validates ancestry after restarts',async()=>{
   let a='',b=''
   const f=fixture(async r=>{
