@@ -11,6 +11,7 @@ import { type DiffTarget, useDiffTarget, useOpenDiff } from '../live/diff-naviga
 import { useUiText } from '../live/interfaceText';
 import { patchGroups, patchReference, usePatchDetail, usePatchHistory, type PatchVersion } from '../live/patch-history';
 import type { PatchLine, PatchPosition } from '../live/patch-view';
+import { draftMatch, type DraftPatch, type PatchSource } from '../live/draft-patches';
 import { PatchBody, PatchExcerpt } from './PatchBody';
 import { PatchReferenceNotice, type FollowedEdit } from './PatchReferenceNotice';
 import { CopyButton } from './preserved/CopyButton';
@@ -111,17 +112,26 @@ function VersionPicker({ versions, selected, onPick }: {
   </div>;
 }
 
-type Insert = (value: string) => void;
-function VersionBody({ conversation, selected, versions, onPick, net, through, position, split, reviewed, mark, insert, onHistory }: {
+export type InsertReference = (value: string, source?: PatchSource, replace?: DraftPatch) => void;
+function VersionBody({ conversation, selected, versions, onPick, net, through, position, draftHref, split, reviewed, mark, insert, onHistory }: {
   conversation: string; selected: PatchVersion; versions: PatchVersion[]; onPick: (id: string) => void;
-  net: boolean; through: boolean; position?: PatchPosition; split: boolean; reviewed: boolean; mark: () => void; insert: Insert; onHistory: () => void;
+  net: boolean; through: boolean; position?: PatchPosition; draftHref?: string; split: boolean;
+  reviewed: boolean; mark: () => void; insert: InsertReference; onHistory: () => void;
 }) {
   const t = useUiText(), live = useWorkspaceData();
   const { detail, retry, download } = usePatchDetail(conversation, selected, net, through);
   const latest = detail && detail.state !== 'error' && detail.latest;
-  const reference = (hunk?: PatchHunk, index?: number, line?: PatchLine) => {
+  const update = draftHref && live?.current?.conversation.id === conversation
+    ? draftMatch(live.composer, draftHref, {
+        origin: { patchId: selected.id, net, position }, path: selected.path, scope: selected.scope,
+      }, live.current.messages, live.current.hasMore) : undefined;
+  const reference = (hunk?: PatchHunk, index?: number, line?: PatchLine, replace?: DraftPatch) => {
     const version = latest ? { ...selected, id: latest } : selected;
-    insert(patchReference(version, t, hunk, index, net, line));
+    const position = index == null ? undefined : { hunk: index, line };
+    const since = Math.max(Number(version.cursor.split(':')[0]), live?.selectedRow?.sequence ?? 0);
+    insert(patchReference(version, t, hunk, index, net, line), {
+      origin: { patchId: version.id, net, position }, path: version.path, scope: version.scope, since,
+    }, replace);
   };
   const missing = detail?.state === 'unavailable' && detail.reason === 'missing';
   const label = reviewed ? t('取消已看') : t('标记已看');
@@ -163,26 +173,27 @@ function VersionBody({ conversation, selected, versions, onPick, net, through, p
           : !missing && <a className="rp-changes__link" href={download} download>{t('下载补丁')}</a>}</p>
       : detail.state === 'unchanged' ? <p className="rp-changes__status" role="status">
         <Check size={14} />{t('本轮编辑相互抵消，没有净变化。')}</p>
-      : <PatchBody text={detail.text} split={split} position={position} onReference={reference} />}
+      : <PatchBody text={detail.text} split={split} position={position} onReference={reference}
+          onUpdate={update ? (hunk, index, line) => reference(hunk, index, line, update) : undefined} />}
   </div>;
 }
 
 function History({ conversation, latest, target, insert }: {
-  conversation: string; latest?: string; target?: DiffTarget; insert: Insert;
+  conversation: string; latest?: string; target?: DiffTarget; insert: InsertReference;
 }) {
   const t = useUiText();
   const [query, setQuery] = useState(''), [searching, setSearching] = useState(false);
   const [filter, setFilter] = useState('');
   const [run, setRun] = useState(target?.runId ?? '');
   const [path, setPath] = useState(target?.path);
-  const [focus, setFocus] = useState(target?.patchId);
   // Only chat references specify an explicit edit/net view. Opening an edit
   // from a checkpoint or another tool should not imply someone commented on it.
   const origin = target?.patchId && target.net != null
     ? { patchId: target.patchId, net: target.net, position: target.position } : undefined;
-  const [followed, setFollowed] = useState<FollowedEdit>();
+  const [followed, setFollowed] = useState<FollowedEdit | undefined>(origin && target?.followed);
   const display = followed?.latest ?? target;
-  const [through, setThrough] = useState(!!target?.net && !!target.patchId);
+  const [focus, setFocus] = useState(display?.patchId);
+  const [through, setThrough] = useState(!!display?.net && !!display.patchId);
   const [net, setNet] = useState(through);
   const [split, setSplit] = useState(() => preferences.read('patch-split', false));
   const [opened, setOpened] = useState<string | null>();
@@ -364,7 +375,8 @@ function History({ conversation, latest, target, insert }: {
           <PatchReferenceNotice key={selected.id+mode} conversation={conversation} revision={latest} origin={origin}
             followed={followed} open={openReference} />}
         {open && <VersionBody key={selected.id+mode} conversation={conversation} selected={selected} versions={versions}
-          through={through} position={display?.patchId === selected.id && focus === selected.id &&
+          through={through} draftHref={cited && followed && focus === selected.id ? target?.draftHref : undefined}
+          position={display?.patchId === selected.id && focus === selected.id &&
             Boolean(display.net) === net && (!net || through) ? display.position : undefined}
           onPick={id => setSelections(old => ({ ...old, [key]: id }))} split={split} net={net}
           reviewed={viewed.has(selected.id)} mark={() => toggleViewed(selected.id)} insert={insert}
@@ -383,7 +395,7 @@ function History({ conversation, latest, target, insert }: {
 
 export function RoppoFileDiffView({ diffs, onInsertReference }: {
   diffs?: FileDiffSummary[];
-  onInsertReference: Insert;
+  onInsertReference: InsertReference;
 }) {
   const live = useWorkspaceData(), target = useDiffTarget(), t = useUiText();
   const conversation = live?.selected;

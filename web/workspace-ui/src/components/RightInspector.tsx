@@ -3,7 +3,7 @@ import { useUiText } from '../live/interfaceText';
 import type { CheckpointTarget } from '../live/contracts';
 import type { ForkFromCheckpoint } from '../live/checkpoint-history';
 import { AsyncPanel } from './AsyncPanel';
-import { RoppoFileDiffView } from './FileChanges';
+import { RoppoFileDiffView, type InsertReference } from './FileChanges';
 import { agentDisplayName } from '../data/bots';
 import { timelineAssistants, timelineCalls } from '../live/projection';
 import { useWorkspaceData } from '../live/WorkspaceData';
@@ -85,7 +85,7 @@ interface RightInspectorProps {
   onForkFromCheckpoint: ForkFromCheckpoint;
   onSelectAssistant: (id: string, point?: string) => void;
   diffs?: FileDiffSummary[];
-  onInsertReference: (text: string) => void;
+  onInsertReference: InsertReference;
 }
 
 const TAB_META: Record<InspectorTabId, { label: string; Icon: LucideIcon }> = {

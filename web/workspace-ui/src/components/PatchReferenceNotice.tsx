@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, History, RefreshCw } from 'lucide-react';
 import type { RecordedLink, ReferenceUpdate } from '../../../../src/patch-reference.ts';
 import { request } from '../live/api';
 import { useUiText } from '../live/interfaceText';
-import { patchPath } from '../live/patch-history';
+import { patchReferencePath } from '../live/patch-history';
 
 export type FollowedEdit = Extract<ReferenceUpdate, { state: 'updated' }>;
 const outcomes = {
@@ -33,15 +33,7 @@ const rangeOutcomes: Partial<Record<FollowedEdit['outcome'], string>> = {
 };
 
 function useUpdate(conversation: string, link: RecordedLink, revision: string | undefined, following: boolean) {
-  const query = new URLSearchParams({ kind: link.net ? 'net' : 'edit' });
-  const position = link.position;
-  if (position) query.set('hunk', String(position.hunk));
-  if (position?.line) {
-    query.set('side', position.line.side);
-    query.set('line', String(position.line.number));
-    if (position.line.end != null) query.set('end', String(position.line.end));
-  }
-  const url = patchPath(conversation, link.patchId) + '/reference?' + query;
+  const url = patchReferencePath(conversation, link);
   const [attempt, retry] = useState(0);
   const key = [url, revision, attempt].join('#');
   const [answer, setAnswer] = useState<{ key: string; data: ReferenceUpdate | { state: 'error' } }>();
@@ -68,6 +60,8 @@ export function PatchReferenceNotice({ conversation, revision, origin, followed,
   useEffect(() => {
     const node = bar.current, section = node?.parentElement;
     if (!node || !section) return;
+    // With no verified coordinate there is no line or hunk to receive focus.
+    if (!(followed?.latest ?? origin).position) node.focus({ preventScroll: true });
     // The message can wrap on phones or after a rename. Keep hunk jumps and
     // keyboard focus below the sticky notice at the user's actual font size.
     const panel = node.closest('[role="tabpanel"]');
@@ -120,7 +114,7 @@ export function PatchReferenceNotice({ conversation, revision, origin, followed,
     action = <button className="rp-changes__link" type="button" onClick={() => open(data)}>
       {t(label)}<ArrowRight size={13} /></button>;
   }
-  return <div ref={bar} className="rp-patch-notice" data-state={followed ? 'following' : data?.state ?? 'loading'}>
+  return <div ref={bar} tabIndex={-1} className="rp-patch-notice" data-state={followed ? 'following' : data?.state ?? 'loading'}>
     <History size={14} />
     <span role="status"><strong>{heading}</strong> · {text}</span>
     {action}

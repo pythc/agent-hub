@@ -118,6 +118,7 @@ button.rp-patch__number {
   color: var(--patch-muted);
   background: var(--bg-canvas);
 }
+.rp-patch__range [data-start-range] { margin-inline-start: auto; }
 .rp-patch__range > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .rp-patch__range[data-active] > span { color: var(--patch-ink); animation: rp-changes-appear 150ms ease-out; }
 .rp-patch__range button {

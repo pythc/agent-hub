@@ -21,12 +21,13 @@ import { Runtime } from '../../src/runtime.ts'
 import { serve } from '../../src/server.ts'
 
 const { values, positionals } = parseArgs({
-  options: { help: { type: 'boolean' }, peers: { type: 'boolean' }, comparison: { type: 'boolean' },
+  options: { help: { type: 'boolean' }, peers: { type: 'boolean' }, comparison: { type: 'boolean' }, 'draft-patches': { type: 'boolean' },
     'approval-target': { type: 'string' }, 'drop-ack': { type: 'boolean' } },
   allowPositionals: true,
 })
 if (values.help) {
-  console.log('node --import tsx tests/fixtures/workbench-review.ts [--peers] [--comparison] [fresh-private-directory]')
+  console.log('node --import tsx tests/fixtures/workbench-review.ts [--peers] [--comparison] [--draft-patches] [fresh-private-directory]')
+  console.log('Use --draft-patches to propose a third edit of notes.md on the next local turn.')
   console.log('Use --peers only to exercise pairing between two local fixtures with work.network enabled.')
   console.log('Use --peers --approval-target <fixture conversation UUID> to arm one fixed remote approval.')
   console.log('Use --peers --drop-ack on the receiving fixture to disconnect after accepting that message.')
@@ -35,6 +36,7 @@ if (values.help) {
 assert(positionals.length <= 1, 'Expected one optional private directory')
 const target = values['approval-target']
 if (target !== undefined) assert(values.peers && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(target))
+if (values['draft-patches']) assert(!values.peers && !values.comparison)
 if (values['drop-ack']) assert(values.peers && !target)
 const requested = positionals[0] && resolve(positionals[0])
 mkdirSync(requested ? dirname(requested) : '.local', { recursive: true, mode: 0o700 })
@@ -264,6 +266,15 @@ async function seed() {
     assert(Date.now()<deadline,'Expected a second conversation with a pending review')
     await delay(40)
   }
+  // Another local client can request and approve this fixed edit while the
+  // first is writing a review. The ordinary API and SSE path stay unmodified.
+  if (values['draft-patches']) replies = [[call('draft-edit', 'file_patch', {
+    path: 'notes.md', revision: fileDigest(second),
+    edits: [
+      { oldText: 'line-8\n', newText: 'heading\nline-8\n' },
+      { oldText: 'REVISION-B\n', newText: 'REVISION-D\n' },
+    ],
+  })]]
   // Resolve only the locally approved pairing, once, after both hosts have finished setup.
   if (target) {
     runtime.chat.update(direct,owner,{title:'核对工作室消息'})

@@ -15,10 +15,11 @@ export function findNumber(root: Element | null, { hunk, side, number }: LinePoi
   return root?.querySelector<HTMLButtonElement>('[data-hunk="'+hunk+'"] [data-side="'+side+'"][data-line="'+number+'"]');
 }
 
+type DraftUpdate = { apply: () => void; single: boolean };
 type Drag = { pointer: number; x: number; y: number; start: LinePoint; moved?: boolean; frame?: number };
 
 export function usePatchSelection(root: RefObject<HTMLDivElement>, count: (point: LinePoint) => number,
-  focus: (point: LinePoint) => boolean, quote: (index: number, line: PatchLine) => void, cited?: PatchLine) {
+  focus: (point: LinePoint) => boolean, quote: (index: number, line: PatchLine) => void, cited?: PatchLine, update?: DraftUpdate) {
   const [selection, set] = useState<Selection>();
   const drag = useRef<Drag>();
   const suppress = useRef(false);
@@ -123,14 +124,14 @@ export function usePatchSelection(root: RefObject<HTMLDivElement>, count: (point
     selection, span,
     select: (hunk: number, line: PatchLine) => selection ? pick({ hunk, ...line }) : quote(hunk, line),
     reset: () => set(undefined),
-    bar: <RangeBar selection={selection} span={span} cited={cited} begin={() => set({})} cancel={cancel} confirm={confirm} />,
+    bar: <RangeBar selection={selection} span={span} cited={cited} update={update} begin={() => set({})} cancel={cancel} confirm={confirm} />,
     handlers: { onPointerDown, onPointerMove, onPointerUp: finish, onPointerCancel: finish,
       onLostPointerCapture: finish, onClickCapture, onKeyDownCapture },
   };
 }
 
-function RangeBar({ selection, span, cited, begin, cancel, confirm }: {
-  selection?: Selection; span?: PatchLine; cited?: PatchLine; begin: () => void; cancel: () => void; confirm: () => void;
+function RangeBar({ selection, span, cited, update, begin, cancel, confirm }: {
+  selection?: Selection; span?: PatchLine; cited?: PatchLine; update?: DraftUpdate; begin: () => void; cancel: () => void; confirm: () => void;
 }) {
   const t = useUiText();
   const ref = useRef<HTMLDivElement>(null);
@@ -159,10 +160,13 @@ function RangeBar({ selection, span, cited, begin, cancel, confirm }: {
     : t(old ? '原文 {n} · 选择结束行号' : '改后 {n} · 选择结束行号').replace('{n}', String(span.number));
   return <div className="rp-patch__range" ref={ref} data-active={!!selection || undefined}>
     {!selection ? <>
-      <span>{cited?.end ? label(cited) : t('点行号添加批注')}
-        <span className="rp-patch__drag-hint"> · {t('拖动行号多选')}</span></span>
-      <button type="button" data-start-range="" onClick={begin}
-        title={t('拖动行号，或用 Shift + ↑ / ↓ 选择多行')}>{t('选择多行')}</button>
+      {update
+        ? <button type="button" className="rp-patch__quote-selection" onClick={update.apply}
+            title={t('仅替换草稿中的这条引用，不会发送消息')}>{t('更新草稿引用')}</button>
+        : <span>{cited?.end ? label(cited) : t('点行号添加批注')}
+            <span className="rp-patch__drag-hint"> · {t('拖动行号多选')}</span></span>}
+      {!update?.single && <button type="button" data-start-range="" onClick={begin}
+        title={t('拖动行号，或用 Shift + ↑ / ↓ 选择多行')}>{t('选择多行')}</button>}
     </> : <>
       <span role="status">{status}</span>
       <button type="button" onClick={cancel} aria-label={t('取消选择')}>{t('取消')}</button>

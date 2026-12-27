@@ -640,10 +640,10 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     try { await send(draft, undefined, target => { id = target; }); }
     catch (error) {
       if (draftEpoch.current === epoch && !removed.current.has(id))
-        settle(id, { ...draft, text: composer.text || draft.text }, false);
+        settle(id, { ...draft, text: composer.text || draft.text, patches: composer.patches }, false);
       throw error;
     }
-  }, [send, settle, composer.text]);
+  }, [send, settle, composer.text, composer.patches]);
   const stop = useCallback(async (target = selection.current) => {
     if (!target) return;
     const sending = activeSend.current;

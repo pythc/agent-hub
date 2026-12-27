@@ -1,4 +1,5 @@
 .draft-notices {
+  container: draft-notices / inline-size;
   padding: 3px 3px 4px;
   margin: -3px -2px 5px;
   max-height: min(240px, 32dvh);
@@ -28,6 +29,30 @@
 .draft-preview span, .draft-preview svg { flex: none; }
 .draft-preview[aria-expanded=true] svg { transform: rotate(180deg); }
 .draft-preview bdi { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); }
+.draft-patch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(4, auto);
+  font-variant-numeric: tabular-nums;
+}
+.draft-patch button { justify-self: start; max-width: min(100%, 42cqi); overflow-wrap: anywhere; }
+.draft-patch .draft-patch__label {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  padding: 3px 1px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.draft-patch__label > span:first-child { color: var(--text-primary); margin-inline-end: 6px; }
+.draft-patch__label bdi { min-width: min(5ch, 30%); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.draft-patch__label > span:last-child { margin-inline-start: 3px; }
+.draft-patch .draft-patch__origin { justify-self: end; }
+.draft-patch .draft-patch__latest { color: var(--workspace-info, color-mix(in srgb, var(--accent-blue) 75%, var(--text-primary))); }
+/* Move the actions as a group. Don't orphan a button or lose the file name. */
+@container draft-notices (max-width: 36em) {
+  .draft-patch button { padding-inline: 4px; }
+  .draft-patch .draft-patch__label { grid-column: 1 / -1; }
+}
 .draft-original {
   max-height: min(124px, 20dvh);
   overflow: auto;
@@ -43,6 +68,8 @@
   .draft-notice button:last-child { min-width: 32px; justify-content: center; }
 }
 @media (prefers-reduced-motion: no-preference) {
+  :root:not([data-settings-reduced-motion]) .draft-patch button { transition: transform 140ms, background-color 140ms; }
+  :root:not([data-settings-reduced-motion]) .draft-patch button:active { transform: scale(.97); }
   :root:not([data-settings-reduced-motion]) .draft-preview svg { transition: transform 160ms ease; }
   :root:not([data-settings-reduced-motion]) .draft-notices { animation: draft-notice-in 160ms ease-out; }
 }

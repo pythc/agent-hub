@@ -20,6 +20,7 @@ import type { RoppoBotState } from './engine/roppo-player.js';
 import { useMascotState } from './live/mascot-state';
 import { preferences } from './live/api';
 import { useAppearance } from '../../shared/appearance-store';
+import { useUiText } from './live/interfaceText';
 import { useWorkspaceReminders } from './live/interfacePreferences';
 import { useWorkspace } from './live/useWorkspace';
 import { useRoppoRooms } from './live/useRoppoRooms';
@@ -48,6 +49,7 @@ const draftBot: BotProfile = {
 };
 
 export const App: React.FC = () => {
+  const t = useUiText();
   const [desktopLeft, setLeftSidebarOpen] = useState(true);
   const [leftWidth, setLeftWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [desktopRight, setInspectorOpen] = useState(true);
@@ -562,13 +564,14 @@ export const App: React.FC = () => {
           checkpointTarget={checkpointTarget?.conversation === selected ? checkpointTarget : undefined}
           onForkFromCheckpoint={handleForkFromCheckpoint}
           onSelectAssistant={selectCheckpointBranch}
-          onInsertReference={(text) => {
+          onInsertReference={(text, patch, replace) => {
             pendingReference.current = { conversation: selected };
             if (privateRoom) { privateOrigin.current = undefined; closePrivateChat(); }
-            setDraft(prev => (prev && !prev.endsWith('\n') ? prev + '\n' : prev) + text);
+            workspace.composer.insert(text, patch, replace);
             setRightMaximized(false);
             setDrawer(null);
-            showToast('已插入引用到输入框');
+            if (!patch) showToast(t('已插入引用到输入框'));
+            else if (replace) showToast(t('已更新草稿引用'));
           }}
         />}
 

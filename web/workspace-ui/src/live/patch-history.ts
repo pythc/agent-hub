@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PatchHunk, PatchNet, PatchQuery, PatchVersion } from '../../../../src/worker-patch.ts';
-import { patchHref, type PatchLine } from './patch-view.ts';
+import { patchHref, type PatchLine, type PatchLink } from './patch-view.ts';
 import { request, threadPath, WorkspaceRequestError } from './api.ts';
 
 export type { PatchVersion };
@@ -35,6 +35,11 @@ function historyPath(conversation: string, filters: PatchQuery) {
   return threadPath(conversation, '/patches') + '?' + query;
 }
 
+export async function readPatchVersion(conversation: string, patchId: string, signal: AbortSignal) {
+  const page = await request<Page>(historyPath(conversation, { patchId }), { signal });
+  return page.items.find(item => item.id === patchId);
+}
+
 export function usePatchHistory(conversation: string, latest: string | undefined, filters: PatchQuery, focus?: string) {
   const url = historyPath(conversation, filters);
   const key = url + '#' + (focus ?? '');
@@ -55,8 +60,8 @@ export function usePatchHistory(conversation: string, latest: string | undefined
       let focusMissing = false;
       if (!before && focus && !page.items.some(item => item.id === focus)) {
         try {
-          const selected = await request<Page>(historyPath(conversation, { patchId: focus }), { signal });
-          pinned = selected.items[0];
+          pinned = await readPatchVersion(conversation, focus, signal);
+          focusMissing = !pinned;
         } catch (error) {
           if (!(error instanceof WorkspaceRequestError && error.status === 404)) throw error;
           focusMissing = true;
@@ -91,6 +96,18 @@ export function usePatchHistory(conversation: string, latest: string | undefined
 
 export const patchPath = (conversation: string, patch: string) =>
   threadPath(conversation, '/patches/' + encodeURIComponent(patch));
+
+export function patchReferencePath(conversation: string, link: PatchLink) {
+  const query = new URLSearchParams({ kind: link.net ? 'net' : 'edit' });
+  const position = link.position;
+  if (position) query.set('hunk', String(position.hunk));
+  if (position?.line) {
+    query.set('side', position.line.side);
+    query.set('line', String(position.line.number));
+    if (position.line.end != null) query.set('end', String(position.line.end));
+  }
+  return patchPath(conversation, link.patchId) + '/reference?' + query;
+}
 
 type Detail = (PatchNet & { count?: number; latest?: string }) | { state: 'error' };
 const maxBytes = 2 * 1024 * 1024;

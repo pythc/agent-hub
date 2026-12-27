@@ -1,8 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
+import type { ReferenceUpdate } from '../../../../src/patch-reference.ts';
 import type { PatchPosition } from './patch-view';
 
-export type DiffTarget = { net?: boolean; position?: PatchPosition; conversation?: string; patchId?: string; runId?: string; path?: string };
+export type DiffTarget = {
+  net?: boolean; position?: PatchPosition; conversation?: string; patchId?: string; runId?: string; path?: string;
+  followed?: Extract<ReferenceUpdate, { state: 'updated' }>; draftHref?: string;
+};
 const Navigation = createContext<{
   target?: DiffTarget & { key: number };
   open: (target?: DiffTarget) => void;

@@ -96,11 +96,12 @@ export function PatchExcerpt({ hunk }: { hunk: PatchHunk }) {
   return <div className="rp-patch rp-patch--excerpt"><Lines rows={patchRows(hunk, false).rows} split={false} /></div>;
 }
 
-export function PatchBody({ text, split = false, onReference, position }: {
+export function PatchBody({ text, split = false, onReference, onUpdate, position }: {
   text: string;
   split?: boolean;
   position?: PatchPosition;
   onReference?: (hunk: PatchHunk, index: number, line?: PatchLine) => void;
+  onUpdate?: (hunk: PatchHunk, index: number, line: PatchLine) => void;
 }) {
   const t = useUiText();
   const { pages, positions, hunks, verified, summary, binary, incomplete } = useMemo(() => patchPages(text, split), [text, split]);
@@ -130,9 +131,12 @@ export function PatchBody({ text, split = false, onReference, position }: {
     const length = (side === 'old' ? block.oldCount : block.newCount) ?? 0;
     return number >= start && number < start + length ? length : 0;
   }
-  const ranges = usePatchSelection(ref, count, focusLine, (index, line) => onReference?.(hunks[index], index, line),
-    quoted?.line);
   const selectable = onReference && verified && hunks.some(h => (h.oldCount ?? 0) > 1 || (h.newCount ?? 0) > 1);
+  const line = quoted?.line;
+  const update = onUpdate && verified && line && current === initial
+    ? { apply: () => onUpdate(hunks[quoted.hunk], quoted.hunk, line), single: !selectable } : undefined;
+  const ranges = usePatchSelection(ref, count, focusLine, (index, line) => onReference?.(hunks[index], index, line),
+    line, update);
 
   useEffect(() => {
     if (!position || initial < 0) return;
@@ -178,7 +182,7 @@ export function PatchBody({ text, split = false, onReference, position }: {
       onClick={() => go(current + 1)}><ChevronRight size={14} /></button>
   </div>;
   return <div className="rp-patch" ref={ref} {...(selectable && ranges.handlers)}>
-    {selectable ? ranges.bar : onReference && !!hunks.length &&
+    {selectable || update ? ranges.bar : onReference && !!hunks.length &&
       <p className="rp-changes__line-hint">{t('点行号添加批注')}</p>}
     {!!summary.length && <pre className="rp-patch__plain">{summary.join('\n')}</pre>}
     {extra}

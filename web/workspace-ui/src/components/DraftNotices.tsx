@@ -4,6 +4,7 @@ import { ChevronDown, X } from 'lucide-react';
 import type { useWorkspaceData } from '../live/WorkspaceData';
 import type { MessageAttempt } from '../live/message-attempt';
 import { useUiText } from '../live/interfaceText';
+import { DraftPatchNotice, useDraftPatchNotices } from './DraftPatchNotice';
 import './draft-notices.css';
 
 type Live = NonNullable<ReturnType<typeof useWorkspaceData>>;
@@ -21,7 +22,8 @@ export function DraftNotices({ live }: { live: Live }) {
 
   const failed = live.attachmentStatus === 'failed';
   const files = failed || (loading && showLoading);
-  if (!files && !live.receipts.length && !live.composer.rejected?.length) return null;
+  const patches = useDraftPatchNotices(live);
+  if (!files && !live.receipts.length && !live.composer.rejected?.length && !patches.length) return null;
   const check = async (pending: MessageAttempt, retry: boolean) => {
     try {
       const accepted = await live.checkDelivery(pending, retry);
@@ -66,6 +68,7 @@ export function DraftNotices({ live }: { live: Live }) {
         {live.composer.text ? t('插入草稿开头') : t('恢复原文')}
       </button>
     </DraftNotice>)}
+    {!!patches.length && <DraftPatchNotice items={patches} live={live} />}
   </div>;
 }
 
