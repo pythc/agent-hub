@@ -125,9 +125,11 @@ describe('Remote Roppo requests and recovery', () => {
 
   it('matches authoritative acknowledgments to the exact original operation', () => {
     const match = (r: PeerReceipt) => matchesOperation(r, peer.id, conversation.id, receipt)
-    const accepted = { ...receipt, state: 'accepted' as const }
+    const accepted = { ...receipt, state: 'accepted' as const, runId: 'remote' }
     expect(match(receipt)).toBe(false)
     expect(match(accepted)).toBe(true)
+    expect(match({ ...accepted, runId: undefined })).toBe(false)
+    expect(match({ ...accepted, issue: 'peer_offline' })).toBe(false)
     expect(match({ ...accepted, state: 'rejected' })).toBe(true)
     expect(match({ ...accepted, state: 'stopped' })).toBe(false)
     expect(match({ ...accepted, action: 'stop' })).toBe(false)

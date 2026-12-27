@@ -205,3 +205,18 @@ it('does not accept undocumented peer or snapshot kinds and treats missing recei
   expect(plan.canApply).toBe(false)
   await expect(f.apply(plan.fingerprint)).rejects.toThrow('conflicting')
 })
+
+it('keeps a positive peer result without its run and a mismatched key out of the settled set',async()=>{
+  const f=fixture(),sent=receipt('sent','accepted'),received=receipt('received','stopped')
+  f.write(store=>{
+    for(const row of [sent,received]){
+      const recordId=key(row.direction,row.owner,row.receipt.id,row.receipt.operationId)
+      store.put('roppo-peer-receipt',recordId,{...row,receipt:{...row.receipt,runId:undefined}})
+    }
+    store.put('roppo-peer-receipt','other-operation',sent)
+  })
+  const plan=f.preview()
+  expect(plan.counts).toMatchObject({held:3,conflict:0})
+  expect(plan.canApply).toBe(false)
+  await expect(f.apply(plan.fingerprint)).rejects.toThrow('reconcile effects')
+})

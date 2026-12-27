@@ -96,7 +96,8 @@ export function manualReceipt(result: PeerReceipt, id: string, conversation: str
 // Only an authoritative, matching receipt may clear a reservation. Never accept an unknown state.
 export function matchesOperation(result: PeerReceipt, id: string, conversation: string, operation: InFlight) {
   return manualReceipt(result, id, conversation, operation) &&
-    (result.state === 'rejected' || result.state === (operation.action === 'send' ? 'accepted' : 'stopped'));
+    (result.state === 'rejected' || (!!result.runId && !result.issue &&
+      result.state === (operation.action === 'send' ? 'accepted' : 'stopped')));
 }
 
 function checkedIds(draft?: RemoteDraft) {

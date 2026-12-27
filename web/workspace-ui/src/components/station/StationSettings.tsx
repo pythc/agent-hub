@@ -100,6 +100,9 @@ function Peers({ active, drafts, page, setPage, onEditorHeader, onOpen, onSafety
       <PeerProblem code={inventory.problem} retry={reload} />
       {!view && inventory.loading && <p className="device-note" role="status">{t('正在读取设备…')}</p>}
       {view && <>
+        {!!view.incompleteReceipts && <p className="station-problem" role="alert">
+          {t('部分本机回执不完整。请在另一台设备核对，避免重复操作。')}
+        </p>}
         {!view.network && page.kind !== 'receipts' && <>
           {view.offlineReceipts === true
             ? <p className="device-note">{t(home
@@ -140,10 +143,10 @@ function StationList({ view, onOpen, setPage, drafts }: {
   const t = useUiText();
   const date = useStationDate();
   const now = usePeerTime(2000);
-  const active = (entry: PeerGrant) => ['active', 'invited', 'pending'].includes(peerState(entry, now));
-  const entries = [...view.grants.filter(active), ...view.peers].sort((a, b) =>
+  const manageable = (entry: PeerGrant) => ['active', 'invited', 'pending', 'unavailable'].includes(peerState(entry, now));
+  const entries = [...view.grants.filter(manageable), ...view.peers].sort((a, b) =>
     Number(b.state === 'pending') - Number(a.state === 'pending') || b.expiresAt - a.expiresAt);
-  const ended = view.grants.filter(entry => !active(entry));
+  const ended = view.grants.filter(entry => !manageable(entry));
   function renderEntry(entry: PeerDevice | PeerGrant) {
     const grant = 'conversations' in entry;
     const state = peerState(entry, now);
@@ -223,6 +226,9 @@ function StationAccess({ inactive, entry, view, invitation, action, back, reload
     <div className="station-pair-state station-enter" key={state}>
       <DevicesGlyph ready={active} />
       <h3><bdi>{name}</bdi> · <span data-state={state} role="status">{t(checking ? '待同步' : peerStates[state])}</span></h3>
+      {incoming && state === 'unavailable' && <p className="device-note">
+        {t('若原设备身份只是暂时不可用，恢复后仍可能允许访问。你可以在本机撤销授权。')}
+      </p>}
       {checking && !request.problem && <p role="status">{t('正在核对远端授权状态…')}</p>}
       {((pending && !checking) || invited) && <p className="device-note">
         {t('请在 {time} 前完成配对').replace('{time}', date(value.connectBy))}
@@ -263,7 +269,7 @@ function StationAccess({ inactive, entry, view, invitation, action, back, reload
       {confirm && <p className="station-notice station-enter" role="status">{incoming
         ? t('撤销后对方无法再访问。已启动的任务可能继续运行。')
         : t('本机会移除连接。请在另一台电脑上撤销授权。已启动的任务可能继续运行。')}</p>}
-      {incoming && !active && !invited && !pending ? <span /> : !confirm
+      {incoming && !active && !invited && !pending && state !== 'unavailable' ? <span /> : !confirm
         ? <button type="button" className="device-danger" disabled={disabled} onClick={() => setConfirm(true)}>
           {t(incoming ? '撤销授权' : '移除连接')}</button>
         : <button type="button" className="device-danger" disabled={disabled} onClick={() => {

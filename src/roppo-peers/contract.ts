@@ -112,16 +112,25 @@ export const peerIssue = z.enum([
   'peer_receipt_unknown','peer_send_failed','peer_busy','peer_not_sent',
 ])
 export type PeerIssue = z.infer<typeof peerIssue>
-export const peerReceipt = z.strictObject({
+export const peerReceiptFields = z.strictObject({
   id, operationId: id, conversation: id, action: z.enum(['send','stop']), agent: z.boolean(),
-  state: z.enum(['accepted','stopped','unknown','rejected']), runId: runId.optional(), at, issue: peerIssue.optional(),
+  state: z.enum(['accepted','stopped','unknown','rejected']), runId: runId.optional(),
+  at: at.max(8_640_000_000_000_000), issue: peerIssue.optional(),
+})
+// Successful operations are only meaningful for the matching action and run.
+export const peerReceipt = peerReceiptFields.refine(row => {
+  if (row.action === 'stop' && !row.runId) return false
+  return row.state === 'unknown' || row.state === 'rejected' ||
+    (!!row.runId && !row.issue && row.state === (row.action === 'send' ? 'accepted' : 'stopped'))
 })
 export type PeerReceipt = z.infer<typeof peerReceipt>
 export interface PeerReceiptPage {
+  incomplete?: number
   receipts: PeerReceipt[]
   next?: number
 }
 export interface PeerInventory {
+  incompleteReceipts?: number
   offlineReceipts?: boolean
   network: boolean
   name: string

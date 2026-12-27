@@ -16,7 +16,7 @@ spec.loader.exec_module(station)
 button = station.button
 
 
-def lose_receipt(target, operator):
+def lose_receipt(target, operator, target_root):
     station.pair(target, operator, assistant=True)
     b, a = target.page, operator.page
     a.locator('textarea.chat-composer-input').fill('请让工作室主机的 Roppo 确认收到验收消息。')
@@ -38,12 +38,24 @@ def lose_receipt(target, operator):
     a.keyboard.press('Escape')
     expect(center).not_to_be_visible()
 
-    # Both operations are deliberate and use only disposable test accounts.
-    station.devices(b)
-    b.locator('.station-pairs button').filter(has_text='外出笔记本').click()
-    button(b, '撤销授权').click()
-    button(b, '确认撤销').click()
-    b.locator('.station-archive').wait_for()
+    # Use only the test host's temporary identity. A temporarily unavailable
+    # grant must be revocable, even before the original identity is restored.
+    identity = target_root / 'run/state/roppo-peers/delegation-identity.json'
+    saved = identity.rename(identity.with_suffix('.held'))
+    try:
+        station.devices(b)
+        row = b.locator('.station-pairs button').filter(has_text='外出笔记本')
+        expect(row).to_contain_text('不可用')
+        row.click()
+        expect(b.locator('.station-pair-state')).to_contain_text('在本机撤销授权')
+        station.capture(b, 'receipt-unavailable')
+        button(b, '撤销授权').click()
+        button(b, '确认撤销').click()
+        b.locator('.station-archive').wait_for()
+        assert not identity.exists()
+    finally:
+        saved.rename(identity)
+    assert target.ledger('grants')[0]['state'] == 'revoked'
     station.devices(a)
     a.locator('.station-pairs button').filter(has_text='工作室主机').click()
     button(a, '移除连接').click()
@@ -197,10 +209,10 @@ def verify_code(operator, received, code):
     station.capture(page, 'receipt-approval')
 
 
-def exercise(browser, target_fixture, operator_fixture):
+def exercise(browser, target_fixture, operator_fixture, target_root):
     target = station.Station(browser, target_fixture, False)
     operator = station.Station(browser, operator_fixture, False)
-    received = lose_receipt(target, operator)
+    received = lose_receipt(target, operator, target_root)
     marker = len(target.calls)
     code = export_code(target, received)
     phone = station.Station(browser, operator_fixture, True, settings=False, english=True)
@@ -222,7 +234,7 @@ if __name__ == '__main__':
             sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROME_PATH'))
         try:
-            exercise(browser, target, operator)
+            exercise(browser, target, operator, Path(tmp) / 'B')
         finally:
             browser.close()
     print('Offline receipt UI verification passed')

@@ -201,3 +201,34 @@ it.each(['matching','missing-fence','wrong-approval','wrong-target','wrong-diges
     expect(f.reopen().action).toEqual(expected)
   },
 )
+
+it('isolates broken receipts without inventing outcomes, releasing IDs or stranding older pages', () => {
+  const f = claim()
+  f.reserve()
+  f.begin()
+  const reserved = f.store.get<Row>(kind, f.receiptKey)!
+  const {owner, id, command} = f
+  const intact = Array.from({length:31}, (_, index) => {
+    const operationId = randomUUID()
+    const saved: PeerReceipt = {...reserved.receipt, operationId, state:'accepted', issue:undefined, runId:'run-' + index}
+    f.store.put(kind,key('sent',owner,id,operationId),{...reserved, receipt:saved})
+    if (index === 0) f.store.put(kind,'missing-body',{owner,direction:'sent'})
+    return saved
+  }).reverse()
+  const broken = { ...reserved, receipt:{ ...reserved.receipt, state:'accepted', issue:undefined } }
+  f.store.put(kind, f.receiptKey, broken)
+  f.store.put(kind, 'mismatched-key', {...reserved, receipt:intact[0]})
+  f.store.put(kind, 'unrelated', {owner:'other',direction:'sent'})
+  const fresh = f.reopen()
+  expect(fresh.receipts.list('sent', owner)).toEqual({receipts:intact,incomplete:3})
+  const input = {action:'receipt_history',direction:'sent'} as const
+  const first = fresh.receipts.history(owner,input)
+  expect(first).toEqual({receipts:intact.slice(0,30),incomplete:2,next:expect.any(Number)})
+  expect(first.next).toBeGreaterThan(0)
+  expect(fresh.receipts.history(owner,{...input,before:first.next})).toEqual({receipts:intact.slice(30),incomplete:1})
+  expect(fresh.receipts.history(owner,{...input,id,operationId:command.operationId})).toEqual({receipts:[],incomplete:1})
+  expect(() => fresh.receipts.reserve(owner,id,command,true)).toThrow('peer_receipt_unknown')
+  expect(() => fresh.receipts.lookup('sent',owner,id,command.operationId,true)).toThrow('peer_receipt_unknown')
+  expect(fresh.action.phase).toBe('uncertain')
+  expect(fresh.store.get(kind,f.receiptKey)).toEqual(JSON.parse(JSON.stringify(broken)))
+})

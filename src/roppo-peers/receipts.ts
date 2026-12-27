@@ -1,10 +1,11 @@
+import { storedPeerReceipt } from './stored-receipt.ts'
 import { ChatError } from '../chat-errors.ts'
 import type { InstanceIdentity, PublicIdentity } from '../delegation/identity.ts'
 import { exportReceipt, verifiedReceipt } from './offline.ts'
 import type { ChatRun } from '../chat.ts'
 import type { Runtime } from '../runtime.ts'
 import { stableDigest } from '../sources.ts'
-import { PeerError, requirePeer, type PeerCommand, type PeerReceipt, type PeerReceiptPage, type PeerWrite } from './contract.ts'
+import { peerReceipt, PeerError, requirePeer, type PeerCommand, type PeerReceipt, type PeerReceiptPage, type PeerWrite } from './contract.ts'
 import { submit, validateWrite, type SharedSessions } from './sessions.ts'
 import { kind, key, recordReceipt, saveReceipt, type Direction, type Row } from './journal.ts'
 
@@ -16,28 +17,46 @@ export class PeerReceipts {
   list(direction: Direction, owner: string) {
     const filter = "FROM records WHERE kind=? AND json_extract(body,'$.owner')=? AND json_extract(body,'$.direction')=? "
     const { db } = this.host.store
-    const recent = db.prepare('SELECT rowid,body ' + filter + 'ORDER BY rowid DESC LIMIT 50').all(kind, owner, direction)
+    const recent = db.prepare('SELECT rowid,id,body ' + filter + 'ORDER BY rowid DESC LIMIT 50').all(kind, owner, direction)
     // An unrelated, newer command must not hide a possibly unconfirmed write.
     const older = direction === 'sent' && recent.length === 50
-      ? db.prepare('SELECT rowid,body ' + filter +
+      ? db.prepare('SELECT rowid,id,body ' + filter +
         "AND rowid<? AND json_extract(body,'$.receipt.state')='unknown' ORDER BY rowid DESC")
         .all(kind, owner, direction, recent.at(-1)!.rowid!)
       : []
-    return recent.concat(older).map(row => (JSON.parse(String(row.body)) as Row).receipt)
+    const receipts: PeerReceipt[] = []
+    let incomplete = 0
+    for (const row of recent.concat(older)) {
+      const receipt = storedPeerReceipt(String(row.id), JSON.parse(String(row.body)))
+      if (receipt) receipts.push(receipt)
+      else incomplete++
+    }
+    return { receipts, incomplete }
   }
 
   history(owner: string, input: Extract<PeerCommand, {action:'receipt_history'}>): PeerReceiptPage {
     const { direction, before, id, operationId } = input
-    const rows = this.host.store.db.prepare(`SELECT rowid, json_extract(body,'$.receipt') AS receipt
+    const rows = this.host.store.db.prepare(`SELECT rowid,id,body
       FROM records WHERE kind=? AND rowid<? AND json_extract(body,'$.owner')=?
-        AND json_extract(body,'$.direction')=? AND json_type(body,'$.receipt')='object'
+        AND json_extract(body,'$.direction')=?
         AND (? IS NULL OR json_extract(body,'$.receipt.id')=?)
         AND (? IS NULL OR json_extract(body,'$.receipt.operationId')=?)
-      ORDER BY rowid DESC LIMIT 31`).all(kind, before ?? Number.MAX_SAFE_INTEGER,
+      ORDER BY rowid DESC`).iterate(kind, before ?? Number.MAX_SAFE_INTEGER,
         owner, direction, id ?? null, id ?? null, operationId ?? null, operationId ?? null)
-    // store.put updates in place. Neither an acknowledgement nor a new arrival shifts this cursor.
-    const receipts = rows.slice(0, 30).map(row => JSON.parse(String(row.receipt)) as PeerReceipt)
-    return { receipts, ...(rows.length > 30 && { next: Number(rows[29]!.rowid) }) }
+    // Count only intact records toward a page. Advance past omitted rows so a
+    // damaged record cannot strand older results or show up twice.
+    const receipts: PeerReceipt[] = []
+    let incomplete = 0
+    let cursor: number | undefined
+    for (const row of rows) {
+      const receipt = storedPeerReceipt(String(row.id), JSON.parse(String(row.body)))
+      if (receipt && receipts.length === 30)
+        return { receipts, next: cursor, ...(incomplete && {incomplete}) }
+      cursor = Number(row.rowid)
+      if (receipt) receipts.push(receipt)
+      else incomplete++
+    }
+    return { receipts, ...(incomplete && {incomplete}) }
   }
 
   export(owner: string, id: string, operationId: string, me: InstanceIdentity) {
@@ -62,10 +81,11 @@ export class PeerReceipts {
   }
 
   private get(direction: Direction, owner: string, id: string, operationId: string) {
-    const row = this.host.store.get<Row>(kind, key(direction, owner, id, operationId))
+    const recordId = key(direction, owner, id, operationId)
+    const row = this.host.store.get<Row>(kind, recordId)
     // A tombstoned row still owns its operation ID. Treating it as absent
     // could dispatch the same write again after a history reset on an older host.
-    requirePeer(!row || (row.owner === owner && row.direction === direction &&
+    requirePeer(row === undefined || (storedPeerReceipt(recordId, row) && row.owner === owner && row.direction === direction &&
       row.receipt?.id === id && row.receipt.operationId === operationId), 'peer_receipt_unknown')
     return row
   }
@@ -121,7 +141,7 @@ export class PeerReceipts {
 
   acknowledge(owner: string, pending: PeerReceipt, receipt: PeerReceipt) {
     const row = this.get('sent', owner, pending.id, pending.operationId)
-    requirePeer(row && receipt.id === pending.id && receipt.operationId === pending.operationId &&
+    requirePeer(row && peerReceipt.safeParse(receipt).success && receipt.id === pending.id && receipt.operationId === pending.operationId &&
       receipt.conversation === pending.conversation && receipt.agent === pending.agent && receipt.action === pending.action &&
       (receipt.action === 'send'
         ? receipt.state !== 'stopped' && (receipt.state !== 'accepted' || !!receipt.runId)

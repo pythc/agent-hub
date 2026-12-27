@@ -1,4 +1,6 @@
 export const stationEnglish = {
+  "部分本机回执不完整。请在另一台设备核对，避免重复操作。": "Some local receipts are incomplete. Check the other device before repeating an action.",
+  "若原设备身份只是暂时不可用，恢复后仍可能允许访问。你可以在本机撤销授权。": "Access may resume if the original device identity becomes available again. You can revoke access here.",
   "远程操作员": "Remote operator",
   "远程助理": "Remote assistant",
   "远程 Roppo": "Remote Roppo",

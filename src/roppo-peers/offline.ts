@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { publicIdentity, signature, verifies, type InstanceIdentity, type PublicIdentity } from '../delegation/identity.ts'
 import { stableDigest } from '../sources.ts'
-import { peerReceipt, PeerError, requirePeer } from './contract.ts'
+import { peerReceiptFields, PeerError, requirePeer } from './contract.ts'
 import type { Row } from './journal.ts'
 
 // Both local journals already hold the exact request digest. The operator
@@ -9,7 +9,7 @@ import type { Row } from './journal.ts'
 // Never take a key from the copied text or from a later pairing.
 const purpose = 'roppo-peer/v1/offline-receipt'
 const prefix = 'roppo-receipt-v1.'
-const outcome = peerReceipt.pick({ operationId: true, state: true, runId: true, issue: true }).refine(
+const outcome = peerReceiptFields.pick({ operationId: true, state: true, runId: true, issue: true }).refine(
   r => r.state === 'rejected' ? !!r.issue : (r.state === 'accepted' || r.state === 'stopped') && !!r.runId && !r.issue,
 )
 const proof = z.strictObject({ outcome, signature: z.string().regex(/^[A-Za-z0-9+/]{86}==$/) })

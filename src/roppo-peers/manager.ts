@@ -54,13 +54,16 @@ export class RoppoPeers {
     const name = peerLabel.safeParse(hostname().split('.')[0]?.slice(0, 60))
     const devices = this.host.devices.inventory(owner).devices.map(({ id, label, enabled, checkOnly }) =>
       ({ id, label, enabled, checkOnly }))
+    const sent = this.receipts.list('sent', owner)
+    const received = this.receipts.list('received', owner)
+    const incompleteReceipts = sent.incomplete + received.incomplete
     return {
       offlineReceipts: true,
       name: name.success ? name.data : 'Roppo', network: this.host.config.work.network, devices,
       upgradeOnSend: Number(this.host.store.db.prepare('PRAGMA user_version').get()?.user_version) < REMOTE_CHAT_DB_SCHEMA,
       approval: this.host.chat.directApprovalMode(owner), conversations: shareable(this.host, owner),
       grants: this.incoming.list(owner, binding), peers: this.outgoing.list(owner, binding),
-      receipts: this.receipts.list('sent', owner), received: this.receipts.list('received', owner),
+      receipts: sent.receipts, received: received.receipts, ...(incompleteReceipts && {incompleteReceipts}),
     }
   }
 

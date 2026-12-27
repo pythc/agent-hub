@@ -12,6 +12,7 @@ import {stableDigest} from './sources.ts'
 import {atomicPrivateFile} from './managed-config.ts'
 import {makePolicy} from './policy.ts'
 import {workflowEffectState} from './effect-receipt.ts'
+import {storedPeerReceipt} from './roppo-peers/stored-receipt.ts'
 import {backupState,verifyBackup} from './backup.ts'
 
 // Persistent formats owned by this host. Unknown plugin kinds require an explicit migration adapter.
@@ -44,7 +45,7 @@ function classifyRecord({kind,id,body}:ReturnType<typeof rows>[number]):Migratio
   kind==='browser-receipt'&&['running','uncertain'].includes(body.state)||
   kind==='chat-call'&&body.state==='running'||
   kind==='chat-message'&&body.status==='streaming'||
-  kind==='roppo-peer-receipt'&&!['accepted','stopped','rejected'].includes(body?.receipt?.state)||
+  kind==='roppo-peer-receipt'&&(!storedPeerReceipt(id,body)||body.receipt.state==='unknown')||
   kind==='chat-permission'&&body?.tool==='roppo_remote'&&['executing','uncertain'].includes(body.phase)
  return unsettled?{kind,id,status:'held',reason:reconcileEffects}:{kind,id,status:'unchanged'}
 }

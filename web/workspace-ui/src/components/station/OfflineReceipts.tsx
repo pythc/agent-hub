@@ -164,7 +164,8 @@ function RecordList({ view, scope, drafts, disabled, reload, chats, first, openI
     setPageIssue(undefined);
     void more.run({ action: 'receipt_history', ...scope, before: cursor }, page => {
       if (!validReceiptPage(page, scope, cursor)) { setPageIssue('peer_invalid'); return; }
-      setOlder(previous => ({ receipts: [...(previous?.receipts ?? []), ...page.receipts], next: page.next }));
+      setOlder(previous => ({ receipts: [...(previous?.receipts ?? []), ...page.receipts],
+        incomplete: (previous?.incomplete ?? 0) + (page.incomplete ?? 0), next: page.next }));
     }, setPageIssue);
   }
 
@@ -184,7 +185,10 @@ function RecordList({ view, scope, drafts, disabled, reload, chats, first, openI
     {initialIssue && <p className="station-problem" role="alert">
       <span>{t(offlineProblem('history', initialIssue))}</span><button type="button" onClick={first.reload}>{t('重试')}</button>
     </p>}
-    {!first.loading && !initialIssue && !rows.length && <p role="status">{t(scope.operationId
+    {!view.incompleteReceipts && !!(initial?.incomplete || older?.incomplete) && <p className="station-problem" role="alert">
+      {t('部分本机回执不完整。请在另一台设备核对，避免重复操作。')}
+    </p>}
+    {!first.loading && !initialIssue && !initial?.incomplete && !rows.length && <p role="status">{t(scope.operationId
       ? '本机未找到这项操作，请核对操作 ID 和方向。' : received ? '暂无收到的操作。' : '暂无发出的操作。')}</p>}
     {!!rows.length && <ul ref={result} className="station-archived-rows">
       {rows.map(row => {
