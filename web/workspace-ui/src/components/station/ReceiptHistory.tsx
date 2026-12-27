@@ -1,6 +1,7 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { Check, History, RefreshCw } from 'lucide-react';
-import { CopyButton } from '../preserved/CopyButton';
+import { ReceiptLine, ReceiptSwitch } from './ReceiptLine';
+import { OfflineReceipts } from './OfflineReceipts';
 import { useUiText } from '../../live/interfaceText';
 import {
   peerChatName, peerProblem, peerState, receiptStates, reconcileDraft,
@@ -21,14 +22,6 @@ type HistoryProps = {
   reload: () => void;
 };
 
-export function OperationId({ id }: { id: string }) {
-  const t = useUiText();
-  return <div className="station-operation">
-    <code dir="ltr" title={t('操作 ID')}>{id}</code>
-    <CopyButton value={id} label={t('复制操作 ID') + ' ' + id.slice(0, 8)} className="station-copy-id" />
-  </div>;
-}
-
 export function OperationsLabel({ count }: { count: number }) {
   const t = useUiText();
   return <><History size={15} aria-hidden />{t('操作记录')}
@@ -41,23 +34,46 @@ export function ReceiptHistory(props: HistoryProps) {
   const drafts = incoming ? undefined : props.drafts;
   const rows = deviceReceipts(incoming ? view.received : view.receipts, entry.id, drafts);
   const enabled = !incoming && peerState(entry, now) === 'active' && view.network;
-  if (!standalone && !rows.length && !enabled) return null;
+  const history = view.offlineReceipts === true && (entry.scopes.send || entry.scopes.stop) &&
+    !['invited', 'pending', 'denied'].includes(entry.state);
+  if (!standalone && !rows.length && !enabled && !history) return null;
   const count = rows.filter(row => needsCheck(row, drafts)).length;
   // Changing the grant or losing access aborts a pending read and removes
   // the old response, even when the settings editor itself stays open.
-  const contents = <ReceiptList key={entry.id + '/' + enabled} {...props} drafts={drafts}
+  const contents = <ReceiptModes key={entry.id + '/' + enabled + '/' + incoming} {...props} drafts={drafts}
     rows={rows} enabled={enabled} incoming={incoming} />;
-  return standalone ? contents : <details className="station-history">
+  return standalone ? contents : <HistoryDisclosure key={entry.id} count={count}>{contents}</HistoryDisclosure>;
+}
+
+function HistoryDisclosure({ count, children }: { count: number; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <details className="station-history" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><span><OperationsLabel count={count} /></span></summary>
-    {contents}
+    {open && children}
   </details>;
+}
+
+type ModeProps = HistoryProps & { rows: PeerReceipt[]; enabled: boolean; incoming: boolean };
+
+function ReceiptModes(props: ModeProps) {
+  const [local, setLocal] = useState(false);
+  const { entry, view, enabled, incoming, drafts, reload, disabled, chats } = props;
+  const t = useUiText();
+  if (view.offlineReceipts !== true) return <ReceiptList {...props} />;
+  return <>
+    {enabled && <ReceiptSwitch label="核对方式" items={['在线核对', '本机回执']} second={local} onChange={setLocal} />}
+    {enabled && !local ? <ReceiptList {...props} /> : <>
+      {!incoming && !enabled && <p className="device-note">{t(view.network
+        ? '授权不可用，仅显示本机记录。' : '网络访问已关闭，仅显示本机记录。')}</p>}
+      <OfflineReceipts {...{ view, drafts, reload, disabled, chats }}
+        scope={{ direction: incoming ? 'received' : 'sent', id: entry.id }} />
+    </>}
+  </>;
 }
 
 type Probe = { id: string; typed: boolean; issue?: string; result?: PeerReceipt };
 
-function ReceiptList({ entry, view, chats, drafts, rows, disabled, reload, enabled, incoming }: HistoryProps & {
-  rows: PeerReceipt[]; enabled: boolean; incoming: boolean;
-}) {
+function ReceiptList({ entry, view, chats, drafts, rows, disabled, reload, enabled, incoming }: ModeProps) {
   const t = useUiText();
   const date = useStationDate();
   const hint = useId();
@@ -116,13 +132,7 @@ function ReceiptList({ entry, view, chats, drafts, rows, disabled, reload, enabl
     const current = probe?.id === row.operationId && !probe.typed;
     const title = names.get(row.conversation) || t('会话 {id}').replace('{id}', row.conversation.slice(0, 8));
     return <li key={row.operationId} className="station-record" data-pending={pending || undefined}>
-      <div className="station-record-heading">
-        <bdi>{title}</bdi><span data-issue={row.state === 'unknown' || row.state === 'rejected' || undefined}>
-          {t(receiptStates[row.state])}
-        </span>
-      </div>
-      <small><time>{date(row.at)}</time> · {t(row.agent ? '助理' : '手动')} · {t(row.action === 'send' ? '发消息' : '停止任务')}</small>
-      <OperationId id={row.operationId} />
+      <ReceiptLine row={row} title={title} time={date(row.at)} />
       {pending && row.state !== 'unknown' && <small className="station-pending">{t('核对后将更新本机提醒。')}</small>}
       {row.issue && row.issue !== 'peer_receipt_unknown' && <small>{t(peerProblem(row.issue))}</small>}
       {enabled && !result && <div className="station-verify-row">

@@ -107,7 +107,7 @@ function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileCh
     git: <GitSettings />,
     memory: <MemorySettings />,
     connectors: <ConnectorSettings openMcp={add => { setAddSearch(add); setQuery(''); select('mcp'); }} />,
-    devices: <StationSettings drafts={stationDrafts} onEditorHeader={setDeviceEditor} onOpen={onOpenStation} onSafety={() => select('safety')} />,
+    devices: <StationSettings active={open} drafts={stationDrafts} onEditorHeader={setDeviceEditor} onOpen={onOpenStation} onSafety={() => select('safety')} />,
     mcp: <McpSettings addSearch={addSearch} />,
     workflows: <WorkflowSettings onOpen={id => { onClose(); onOpenWorkflow(id); }}
       onBuild={async prompt => { await onBuildWorkflow(prompt); onClose(); }} />,

@@ -13,7 +13,8 @@ import {
 } from '../../live/station';
 import { actOnPeer, usePeerAction, usePeerRead } from '../../live/useStation';
 import { PeerProblem, StationHeader, useStationDate } from './StationParts';
-import { OperationId, OperationsLabel } from './ReceiptHistory';
+import { OperationsLabel } from './ReceiptHistory';
+import { OperationId } from './ReceiptLine';
 
 const invalidatesAccess = (code?: string) => code && [
   'peer_expired', 'peer_revoked', 'peer_denied', 'peer_unavailable', 'peer_route_changed', 'peer_unverified',

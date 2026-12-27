@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { request, WorkspaceRequestError } from './api';
-import type { PeerCommand, PeerDevice, PeerGrant, PeerInventory, PeerOffer, PeerReceipt, PeerSnapshot, PeerTranscript } from './station';
+import type { PeerCommand, PeerDevice, PeerGrant, PeerInventory, PeerOffer, PeerReceipt, PeerReceiptPage, PeerSnapshot, PeerTranscript } from './station';
 
 const endpoint = '/api/settings/roppo-peers';
 type PeerResponse<C extends PeerCommand> =
@@ -10,6 +10,8 @@ type PeerResponse<C extends PeerCommand> =
   C extends { action: 'decide' | 'revoke' } ? PeerGrant :
   C extends { action: 'forget' } ? { ok: true } :
   C extends { action: 'refresh' } ? PeerSnapshot :
+  C extends { action: 'receipt_history' } ? PeerReceiptPage :
+  C extends { action: 'export_receipt' } ? { proof: string } :
   C extends { action: 'view' } ? PeerTranscript : PeerReceipt;
 
 // The browser only contacts the signed-in local Roppo. Never put a pairing secret in a URL.
@@ -113,7 +115,14 @@ export function usePeerAction() {
     }
   }, []);
   const clear = useCallback(() => setProblem(undefined), []);
-  return { busy, problem, run, clear };
+  const cancel = useCallback(() => {
+    if (!active.current) return;
+    active.current.abort();
+    active.current = undefined;
+    setBusy(undefined);
+    setProblem(undefined);
+  }, []);
+  return { busy, problem, run, clear, cancel };
 }
 
 export function usePeerTime(period: number, enabled = true, deadline?: number) {

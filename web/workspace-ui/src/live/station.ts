@@ -3,7 +3,7 @@ import type {
 } from '../../../../src/roppo-peers/contract.ts';
 
 export type {
-  PeerCommand, PeerConversation, PeerDevice, PeerGrant, PeerInventory, PeerOffer, PeerReceipt, PeerRoute,
+  PeerCommand, PeerConversation, PeerDevice, PeerGrant, PeerInventory, PeerOffer, PeerReceipt, PeerReceiptPage, PeerRoute,
   PeerRunState, PeerScopes, PeerSnapshot, PeerTranscript,
 } from '../../../../src/roppo-peers/contract.ts';
 

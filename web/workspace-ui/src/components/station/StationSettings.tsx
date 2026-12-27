@@ -1,37 +1,43 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRight, ChevronRight, Laptop, MonitorSmartphone, RefreshCw, Share2 } from 'lucide-react';
+import { ArrowRight, ChevronRight, History, Laptop, MonitorSmartphone, RefreshCw, Share2 } from 'lucide-react';
 import { DeviceSettings, type DeviceEditorHeader } from '../../../../shared/device-settings';
 import { useInterfacePreferences } from '../../live/interfacePreferences';
 import { useUiText } from '../../live/interfaceText';
-import { peerChatName, peerMarker, peerState, peerStates, type PeerDevice, type PeerGrant, type PeerInventory, type StationDrafts } from '../../live/station';
+import { peerChatName, peerMarker, peerState, peerStates, type PeerDevice, type PeerGrant, type PeerInventory, type PeerReceipt, type StationDrafts } from '../../live/station';
 import { actOnPeer, readPeers, usePeerAction, usePeerRead, usePeerTime } from '../../live/useStation';
 import { ReceiptHistory } from './ReceiptHistory';
-import { deviceReceipts, needsCheck } from '../../live/station-receipts';
+import { OfflineReceipts } from './OfflineReceipts';
+import { deviceReceipts, needsCheck, validOperationId } from '../../live/station-receipts';
 import { ConnectStation, GrantConversation } from './PairForms';
 import { CopyInvitation, DevicesGlyph, PeerProblem, PermissionSummary, useStationDate, Verification } from './StationParts';
 
+type ReceiptTarget = Pick<PeerReceipt, 'id' | 'operationId'>;
 type Page = { kind: 'home' | 'invite' | 'connect' }
+  | { kind: 'receipts'; target?: ReceiptTarget }
   | { kind: 'grant'; id: string; invitation?: string }
   | { kind: 'peer'; id: string };
-type DevicesProps = { drafts?: StationDrafts; onSafety: () => void; onEditorHeader: (header?: DeviceEditorHeader) => void; onOpen?: (id: string) => void };
+type DevicesProps = { active?: boolean; drafts?: StationDrafts; onSafety: () => void; onEditorHeader: (header?: DeviceEditorHeader) => void; onOpen?: (id: string) => void };
 
 // Keep both settings flows at the existing device editor level, never in a nested dialog.
-export function StationSettings({ drafts, onEditorHeader, onOpen, onSafety }: DevicesProps) {
+export function StationSettings({ active = true, initialReceipt, drafts, onEditorHeader, onOpen, onSafety }: DevicesProps & {
+  initialReceipt?: ReceiptTarget;
+}) {
   const { language } = useInterfacePreferences();
   const [ssh, setSsh] = useState<DeviceEditorHeader>();
-  const [page, setPage] = useState<Page>({ kind: 'home' });
+  const [page, setPage] = useState<Page>(() => initialReceipt
+    ? { kind: 'receipts', target: initialReceipt } : { kind: 'home' });
   const editing = page.kind !== 'home';
   useLayoutEffect(() => {
     if (!editing) onEditorHeader(ssh);
     return () => { if (!editing) onEditorHeader(); };
   }, [editing, onEditorHeader, ssh]);
   return <>
-    {!ssh && <Peers {...{ drafts, onEditorHeader, onOpen, onSafety, page, setPage }} />}
+    {!ssh && <Peers {...{ active, drafts, onEditorHeader, onOpen, onSafety, page, setPage }} />}
     {!editing && <DeviceSettings embedded onEditorHeader={setSsh} L={(en, zh) => language === 'en' ? en : zh} />}
   </>;
 }
 
-function Peers({ drafts, page, setPage, onEditorHeader, onOpen, onSafety }: DevicesProps & { page: Page; setPage: (page: Page) => void }) {
+function Peers({ active, drafts, page, setPage, onEditorHeader, onOpen, onSafety }: DevicesProps & { page: Page; setPage: (page: Page) => void }) {
   const t = useUiText();
   const node = useRef<HTMLElement>(null);
   const previous = useRef<Page['kind']>('home');
@@ -42,7 +48,7 @@ function Peers({ drafts, page, setPage, onEditorHeader, onOpen, onSafety }: Devi
       ? 2800 : undefined);
   const { value: view, reload } = inventory;
   const title = page.kind === 'home' ? '' : t({
-    invite: '共享本机会话', connect: '连接远程 Roppo', grant: '本机授权', peer: '远程设备',
+    invite: '共享本机会话', connect: '连接远程 Roppo', grant: '本机授权', peer: '远程设备', receipts: '操作回执',
   }[page.kind]);
   const clear = action.clear;
   const back = useCallback(() => {
@@ -60,6 +66,7 @@ function Peers({ drafts, page, setPage, onEditorHeader, onOpen, onSafety }: Devi
     const scroller = pane?.closest('.settings-scroll');
     if (scroller) scroller.scrollTop = 0;
     if (!home) pane?.focus({ preventScroll: true });
+    else if (previous.current === 'receipts') pane?.querySelector<HTMLButtonElement>('.station-receipts')?.focus({ preventScroll: true });
     else if (previous.current !== 'home') {
       const grant = previous.current === 'grant' || previous.current === 'invite';
       pane?.querySelectorAll<HTMLButtonElement>('.station-links button')[grant ? 1 : 0]?.focus({ preventScroll: true });
@@ -74,10 +81,19 @@ function Peers({ drafts, page, setPage, onEditorHeader, onOpen, onSafety }: Devi
       setPage({ kind: 'grant', id: page.id });
   }, [grant, page, setPage]);
 
+  const unresolved = view?.receipts.filter(row => row.state === 'unknown').length ?? 0;
+  const target = page.kind === 'receipts' ? page.target : undefined;
+  const validTarget = !target || (validOperationId(target.id) && validOperationId(target.operationId));
   return <div className="device-embedded">
     <article ref={node} tabIndex={-1} className="device-settings station-settings" data-editing={!home || undefined}>
       {home && <div className="device-heading">
         <h3>{t('Roppo 互联')}</h3>
+        {view?.offlineReceipts === true && <button type="button" className="station-receipts"
+          onClick={() => setPage({ kind: 'receipts' })}>
+          <History size={14} aria-hidden />{t('操作回执')}
+          {!!unresolved && <span className="station-pending"
+            aria-label={t('{n} 项待核对').replace('{n}', String(unresolved))}>{unresolved}</span>}
+        </button>}
         <button type="button" className="station-reload" aria-label={t('刷新配对状态')} disabled={inventory.loading} onClick={reload}>
           <RefreshCw size={14} className={inventory.loading ? 'station-spin' : undefined} />
         </button>
@@ -85,14 +101,23 @@ function Peers({ drafts, page, setPage, onEditorHeader, onOpen, onSafety }: Devi
       <PeerProblem code={inventory.problem} retry={reload} />
       {!view && inventory.loading && <p className="device-note" role="status">{t('正在读取设备…')}</p>}
       {view && <>
-        {!view.network && <>
-          <PeerProblem code="peer_network_disabled" />
+        {!view.network && page.kind !== 'receipts' && <>
+          {view.offlineReceipts === true
+            ? <p className="device-note">{t(home
+              ? '核对本机回执无需联网。连接设备需双方开启「允许沙盒访问外网」，也会影响其他任务。'
+              : '网络访问已关闭，仍可核对本机回执。')}</p>
+            : <PeerProblem code="peer_network_disabled" />}
           {home && <button type="button" className="station-safety" onClick={onSafety}>{t('打开安全与边界')}</button>}
         </>}
         {missing && (inventory.loading
           ? <p className="device-note" role="status">{t('正在读取设备…')}</p>
           : <PeerProblem code="peer_unavailable" retry={reload} />)}
         {home && <StationList {...{ view, setPage, onOpen, drafts }} />}
+        {page.kind === 'receipts' && (view.offlineReceipts !== true
+          ? <p className="device-note">{t('当前版本不支持离线核对，请更新 Roppo。')}</p>
+          : !validTarget ? <PeerProblem code="peer_operation_conflict" />
+          : <OfflineReceipts disabled={!active} {...{ view, drafts, reload }}
+            scope={target && { direction: 'sent', id: target.id, operationId: target.operationId }} />)}
         {page.kind === 'invite' && <GrantConversation view={view} action={action} cancel={back} done={(item, invitation) => {
           setPage({ kind: 'grant', id: item.id, invitation });
           reload();
@@ -101,9 +126,9 @@ function Peers({ drafts, page, setPage, onEditorHeader, onOpen, onSafety }: Devi
           setPage({ kind: 'peer', id: item.id });
           reload();
         }} />}
-        {page.kind === 'grant' && grant && <StationAccess key={grant.id} entry={grant} invitation={page.invitation}
+        {page.kind === 'grant' && grant && <StationAccess inactive={!active} key={grant.id} entry={grant} invitation={page.invitation}
           {...{ view, action, back, reload }} />}
-        {peer && <StationAccess key={peer.id} entry={peer} {...{ view, action, back, reload, onOpen, drafts }} />}
+        {peer && <StationAccess inactive={!active} key={peer.id} entry={peer} {...{ view, action, back, reload, onOpen, drafts }} />}
       </>}
     </article>
   </div>;
@@ -161,12 +186,12 @@ function StationList({ view, onOpen, setPage, drafts }: {
 }
 
 type AccessProps = {
-  drafts?: StationDrafts;
+  inactive: boolean; drafts?: StationDrafts;
   entry: PeerDevice | PeerGrant; view: PeerInventory; invitation?: string; action: ReturnType<typeof usePeerAction>;
   back: () => void; reload: () => void; onOpen?: (id: string) => void;
 };
 
-function StationAccess({ entry, view, invitation, action, back, reload, onOpen, drafts }: AccessProps) {
+function StationAccess({ inactive, entry, view, invitation, action, back, reload, onOpen, drafts }: AccessProps) {
   const t = useUiText();
   const date = useStationDate();
   const [confirm, setConfirm] = useState(false);
@@ -233,7 +258,7 @@ function StationAccess({ entry, view, invitation, action, back, reload, onOpen, 
         {incoming ? entry.controllerFingerprint ?? entry.fingerprint : entry.fingerprint}</bdi></p>
       {entry.lastSeen && <p className="device-note">{t('上次联系')} {date(entry.lastSeen)}</p>}
     </section>
-    <ReceiptHistory {...{ entry, view, now, chats, drafts, reload }} disabled={disabled || confirm} />
+    <ReceiptHistory {...{ entry, view, now, chats, drafts, reload }} disabled={inactive || disabled || confirm} />
     <div className="device-actions station-actions">
       <PeerProblem code={action.problem} />
       {confirm && <p className="station-notice station-enter" role="status">{incoming
