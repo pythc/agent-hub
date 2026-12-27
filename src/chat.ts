@@ -3255,7 +3255,7 @@ export class ChatSessions {
   }
   approvalRecord(id:string,owner:string,item:string){
     this.get(id,owner)
-    const record=approvalHistoryItem(this.host.store,id,item)
+    const record=approvalHistoryItem(this.host,id,item)
     const kind=record.kind==='file'||record.kind==='choice'?'chat-message':record.kind==='question'?'business-decision':record.request.method==='roppo/tool'?'chat-permission':'approval'
     if(this.host.memory.cleanup.blocked(kind,item,this.host.store.get(kind,item)))throw new ChatError('approval_missing','Approval record not found.',404)
     if(record.kind==='question'){

@@ -37,7 +37,6 @@ function AnswerForm({ item, disabled, submit, entry }: ActionProps & {
     {historical ? <>
       <h4>{t('当时的答复')}</h4>
       <p className="task-text">{previous || t('没有可显示的答复')}</p>
-      {business?.answer && <small>{workTime(business.answer.at)}</small>}
     </> : <form className="task-answer" onSubmit={event => {
       event.preventDefault();
       if (disabled || !answer) return;

@@ -185,6 +185,7 @@ def tasks(app: Workbench):
         press(rows.first)
         detail = center.locator('.task-detail')
         expect(detail).to_contain_text('notes.md')
+        expect(detail.locator('.task-times dt')).to_have_text(['申请时间', '当前状态'])
         expect(button(detail, '允许一次')).to_be_enabled()
         expect(button(detail, '拒绝请求')).to_be_enabled()
         expect(detail.locator('.edit-approval').get_by_text('版本标识', exact=True)).to_be_visible()
@@ -193,7 +194,13 @@ def tasks(app: Workbench):
         press(center.locator('.task-toolbar button').filter(has_text='审批记录'))
         past = center.locator('button.task-row[data-kind="decision"]')
         expect(past).to_have_count(2)
-        press(past.first)
+        with page.expect_response(lambda res: urlparse(res.url).path.endswith('/work-detail')
+                                  and parse_qs(urlparse(res.url).query).get('kind') == ['decision']) as selected:
+            press(past.first)
+        record = selected.value.json()
+        expect(detail.locator('.task-times dt')).to_have_text(['申请时间', '已同意'])
+        stamps = detail.locator('.task-times time').evaluate_all('nodes => nodes.map(n => Date.parse(n.dateTime))')
+        assert stamps == [record['createdAt'], record['decision']['at']]
         expect(detail).to_contain_text('已同意')
         expect(detail.locator('.task-facts dd')).to_have_text(['已同意', '已完成'])
         expect(button(detail, '允许一次')).to_have_count(0)
@@ -219,6 +226,10 @@ def tasks(app: Workbench):
         button(center, '清除筛选').tap()
         expect(approved).to_have_count(2)
         app.frame(page, 'task-history')
+        approved.first.tap()
+        expect(center.locator('.task-times dt')).to_have_text(['申请时间', '已同意'])
+        expect(center.locator('.task-times time')).to_have_count(2)
+        app.frame(page, 'task-history-detail')
 
     with app.workspace(lang='en') as page:
         press(page.locator('.sidebar-search__tasks'))
@@ -227,6 +238,7 @@ def tasks(app: Workbench):
         # This pending approval belongs to an independent chat.
         action = center.locator('.task-detail-top .task-text-action')
         expect(action).to_have_accessible_name('Open chat')
+        expect(center.locator('.task-times dt')).to_have_text(['Requested', 'Current status'])
         expect(center.locator('.edit-approval').get_by_text('Revision', exact=True)).to_be_visible()
         app.frame(page, 'task-open-chat')
         press(action)

@@ -3,7 +3,11 @@ import type {Approval} from './approvals.ts'
 import {publicApproval,type ChatDecision} from './chat-workflow.ts'
 import type {BusinessDecisionView} from './business-decisions.ts'
 import {permissionCard, type PermissionAction} from './chat-permissions.ts'
-import type {FileReview} from './chat.ts'
+import type {ChatMessage} from './chat.ts'
+import type {Runtime} from './runtime.ts'
+import type {WorkItem} from './work.ts'
+import {currentToolName} from './tool-names.ts'
+import {visibleRun} from './chat-calls.ts'
 import {ChatError} from './chat-errors.ts'
 
 export type HistoryCursor = {at:number; id:string}
@@ -61,19 +65,58 @@ export function transcriptApprovals(store:Store, conversation:string, window:{fr
   })
 }
 
-type StoredMessage = {id:string;text:string;createdAt:number;fileReview?:FileReview;decision?:ChatDecision}
-function entry(store:Store,kind:string,body:string) {
+function recorded(at:number|undefined, since:number):at is number {
+  return typeof at==='number' && Number.isSafeInteger(at) && Number.isSafeInteger(since) && since>0 && at>=since && at<=8.64e15
+}
+
+// Choices have no answer timestamp. Only the original, visible reply that
+// quotes this question can establish when the user answered it.
+function replyTime(host:Runtime, conversation:string, message:ChatMessage, decision:ChatDecision) {
+  const run=decision.replyRunId
+  if(typeof run!=='string' || !run || !visibleRun(host,conversation,run))return
+  const id='user:'+run
+  const reply=host.store.get<ChatMessage>('chat-message',id)
+  if(reply?.id===id && reply.runId===run && reply.conversationId===conversation && reply.role==='user' &&
+    reply.quote?.messageId===message.id && reply.text===decision.answer && recorded(reply.createdAt,message.createdAt) &&
+    !host.memory.cleanup.blocked('chat-message',id,reply))return reply.createdAt
+}
+
+// A completed grant can mean only that the command was dispatched. Neither
+// permission completion nor restart detection dates the command's actual end.
+function shellEnd(host:Runtime, action:PermissionAction) {
+  if(action.phase!=='complete' || action.approved!==true || !action.jobId || currentToolName(action.tool)!=='workspace_shell')return
+  const job=host.store.get<WorkItem>('work',action.jobId)
+  const receipt=job?.result as {id?:string;endedAt?:number}|undefined
+  if(job?.id===action.jobId && job.kind==='shell' && job.ticketId===(action.actor.ticketId??'direct:'+action.actor.runId) &&
+    (job.state==='completed'||job.state==='failed') && receipt?.id===job.id && receipt.endedAt===job.endedAt &&
+    recorded(job.createdAt,action.createdAt) && recorded(job.endedAt,job.createdAt) &&
+    (action.decidedAt===undefined || recorded(action.decidedAt,action.createdAt) && job.createdAt>=action.decidedAt) &&
+    !host.memory.cleanup.blocked('work',job.id,job))return job.endedAt
+}
+
+function entry(host:Runtime,conversation:string,kind:string,body:string) {
   if(kind==='chat-message'){
-    const message:StoredMessage=JSON.parse(body)
-    if(message.decision?.answer)return {kind:'choice' as const,id:message.id,createdAt:message.createdAt,decision:message.decision}
+    const message:ChatMessage=JSON.parse(body)
+    if(message.decision?.answer)return {kind:'choice' as const,id:message.id,createdAt:message.createdAt,decision:message.decision,
+      answeredAt:replyTime(host,conversation,message,message.decision)}
     return {kind:'file' as const,id:message.id,name:message.text,createdAt:message.createdAt,review:message.fileReview!}
   }
   if(kind==='business-decision'){
     const {id,createdAt}:Pick<BusinessDecisionView,'id'|'createdAt'>=JSON.parse(body)
     return {kind:'question' as const,id,createdAt}
   }
-  const request=kind==='approval'?publicApproval(JSON.parse(body)):permissionCard(JSON.parse(body),store)
-  return {kind:'approval' as const,id:request.id,createdAt:request.createdAt,request}
+  const action:PermissionAction|undefined=kind==='chat-permission'?JSON.parse(body):undefined
+  const native:Approval|undefined=kind==='approval'?JSON.parse(body):undefined
+  const request=action?permissionCard(action,host.store):publicApproval(native!)
+  // A grant may subsequently have been closed without execution.
+  const state=native?.status==='resolved'?native.outcome
+    : action?.approved===true && action.phase!=='denied'?'approved'
+    : action?.approved===false && action.phase==='denied'?'denied':undefined
+  const at=action?.decidedAt??native?.decidedAt
+  const decision=(state==='approved'||state==='denied'||state==='answered') && recorded(at,request.createdAt)
+    ?{state,at}:undefined
+  return {kind:'approval' as const,id:request.id,createdAt:request.createdAt,request,decision,
+    executionEndedAt:action && shellEnd(host,action)}
 }
 
 const decisionSource = (match:string) => `SELECT json_extract(run.body,'$.conversationId') FROM records action JOIN records run
@@ -162,8 +205,8 @@ export function approvalHistoryPage(store:Store, conversation:string|string[], c
   return {items,next:rows.length>pageSize && last ? {at:last.createdAt,id:last.id} : null}
 }
 
-export function approvalHistoryItem(store:Store, conversation:string, id:string) {
-  const row=store.db.prepare(`SELECT kind,body FROM records WHERE id=? AND ${archiveScope}`).get(id,conversation,conversation,conversation,conversation)
+export function approvalHistoryItem(host:Runtime, conversation:string, id:string) {
+  const row=host.store.db.prepare(`SELECT kind,body FROM records WHERE id=? AND ${archiveScope}`).get(id,conversation,conversation,conversation,conversation)
   if(!row)throw new ChatError('approval_missing','Approval record not found.',404)
-  return entry(store,String(row.kind),String(row.body))
+  return entry(host,conversation,String(row.kind),String(row.body))
 }

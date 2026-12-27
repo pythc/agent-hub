@@ -75,4 +75,6 @@ export const tasksText: Record<string, string> = {
   结束过期任务: 'Close expired task', 确认结束任务: 'Confirm closing task',
   '这将停止该任务。请先核对最近的报告和已交付文件。': 'Closing stops the task. Check the latest report and delivered files first.',
   '任务已结束。': 'Task closed.', 文件与变更: 'Files and changes',
+  申请时间: 'Requested', 提问时间: 'Asked', 执行结束: 'Execution ended', 当前状态: 'Current status',
+  时间未记录: 'Time not recorded',
 };

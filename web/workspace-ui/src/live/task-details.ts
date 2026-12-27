@@ -4,9 +4,10 @@ import type { Approval } from './request-cards';
 import type { ScheduleOrigin } from '../../../shared/delivery-evidence';
 import type { WorkCheckRound, WorkEntry, WorkResult } from '../../../shared/task-center';
 
-export type RequestRecord =
+export type RequestRecord = { createdAt?: number } & (
   | { kind: 'approval'; peer?: PeerReceipt; localReceipts?: boolean; request: Approval & { runId: string; executionState?: string; answerText?: string } }
-  | { kind: 'choice'; decision: { question: string; options: { label: string; detail?: string }[];
+    & { decision?: { state: 'approved' | 'denied' | 'answered'; at: number }; executionEndedAt?: number }
+  | { kind: 'choice'; answeredAt?: number; decision: { question: string; options: { label: string; detail?: string }[];
       defaultOption?: string; answer?: string; replyRunId?: string } }
   | { kind: 'file'; name: string; runId?: string; published?: boolean; schedule?: ScheduleOrigin;
       review: { fileId: string; state: string; notice?: string; resolvedAt?: number }; text?: string }
@@ -15,7 +16,7 @@ export type RequestRecord =
       target: { label: string; version: string; amount?: { value: string; currency: string };
         recipient?: { id: string; label: string } };
       answer?: { text: string; at: number };
-    } };
+    } });
 
 export type TaskExecution = {
   activity: {
@@ -79,7 +80,7 @@ export function taskDescriptor(entry: WorkEntry, data: TaskData) {
     case 'request': case 'decision': {
       const card = data.item;
       if (data.kind === 'decision' && card.kind === 'file')
-        return { state: card.review.state, title: card.name, at: card.review.resolvedAt ?? at };
+        return { state: card.review.state, title: card.name, at };
       const heading = card.kind === 'choice' ? card.decision.question : card.kind === 'file' ? card.name
         : card.kind === 'question' ? card.question.question : card.request.notice || card.request.facts?.path || title;
       return { state, title: heading, at };

@@ -180,6 +180,13 @@
 .task-detail small, .task-detail-meta { color: var(--work-muted); font-size: 13px; }
 .task-detail-meta { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0 20px; }
 .task-detail-meta span { font-weight: 500; }
+.task-times {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 14px;
+  font-variant-numeric: tabular-nums;
+}
+.task-times dd { margin: 0; }
 .task-detail p[role=alert], .task-detail small[role=alert], .task-attention { color: var(--workspace-danger); }
 .task-detail p[role=alert], .task-detail p[role=status], .task-action-error { margin: 12px 0; }
 .task-text { white-space: pre-wrap; line-height: 1.7; margin-bottom: 12px; }

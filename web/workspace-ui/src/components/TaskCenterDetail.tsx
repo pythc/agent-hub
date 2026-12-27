@@ -78,6 +78,40 @@ function Schedule({ entry, data, disabled, submit }: ActionProps & {
   </>;
 }
 
+// Consecutive approvals can share a second. Keep the milliseconds visible,
+// with the full zone in the accessible label and tooltip even on narrow screens.
+const eventDate = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric', month: 'numeric', day: 'numeric',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hourCycle: 'h23',
+});
+
+function RequestTimes({ data, state }: {
+  data: Extract<TaskData, { kind: 'request' | 'decision' }>; state: string;
+}) {
+  const t = useUiText(), card = data.item;
+  const question = card.kind === 'choice' || card.kind === 'question' ||
+    (card.kind === 'approval' && card.request.method === 'item/tool/requestUserInput');
+  const created = card.createdAt;
+  const decided = card.kind === 'file' ? card.review.resolvedAt : card.kind === 'choice' ? card.answeredAt
+    : card.kind === 'question' ? card.question.answer?.at : card.decision?.at;
+  const outcome = card.kind === 'approval' ? card.decision?.state ?? state : state;
+  const time = (at?: number) => {
+    if (!at || !Number.isSafeInteger(at) || at < 0 || at > 8.64e15 || (created && at < created))
+      return t('时间未记录');
+    const full = workTime(at, false, true);
+    return <time dateTime={new Date(at).toISOString()} title={full} aria-label={full}>{eventDate.format(at)}</time>;
+  };
+  return <dl className="task-detail-meta task-times">
+    <dt>{t(question ? '提问时间' : '申请时间')}</dt><dd>{time(created)}</dd>
+    {data.kind === 'decision' && <>
+      <dt>{t(workLabel(outcome))}</dt><dd>{time(decided)}</dd>
+      {card.kind === 'approval' && card.executionEndedAt != null &&
+        <><dt>{t('执行结束')}</dt><dd>{time(card.executionEndedAt)}</dd></>}
+    </>}
+    {(data.kind === 'request' || outcome !== state) && <><dt>{t('当前状态')}</dt><dd>{t(workLabel(state))}</dd></>}
+  </dl>;
+}
+
 // Navigating back or closing a dialog cannot unsend an operation. A subsequent
 // visit waits for the original request and rereads the existing host record.
 const sending = new Map<string, Promise<unknown>>();
@@ -178,10 +212,13 @@ export function TaskCenterDetail({ entry, revision, source, onComplete, onRefres
       <span role="alert">{t(error)}</span><button type="button" onClick={refresh}>{t('刷新')}</button>
     </div> : !data ? <p role="status">{t('正在加载…')}</p> : <>
       <h3>{visibleProposal(title) || t(kindLabels[entry.kind])}</h3>
-      <div className="task-detail-meta">
-        {data.kind === 'run' && data.item.schedule && <span title={data.item.schedule.id}>{t('定时执行')}</span>}
-        <span>{t(workLabel(state))}</span>{!!at && <time>{workTime(at)}</time>}
-      </div>
+      {data.kind === 'request' || data.kind === 'decision' ? <RequestTimes data={data} state={state} /> :
+        <div className="task-detail-meta">
+          {data.kind === 'run' && data.item.schedule && <span title={data.item.schedule.id}>{t('定时执行')}</span>}
+          <span>{t(workLabel(state))}</span>
+          {/* Source-only entries may be sorted by the chat's last update. */}
+          {data.kind !== 'source' && !!at && <time>{workTime(at)}</time>}
+        </div>}
       {sendingError && <div className="task-action-error">
         <p role="alert">{t(sendingError)}</p><button type="button" onClick={refresh}>{t('刷新')}</button>
       </div>}

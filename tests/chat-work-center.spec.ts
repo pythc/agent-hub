@@ -106,13 +106,16 @@ it('reads unanswered choices and private file reviews beyond the transcript wind
   expect(h.chat.workDetail(c.id,owner,'request',messageId)).toMatchObject({kind:'choice',decision:{question:'Which layout?'}})
   expect(()=>h.chat.workDetail(direct.id,owner,'request',draft.messageId)).toThrow()
   expect(h.chat.workCenter(owner,{view:'all',conversation:direct.id}).items).toEqual([])
-  h.chat.answerDecision(c.id,owner,messageId,'List')
+  const reply = h.chat.answerDecision(c.id,owner,messageId,'List')
   h.chat.answerFileReview(c.id,owner,draft.messageId,'denied')
   expect(pending()).toEqual([])
   expect(()=>h.chat.workDetail(c.id,owner,'request',messageId)).toThrow()
   expect(h.chat.workCenter(owner,{view:'approvals',result:'answered'}).items).toMatchObject([{id:messageId}])
   expect(h.chat.workCenter(owner,{view:'approvals',result:'denied'}).items).toMatchObject([{id:draft.messageId}])
-  expect(h.chat.workDetail(c.id,owner,'decision',messageId)).toMatchObject({kind:'choice',decision:{answer:'List'}})
+  const userId='user:'+reply.runId
+  const answer=h.store.get<{createdAt:number}>('chat-message',userId)!
+  const choice=()=>h.chat.workDetail(c.id,owner,'decision',messageId)
+  expect(choice()).toMatchObject({kind:'choice',decision:{answer:'List'},answeredAt:answer.createdAt})
   expect(h.chat.workDetail(c.id,owner,'decision',draft.messageId)).toMatchObject({kind:'file',published:false})
   const revision=h.chat.deliverText(runId,{name:'draft.md',content:'Approved revision',requireApproval:true})
   if(!('messageId' in revision))throw Error('Expected another draft')
@@ -121,6 +124,59 @@ it('reads unanswered choices and private file reviews beyond the transcript wind
   expect(h.chat.workDetail(c.id,owner,'decision',revision.messageId))
     .toMatchObject({kind:'file',published:true,runId,review:{fileId:file.id,state:'approved'}})
   expect(()=>h.chat.workDetail(direct.id,owner,'decision',messageId)).toThrow()
+  for(const mismatch of [{quote:{messageId:'different'}},{conversationId:direct.id},{text:'Other'}]){
+    h.store.put('chat-message',userId,{...answer,...mismatch})
+    expect(choice()).toMatchObject({answeredAt:undefined})
+  }
+  h.store.put('chat-message',userId,answer)
+  h.store.put('history-plan','clearing',{id:'clearing',records:[['chat-message',userId]]})
+  expect(choice()).toMatchObject({answeredAt:undefined})
+})
+
+it('separates request, decision and proven command end times without changing the saved permission', async () => {
+  const {h,calls}=fixture(), c=h.chat.create(owner,undefined,'direct')
+  const actor={conversationId:c.id,workerId:'research',runId:'run'}
+  const read=(id:string)=>h.chat.workDetail(c.id,owner,'decision',id)
+  const createdAt=Date.UTC(2025,3,2,23,59,59), id='edit'
+  const original={id,createdAt,automatic:false,phase:'pending',actor,tool:'file_patch',args:{},facts:{}}
+  h.store.put('chat-permission',id,original)
+  h.permissions.decide(id,false,()=>{})
+  const denied=h.store.get<{decidedAt:number}>('chat-permission',id)!
+  expect(read(id)).toMatchObject({createdAt,decision:{state:'denied',at:denied.decidedAt}})
+  expect(h.store.get('chat-permission',id)).toEqual(denied)
+  expect(h.chat.workCenter(owner,{view:'approvals'}).items).toEqual([expect.objectContaining({id,at:createdAt})])
+  for(const decidedAt of [undefined,createdAt-1,8.65e15,'yesterday']){
+    h.store.put('chat-permission',id,{...denied,decidedAt})
+    expect(read(id)).toMatchObject({decision:undefined})
+  }
+
+  await h.approvals.request('ticket',{id:'form',method:'item/tool/requestUserInput',
+    params:{questions:[{id:'word',question:'Confirm?',isSecret:true}]}},actor)
+  const form=h.store.list<{id:string}>('approval')[0]!
+  h.approvals.answer(form.id,{word:{answers:['hidden-answer']}})
+  const saved=h.store.get<{decidedAt:number}>('approval',form.id)!
+  expect(read(form.id)).toMatchObject({decision:{state:'answered',at:saved.decidedAt}})
+  expect(JSON.stringify(read(form.id))).not.toContain('hidden-answer')
+
+  const jobId='job', decidedAt=createdAt+1500, endedAt=decidedAt+2500
+  const grant={...original,phase:'complete',approved:true,decidedAt,jobId,tool:'workspace_shell'}
+  const job={id:jobId,kind:'shell',state:'completed',ticketId:'direct:run',createdAt:decidedAt+1,
+    endedAt,result:{id:jobId,endedAt,output:'private-output'}}
+  h.store.put('chat-permission',id,{...grant,phase:'cancelled'})
+  expect(read(id)).toMatchObject({decision:{state:'approved',at:decidedAt},request:{state:'expired'}})
+  h.store.put('chat-permission',id,grant)
+  h.store.put('work',jobId,job)
+  expect(read(id)).toMatchObject({decision:{state:'approved',at:decidedAt},executionEndedAt:endedAt})
+  expect(JSON.stringify(read(id))).not.toContain('private-output')
+  for(const mismatch of [{ticketId:'other'},{state:'interrupted'},{result:{id:'different',endedAt}},{createdAt}]){
+    h.store.put('work',jobId,{...job,...mismatch})
+    expect(read(id)).toMatchObject({executionEndedAt:undefined})
+  }
+  h.store.put('work',jobId,job)
+  h.store.put('history-plan','clearing',{id:'clearing',records:[['work',jobId]]})
+  expect(read(id)).toMatchObject({executionEndedAt:undefined})
+  expect(h.store.get('chat-permission',id)).toEqual(grant)
+  expect(calls()).toBe(0)
 })
 
 it('combines approval history over tied timestamps without disclosing proposals or inferring a successful execution', () => {
