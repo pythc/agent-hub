@@ -53,7 +53,7 @@ export const stationEnglish = {
   "操作记录不匹配，请核对远端的实际结果。": "Mismatched operation. Check the result on the other device.",
   "暂时无法确认结果，请先核对远端记录。": "Result unknown. Check the other device first.",
   "消息未被远端接收，请检查会话状态。": "The other device did not accept the message. Check the chat status.",
-  "远端正在执行任务，请稍后刷新。": "The other device is busy. Refresh later.",
+  "远端忙碌或已暂停，请稍后刷新。": "The other device is busy or paused. Refresh later.",
   "当前版本不支持远程 Roppo，请更新后重试。": "This version does not support Remote Roppo. Update and try again.",
   "无法联系本机 Roppo，请检查连接。": "Cannot reach local Roppo. Check your connection.",
   "操作未完成，请刷新后核对。": "Could not complete the action. Refresh to check.",

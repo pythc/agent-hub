@@ -172,7 +172,7 @@ const errors: Record<string, string> = {
   peer_operation_conflict: '操作记录不匹配，请核对远端的实际结果。',
   peer_receipt_unknown: '暂时无法确认结果，请先核对远端记录。',
   peer_send_failed: '消息未被远端接收，请检查会话状态。',
-  peer_busy: '远端正在执行任务，请稍后刷新。',
+  peer_busy: '远端忙碌或已暂停，请稍后刷新。',
   peer_unsupported: '当前版本不支持远程 Roppo，请更新后重试。',
   peer_connection: '无法联系本机 Roppo，请检查连接。',
 };

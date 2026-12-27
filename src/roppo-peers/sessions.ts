@@ -115,7 +115,7 @@ function sendBlocker(
   if (!link.grant.scopes.send || conversation.executionMode !== 'direct') return 'peer_scope'
   if (approval !== 'ask') return 'peer_approval_required'
   if (pending) return 'peer_input_pending'
-  if (!finished(run)) return 'peer_busy'
+  if (host.schedulingPaused || !finished(run)) return 'peer_busy'
   // A queued local message or background turn can be older than the latest reply.
   const busy = host.store.db.prepare(
     "SELECT 1 FROM jobs j JOIN records r ON r.kind='chat-run' AND r.id=json_extract(j.payload,'$.triggerId') " +

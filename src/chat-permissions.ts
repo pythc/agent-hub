@@ -156,7 +156,10 @@ export class ChatPermissions {
     return consentFor(action, owner, peerId, revision, command, stableDigest([command, true]))
   }
   private recoverRemoteEffect(action: PermissionAction) {
-    if (action.remoteDispatch !== 'started' || typeof action.args.revision !== 'string') return
+    // Incomplete records stay unresolved. Only the ledger can settle a fenced
+    // deletion without the original arguments.
+    if (action.remoteDispatch !== 'started' || typeof action.args?.revision !== 'string' ||
+        typeof action.actor?.conversationId !== 'string') return
     const owner = this.store.get<{ owner: string }>('chat-conversation', action.actor.conversationId)?.owner
     if (!owner) return
     const saved = dispatchedReceipt(this.store, owner, action.args)
@@ -421,10 +424,22 @@ export class ChatPermissions {
       if (claim.readId) return { state: 'resolved' as const, result: readShell!(claim.readId) }
       return { state: 'approved' as const, id: claim.action!.id }
     }
+    const interrupted = (id: string) => {
+      const action = this.get(id)!
+      if (tool === 'roppo_remote') {
+        // A late transport failure cannot override a verified receipt. Only
+        // the durable reservation proves we never crossed the send boundary.
+        if (action.phase === 'complete' || action.phase === 'cancelled') return
+        if (action.remoteDispatch === 'reserved') return this.cancelUnsent(action)
+      }
+      this.save({ ...action, phase: 'uncertain' })
+      if (tool === 'roppo_remote') this.recoverRemoteEffect(action)
+    }
     return {
       claim: claimAction, pending: id => this.get(id)?.phase === 'pending', execute: perform,
       complete: (id, receipt) => {
         const action = this.get(id)!
+        if (tool === 'roppo_remote' && (action.phase === 'complete' || action.phase === 'cancelled')) return
         // Retain the outcome, not a second copy of images or full external documents.
         const shell = shellReceipt({...action, receipt})
         const short =
@@ -439,13 +454,8 @@ export class ChatPermissions {
         this.save({ ...action, phase: receipt.permission==='uncertain'?'uncertain':'complete', receipt: short, ...(shell?.id ? {jobId:shell.id} : {}) })
         if (tool === 'roppo_remote' && receipt.permission === 'uncertain') this.recoverRemoteEffect(action)
       },
-      notExecuted: id => this.cancelUnsent(this.get(id)!),
-      uncertain: id => {
-        const action = this.get(id)!
-        if (tool === 'roppo_remote' && action.remoteDispatch === 'reserved') return this.cancelUnsent(action)
-        this.save({ ...action, phase: 'uncertain' })
-        if (tool === 'roppo_remote') this.recoverRemoteEffect(action)
-      },
+      notExecuted: tool === 'roppo_remote' ? interrupted : id => this.cancelUnsent(this.get(id)!),
+      uncertain: interrupted,
     }
   }
   cancel(id: string) {

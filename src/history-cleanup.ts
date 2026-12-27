@@ -8,6 +8,7 @@ import {
 import {setImmediate as yieldToIO} from 'node:timers/promises'
 import {hasForeignHistoryOwner,type PersonalReset} from './personal-memory-reset.ts'
 import type {Store} from './store.ts'
+import type {PermissionAction} from './chat-permissions.ts'
 import {isHistoryId,needsHistoryScopeReview} from './history-fence.ts'
 import {stableDigest} from './sources.ts'
 import type {Model} from './model.ts'
@@ -288,6 +289,14 @@ export class HistoryCleanup {
  private filter(kind:string,id:string,value:unknown){
   if(!this.blocked(kind,id,value))return value
   if(kind===externalCandidateKind||kind.startsWith('memory-'))return {deleted:true}
+  if(kind==='chat-permission'){
+   const action=value as PermissionAction
+   // Erasure removes the args required to finish a handshake. Only a positive
+   // reservation proves dispatch has not started. Keep that bit for late callbacks.
+   if(action?.tool==='roppo_remote'&&action.remoteDispatch==='reserved'&&
+      ['executing','uncertain','cancelled'].includes(action.phase))
+    return {...redactBody(value),phase:'cancelled',remoteDispatch:'reserved'}
+  }
   if(kind==='thread'){
    const v=value as any,ref=v.ref??this.store.triggers.get(id)?.threads[0]??this.store.list<any>('trigger').flatMap(t=>t.threads??[]).find(r=>r.source+':'+r.id===id)
    if(!ref)throw Error('Deleted thread requires its original source identity for reconciliation')
