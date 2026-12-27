@@ -186,3 +186,47 @@ it('measures the model envelope, failed calls, retries and partial receipts inde
   vi.spyOn(h.memory.cleanup,'blocked').mockImplementation(kind => kind === 'model-usage')
   expect(row()).toMatchObject({tokens:{totalTokens:null,partial:true},retries:null})
 })
+
+it('shows interrupted approved shells as unconfirmed even when the originating request ended', () => {
+  const { h, calls } = fixture()
+  const { id:runId, conversationId } = send(h)
+  const row = () => h.chat.comparisons(owner, {}).rows[0]
+  h.store.jobState('direct:' + runId, 'done')
+  expect(row()!.state).toBe('complete')
+  const grant = { id:'grant', actor:{runId,conversationId}, createdAt:100, decidedAt:110, phase:'complete',
+    jobId:'shell', args:{}, facts:{}, tool:'workspace_shell', receipt:{success:true,contentItems:[]} }
+  h.store.put('chat-permission', 'grant', grant)
+  const job = {id:'shell', ticketId:'direct:'+runId, state:'interrupted', output:'private output'}
+  h.store.put('work', 'shell', job)
+  expect(row()).toMatchObject({state:'unknown', approvals:1, waitingMs:10})
+  expect(JSON.stringify(row())).not.toContain(job.output)
+  h.store.put('work', 'shell', {...job, ticketId:'other'})
+  expect(row()!.state).toBe('complete')
+  h.store.put('chat-permission', 'grant', {...grant, jobId:undefined, tool:'superagent_shell',
+    receipt:{success:false,contentItems:[{type:'inputText',text:JSON.stringify({state:'interrupted'})}]}})
+  expect(row()!.state).toBe('unknown')
+  expect(calls()).toBe(0)
+})
+
+it('reports mixed native batches once and keeps denied, cancelled, unknown and failed calls apart', () => {
+  const { h } = fixture()
+  const { id:runId, conversationId } = send(h)
+  h.store.jobState('direct:'+runId,'done')
+  const call = { runId, conversationId, kind:'tool', startedAt:100, endedAt:200 }
+  const items = ['completed','failed','skipped'].map(status => ({
+    target:'abcdeffedcba9876',status,queuedAt:100,startedAt:101,endedAt:200,
+  }))
+  h.store.put('chat-call','batch',{ ...call, id:'batch', state:'completed', name:'opencode/webfetch_batch',
+    webBatch:{callId:'private-reference',items} })
+  for (const permission of ['uncertain','denied','cancelled',undefined]) {
+    const id = permission ?? 'failed'
+    h.store.put('chat-call',id,{ ...call, id, state:'failed', name:'direct_read', permission })
+  }
+  const row = h.chat.comparisons(owner,{}).rows[0]!
+  expect(row).toMatchObject({state:'complete', toolCount:5, failedTools:1, unknownTools:1, mixedTools:1,
+    deniedTools:1, cancelledTools:1})
+  expect(row.tools).toContainEqual(expect.objectContaining({name:'opencode/webfetch_batch',count:1,mixed:1,failed:0}))
+  expect(row.tools).toContainEqual(expect.objectContaining({name:'direct_read',count:4,unknown:1,cancelled:1,denied:1,failed:1}))
+  expect(row.acceptance).toBeUndefined()
+  expect(JSON.stringify(row)).not.toMatch(/private-reference|abcdeffedcba9876/)
+})
