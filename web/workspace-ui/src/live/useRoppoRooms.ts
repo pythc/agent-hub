@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { chat, command, request, visibleEvents, WorkspaceRequestError } from './api';
 import type { Conversation, RoomPost, RoppoRoom, RoppoRoomView } from './contracts';
+import { RoomDrafts } from './room-drafts';
 
 const route = chat + '/roppos';
 const roomFromHash = () => location.hash.match(/^#roppo-room\/([0-9a-f-]{36})$/i)?.[1] ?? '';
@@ -23,7 +24,16 @@ export function useRoppoRooms(enabled: boolean, beginDirectorySync: () => (data:
   const selected = useRef(roomId);
   const mutationVersion = useRef(0);
   const expanded = useRef(false);
-  const pendingMessage = useRef<{ roomId: string; fingerprint: string; clientMessageId: string }>();
+  const [drafts] = useState(() => new RoomDrafts());
+  const retries = useRef(new Map<string, { fingerprint: string; clientMessageId: string }>());
+  // A form owns its answers. Reuse its key on a retry without retaining
+  // sensitive fields after the form changes or leaves the screen.
+  const formKeys = useRef(new WeakMap<string[], string>());
+  const clearDrafts = useCallback(() => {
+    retries.current.clear();
+    formKeys.current = new WeakMap();
+    drafts.retain(new Set());
+  }, [drafts]);
 
   const activate = useCallback((id: string) => {
     if (selected.current === id) return;
@@ -46,10 +56,11 @@ export function useRoppoRooms(enabled: boolean, beginDirectorySync: () => (data:
   const forgetRoom = useCallback((id: string) => {
     mutationVersion.current++;
     setRooms(previous => previous.filter(room => room.id !== id));
-    if (pendingMessage.current?.roomId === id) pendingMessage.current = undefined;
+    retries.current.delete(id);
+    drafts.forget(id);
     if (selected.current === id) close();
     else if (selected.current) refresh(v => v + 1);
-  }, [close]);
+  }, [close, drafts]);
 
   useEffect(() => {
     const follow = () => activate(roomFromHash());
@@ -58,7 +69,12 @@ export function useRoppoRooms(enabled: boolean, beginDirectorySync: () => (data:
   }, [activate]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      clearDrafts();
+      setView(undefined);
+      setRooms([]);
+      return;
+    }
     const controller = new AbortController();
     let directoryTask: number | undefined;
     let roomTask: number | undefined;
@@ -68,15 +84,27 @@ export function useRoppoRooms(enabled: boolean, beginDirectorySync: () => (data:
       if (reading) { pending = true; return; }
       reading = true;
       const version = mutationVersion.current;
+      // An older directory response cannot revoke rooms created mid-read.
+      const observed = new Set([selected.current, ...drafts.ids(), ...retries.current.keys()]);
       const sync = beginDirectorySync();
       try {
         const data = await request<Directory>(route, { signal: controller.signal });
         if (controller.signal.aborted) return;
         if (version !== mutationVersion.current) { pending = true; return; }
+        const valid = new Set(data.rooms.filter(room => room.kind === 'group').map(room => room.id));
+        for (const id of observed) if (!valid.has(id)) retries.current.delete(id);
+        drafts.retain(valid, observed);
+        if (selected.current && observed.has(selected.current) && !data.rooms.some(room => room.id === selected.current)) close();
         setRooms(data.rooms);
         sync(data);
       } catch (error) {
-        if (!controller.signal.aborted) report(error);
+        if (controller.signal.aborted) return;
+        if (error instanceof WorkspaceRequestError && [401, 403].includes(error.status)) {
+          clearDrafts();
+          setRooms([]);
+          close();
+        }
+        report(error);
       } finally {
         reading = false;
         if (pending && !controller.signal.aborted) { pending = false; scheduleDirectory(); }
@@ -117,7 +145,7 @@ export function useRoppoRooms(enabled: boolean, beginDirectorySync: () => (data:
       window.clearTimeout(directoryTask);
       window.clearTimeout(roomTask);
     };
-  }, [enabled, report, beginDirectorySync, forgetRoom]);
+  }, [enabled, report, beginDirectorySync, forgetRoom, drafts, clearDrafts, close]);
 
   useEffect(() => {
     if (!enabled || !roomId) return;
@@ -131,7 +159,7 @@ export function useRoppoRooms(enabled: boolean, beginDirectorySync: () => (data:
     }).catch(error => {
       if (controller.signal.aborted || version !== mutationVersion.current) return;
       // A background tab may have missed the deletion event while the stream was closed.
-      if (error instanceof WorkspaceRequestError && error.code === 'roppo_room_missing') {
+      if (error instanceof WorkspaceRequestError && [401, 403, 404].includes(error.status)) {
         forgetRoom(roomId);
         return;
       }
@@ -147,23 +175,44 @@ export function useRoppoRooms(enabled: boolean, beginDirectorySync: () => (data:
     try {
       const next = await request<RoppoRoomView>(route + '/' + roomId + '?before=' + before);
       if (selected.current !== roomId) return;
+      if (next.room.id !== roomId) return;
       expanded.current = true;
       setView(previous => previous?.room.id === roomId
         ? { ...previous, before: next.before, messages: mergeMessages(next, previous) } : next);
     } catch (error) {
-      report(error);
+      if (error instanceof WorkspaceRequestError && [401, 403, 404].includes(error.status)) forgetRoom(roomId);
+      else report(error);
     } finally {
       if (selected.current === roomId) setLoadingEarlier(false);
     }
   };
 
   const send = async (input: RoomPost) => {
-    const fingerprint = JSON.stringify(input);
-    if (pendingMessage.current?.roomId !== roomId || pendingMessage.current.fingerprint !== fingerprint)
-      pendingMessage.current = { roomId, fingerprint, clientMessageId: crypto.randomUUID() };
-    const sent = pendingMessage.current;
-    await command(route + '/' + roomId, { ...input, clientMessageId: sent.clientMessageId });
-    if (pendingMessage.current === sent) pendingMessage.current = undefined;
+    if (!enabled || selected.current !== roomId || view?.room.id !== roomId || view.room.kind !== 'group')
+      throw new Error('群聊已切换，请重新确认消息。');
+    // Preserve the original clientMessageId on an uncertain retry, even if
+    // the user sent a different draft in another room in the meantime.
+    let clientMessageId: string;
+    if (input.answers) {
+      clientMessageId = formKeys.current.get(input.answers) ?? crypto.randomUUID();
+      formKeys.current.set(input.answers, clientMessageId);
+    } else {
+      const fingerprint = JSON.stringify(input);
+      const previous = retries.current.get(roomId);
+      clientMessageId = previous?.fingerprint === fingerprint ? previous.clientMessageId : crypto.randomUUID();
+      retries.current.set(roomId, { fingerprint, clientMessageId });
+    }
+    try {
+      await command(route + '/' + roomId, { ...input, clientMessageId });
+      if (retries.current.get(roomId)?.clientMessageId === clientMessageId) retries.current.delete(roomId);
+    } catch (error) {
+      if (error instanceof WorkspaceRequestError && error.code === 'roppo_room_missing') forgetRoom(roomId);
+      else if (selected.current === roomId) {
+        if (error instanceof WorkspaceRequestError && error.code === 'roppo_message_missing') expanded.current = false;
+        refresh(v => v + 1);
+      }
+      throw error;
+    }
     refresh(v => v + 1);
   };
 
@@ -171,7 +220,7 @@ export function useRoppoRooms(enabled: boolean, beginDirectorySync: () => (data:
     const room = await command<RoppoRoom>(route + '/' + id, { name }, 'PATCH');
     mutationVersion.current++;
     setRooms(previous => previous.map(item => item.id === room.id ? { ...item, title: room.title } : item));
-    setView(previous => previous?.room.id === room.id ? { ...previous, room } : previous);
+    setView(previous => previous?.room.id === room.id ? { ...previous, room: { ...previous.room, title: room.title } } : previous);
     refresh(v => v + 1);
   };
 
@@ -183,6 +232,6 @@ export function useRoppoRooms(enabled: boolean, beginDirectorySync: () => (data:
   const latest = view?.room.id === roomId ? view : undefined;
   return {
     rooms, roomId: enabled ? roomId : '', open, close, send, rename, remove, loadEarlier, loadingEarlier, error,
-    current: latest,
+    current: enabled ? latest : undefined, drafts, clearDrafts,
   };
 }

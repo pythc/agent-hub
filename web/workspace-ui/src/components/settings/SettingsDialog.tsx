@@ -39,6 +39,7 @@ type SettingsTab = (typeof groups)[number]['id'];
 
 interface SettingsProps extends GeneralPreferences {
   initialTab?: SettingsTab;
+  workflowDestination?: string;
   onOpenWorkflow: (id?: string) => void;
   onBuildWorkflow: (prompt: string) => Promise<void>;
   onOpenContext?: () => void;
@@ -60,7 +61,7 @@ export function SettingsDialog({ open, ...props }: SettingsProps & { open: boole
   );
 }
 
-function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileChange, onClearDrafts, onOpenContext, onOpenStation, onOpenWorkflow, onBuildWorkflow, ...preferences }: SettingsProps & {
+function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileChange, onClearDrafts, onOpenContext, onOpenStation, workflowDestination, onOpenWorkflow, onBuildWorkflow, ...preferences }: SettingsProps & {
   open: boolean; onExitComplete: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -176,6 +177,10 @@ function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileCh
               {current && <motion.div key={current.id} className="settings-content"
                 initial={noMotion ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: noMotion ? 0 : 0.16, ease: 'easeOut' }}>
+                {current.id === 'workflows' && workflowDestination && <p className="settings-loading">
+                  {language === 'en' ? `The canvas opens in ${workflowDestination}. Your group draft will be kept.`
+                    : `画布将在「${workflowDestination}」的工作台打开，群聊草稿会保留。`}
+                </p>}
                 {panels[current.id]}
               </motion.div>}
             </div>

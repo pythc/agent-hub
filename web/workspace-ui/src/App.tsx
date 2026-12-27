@@ -151,6 +151,7 @@ export const App: React.FC = () => {
   useWorkspaceReminders(workspace.current);
   const clearWorkspaceDraft = () => {
     clearChatDrafts();
+    rooms.clearDrafts();
     workspace.clearComposer();
     for (const sessions of stationDrafts.current.values()) {
       for (const [id, draft] of sessions) sessions.set(id, { ...draft, text: '' });
@@ -175,7 +176,11 @@ export const App: React.FC = () => {
   const separateRoom = !!rooms.roomId && !privateRoom;
   useEffect(() => { setOpenModal(value => value === 'schedules' ? null : value); }, [rooms.roomId, workspace.selected]);
   const selected = workspace.selected;
-  useEffect(() => { setDrawer(null); }, [selected, separateRoom]);
+  const openingRoomWorkflow = useRef(false);
+  useEffect(() => {
+    if (!openingRoomWorkflow.current) setDrawer(null);
+    openingRoomWorkflow.current = false;
+  }, [selected, separateRoom]);
   const privateOrigin = useRef<{ trigger: HTMLButtonElement; scroll: HTMLElement | null; top: number }>();
   const pendingReference = useRef<{ conversation?: string }>();
   useEffect(() => {
@@ -243,7 +248,7 @@ export const App: React.FC = () => {
     origin.trigger.focus({ preventScroll: true });
   };
   const roomStage = rooms.roomId && <RoppoRoomStage key={rooms.roomId} summary={activeRoom}
-    view={rooms.current} bots={bots} error={rooms.error} loadingEarlier={rooms.loadingEarlier}
+    view={rooms.current} drafts={rooms.drafts} bots={bots} error={rooms.error} loadingEarlier={rooms.loadingEarlier}
     privateChat={privateRoom && { conversationId: activeBot.id, onClose: closePrivateChat }}
     sendShortcut={sendShortcut} onEarlier={rooms.loadEarlier} onSend={rooms.send}
     onRename={name => rooms.rename(rooms.roomId, name)} onError={report} />;
@@ -274,6 +279,12 @@ export const App: React.FC = () => {
     if (point && parent?.conversation === id && parent.point === point) setCheckpointTarget(parent);
   };
   const openWorkflow = (id?: string) => {
+    // The canvas lives in the conversation inspector, absent in group rooms.
+    if (separateRoom) {
+      openingRoomWorkflow.current = true;
+      rooms.close(selected ?? undefined);
+      setRightMaximized(false);
+    }
     setCanvas({ id: id ?? 'workflow-' + crypto.randomUUID(), fresh: !id, conversation: selected, openKey: crypto.randomUUID() });
     openInspectorTab('workflow');
   };
@@ -551,6 +562,7 @@ export const App: React.FC = () => {
             } : undefined} open={settingsState === 'open'} onClose={() => setSettingsState('closed')}
               sendShortcut={sendShortcut} onChangeSendShortcut={changeSendShortcut}
               autoExpandDiff={autoExpandDiff} onChangeAutoExpandDiff={changeAutoExpandDiff}
+              workflowDestination={separateRoom ? activeBot.name : undefined}
               onProfileChange={setUpdatedProfileName} onClearDrafts={clearWorkspaceDraft} />
           </Suspense>
         )}

@@ -1,17 +1,19 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { SendShortcut } from '../../../shared/send-shortcut';
 import type { BotProfile, ChatMessageItem } from '../data/bots';
 import type { RoomPost, RoppoRoom, RoppoRoomView } from '../live/contracts';
 import { roppoVariantFor } from '../data/mascot-variant';
 import { Reply } from 'lucide-react';
 import './roppo-groups.css';
-import { RoomComposer, type RoomQuote } from './RoomComposer';
+import { RoomComposer } from './RoomComposer';
+import type { RoomDrafts } from '../live/room-drafts';
 import { RoomQuestion } from './RoomQuestion';
 import { ConversationStage } from './ConversationStage';
 import { RoppoRoomTitle } from './RoppoRoomTitle';
 import { ClosePrivateChat, PrivateChatTime, PrivateChatTitle } from './RoppoPrivateChat';
 
 interface Props {
+  drafts: RoomDrafts;
   summary?: RoppoRoom;
   view?: RoppoRoomView;
   bots: BotProfile[];
@@ -28,13 +30,12 @@ interface Props {
 const activeDeliveries = new Set(['pending', 'running', 'background']);
 
 export function RoppoRoomStage({
-  summary, view, bots, error, loadingEarlier, sendShortcut, privateChat, onEarlier, onSend, onRename, onError,
+  drafts, summary, view, bots, error, loadingEarlier, sendShortcut, privateChat, onEarlier, onSend, onRename, onError,
 }: Props) {
   const room = view?.room ?? summary;
   const title = room?.title ?? 'Roppo 会话';
   const isGroup = room?.kind === 'group';
   const firstMessageAt = view?.messages[0]?.createdAt;
-  const [quote, setQuote] = useState<RoomQuote>();
   const byId = useMemo(() => new Map(view?.messages.map(m => [m.id, m])), [view?.messages]);
   const messages = useMemo<ChatMessageItem[]>(() => {
     if (!view) return [];
@@ -62,8 +63,8 @@ export function RoppoRoomStage({
     });
   }, [view?.messages, view?.room.members, bots, byId]);
 
-  const composer = isGroup && view && <RoomComposer view={view} sendShortcut={sendShortcut} quote={quote}
-    clearQuote={() => setQuote(undefined)} onSend={onSend} onError={onError} />;
+  const composer = isGroup && view && <RoomComposer view={view} sendShortcut={sendShortcut} drafts={drafts}
+    onSend={onSend} onError={onError} />;
 
   return (
     <ConversationStage
@@ -81,7 +82,7 @@ export function RoppoRoomStage({
         return message.card
           ? <RoomQuestion key={id} id={id} name={message.sender.name} card={message.card} onSend={onSend} onError={onError} />
           : <button type="button" className="room-reply" aria-label={'回复 ' + message.sender.name}
-            onClick={() => setQuote(message)}><Reply size={13} />回复</button>;
+            onClick={() => drafts.reply(room, message)}><Reply size={13} />回复</button>;
       } : undefined}
       messages={messages}
       leading={privateChat && firstMessageAt !== undefined ? <PrivateChatTime at={firstMessageAt} /> : undefined}

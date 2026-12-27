@@ -68,6 +68,7 @@ export interface Bootstrap {
 export interface RoppoRoom {
   id: string;
   kind: 'group' | 'private';
+  memberRevision?: string;
   title: string;
   members: Array<{ id: string; name: string; title?: string; appearance?: ChatPreferences['appearance']; unavailable: boolean }>;
   updatedAt: number;
@@ -77,6 +78,7 @@ export interface RoppoRoom {
 
 export interface RoomPost {
   text: string;
+  memberRevision?: string;
   mentions?: string[];
   everyone?: boolean;
   privateReply?: true;
