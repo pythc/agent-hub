@@ -4,7 +4,7 @@ import { stableDigest } from './sources.ts'
 import { terminalFacts, terminalInput } from './terminal-contract.ts'
 import type { ToolConnection } from './connector-config.ts'
 import type { PeerReceipt, PeerWrite } from './roppo-peers/contract.ts'
-import { closeUnsentReservations, dispatchedReceipt } from './roppo-peers/journal.ts'
+import { recoverPeerLedger, dispatchedReceipt } from './roppo-peers/journal.ts'
 import type { Store } from './store.ts'
 import type { ToolContent } from './model.ts'
 import type { ApprovalOrigin } from './approvals.ts'
@@ -129,7 +129,7 @@ export function chatShellCallKey(actor: PermissionActor, callId: string) {
 /** A decision authorizes one immutable operation at a particular task origin. No effect runs on the HTTP response path. */
 export class ChatPermissions {
   constructor(private store: Store, private currentToolId?: () => string | undefined) {
-    closeUnsentReservations(store)
+    recoverPeerLedger(store)
     for (const action of store.list<PermissionAction>(kind)) {
       if (action.phase !== 'executing' && action.phase !== 'uncertain') continue
       if (action.tool === 'roppo_remote' && action.remoteDispatch === 'reserved') {

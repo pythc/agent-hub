@@ -37,9 +37,23 @@ export function saveReceipt(store: Store, row: Row) {
   return receipt
 }
 
+// A host can be upgraded with receipts written before the offline-restore
+// guard existed. Do not rewrite the operations or guess their missing results.
+// Only a known unstarted reservation or explicit refusal can be skipped.
+function protectExistingLedger(store: Store) {
+  if (store.get('tool-receipt', peerCheckpointId)) return
+  const rows = store.db.prepare(`SELECT id,body FROM records WHERE kind=?
+    AND json_type(body,'$.dispatched') IS NOT 'false'
+    AND json_extract(body,'$.receipt.state') IS NOT 'rejected' ORDER BY id`).iterate(kind)
+  let fingerprint: string | undefined
+  for (const {id, body} of rows) fingerprint = stableDigest([fingerprint, id, body])
+  if (fingerprint) checkpointPeerLedger(store, fingerprint)
+}
+
 // A crashed controller cannot finish a handshake in the next process. The dispatch
 // marker is committed before the payload leaves. Never assume this of older rows.
-export function closeUnsentReservations(store: Store) {
+export function recoverPeerLedger(store: Store) {
+  protectExistingLedger(store)
   const pending = store.db.prepare(`SELECT body FROM records WHERE kind=? AND json_extract(body,'$.direction')='sent'
     AND json_type(body,'$.dispatched')='false' AND json_extract(body,'$.receipt.state')='unknown'`).all(kind)
   if (!pending.length) return

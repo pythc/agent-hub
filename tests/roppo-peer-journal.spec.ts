@@ -145,3 +145,32 @@ it('advances the schema-30 rollback guard only together with possible effects, o
   expect(head()?.fingerprint).not.toBe(accepted?.fingerprint)
   expect(f.store.list('tool-receipt')).toHaveLength(1)
 })
+
+it.each([true, false])('protects existing operation history when upgrading a pre-checkpoint journal (dispatch field = %s)', hasDispatch => {
+  const f = claim()
+  const pending = f.reserve()
+  f.begin()
+  f.receipts.acknowledge(f.owner, pending, { ...pending, state:'accepted', runId:'remote', issue:undefined })
+  const saved = f.store.get<Row>(kind, f.receiptKey)!
+  const old = hasDispatch ? saved : { ...saved, dispatched:undefined, revision:undefined }
+  f.store.put(kind, f.receiptKey, old)
+  f.store.db.prepare("DELETE FROM records WHERE kind='tool-receipt' AND id=?").run(peerCheckpointId)
+  const checkpoint = (s: Store) => s.get<ProductConnectorReceipt>('tool-receipt',peerCheckpointId)
+  const first = f.reopen()
+  expect(first.row).toEqual(old)
+  expect(checkpoint(first.store)?.state).toBe('complete')
+  const stamp = checkpoint(first.store)
+  expect(JSON.stringify(stamp)).not.toContain(f.id)
+  expect(connectorReceiptViews(first.store)).toEqual([])
+  const second = f.reopen()
+  expect(second.row).toEqual(old)
+  expect(checkpoint(second.store)).toEqual(stamp)
+})
+
+it('leaves a host without possible dispatched effects free of a peer checkpoint', () => {
+  const f = claim()
+  f.reserve()
+  const state = f.reopen()
+  expect(state.row?.receipt.issue).toBe('peer_not_sent')
+  expect(state.store.get('tool-receipt',peerCheckpointId)).toBeUndefined()
+})
