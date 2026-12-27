@@ -32,6 +32,7 @@ export type WorkQuery = z.infer<typeof workQuery>
 
 type WorkRead = {
   activities(c: ChatConversation): TaskActivity[]
+  answered(c: ChatConversation, questionId: string): boolean
   requests(c: ChatConversation, business: boolean): WorkEntry[]
   schedules(c: ChatConversation): ChatSchedule[]
 }
@@ -158,7 +159,7 @@ function runRows(host: Runtime, ids: string[], pending: Set<string>, add: (row: 
   }
 }
 
-function approvalRows(host: Runtime, conversations: ChatConversation[], input: WorkQuery, cursor?: z.infer<typeof marker>) {
+function approvalRows(host: Runtime, conversations: ChatConversation[], input: WorkQuery, read: WorkRead, cursor?: z.infer<typeof marker>) {
   const items: WorkEntry[] = []
   const byId = new Map(conversations.map(c => [c.id, c]))
   const ids = [...byId.keys()]
@@ -170,8 +171,7 @@ function approvalRows(host: Runtime, conversations: ChatConversation[], input: W
     for (const record of page.items) {
       const c = byId.get(record.conversationId)
       if (!c || (cleaning && cleanup.blocked(record.kind, record.id, host.store.get(record.kind, record.id)))) continue
-      if (record.kind === 'business-decision' &&
-          !host.chat.businessDecisions(c.id, c.owner, { questionId: record.id })[0]?.answer) continue
+      if (record.kind === 'business-decision' && !read.answered(c, record.id)) continue
       const message = record.kind === 'chat-message' ? host.store.get<ChatMessage>('chat-message', record.id) : undefined
       const source = message?.fileReview && host.chat.scheduleOccurrence(c.id, message.runId)
       const title = record.label || record.tool
@@ -194,7 +194,7 @@ export function workCenterPage(host: Runtime, conversations: ChatConversation[],
   const titles = new Map(conversations.map(c => [c.id, sidebarPreviewText([...new Set([c.roppoProfile?.name, c.title].filter(Boolean))].join(' · '))]))
   const scope = input.conversation ? conversations.filter(c => c.id === input.conversation) : conversations
   if (input.conversation && !scope.length) throw new ChatError('conversation_missing','Conversation not found.',404)
-  const listing = input.view === 'approvals' ? approvalRows(host, scope, input, cursor) : { items: [] as WorkEntry[], more: false }
+  const listing = input.view === 'approvals' ? approvalRows(host, scope, input, read, cursor) : { items: [] as WorkEntry[], more: false }
   if (input.view !== 'approvals') {
     const search = input.q?.toLowerCase()
     const add = (row: WorkEntry) => {

@@ -356,6 +356,73 @@ it('uses the original schedule scope, read-only status and optimistic revision o
   expect(calls()).toBe(0)
 })
 
+it('reads assignment routing once per work page, keeping owner, routing and history decisions current', () => {
+  const {h,calls}=fixture()
+  const create=(as=owner)=>{
+    const id=h.chat.create(as).id
+    return h.store.get<ChatConversation>('chat-conversation',id)!
+  }
+  const a=create(), b=create(), other=create('other')
+  create()
+  const assign=(c:ChatConversation,title:string)=>{
+    const ticketId=randomUUID(), callId=randomUUID()
+    const {runId:triggerId}=h.chat.send(c.id,c.owner,{clientMessageId:randomUUID(),text:title})
+    const route={discussion:c.discussion,parentTrigger:triggerId}
+    h.store.put('ticket',ticketId,{id:ticketId,title,origin:{triggerId},assignments:[],ended:{by:'router'},
+      createdAt:new Date(1).toISOString(),updatedAt:new Date(2).toISOString()})
+    h.store.put('worker-assignment',ticketId,{...route,ticketId,workerId:'research',source:c.sourceId,actor:c.actor,mode:'host'})
+    h.store.put('chat-call',callId,{id:callId,ticketId,runId:triggerId,conversationId:c.id,triggerId,
+      kind:'tool',name:'direct_read',state:'completed',startedAt:1,endedAt:2})
+    return {ticketId,task:'ticket:'+ticketId,callId,route}
+  }
+  const one=assign(a,'First'), two=assign(b,'Second'), foreign=assign(other,'Other owner')
+  const authority=vi.spyOn(h,'taskAuthority')
+  const listing=(as=owner,conversation?:string)=>{
+    authority.mockClear()
+    const page=h.chat.workCenter(as,{view:'all',conversation})
+    expect(authority.mock.calls.length).toBeLessThanOrEqual(3)
+    const rows=page.items.filter(row=>row.kind==='task')
+    const index=new Map(rows.map(row=>[row.id,row.conversationId]))
+    expect(index.size).toBe(rows.length)
+    return index
+  }
+  const read=()=>h.chat.inspectCalls(a.id,owner,{task:one.task}) as CallPage
+  try {
+    h.chat.workCenter(owner,{view:'scheduled'})
+    h.chat.workCenter(owner,{view:'approvals'})
+    expect(authority).not.toHaveBeenCalled()
+    expect(listing()).toEqual(new Map([[one.task,a.id],[two.task,b.id]]))
+    expect(listing(owner,b.id)).toEqual(new Map([[two.task,b.id]]))
+    expect(listing('other')).toEqual(new Map([[foreign.task,other.id]]))
+    expect(()=>listing(owner,other.id)).toThrow('Conversation not found')
+    authority.mockClear()
+    expect(read().calls.map(row=>row.id)).toEqual([one.callId])
+    expect(authority.mock.calls.length).toBeLessThanOrEqual(3)
+    // A continuation changes the responsible chat until explicit routing supersedes it.
+    h.store.put('task-continuation',one.ticketId,{discussion:b.discussion,triggerId:two.route.parentTrigger})
+    expect(listing()).toEqual(new Map([[one.task,b.id],[two.task,b.id]]))
+    expect(listing(owner,a.id).size).toBe(0)
+    expect(()=>read()).toThrow('no longer available')
+    h.store.put('task-routing',one.ticketId,one.route)
+    expect(listing(owner,a.id)).toEqual(new Map([[one.task,a.id]]))
+    expect(read().calls.map(row=>row.id)).toEqual([one.callId])
+    h.store.put('history-plan','clearing',{id:'clearing',records:[['ticket',one.ticketId]]})
+    expect(listing()).toEqual(new Map([[two.task,b.id]]))
+    expect(()=>read()).toThrow('no longer available')
+    // A new plan takes over the existing ticket in both scopes without a second row.
+    const parent=randomUUID()
+    h.store.put('chat-call',parent,{id:parent,kind:'router',name:'router',runId:two.route.parentTrigger,
+      conversationId:b.id,state:'running',startedAt:Date.now()})
+    expect(h.chat.publishPlan(parent,{title:'Review',steps:[{id:'check',title:'Check',state:'running'}]})).toBe(true)
+    const [plan]=listing().keys()
+    expect(plan).toMatch(/^plan:/)
+    expect(listing()).toEqual(new Map([[plan,b.id]]))
+    expect(listing(owner,b.id)).toEqual(listing())
+    expect((h.chat.inspectCalls(b.id,owner,{task:plan!}) as CallPage).calls.map(call=>call.id)).toEqual([two.callId])
+    expect(calls()).toBe(0)
+  } finally { authority.mockRestore() }
+})
+
 it('links an explicit public task plan to its originating run and removes it when history is cleared', () => {
   const { h } = fixture(), c = h.chat.create(owner), other = h.chat.create(owner)
   const {runId} = h.chat.send(c.id,owner,{clientMessageId:randomUUID(),text:'Draft the plan'})

@@ -195,6 +195,7 @@ type ResolveChatSkill = (skillId:string,project:string|undefined)=>SelectedChatS
 interface ReactionChange {messageId:string;before:string[];after:string[]}
 interface PendingReactions {timeZone?:string;id:string;conversationId:string;changes:ReactionChange[];createdAt:number;dueAt:number}
 interface Delegation {ticketId:string; workerId:string; discussion:string; parentTrigger?:string}
+type DecisionQuery={runIds?:Set<string>; questionId?:string; workerId?:string; currentOnly?:boolean}
 type ChatCall=ExecutionCall&{conversationId:string;runId:string;compaction?:ContextCompaction;usageRevision?:number;checkpointAt?:number;timelineAt?:number;foregroundEndedAt?:number}
 type PublicChatCall=ChatCall&{shellCommand?:string;analysisImages?:NonNullable<ReturnType<ChatToolImages['describe']>>[]}
 export type ChatDetailMode='detailed'|'simple'
@@ -339,7 +340,7 @@ export class ChatSessions {
     const c=this.host.store.get<Conversation>('chat-conversation',run.conversationId)!
     const goals=this.conversationGoals(c)
     if(goals.some(g=>g.state==='needs_input'||g.state==='held'||g.state==='paused'))return
-    const unresolved=this.tasks(c,undefined,undefined,goals).filter(t=>t.state!=='completed'&&t.state!=='cancelled')
+    const unresolved=this.tasks(c,undefined,{goals}).filter(t=>t.state!=='completed'&&t.state!=='cancelled')
     const task=unresolved[0]
     if(unresolved.length!==1||task?.state!=='running'||!this.host.executionActive(task.id)||
        !['starting','running'].includes(this.host.store.get<Run>('run',task.id)?.phase??''))return
@@ -2784,10 +2785,13 @@ export class ChatSessions {
       return {runId:run.id,duplicate:false}
     })
   }
-  businessDecisions(id:string, owner:string, query?:{runIds?:Set<string>; questionId?:string; workerId?:string; currentOnly?:boolean}) {
+  businessDecisions(id:string, owner:string, query?:DecisionQuery) {
+    return this.readDecisions(id,owner,query)
+  }
+  private readDecisions(id:string,owner:string,query?:DecisionQuery,assignments?:readonly Delegation[]) {
     const conversation = this.get(id, owner)
     const actor = {source:conversation.sourceId, id:conversation.actor}
-    const tasks = new Map(this.tasks(conversation).map(task => [task.id,task]))
+    const tasks = new Map(this.tasks(conversation,undefined,{assignments}).map(task => [task.id,task]))
     const store = this.host.store
     type RecordRef = Pick<BusinessDecisionView,'id'|'ticketId'> & {originTriggerId?:string}
     const lookup=(id:string)=>store.get<RecordRef>('business-decision',id)
@@ -2937,7 +2941,13 @@ export class ChatSessions {
     }
     return {ok:true}
   }
-  private tasks(c:Conversation,run?:ChatRun,routerPlanIds?:ReadonlySet<string>,goals=this.conversationGoals(c)):ChatTask[]{
+  private taskAssignments():readonly Delegation[]{
+    return this.host.store.list<Delegation>('worker-assignment').map(d=>({...d,...this.host.taskAuthority(d.ticketId)!}))
+  }
+  private tasks(c:Conversation,run?:ChatRun,options:{
+    routerPlanIds?:ReadonlySet<string>;goals?:RouterGoal[];assignments?:readonly Delegation[]
+  }={}):ChatTask[]{
+    const {routerPlanIds,goals=this.conversationGoals(c),assignments=this.taskAssignments()}=options
     const nodes=new Map(goals.flatMap(g=>{
       const goalHeld=g.state==='held'||g.state==='paused'
       return (g.nodes??[]).map(n=>[n.ticketId,{
@@ -2947,7 +2957,7 @@ export class ChatSessions {
         providerWait:(g.state==='active'||g.state==='waiting')&&n.state==='running'?n.providerWait:undefined,
       }] as const)
     }))
-    return this.host.store.list<Delegation>('worker-assignment').map(d=>({...d,...this.host.taskAuthority(d.ticketId)!})).filter(d=>{
+    return assignments.filter(d=>{
       if(run&&d.parentTrigger!==run.triggerId&&d.ticketId!==run.decisionTicketId)return false
       if(d.discussion===c.discussion)return true
       if(!d.parentTrigger)return false
@@ -2985,14 +2995,16 @@ export class ChatSessions {
       return {id:d.ticketId,failed:report?.state==='failed'||undefined,parentPlanId,workerId:d.workerId,title:displayTitle,reviewing,expiredReview:review?.expiredReview,updatedAt:t?.updatedAt?Date.parse(t.updatedAt):0,state,question,summary}
     })
   }
-  private conversationTasks(c:Conversation){
+  private conversationTasks(c:Conversation,assignments?:readonly Delegation[]){
     const conversationPlans=this.rows<ChatPlan>('chat-plan','conversationId',c.id)
     const routerPlanIds=new Set(conversationPlans.filter(plan=>!plan.ticketId&&!plan.workerId).map(plan=>plan.id))
     const goals=this.conversationGoals(c)
-    return {conversationPlans,goals,tasks:this.tasks(c,undefined,routerPlanIds,goals)}
+    return {conversationPlans,goals,tasks:this.tasks(c,undefined,{routerPlanIds,goals,assignments})}
   }
-  private visibleWorkActivities(c:Conversation,run?:Pick<ChatRun,'id'>,onlyTickets?:Set<string>){
-    const {conversationPlans,goals,tasks}=this.conversationTasks(c)
+  private visibleWorkActivities(c:Conversation,{run,onlyTickets,assignments}:{
+    run?:Pick<ChatRun,'id'>;onlyTickets?:Set<string>;assignments?:readonly Delegation[]
+  }){
+    const {conversationPlans,goals,tasks}=this.conversationTasks(c,assignments)
     const visible=(kind:string,id:string,value:unknown)=>!this.host.memory.cleanup.blocked(kind,id,value)
     const publicPlans=conversationPlans.filter(p=>visible('chat-plan',p.id,p))
     const plans=goals.filter(g=>visible('router-goal',g.id,g)).map(g=>this.goalPlan(this.host.goals.visibleGoal(g)))
@@ -3005,7 +3017,7 @@ export class ChatSessions {
     ])
     return activities.filter(item=>attached.has(item.id)||item.tickets.some(ticket=>onlyTickets?.has(ticket.id)))
   }
-  private workPending(c:Conversation,business=true){
+  private workPending(c:Conversation,questions?:()=>ReturnType<ChatSessions['businessDecisions']>){
     const {store,memory}=this.host
     const closed=new Set<string>()
     const allowed=new Set<string>()
@@ -3020,7 +3032,7 @@ export class ChatSessions {
       else allowed.add(id)
     }
     const {native,managed}=pendingChatApprovals(store,c.id)
-    const cards=this.pendingCards(c,closed,native.filter(a=>visible('approval',a.id)),managed.filter(a=>visible('chat-permission',a.id)),business)
+    const cards=this.pendingCards(c,closed,native.filter(a=>visible('approval',a.id)),managed.filter(a=>visible('chat-permission',a.id)),questions)
       .filter(item=>{
         if(item.kind==='approval')return allowed.has(item.request.runId)
         if(item.kind==='question')return allowed.has(item.question.runId)&&visible('business-decision',item.id)
@@ -3034,11 +3046,17 @@ export class ChatSessions {
     return comparisonPage(this.host,this.listedConversations(owner),input)
   }
   workCenter(owner:string,input:WorkQuery,localDesktop=false){
+    // Resolve routing at most once in this synchronous read. Keep conversation
+    // membership, decision authorization and history checks local to each view.
+    let routed:readonly Delegation[]|undefined
+    const readAssignments=()=>routed??=this.taskAssignments()
     return workCenterPage(this.host,this.listedConversations(owner),input,{
-      activities:c=>this.visibleWorkActivities(c),
+      activities:c=>this.visibleWorkActivities(c,{assignments:readAssignments()}),
+      answered:(c,questionId)=>!!this.readDecisions(c.id,c.owner,{questionId},readAssignments())[0]?.answer,
       schedules:c=>this.publicSchedules(c),
       requests:(c,business)=>{
-        const {cards,allowed}=this.workPending(c,business)
+        const {cards,allowed}=this.workPending(c,()=>business
+          ?this.readDecisions(c.id,c.owner,{currentOnly:true},readAssignments()):[])
         const plan=this.planning(c.id),runId=plan?.turns.at(-1)
         const system=localDesktop?this.host.direct.systemAccess.requests.cards(c.id).filter(r=>allowed.has(r.runId)):[]
         const harness=this.liveCards(c.id,Array.from(allowed,id=>({id})))
@@ -3047,9 +3065,10 @@ export class ChatSessions {
     })
   }
   private workTask(c:Conversation,item:string){
-    const activity=!c.archived&&!c.roppoDelivery&&this.visibleWorkActivities(c).find(row=>row.id===item)
+    const assignments=!c.archived&&!c.roppoDelivery?this.taskAssignments():undefined
+    const activity=assignments&&this.visibleWorkActivities(c,{assignments}).find(row=>row.id===item)
     if(!activity)throw new ChatError('work_missing','This item is no longer available.',404)
-    const source=this.taskSource(c,item)
+    const source=this.taskSource(c,item,assignments)
     return {activity,source,filter:taskCallScope(this.host.store,c.id,activity,source,source.visible).filter}
   }
   workDetail(id:string,owner:string,kind:'request'|'run'|'schedule'|'task'|'decision'|'goal',item:string){
@@ -3112,7 +3131,7 @@ export class ChatSessions {
       const source=this.scheduleOccurrence(c.id,item)
       if(!source)throw missing()
       const run={id:item,triggerId:item,createdAt:source.schedule.at}
-      const tasks=this.visibleWorkActivities(c,run,new Set(source.taskIds))
+      const tasks=this.visibleWorkActivities(c,{run,onlyTickets:new Set(source.taskIds)})
       const deliveries=this.deliveries.list(c.id).filter(file=>file.runId===item)
       return resultForRun(this.host,c,run,{deliveries,schedule:source.schedule,state:source.state},tasks,[])
     }
@@ -3120,7 +3139,7 @@ export class ChatSessions {
     if(!run||run.conversationId!==c.id||run.feedback||run.roppoDelivery||this.host.memory.cleanup.blocked('chat-run',item,run))
       throw missing()
     const view=this.view(id,owner,undefined,undefined,undefined,run.id)
-    const tasks=this.visibleWorkActivities(c,run,new Set(view.tasks.map(t=>t.id)))
+    const tasks=this.visibleWorkActivities(c,{run,onlyTickets:new Set(view.tasks.map(t=>t.id))})
     return resultForRun(this.host,c,run,view,tasks,commitEvidenceForRun(this.host,id,run.id))
   }
   async closeExpiredReview(id:string,owner:string,ticketId:string,reviewId:string){
@@ -3171,8 +3190,8 @@ export class ChatSessions {
     const c=this.get(id,owner)
     return this.readTask(c,this.taskSource(c,taskId))
   }
-  private taskSource(c:Conversation,taskId:string){
-    const {conversationPlans,goals,tasks}=this.conversationTasks(c)
+  private taskSource(c:Conversation,taskId:string,assignments?:readonly Delegation[]){
+    const {conversationPlans,goals,tasks}=this.conversationTasks(c,assignments)
     const cleanup=this.host.memory.cleanup
     const cleaning=cleanup.plans().length>0
     const visible=(kind:string,key:string,value:unknown)=>!cleaning||!cleanup.blocked(kind,key,value)
@@ -3266,7 +3285,8 @@ export class ChatSessions {
     }
     return record
   }
-  private pendingCards(c:Conversation,closedRuns:Set<string>,requests:Approval[],managed:PermissionAction[],business=true):PendingCard[]{
+  private pendingCards(c:Conversation,closedRuns:Set<string>,requests:Approval[],managed:PermissionAction[],
+    questions=()=>this.businessDecisions(c.id,c.owner,{currentOnly:true})):PendingCard[]{
     if(c.archived)return []
     const cards:PendingCard[]=[]
     const planning=this.planning(c.id)
@@ -3317,7 +3337,7 @@ export class ChatSessions {
       String(anchor.get(c.id,item.runId,item.createdAt,item.ticketId,item.createdAt)?.id??'user:'+item.runId)
     for(const request of approvals)if(!closedRuns.has(request.runId))
       cards.push({kind:'approval',id:request.id,messageId:messageFor(request),createdAt:request.createdAt,request})
-    if(business)for(const question of this.businessDecisions(c.id,c.owner,{currentOnly:true})){
+    for(const question of questions()){
       if(!closedRuns.has(question.runId)&&question.status==='pending')
         cards.push({kind:'question',id:question.id,messageId:messageFor(question),createdAt:question.createdAt,question})
     }
