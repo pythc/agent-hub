@@ -17,7 +17,7 @@ import type {ScheduleOrigin} from '../web/shared/delivery-evidence.ts'
 import {chatScheduleCards,type ChatScheduleChange} from './chat-schedules.ts'
 import {clearSidebarPreviews,workspaceSidebarPreviews} from './chat-sidebar.ts'
 import {teamContext,contextReading,timelineContext} from './chat-team-context.ts'
-import {captureToolTiming, inspectChatCalls, type CallQuery} from './chat-calls.ts'
+import {captureToolTiming, inspectChatCalls, remoteApprovalCall, type CallQuery} from './chat-calls.ts'
 import {realpathSync,statSync} from 'node:fs'
 import {z} from 'zod'
 import {businessDecision,assertBusinessDecision,decisionActorMatches,hasOutstandingQuestion,isRuntimeRecoveryQuestion,runtimeRecoveryQuestions,type BusinessDecisionView} from './business-decisions.ts'
@@ -3067,9 +3067,10 @@ export class ChatSessions {
       }
       if(record.kind!=='approval')return record
       const request=fullEditRequest(this.host,id,record.request)
-      const peer=request.method==='roppo/tool'&&request.facts.tool==='roppo_remote'
-        ? approvalPeerReceipt(this.host,owner,id,item) : undefined
-      return {...record,request,...(peer&&{peer})}
+      if(request.method!=='roppo/tool'||request.facts.tool!=='roppo_remote')return {...record,request}
+      const peer=approvalPeerReceipt(this.host,owner,id,item)
+      const peerCallId=remoteApprovalCall(this.host,c,item)
+      return {...record,request,...(peer&&{peer}),...(peerCallId&&{peerCallId})}
     }
     if(kind==='task'){
       const {activity,filter,source}=this.workTask(c,item)

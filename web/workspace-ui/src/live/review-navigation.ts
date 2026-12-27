@@ -1,3 +1,4 @@
+import type { RemoteApproval } from './call-details';
 import { createContext, useCallback, useContext, useLayoutEffect, useRef } from 'react';
 
 export type CallTarget = {
@@ -11,7 +12,12 @@ export type CallTarget = {
   attention?: boolean;
 };
 export type ComparisonTarget = { conversationId: string };
-export type TaskTarget = { conversationId: string; runId?: string; taskId?: string };
+export type TaskTarget = {
+  conversationId: string;
+  runId?: string;
+  taskId?: string;
+  approval?: Pick<RemoteApproval, 'id' | 'state'>;
+};
 export type EvidenceTarget = { conversationId: string; deliveryId: string };
 
 export type ReviewRoute =

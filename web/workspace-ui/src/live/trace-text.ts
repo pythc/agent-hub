@@ -1,5 +1,11 @@
 // Static action labels only. Tool names, targets and commands are user data.
 export const traceText: Record<string, string> = {
+  调用时等待审批: 'Awaiting approval at call time',
+  查看配对设备: 'List paired devices', 读取共享会话: 'List shared chats', 查看远程会话: 'Read remote chat',
+  查看对应调用: 'Open linked call', 查看审批: 'View approval', 查看审批与回执: 'Approval and receipt',
+  最新回执: 'Latest receipt', 远端已拒绝: 'Rejected by peer', 审批状态: 'Approval status',
+  '调用结束时没有拿到回执，后续已核实。': 'No receipt arrived during this call. The outcome has since been verified.',
+  '此调用已提交审批，处理结果见审批记录。': 'This call requested approval. See the record for the decision.',
   本次推送: 'Pushed commit', 项目提交: 'Project commit', '复制提交 SHA': 'Copy commit SHA',
   进行中: 'In progress', 已复制: 'Copied', 复制失败: 'Copy failed',
   '所选调用不在当前列表中。': 'The selected call is outside this list.',

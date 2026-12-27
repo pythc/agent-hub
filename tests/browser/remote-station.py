@@ -276,6 +276,25 @@ def open_approval(side, ticket, receipt, *, lost=False):
     expect(row.locator('.task-row-title')).to_have_text(expected)
     expect(detail.locator('h3')).to_have_text(expected)
     expect(detail.locator('.task-peer-id code')).to_have_text(receipt['operationId'])
+    # Follow both directions inside one dialog. Loading the two details
+    # must not open, refresh or write to a remote conversation.
+    call_id = record['peerCallId']
+    before = list(side.calls)
+    side.activate(button(detail, 'Open linked call' if english else '查看对应调用'))
+    call = page.locator('.review-page:not([hidden]) .rp-call-detail')
+    expect(call).to_be_visible()
+    expect(call.locator('.rp-call-ids code').first).to_have_text(call_id)
+    expect(call.locator('.rp-call-facts').first).to_contain_text('结果待核实' if lost else state)
+    expect(call).not_to_contain_text(REMOTE_MESSAGE)
+    capture(page, 'station-call-en' if english else 'station-call-zh')
+    with page.expect_response('**/work-detail?kind=decision*') as response:
+        side.activate(button(call, 'Approval and receipt' if english else '查看审批与回执'))
+    assert response.value.json()['request']['id'] == ticket
+    expect(page.locator('dialog[open]')).to_have_count(1)
+    center = page.locator('.review-page:not([hidden]) .task-center')
+    detail = center.locator('.task-detail')
+    expect(detail.locator('.task-peer-id code')).to_have_text(receipt['operationId'])
+    assert side.calls == before
     facts = detail.locator('.task-facts dd')
     if lost:
         assert record['peer']['state'] == 'unknown'

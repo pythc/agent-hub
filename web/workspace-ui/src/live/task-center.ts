@@ -28,6 +28,12 @@ export function workLabel(state: string) {
   return Object.hasOwn(stateLabels, state) ? stateLabels[state] : '状态未知';
 }
 export function initialEntry(target?: TaskTarget): WorkEntry | undefined {
+  if (target?.approval) {
+    const { id, state } = target.approval;
+    const pending = state === 'pending';
+    return { conversationId: target.conversationId, id, kind: pending ? 'request' : 'decision',
+      title: '', state: pending ? 'approval' : state, at: 0, group: pending ? 'attention' : 'approvals' };
+  }
   const id = target?.taskId ?? target?.runId;
   if (id && target) return {
     id, conversationId: target.conversationId, runId: target.runId, kind: target.taskId ? 'task' : 'run',

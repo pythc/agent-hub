@@ -133,6 +133,7 @@ export function TaskCenterRequest({ item, entry, disabled, submit, refresh, onOp
   const card = projected?.approvalCard;
   const proposal = approval && !card?.edit && approvalMessage({ ...approval, notice: undefined }).approvalCard?.command;
   const peer = item.kind === 'approval' ? item.peer : undefined;
+  const callId = item.kind === 'approval' ? item.peerCallId : undefined;
   const localReceipts = item.kind === 'approval' ? item.localReceipts : undefined;
   const execution = peer?.state === 'accepted' ? 'remote_accepted' : peer?.state === 'stopped' ? 'remote_stopped'
     : peer?.state === 'rejected' ? 'failed' : approval?.executionState === 'approved' ? 'ready' : approval?.executionState;
@@ -198,8 +199,8 @@ export function TaskCenterRequest({ item, entry, disabled, submit, refresh, onOp
         {approvedFile && <button type="button" onClick={() => openEvidence({ conversationId, deliveryId: approvedFile.review.fileId })}>
           <FileText size={16} aria-hidden /><span>{t('查看已批准的文件')}</span><ArrowUpRight size={15} aria-hidden />
         </button>}
-        {approval && <button type="button" onClick={() => openCalls({ conversationId, runId })}>
-          <span>{t('查看本轮调用')}</span><ArrowUpRight size={15} aria-hidden /></button>}
+        {approval && <button type="button" onClick={() => openCalls({ conversationId, runId, callId })}>
+          <span>{t(callId ? '查看对应调用' : '查看本轮调用')}</span><ArrowUpRight size={15} aria-hidden /></button>}
         <button type="button" onClick={() => openTasks({ conversationId, runId })}>
           <span>{t(item.kind === 'choice' ? '查看答复后的执行' : '查看本轮结果')}</span><ArrowUpRight size={15} aria-hidden />
         </button>

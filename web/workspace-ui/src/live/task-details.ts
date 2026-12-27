@@ -5,7 +5,7 @@ import type { ScheduleOrigin } from '../../../shared/delivery-evidence';
 import type { WorkCheckRound, WorkEntry, WorkResult } from '../../../shared/task-center';
 
 export type RequestRecord = { createdAt?: number } & (
-  | { kind: 'approval'; peer?: PeerReceipt; localReceipts?: boolean; request: Approval & { runId: string; executionState?: string; answerText?: string } }
+  | { kind: 'approval'; peer?: PeerReceipt; peerCallId?: string; localReceipts?: boolean; request: Approval & { runId: string; executionState?: string; answerText?: string } }
     & { decision?: { state: 'approved' | 'denied' | 'answered'; at: number }; executionEndedAt?: number }
   | { kind: 'choice'; answeredAt?: number; decision: { question: string; options: { label: string; detail?: string }[];
       defaultOption?: string; answer?: string; replyRunId?: string } }
@@ -81,6 +81,10 @@ export function taskDescriptor(entry: WorkEntry, data: TaskData) {
       const card = data.item;
       if (data.kind === 'decision' && card.kind === 'file')
         return { state: card.review.state, title: card.name, at };
+      if (card.kind === 'approval' && card.request.facts?.tool === 'roppo_remote') {
+        const { peer, target } = card.request.facts;
+        return { state, title: [peer, target].filter(Boolean).join(' · ') || title, at: card.createdAt ?? at };
+      }
       const heading = card.kind === 'choice' ? card.decision.question : card.kind === 'file' ? card.name
         : card.kind === 'question' ? card.question.question : card.request.notice || card.request.facts?.path || title;
       return { state, title: heading, at };

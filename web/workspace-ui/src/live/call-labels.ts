@@ -47,6 +47,10 @@ const actionTitles: Record<string, Record<string, string>> = {
   router_memory: { query: '检索记忆', inspect: '读取记忆', propose: '提出记忆条目' },
   router_skill: { list: '查找技能', read: '读取技能' },
   job_control: { report: '读取助手报告', integrate: '合并助手工作', workspace: '查看助手工作区', stop: '停止任务' },
+  roppo_remote: {
+    send: '发送到远程 Roppo', stop: '停止远程任务', receipt: '核对远端回执',
+    list: '查看配对设备', refresh: '读取共享会话', view: '查看远程会话',
+  },
   roppo_goal: { create: '登记长期委托', inspect: '核对委托', list: '查看长期委托', update: '更新委托进度' },
   roppo_manage: {
     take_goal: '接下群内委托', create: '新建助理', update_roppo: '修改助理', delete_roppo: '删除助理',

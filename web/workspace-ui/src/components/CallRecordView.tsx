@@ -1,20 +1,23 @@
 import { Check, ChevronRight, CircleAlert, Clock3, File, UserRound } from 'lucide-react';
-import type { CallDetail, CallRecord, CallTiming } from '../live/call-details';
+import type { CallDetail, CallRecord, CallTiming, RemoteApproval } from '../live/call-details';
 import { callSubject } from '../live/call-history';
 import { toolActionTitle } from '../live/call-labels';
 import { callDuration, callPhases, durationText, needsAttention, outcome, outcomeLabels, type Outcome } from '../live/call-summary';
+import { useOpenTasks } from '../live/task-navigation';
 import { useOpenCall } from '../live/call-view';
 import { useOpenEvidence } from '../live/evidence-navigation';
 import { useInterfacePreferences } from '../live/interfacePreferences';
 import { useUiText } from '../live/interfaceText';
 import { CopyButton } from './preserved/CopyButton';
 
-export function CallStatus({ call }: { call: CallDetail }) {
+export function CallStatus({ call, approval }: { call: CallDetail; approval?: RemoteApproval }) {
   const t = useUiText();
   const state = outcome(call);
-  const Icon = state === 'completed' ? Check : state === 'running' ? Clock3 : CircleAlert;
+  const confirmed = state === 'uncertain' && approval?.receipt && approval.receipt !== 'unknown';
+  const decided = state === 'pending' && approval && approval.state !== 'pending';
+  const Icon = state === 'completed' ? Check : state === 'running' || confirmed || decided ? Clock3 : CircleAlert;
   return <span className="rp-call-state" data-state={state} data-attention={needsAttention(state)}>
-    <Icon size={13} aria-hidden />{t(outcomeLabels[state])}
+    <Icon size={13} aria-hidden />{t(confirmed ? '调用时未确认结果' : decided ? '调用时等待审批' : outcomeLabels[state])}
   </span>;
 }
 
@@ -27,10 +30,16 @@ const notes: Partial<Record<Outcome, string>> = {
   failed: '调用失败。记录中没有可显示的错误详情。',
 };
 
-function Result({ call }: { call: CallDetail }) {
+const remoteState = { pending:'待审批', approved:'已同意', denied:'已拒绝', closed:'已关闭' };
+const receiptState = { accepted:'远端已接收', stopped:'已处理停止请求', unknown:'结果待核实', rejected:'远端已拒绝' };
+
+function Result({ call, approval }: { call: CallDetail; approval?: RemoteApproval }) {
   const t = useUiText();
   const { nativeBatch, receipt } = call;
-  const note = notes[outcome(call)];
+  const verified = approval?.receipt && approval.receipt !== 'unknown';
+  const note = call.permission === 'uncertain' && verified ? '调用结束时没有拿到回执，后续已核实。'
+    : call.permission === 'pending' && approval && approval.state !== 'pending' ? '此调用已提交审批，处理结果见审批记录。'
+    : notes[outcome(call)];
   const units = { files: ['1 个文件', '{n} 个文件'], bytes: ['1 字节', '{n} 字节'], matches: ['1 项匹配', '{n} 项匹配'] };
   return <>
     {note && <p className="rp-call-note">{t(note)}</p>}
@@ -91,7 +100,8 @@ export function CallRecordView({ data, actor, conversationId, taskId, related }:
   const { language } = useInterfacePreferences();
   const openCall = useOpenCall();
   const openEvidence = useOpenEvidence();
-  const { call, parent, timing, deliveries, commits } = data;
+  const openTasks = useOpenTasks();
+  const { call, parent, timing, deliveries, commits, remoteApproval: approval } = data;
   const action = t(toolActionTitle(call));
   const label = callSubject(call);
   const elapsed = callDuration(call);
@@ -103,12 +113,22 @@ export function CallRecordView({ data, actor, conversationId, taskId, related }:
   return <article className="work-article rp-call-detail clean-scroll" tabIndex={0}>
     <h2>{action}{label && label !== action ? ' ' + label : ''}</h2>
     <div className="work-meta" aria-live="polite">
-      <CallStatus call={call} />
+      <CallStatus call={call} approval={approval} />
       {elapsed !== undefined && <span><Clock3 size={13} aria-hidden />{t('工具用时')} {durationText(elapsed, t)}</span>}
       <span><UserRound size={13} aria-hidden />{actor}</span>
     </div>
-    <Result call={call} />
+    <Result call={call} approval={approval} />
     <dl className="rp-call-facts">
+      {approval && <div>
+        <dt>{t(approval.receipt ? '最新回执' : '审批状态')}</dt>
+        <dd className="rp-call-tool">
+          <span>{t(approval.receipt ? receiptState[approval.receipt] : remoteState[approval.state])}</span>
+          <button type="button" className="rp-call-inline"
+            onClick={() => openTasks({ conversationId, approval: { id: approval.id, state: approval.state } })}>
+            {t(approval.receipt ? '查看审批与回执' : '查看审批')}<ChevronRight size={13} aria-hidden />
+          </button>
+        </dd>
+      </div>}
       <div><dt>{t('工具')}</dt><dd className="rp-call-tool"><code>{call.name}</code>{call.action && <span>{call.action}</span>}
         <button type="button" className="rp-call-inline" onClick={() => related(call)}>
           {t(taskId ? (label ? '本任务同工具与目标' : '本任务同工具调用')

@@ -39,7 +39,8 @@ export function TaskCenter({ target, ...links }: TaskLinks & {
   const { language } = useInterfacePreferences();
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 700px)').matches);
   const [picked, setPicked] = useState(() => initialEntry(target));
-  const [view, setView] = useState<WorkView>('all');
+  const [view, setView] = useState<WorkView>(target?.approval
+    ? target.approval.state === 'pending' ? 'attention' : 'approvals' : 'all');
   const [conversation, setConversation] = useState(target?.conversationId ?? '');
   const [result, setResult] = useState('');
   const [search, setSearch] = useState('');

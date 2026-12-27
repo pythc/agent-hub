@@ -6,6 +6,9 @@ import type { CallDetail, CallPage, CallRecord, CallTiming } from './chat-insigh
 import { callNeedsAttention, callOutcome, callOutcomes, callSubject } from './chat-insight-contract.ts'
 import { callActor, matchesCall, verbKey, type CallVerb } from './chat-call-search.ts'
 import { deliveriesForCall } from './chat-delivery-links.ts'
+import { permissionActionId, permissionCard, type PermissionAction } from './chat-permissions.ts'
+import { peerWriteIntent } from './roppo-peers/contract.ts'
+import { dispatchedReceipt } from './roppo-peers/journal.ts'
 import { commitsForCall } from './chat-commit-evidence.ts'
 import { internalChatTools } from './chat-visible-tools.ts'
 import { taskCallWhere, type TaskCallFilter } from './chat-task-detail.ts'
@@ -152,6 +155,45 @@ function project(call: StoredCall, parentId?: string): CallDetail {
   }
 }
 
+// Resolve only the two host invocations explicitly recorded by the gate. Other
+// calls, including replays, can share the same run, name, arguments and clock.
+function remoteApprovalForCall(host: Runtime, conversation: ChatConversation, call: StoredCall): CallRecord['remoteApproval'] {
+  if (call.name !== 'roppo_remote' || call.kind !== 'tool' || (call.action !== 'send' && call.action !== 'stop') ||
+      call.ticketId || call.agentId || !call.triggerId || conversation.archived || conversation.roppoDelivery ||
+      conversation.executionMode !== 'direct') return
+  const run = visibleRun(host, conversation.id, call.runId)
+  if (!run?.localUi || run.remotePeer || run.roppoDelivery) return
+  const rows = host.store.db.prepare(`SELECT id,body FROM records WHERE kind='chat-permission'
+    AND json_extract(body,'$.actor.conversationId')=? AND json_extract(body,'$.actor.runId')=?
+    AND json_extract(body,'$.tool')='roppo_remote'
+    AND (json_extract(body,'$.remoteRequestCallId')=? OR json_extract(body,'$.remoteExecutionCallId')=?)
+    LIMIT 2`).all(conversation.id, call.runId, call.id, call.id)
+  if (rows.length !== 1) return
+  const item = rows[0]!
+  const approval = JSON.parse(String(item.body)) as PermissionAction
+  const { actor, args, facts, id } = approval
+  if (id !== item.id || approval.automatic !== false || actor.triggerId !== call.triggerId ||
+      actor.ticketId !== call.ticketId || actor.agentId !== call.agentId ||
+      (call.workerId && actor.workerId !== call.workerId) || !peerWriteIntent.safeParse(args).success ||
+      call.action !== args.action || facts?.action !== args.action || facts.conversation !== args.conversation ||
+      id !== permissionActionId(actor, call.name, args, facts) ||
+      host.memory.cleanup.blocked('chat-permission', id, approval)) return
+  const state = permissionCard(approval).state
+  if (state === 'approved' && approval.approved !== true) return
+  const receipt = state === 'approved' && approval.remoteDispatch === 'started'
+    ? dispatchedReceipt(host.store, conversation.owner, args, approval) : undefined
+  return { id, state: state === 'expired' ? 'closed' : state, ...(receipt && {receipt:receipt.state}) }
+}
+
+// Called only after the original approval itself has passed visibility checks.
+export function remoteApprovalCall(host: Runtime, conversation: ChatConversation, id: string) {
+  const record = host.store.get<PermissionAction>('chat-permission', id)
+  const callId = record?.remoteExecutionCallId ?? record?.remoteRequestCallId
+  if (typeof callId !== 'string') return
+  const call = visibleCallReader(host,conversation)(callId)
+  if (call && remoteApprovalForCall(host,conversation,call)?.id === id) return callId
+}
+
 export function inspectChatCalls(host: Runtime, conversation: ChatConversation, input: CallQuery,
   shellCommand: (call: StoredCall) => string | undefined, scope?: TaskCallFilter, limit = 100): CallPage | CallRecord {
   const db = host.store.db
@@ -174,10 +216,11 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
     const parent = candidate && member(candidate.id) ? candidate : undefined
     const detail = project(call, parent?.id)
     if (input.toolCommands && conversation.executionMode === 'direct') detail.shellCommand = shellCommand(call)
+    const remoteApproval = remoteApprovalForCall(host, conversation, call)
     const deliveries = deliveriesForCall(host, conversation.id, call.runId, call.id)
     const commits = commitsForCall(host, conversation.id, call.runId, call.id)
     return {call: detail, parent: parent && project(parent), timing: callTiming(call.toolTiming),
-      ...(deliveries.length && {deliveries}), ...(commits.length && {commits})}
+      ...(deliveries.length && {deliveries}), ...(commits.length && {commits}), ...(remoteApproval && {remoteApproval})}
   }
 
   // Validate the anchor and cursor against the same scope and outcome as

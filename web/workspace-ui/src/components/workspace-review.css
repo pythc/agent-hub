@@ -9,7 +9,7 @@
 .review-header .work-tools { grid-area: 1 / 2; }
 .review-header .work-identity > button { margin-inline-start: -8px; }
 .review-header h2 { font: inherit; }
-.review-header h2:focus-visible { outline: 1px solid var(--work-focus); outline-offset: 4px; border-radius: 2px; }
+.work-dialog.review-window .review-header h2:focus-visible { outline: 1px solid var(--work-focus); outline-offset: 4px; border-radius: 2px; }
 .review-window .review-page:not([hidden]) {
   display: flex;
   flex-direction: column;

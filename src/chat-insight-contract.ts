@@ -35,9 +35,16 @@ export interface CallTiming {
   handoffAtMs?: number
   nextInferenceAtMs?: number
 }
+export interface RemoteApproval {
+  id: string
+  state: 'pending' | 'approved' | 'denied' | 'closed'
+  receipt?: 'accepted' | 'stopped' | 'unknown' | 'rejected'
+}
+
 export interface CallRecord {
   call: CallDetail
   parent?: CallDetail
+  remoteApproval?: RemoteApproval
   timing?: CallTiming
   deliveries?: {id: string; name: string}[]
   commits?: {kind: 'push' | 'project'; sha: string}[]

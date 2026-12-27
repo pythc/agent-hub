@@ -9,6 +9,9 @@ import { verbKey } from '../src/chat-call-search.ts'
 import { runInsights } from '../src/chat-insights.ts'
 import type { CallPage, CallRecord, CallTiming } from '../src/chat-insight-contract.ts'
 import { contextReading } from '../src/chat-team-context.ts'
+import { permissionActionId, type PermissionAction } from '../src/chat-permissions.ts'
+import { key, kind, consentFor } from '../src/roppo-peers/journal.ts'
+import { stableDigest } from '../src/sources.ts'
 import { configSchema } from '../src/config.ts'
 import { Runtime } from '../src/runtime.ts'
 import type { UsageRecord } from '../src/usage-ledger.ts'
@@ -469,4 +472,71 @@ it('exposes mixed native results as a single measured batch while keeping remote
   const metrics = runInsights(host,conversationId,'owner',runId)
   expect(metrics.tools).toMatchObject({count:1,measured:1,mixed:1,failed:0,completed:0,activeMs:100})
   expect(JSON.stringify([page,detail,metrics])).not.toMatch(/provider-reference|abcdeffedcba9876/)
+})
+
+it('links only the explicit peer request and claim, keeping the observed call separate from verified receipt state', () => {
+  const {host, conversationId, other, runId, add, inspect} = fixture()
+  const run = {id:runId,conversationId,triggerId:runId,createdAt:100,executionMode:'direct',localUi:true}
+  host.store.put('chat-run',runId,run)
+  const actor = {conversationId, runId, triggerId:runId, mode:'ask' as const, workerId:'router'}
+  const tool = 'roppo_remote'
+  const context = { name:tool, action:'send', triggerId:runId, workerId:'router' }
+  const proposal = add({...context, permission:'pending'})
+  const claim = add({...context, state:'failed', permission:'uncertain'})
+  const unrelated = add({...context, state:'failed', permission:'uncertain'})
+  const write = { action:'send' as const, operationId:randomUUID(), conversation:randomUUID(), text:'private proposal' }
+  const peerId = randomUUID(), revision = 'original'
+  const args = { ...write, peerId, revision }
+  const facts = { action:'send', peer:'private peer', conversation:write.conversation, target:'private target', change:write.text }
+  const id = permissionActionId(actor, tool, args, facts)
+  const pending: PermissionAction = { id, actor, args, facts, tool, automatic:false, createdAt:120,
+    phase:'pending', remoteRequestCallId:proposal }
+  host.store.put('chat-permission',id,pending)
+  expect(inspect(proposal).remoteApproval).toEqual({id, state:'pending'})
+  expect(inspect(claim).remoteApproval).toBeUndefined()
+  const approved: PermissionAction = { ...pending, approved:true, phase:'uncertain', decidedAt:130,
+    remoteExecutionCallId:claim, remoteDispatch:'started' }
+  host.store.put('chat-permission',id,approved)
+  const receiptId = key('sent', 'owner', peerId, write.operationId)
+  const digest = stableDigest([write, true])
+  const receipt = {id:peerId, operationId:write.operationId, action:'send', agent:true, at:135,
+    conversation:write.conversation, state:'accepted', runId:'incoming-run'}
+  const row = {receipt, digest, owner:'owner', direction:'sent', dispatched:true, revision,
+    consent:consentFor(approved,'owner',peerId,revision,write,digest)}
+  host.store.put(kind,receiptId,row)
+  const linked = {id, state:'approved', receipt:'accepted'}
+  expect(inspect(proposal).remoteApproval).toEqual(linked)
+  expect(inspect(claim)).toMatchObject({call:{permission:'uncertain'},remoteApproval:linked})
+  expect(inspect(unrelated).remoteApproval).toBeUndefined()
+  const response = JSON.stringify(inspect(claim))
+  for (const value of [peerId, write.operationId, write.text, facts.target, facts.peer, receipt.runId])
+    expect(response).not.toContain(value)
+  expect(host.chat.workDetail(conversationId,'owner','decision',id)).toMatchObject({peerCallId:claim})
+  expect(() => host.chat.workDetail(other,'owner','decision',id)).toThrow()
+  expect(() => host.chat.inspectCalls(conversationId,'other',{call:claim})).toThrow()
+  expect(JSON.stringify(host.chat.inspectCalls(conversationId,'owner',{run:runId}))).not.toContain(id)
+
+  for (const invalid of [{consent:undefined},{consent:{...row.consent,fingerprint:'wrong'}},
+    {dispatched:false},{revision:'another'},{owner:'another'},{digest:'wrong'},{receipt:{...receipt,runId:undefined}}]) {
+    host.store.put(kind,receiptId,{...row,...invalid})
+    expect(inspect(claim).remoteApproval).toEqual({id,state:'approved'})
+  }
+  host.store.put(kind,receiptId,row)
+  for (const invalid of [{remoteExecutionCallId:undefined},{args:undefined},{facts:undefined},{automatic:true},
+    {id:'mismatch'},{actor:{...actor,workerId:'another'}},{args:{...args,text:'different'}}]) {
+    host.store.put('chat-permission',id,{...approved,...invalid})
+    expect(inspect(claim).remoteApproval).toBeUndefined()
+  }
+  host.store.put('chat-permission',id,approved)
+  host.store.put('chat-permission','duplicate',{...approved,id:'duplicate'})
+  expect(inspect(claim).remoteApproval).toBeUndefined()
+  host.store.db.prepare("DELETE FROM records WHERE kind='chat-permission' AND id='duplicate'").run()
+  host.store.put('chat-run',runId,{...run,localUi:false})
+  expect(inspect(claim).remoteApproval).toBeUndefined()
+  host.store.put('chat-run',runId,run)
+  const hidden = vi.spyOn(host.memory.cleanup,'blocked')
+  hidden.mockImplementation((type,key)=>type==='chat-permission' && key===id)
+  expect(inspect(claim).remoteApproval).toBeUndefined()
+  hidden.mockImplementation((type,key)=>type==='chat-call' && key===claim)
+  expect(host.chat.workDetail(conversationId,'owner','decision',id)).not.toHaveProperty('peerCallId')
 })

@@ -115,7 +115,8 @@ export function recoverPeerLedger(store: Store) {
 }
 
 /** Read only local acknowledgements. No live grant, I/O or resubmission is needed after restart. */
-export function dispatchedReceipt(store: Store, owner: string, args: Record<string, unknown>) {
+export function dispatchedReceipt(store: Store, owner: string, args: Record<string, unknown>, action?: PermissionAction) {
+  if (!args) return
   const { peerId, revision, ...command } = args
   const parsed = peerOperation.safeParse(command)
   if (!parsed.success || typeof peerId !== 'string' || typeof revision !== 'string') return
@@ -124,6 +125,8 @@ export function dispatchedReceipt(store: Store, owner: string, args: Record<stri
   const row = store.get<Row>(kind, key('sent', owner, peerId, write.operationId))
   if (!row?.dispatched || row.direction !== 'sent' || row.owner !== owner || row.revision !== revision ||
       row.digest !== stableDigest([write, true])) return
+  if (action && (row.consent?.id !== action.id ||
+      row.consent.fingerprint !== consentFor(action, owner, peerId, revision, write, row.digest).fingerprint)) return
   const receipt = peerReceipt.safeParse(row.receipt)
   if (receipt.success && receipt.data.operationId === write.operationId && receipt.data.agent &&
       receipt.data.id === peerId && receipt.data.conversation === write.conversation &&

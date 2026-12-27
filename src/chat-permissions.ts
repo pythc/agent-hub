@@ -47,6 +47,9 @@ export interface PermissionAction {
   connectorReceiptId?:string
   /** Explicit absence of dispatch is known only for approvals claimed by a peer-aware controller. */
   remoteDispatch?: 'reserved' | 'started'
+  /** Local activity IDs only. A deferred approval can resume in a different invocation. */
+  remoteRequestCallId?: string
+  remoteExecutionCallId?: string
   /** Optional host tool invocation. Never used for decisions, retries or effect identity. */
   publicationCallId?:string
 }
@@ -327,6 +330,9 @@ export class ChatPermissions {
     readShell?: (id: string) => ToolResult | Promise<ToolResult>,
     team?:TeamClaim
   ): HostedApproval<ToolResult> {
+    // Capture the host invocation here. The gate may call claimAction later
+    // from the user's approval event, outside the original async context.
+    const remoteCallId = tool === 'roppo_remote' ? this.currentToolId?.() : undefined
     const claimAction = () => {
       const actor = currentActor()
       const baseId = permissionActionId(actor, tool, args, facts)
@@ -393,6 +399,7 @@ export class ChatPermissions {
             facts,
             ...identity,
             ...(notice&&!automatic ? {notice} : {}),
+            ...(remoteCallId && { remoteRequestCallId: remoteCallId }),
             phase: automatic ? 'approved' : 'pending',
             ...(retryTrigger?{retryTrigger}:{}),
             ...(id === baseId && shellCallId ? { latestShellAction: id } : {}),
@@ -416,7 +423,8 @@ export class ChatPermissions {
         const publicationCallId = (tool === 'github_git' && args.action === 'push' || tool === 'draft_pr_publish')
           ? this.currentToolId?.() : undefined
         return { action: this.save({ ...action, phase: 'executing',
-          ...(tool === 'roppo_remote' && { remoteDispatch: 'reserved' as const }), ...(publicationCallId && { publicationCallId }) }) }
+          ...(tool === 'roppo_remote' && { remoteDispatch: 'reserved' as const }),
+          ...(remoteCallId && { remoteExecutionCallId: remoteCallId }), ...(publicationCallId && { publicationCallId }) }) }
       })
       if (claim.reply) return claim.pendingId
         ? { state: 'pending' as const, id: claim.pendingId, result: claim.reply }
