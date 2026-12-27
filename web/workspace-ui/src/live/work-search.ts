@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { WorkSearchHit, WorkSearchPage, WorkSearchView } from '../../../shared/work-search';
 import { chat, request, WorkspaceRequestError } from './api';
 import { useReviewActive } from './review-navigation';
@@ -31,6 +31,17 @@ export function useWorkResults({ view, q, conversation }: WorkFilters) {
   const [cursor, setCursor] = useState<string | null>('');
   const pending = cursor !== null;
   const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
+  const paged = useRef(false);
+  const wasActive = useRef(active);
+  // A selected process can finish while its call is open. Recheck the first
+  // page on Back without polling the archive or discarding older pages.
+  useEffect(() => {
+    const back = active && !wasActive.current;
+    wasActive.current = active;
+    if (back && visible && !pending && !failure && !paged.current &&
+        page?.items.some(hit => hit.kind === 'call' && (hit.command?.state === 'running' || hit.command?.state === 'starting')))
+      setCursor('');
+  }, [active, visible, pending, failure, page]);
   useEffect(() => {
     const update = () => {
       const shown = document.visibilityState === 'visible';
@@ -56,6 +67,7 @@ export function useWorkResults({ view, q, conversation }: WorkFilters) {
           body: JSON.stringify({ view, q: q || undefined, conversation: conversation || undefined, before: cursor || undefined }),
         });
         if (signal.aborted) return;
+        paged.current = !!cursor;
         setPage(previous => !cursor || !previous ? result : { ...result, items: appendRecords(previous.items, result.items) });
       } catch (error) {
         if (signal.aborted) return;

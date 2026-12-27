@@ -17,7 +17,7 @@ import {chatScheduleCards,type ChatScheduleChange} from './chat-schedules.ts'
 import {clearSidebarPreviews,workspaceSidebarPreviews} from './chat-sidebar.ts'
 import {teamContext,contextReading,timelineContext} from './chat-team-context.ts'
 import {captureToolTiming, inspectChatCalls, remoteApprovalCall, visibleCallReader, type CallQuery} from './chat-calls.ts'
-import {commandCalls, commandOutcomes} from './chat-job-evidence.ts'
+import {commandCalls, commandOutcomes, shellHistory} from './chat-job-evidence.ts'
 import type {CommandOutcome} from '../web/shared/task-center.ts'
 import {connectorActivity} from './connector-activity.ts'
 import {realpathSync,statSync} from 'node:fs'
@@ -2074,64 +2074,9 @@ export class ChatSessions {
     return {...this.terminalScope(id,owner),commandMode}
   }
   private readShellHistory<T>(c:Conversation,read:(jobs:WorkItem[])=>T,onlyRun?:string){
-    const id=c.id,h=this.host
-    const root=this.workbenchRoot(id,c.owner)
-    return h.scopes.readOnly(()=>h.memory.readOnly(()=>{
-      const jobs:WorkItem[]=[]
-      if(c.executionMode==='direct'){
-        const contextId=c.directSession?.contextId
-        if(contextId){
-          const manifest=h.store.get<ContextManifest>('context-manifest',contextId)
-          if(!manifest)throw new ChatError('jobs_unavailable','Job history is unavailable.',404)
-          h.memory.validate(manifest)
-        }
-        // Edits also use managed shell internally. Only expose actual shell tool requests.
-        const shellActions=new Map<string,PermissionAction[]>()
-        for(const action of h.permissions.forChat(id)){
-          if(onlyRun && (action.actor.runId!==onlyRun||action.actor.ticketId||action.actor.agentId||
-            !['complete','executing','uncertain'].includes(action.phase)))continue
-          if(action.tool!=='workspace_shell'||h.memory.cleanup.blocked('chat-permission',action.id,action))continue
-          const group=shellActions.get(action.actor.runId)??[]
-          group.push(action)
-          shellActions.set(action.actor.runId,group)
-        }
-        for(const [runId,requests] of shellActions){
-          const run=h.store.get<ChatRun>('chat-run',runId)
-          if(!run||run.conversationId!==id||run.executionMode!=='direct'||run.cancelled||run.cancelRequested||
-            h.memory.cleanup.blocked('chat-run',run.id,run))continue
-          if(!this.acceptsProjectSource(c.sourceId,'direct',run.router?.backendId,c.actor))continue
-          try{
-            const mandate=h.routerIngress.directAuthority(run.id,c.discussion)
-            if(mandate.actor.id!==c.actor||mandate.actor.source!==c.sourceId)continue
-          }catch{continue}
-          const receipts=new Map(requests.filter(action=>action.jobId).map(action=>[action.jobId,action.id]))
-          const unbound=requests.filter(action=>!action.jobId)
-          for(const job of h.work.shellCommands('direct:'+run.id)){
-            if(job.assignmentId!==run.id||job.agentId||onlyRun&&job.cwd!==root||h.memory.cleanup.blocked('work',job.id,job))continue
-            const receipt=receipts.get(job.id)
-            if(receipt?h.work.matchesRequest(job,receipt):unbound.some(action=>h.work.matchesRequest(job,action.id)))jobs.push(job)
-          }
-        }
-      }else{
-        for(const assignment of this.rows<Delegation>('worker-assignment','discussion',c.discussion)){
-          if(!assignment.parentTrigger||onlyRun&&assignment.parentTrigger!==onlyRun)continue
-          const run=h.store.get<ChatRun>('chat-run',assignment.parentTrigger)
-          if(!run||run.conversationId!==id||h.memory.cleanup.blocked('chat-run',run.id,run))continue
-          try{
-            const ctx=this.retained.context(assignment.parentTrigger)
-            if(!this.retained.taskAllowed(ctx,c,assignment.ticketId))continue
-            const saved=h.store.get<{manifest:ContextManifest}>('task-context',assignment.ticketId)
-            if(ctx.scoped&&(!saved||saved.manifest.scopeId!==ctx.scoped.route.scopeId||saved.manifest.entryId!==ctx.scoped.route.entryId))continue
-            if(saved)h.memory.validate(saved.manifest)
-          }catch{continue}
-          const prior=h.store.get<{at:number}>('task-continuation',assignment.ticketId)
-          for(const job of h.work.shellCommands(assignment.ticketId)){
-            if((!prior||job.createdAt>prior.at)&&!h.memory.cleanup.blocked('work',job.id,job))jobs.push(job)
-          }
-        }
-      }
-      return read(jobs)
-    }))
+    const h=this.host
+    return h.scopes.readOnly(()=>h.memory.readOnly(()=>
+      read(shellHistory(h,c,onlyRun?'receipts':'terminal')(onlyRun))))
   }
   commandsForRun(id:string,owner:string,runId:string,selected?:ChatCall):Map<string,CommandOutcome>{
     const c=this.get(id,owner)

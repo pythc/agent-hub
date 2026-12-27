@@ -4,6 +4,7 @@ import { backendIssueSchema, type BackendIssue } from './backends/plugin-contrac
 import { visibleFileIssue, workspaceFileIssues } from './workspace-file-issues.ts'
 import { searchText } from './chat-call-search.ts'
 import { visibleCallReader, visibleRun, type StoredCall } from './chat-calls.ts'
+import { commandSearchReader } from './chat-job-evidence.ts'
 import { commitsForCall } from './chat-commit-evidence.ts'
 import { deliveryMessage, deliveryRun, visibleDelivery } from './chat-delivery-links.ts'
 import { ChatError } from './chat-errors.ts'
@@ -15,7 +16,7 @@ import { stableDigest } from './sources.ts'
 import { toolTrace } from './tool-trace.ts'
 import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
 import type { Runtime } from './runtime.ts'
-import { workSearchIssues, type WorkSearchHit, type WorkSearchPage, type WorkSearchView } from '../web/shared/work-search.ts'
+import { workSearchIssues, type WorkSearchCommand, type WorkSearchHit, type WorkSearchPage, type WorkSearchView } from '../web/shared/work-search.ts'
 
 const views = ['all', 'files', 'issues', 'deliveries', 'calls'] as const satisfies readonly WorkSearchView[]
 export const workSearchQuery = z.strictObject({
@@ -64,6 +65,15 @@ const toolLabels: Record<string,string> = {
 const text = (v: unknown, limit = 256): v is string => typeof v === 'string' && v.length > 0 &&
   v.length <= limit && !/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(v)
 const abnormal = (value: CallOutcome) => value !== 'completed' && value !== 'running' && value !== 'pending'
+const commandIssue = (job?: WorkSearchCommand) => !!job && job.state !== 'starting' && abnormal(job.state)
+const commandLabels: Record<WorkSearchCommand['state'],string> = {
+  starting:'正在启动', running:'进行中 ' + labels.running, completed:'已完成 ' + labels.completed,
+  failed:labels.failed, interrupted:'已中断', cancelled:'已取消 ' + labels.cancelled,
+}
+function commandTerms({state,background,exitCode}: WorkSearchCommand) {
+  return [background ? '后台命令 background command' : '命令任务 command',state,commandLabels[state],
+    exitCode !== undefined ? 'exit code '+exitCode+' exitCode'+exitCode+' 退出码'+exitCode : undefined]
+}
 function state(call: StoredCall) {
   const items = call.webBatch?.items
   return callOutcome({ state:call.state, permission:call.permission, nativeBatch:Array.isArray(items) ? {
@@ -108,9 +118,19 @@ function conversationScope(host: Runtime, conversation: ChatConversation) {
         body.webBatch.items.some(item => !item || !['completed','failed','skipped'].includes(item.status)))) return
     if (read(key,body) && run(body.runId)) return body
   }
-  return {conversationId:id,conversation:title,run,call}
+  return {conversationId:id,conversation:title,run,call,command:commandSearchReader(host,conversation)}
 }
 type Scope = ReturnType<typeof conversationScope>
+
+// A primary-key lookup only narrows the issue candidates. A job can never
+// contribute a hit or suppress a run failure before the normal owner checks.
+const issueCandidate = `json_extract(body,'$.state') IN ('failed','interrupted') OR json_type(body,'$.permission')='text'
+  OR json_type(body,'$.webBatch')='object' OR (json_extract(body,'$.name')='workspace_shell'
+    AND json_extract(body,'$.receipt.kind')='shell' AND EXISTS (
+      SELECT 1 FROM records job WHERE job.kind='work' AND job.id=json_extract(records.body,'$.receipt.jobId')
+        AND json_extract(job.body,'$.ticketId') IN ('direct:'||json_extract(records.body,'$.runId'),json_extract(records.body,'$.ticketId'))
+        AND (json_extract(job.body,'$.state') IN ('failed','interrupted','cancelled')
+          OR (json_extract(job.body,'$.state')='completed' AND json_extract(job.body,'$.exitCode')!=0))))`
 
 // Sort narrow keys only. A single assistant message can contain many patches,
 // including multiple revisions under the same name. Its original array positions
@@ -123,7 +143,7 @@ function candidates(host: Runtime, ids:string[], view:WorkSearchView, runs:strin
     const models = "json_extract(body,'$.state') IN ('failed','interrupted')"
     const match = view === 'calls' ? tool
       : view === 'files' ? tool + " AND json_type(body,'$.trace.label')='text'"
-      : view === 'issues' ? models + " OR json_type(body,'$.permission')='text' OR json_type(body,'$.webBatch')='object'"
+      : view === 'issues' ? issueCandidate
       : tool + ' OR ' + models
     parts.push("SELECT kind,id,json_extract(body,'$.startedAt') AS stamp FROM records WHERE kind='chat-call' AND " +
       owned + ' AND (' + match + ')')
@@ -170,8 +190,8 @@ function callHit(host:Runtime,scope:Scope,call:StoredCall,view:WorkSearchView,ma
     return
   }
   const outcome = state(call)
-  if (view === 'issues' && !abnormal(outcome)) return
   const name = call.name
+  if (view === 'issues' && name !== 'workspace_shell' && !abnormal(outcome)) return
   const action = text(call.action,100) && /^[\w.:-]+$/.test(call.action) ? call.action : undefined
   const shown = subject(call)
   const file = shown && (call.trace?.kind === 'read' ||
@@ -181,12 +201,28 @@ function callHit(host:Runtime,scope:Scope,call:StoredCall,view:WorkSearchView,ma
   const display = Object.hasOwn(toolLabels,name) ? toolLabels[name] : undefined
   const fileIssue = visibleFileIssue(call)
   const problem = fileIssue && workspaceFileIssues[fileIssue]
-  if (!match('工具调用 tool',name,action,display,shown,outcome,labels[outcome],problem?.zh,problem?.en,
-      file ? (call.trace?.kind === 'read' ? '读取文件 read file' : '文件 file') : undefined)) {
+  const fileTerms = file ? (call.trace?.kind === 'read' ? '读取文件 read file' : '文件 file') : undefined
+  let command: WorkSearchCommand | undefined
+  if (name === 'workspace_shell') {
+    const returned = outcome === 'completed'
+    const fields = ['工具调用 tool',name,action,display,shown,fileTerms,
+      returned ? '调用已返回 tool returned' : outcome,returned ? undefined : labels[outcome]]
+    // An explicit exit code must match the job, not a substring of a filename or another code.
+    const exit = /(?:^|\s)(?:退出码|exit\s*code)\s*(-?\d+)(?=\s|$)/u.exec(q)
+    const matches = !exit && match(...fields)
+    const matchesJob = (status:WorkSearchCommand) => (!exit || status.exitCode === Number(exit[1])) &&
+      match(...fields,...commandTerms(status))
+    const job = scope.command(call,matches ? undefined : matchesJob)
+    if (view === 'issues' && !abnormal(outcome) && !commandIssue(job)) return
+    if (!matches && (!job || !matchesJob(job))) return
+    if (job) command = {state:job.state,...(job.background && {background:job.background}),
+      ...(job.exitCode !== undefined && {exitCode:job.exitCode})}
+  } else if (!match('工具调用 tool',name,action,display,shown,outcome,labels[outcome],problem?.zh,problem?.en,fileTerms)) {
     if (!/^[a-f0-9]{7,64}$/.test(q) || (name !== 'github_git' && name !== 'draft_pr_publish') ||
         !commitsForCall(host,conversationId,runId,callId).some(commit => commit.sha.startsWith(q))) return
   }
-  return {...source,kind:'call',name,outcome,...(fileIssue && {fileIssue}),...(action && {action}),...(shown && {subject:shown})}
+  return {...source,kind:'call',name,outcome,...(command && {command}),...(fileIssue && {fileIssue}),
+    ...(action && {action}),...(shown && {subject:shown})}
 }
 
 // Keep the potentially large patch bodies in SQLite. Fetch a full record only
@@ -288,11 +324,10 @@ function runFailures(host: Runtime, ids:string[], view:WorkSearchView, match:Mat
 
 function hasIssue(host: Runtime, scope: Scope, runId:string) {
   const rows = host.store.db.prepare("SELECT id,body FROM records WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=? " +
-    "AND json_extract(body,'$.runId')=? AND (json_extract(body,'$.state') IN ('failed','interrupted') " +
-    "OR json_type(body,'$.permission')='text' OR json_type(body,'$.webBatch')='object')").iterate(scope.conversationId,runId)
+    "AND json_extract(body,'$.runId')=? AND ("+issueCandidate+")").iterate(scope.conversationId,runId)
   for (const row of rows) {
     const call = scope.call(String(row.id),JSON.parse(String(row.body)))
-    if (call && abnormal(state(call))) return true
+    if (call && (abnormal(state(call)) || commandIssue(scope.command(call)))) return true
   }
   return false
 }

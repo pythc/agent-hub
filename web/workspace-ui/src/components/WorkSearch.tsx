@@ -10,6 +10,7 @@ import { useOpenCall, useOpenEvidence, useOpenTasks } from '../live/review-navig
 import { sizeLabel } from '../live/projection';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import { recordKey, useWorkResults, type WorkFilters } from '../live/work-search';
+import { workLabel } from '../live/task-center';
 import type { TaskLinks } from './TaskCenterDetail';
 import { WorkNotice } from './WorkPanel';
 import './work-search.css';
@@ -31,6 +32,8 @@ function RecordRow({ hit, open }: { hit: WorkSearchHit; open: () => void }) {
   const Icon = kinds[hit.kind];
   const leaves = hit.kind === 'patch' || hit.kind === 'upload';
   const status = 'outcome' in hit ? hit.outcome : undefined;
+  const returned = hit.kind === 'call' && hit.name === 'workspace_shell' && status === 'completed';
+  const job = hit.kind === 'call' && hit.command;
   const issue = hit.kind === 'model' && hit.issue;
   const fileIssue = hit.kind === 'call' && hit.fileIssue && workspaceFileIssues[hit.fileIssue]?.[language];
   const subject = issue ? workSearchIssues[issue.code]?.[language] || issue.code
@@ -52,11 +55,16 @@ function RecordRow({ hit, open }: { hit: WorkSearchHit; open: () => void }) {
         {hit.kind === 'patch' && hit.added !== undefined && hit.removed !== undefined &&
           <span className="record-deltas"><span>+{hit.added}</span> −{hit.removed}</span>}
         {'size' in hit && typeof hit.size === 'number' && <span title={hit.size + ' B'}>{sizeLabel(hit.size)}</span>}
-        {status && <span data-outcome={status}>{t(outcomeLabels[status])}</span>}
+        {status && <span data-outcome={status}>{t(returned ? '调用已返回' : outcomeLabels[status])}</span>}
         {detail && <bdi className="record-extra" title={detail}>{detail}</bdi>}
         <bdi title={hit.conversation}>{hit.conversation || t('未命名会话')}</bdi>
       </span>
       {fileIssue && <span className="record-cause" title={fileIssue}>{fileIssue}</span>}
+      {job && <span className="record-cause record-command" data-outcome={job.state}>
+        <span>{t(job.background ? '后台命令' : '命令任务')}</span>
+        <span>{t(job.state === 'starting' ? '正在启动' : workLabel(job.state))}
+          {job.exitCode !== undefined && ' · ' + t('退出码 {n}').replace('{n}', String(job.exitCode))}</span>
+      </span>}
     </span>
     <time className="record-when" title={date.toLocaleString(locale, { hourCycle: 'h23' })}>
       <span className={date.toDateString() === now.toDateString() ? 'record-today' : ''}>{stamp}</span> {time}

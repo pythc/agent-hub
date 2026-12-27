@@ -1,7 +1,9 @@
 import type { BackendIssue } from '../../src/backends/plugin-contract.ts'
 import type { CallOutcome } from '../../src/chat-insight-contract.ts'
+import type { CommandOutcome } from './task-center.ts'
 
 export type WorkSearchView = 'all' | 'files' | 'issues' | 'deliveries' | 'calls'
+export type WorkSearchCommand = Pick<CommandOutcome,'state' | 'background' | 'exitCode'>
 
 /** Visible labels and exact navigation handles. Reauthorize the original on open. */
 export type WorkSearchHit = {
@@ -13,7 +15,9 @@ export type WorkSearchHit = {
   | { kind: 'patch'; patchId: string; messageId: string; path: string; previousPath?: string; added?: number; removed?: number }
   | { kind: 'upload'; attachmentId: string; messageId: string; name: string; size?: number }
   | { kind: 'delivery'; deliveryId: string; messageId: string; name: string; size?: number }
-  | { kind: 'call'; callId: string; name: string; action?: string; subject?: string; outcome: CallOutcome; fileIssue?: import('../../src/workspace-file-issues.ts').WorkspaceFileIssue }
+  /** A command may exit after its call returned. Never rewrite the invocation's outcome. */
+  | { kind: 'call'; callId: string; name: string; action?: string; subject?: string; outcome: CallOutcome
+      command?: WorkSearchCommand; fileIssue?: import('../../src/workspace-file-issues.ts').WorkspaceFileIssue }
   /** The host activity identifies a model attempt. Only the owning run has a detail page. */
   | { kind: 'model'; callId: string; name: string; outcome: 'failed' | 'interrupted'; issue?: BackendIssue }
   | { kind: 'run'; outcome: 'failed' | 'uncertain' }

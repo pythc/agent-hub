@@ -167,6 +167,12 @@
 .review-window[data-reduced="false"] .record-wait { animation: record-wait-in .14s .2s backwards; }
 @keyframes record-wait-in { from { opacity: 0; } to { opacity: 1; } }
 .record-cause { color: var(--text-secondary); font-size: .93em; }
+.record-command { display: flex; gap: 2px 9px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.record-command[data-outcome="failed"] > :last-child { color: var(--workspace-danger); }
+.record-command[data-outcome="interrupted"] > :last-child { color: var(--workspace-warning, #95551a); }
+@media (prefers-reduced-motion: no-preference) {
+  .review-window[data-reduced="false"] .record-command > :last-child { transition: color .16s ease-out; }
+}
 @media (max-width: 700px) {
   .record-cause { grid-column: 2 / 4; grid-row: 3; margin-top: 3px; }
 }
