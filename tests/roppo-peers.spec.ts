@@ -707,9 +707,13 @@ it('reports the send gate for older background work even when the latest reply c
 it('keeps older unknown outgoing operations discoverable without including another owner', async () => {
   const a = await fixture(), id = randomUUID(), conversation = randomUUID()
   const receipts = a.runtime.peers.receipts
-  const reserve = (owner: string) => receipts.reserve(owner, id, {
-    action: 'send', operationId: randomUUID(), conversation, text: 'test',
-  }, false)
+  const revision = randomUUID()
+  const reserve = (owner: string) => {
+    const command = { action: 'send' as const, operationId: randomUUID(), conversation, text: 'test' }
+    const receipt = receipts.reserve(owner, id, command, false)
+    receipts.begin(owner, id, command, revision)
+    return receipt
+  }
   const pending = reserve(a.owner)
   reserve('other')
   for (let i = 0; i < 51; i++) {
