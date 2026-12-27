@@ -92,7 +92,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const [timelineChoice, chooseTimeline] = useState<string>();
   const selection = useRef(selected);
   const pendingCreation = useRef<Promise<Conversation> | undefined>();
-  const activeSend = useRef<{ id: string; clientMessageId: string } | undefined>();
+  const activeSend = useRef<{ attempt: MessageAttempt; epoch: number; confirm: () => void }>();
   const submitting = useRef(false);
   const [pending, setPending] = useState<MessageAttempt[]>([]);
   const [checking, setChecking] = useState('');
@@ -229,6 +229,11 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     const order = ++batch.started;
     const view = await request<Snapshot>(threadPath(id) + '?withPending=1&workspacePreview=1&toolCommands=1', { signal });
     if (signal?.aborted || reads.current !== batch || view.conversation.id !== id) return;
+    // A matching user message proves admission even if a newer snapshot
+    // has already paged it out. Never infer admission from the run state.
+    const sending = activeSend.current;
+    if (sending && sending.epoch === draftEpoch.current && !removed.current.has(id) &&
+      hasMessageReceipt(sending.attempt, view)) sending.confirm();
     // Commands, receipt checks and SSE reads can finish out of order, even
     // when message sequences tie. Only the newest successful read goes on screen.
     if (order < batch.applied) return view;
@@ -567,14 +572,15 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     detach(target, [id]);
   }, [detach]);
   const transmit = useCallback(async (attempt: MessageAttempt) => {
-    const { conversationId: id, route, body, clientMessageId } = attempt;
+    const { conversationId: id, route, body } = attempt;
     const epoch = draftEpoch.current;
     const retry = outstanding.current.has(attempt);
-    if (route === '/messages') activeSend.current = { id, clientMessageId };
+    const receipt = new Promise<void>(confirm => { activeSend.current = { attempt, epoch, confirm }; });
     setSending(id);
     showRequest(id);
     try {
-      await command(threadPath(id, route), body);
+      // Settle once. A delayed POST response must not affect the next draft or its Stop target.
+      await Promise.race([command(threadPath(id, route), body), receipt]);
       acknowledge(attempt);
       if (selection.current === id) chooseTimeline(undefined);
       return true;
@@ -678,8 +684,8 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   }, [send, settle, composer.text, composer.patches]);
   const stop = useCallback(async (target = selection.current) => {
     if (!target) return;
-    const sending = activeSend.current;
-    if (sending?.id === target) {
+    const sending = activeSend.current?.attempt;
+    if (sending?.route === '/messages' && sending.conversationId === target) {
       await command(threadPath(target, '/cancel'), { clientMessageId: sending.clientMessageId });
     } else {
       const view = current?.conversation.id === target ? current : await request<Snapshot>(threadPath(target));

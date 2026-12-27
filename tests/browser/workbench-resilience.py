@@ -138,6 +138,113 @@ def restart(root, context):
         assert not errors, errors
 
 
+def late_http(app):
+    """A committed user message can precede its POST response by many seconds."""
+    with app.workspace() as page:
+        url = app.base + '/api/chat/conversations/' + app.fixture['direct']
+        field = page.locator('textarea.chat-composer-input')
+        messages = page.locator('.conversation-stage__messages')
+        quotes = messages.get_by_title('引用此消息到输入框', exact=True)
+        picker = page.locator('.conversation-stage__composer input[type=file]')
+        waiting = []
+        page.route(url + '/messages', lambda route: waiting.append(route))
+
+        def hold(text):
+            field.fill(text)
+            expect(button(page, '发送消息')).to_be_enabled()
+            with page.expect_request(url + '/messages'):
+                field.press('Enter')
+            return waiting.pop()
+
+        press(quotes.last)
+        picker.set_input_files({'name': 'first.txt', 'mimeType': 'text/plain', 'buffer': b'first'})
+        expect(button(page, '移除附件 first.txt')).to_be_visible()
+        text = '这一条已经送达但还没有收到请求响应'
+        original = hold(text)
+        first = original.request.post_data_json
+        assert first['quote'] and len(first['attachments']) == 1
+        draft = '只发送新的引用和附件'
+        field.fill(draft)
+        press(quotes.first)
+        picker.set_input_files({'name': 'next.txt', 'mimeType': 'text/plain', 'buffer': b'next'})
+        expect(button(page, '移除附件 next.txt')).to_be_visible()
+        expect(button(page, '终止当前生成')).to_be_visible()
+        accepted = original.fetch(max_retries=0)
+        assert accepted.status == 202
+        expect(messages.get_by_text(text, exact=True)).to_have_count(1)
+        expect(messages).to_contain_text('已收到本地演示消息。')
+        expect(button(page, '发送消息')).to_be_enabled()
+        expect(button(page, '移除附件 first.txt')).to_have_count(0)
+        expect(button(page, '移除附件 next.txt')).to_be_visible()
+        expect(field).to_have_value(draft)
+
+        # While a different request is waiting for admission, a late failure of
+        # the first one cannot re-open its draft or redirect Stop to the wrong ID.
+        next_send = hold(draft)
+        second = next_send.request.post_data_json
+        assert second['clientMessageId'] != first['clientMessageId'] and second['quote'] != first['quote']
+        assert len(second['attachments']) == 1 and second['attachments'] != first['attachments']
+        with page.expect_response(lambda res: res.url == url + '/messages' and res.status == 503):
+            fault(original, 503)
+        with page.expect_response(url + '/cancel') as stopped:
+            press(button(page, '终止当前生成'))
+        assert stopped.value.ok and stopped.value.request.post_data_json == {'clientMessageId': second['clientMessageId']}
+        refused = next_send.fetch(max_retries=0)
+        assert refused.status == 409 and refused.json()['code'] == 'message_cancelled'
+        next_send.fulfill(response=refused, headers={**refused.headers, 'X-Workbench-Test': 'resilience'})
+        expect(field).to_have_value(draft)
+        expect(button(page, '移除附件 next.txt')).to_be_visible()
+        expect(button(page, '原样重试')).to_have_count(0)
+        assert not waiting
+        stored = app.api(page, 'direct').json()['messages']
+        assert [m['text'] for m in stored if m.get('clientMessageId') in {
+            first['clientMessageId'], second['clientMessageId']}] == [text]
+
+
+def late_return(app):
+    with app.workspace() as page:
+        url = app.base + '/api/chat/conversations/' + app.fixture['direct'] + '/messages'
+        field = page.locator('textarea.chat-composer-input')
+        messages = page.locator('.conversation-stage__messages')
+        posts, held = [], []
+        page.on('request', lambda req: posts.append(req.url) if req.method == 'POST' and req.url.endswith('/messages') else None)
+        page.route(url, lambda route: held.append(route), times=1)
+        text = '这条消息也被另一个客户端提交过'
+        field.fill(text)
+        with page.expect_request(url):
+            field.press('Enter')
+        request = held.pop()
+        field.fill('原会话的下一条')
+
+        # Same text, same author and a completed run are insufficient without the exact request ID.
+        replies = messages.get_by_text('已收到本地演示消息。', exact=True)
+        before = replies.count()
+        other = page.request.post(url, headers={'Origin': app.base},
+                                  data={'text': text, 'clientMessageId': str(uuid4())})
+        assert other.status == 202
+        expect(messages.get_by_text(text, exact=True)).to_have_count(1)
+        expect(replies).to_have_count(before + 1)
+        expect(button(page, '终止当前生成')).to_be_visible()
+        press(button(page, '长会话检查点'))
+        expect(messages).to_contain_text('归档记录 136')
+        expect(field).to_have_value('')
+        field.fill('另一个会话的草稿')
+        accepted = request.fetch(max_retries=0)
+        assert accepted.status == 202
+        page.evaluate('(id) => location.hash = "conversation/" + id', app.fixture['direct'])
+        expect(messages.get_by_text(text, exact=True)).to_have_count(2)
+        expect(field).to_have_value('原会话的下一条')
+        expect(button(page, '发送消息')).to_be_enabled()
+
+        press(button(page, '长会话检查点'))
+        expect(messages).to_contain_text('归档记录 136')
+        with page.expect_response(url):
+            request.fulfill(response=accepted)
+        expect(field).to_have_value('另一个会话的草稿')
+        expect(button(page, '发送消息')).to_be_enabled()
+        assert posts == [url]
+
+
 def lost_receipt(app):
     with app.workspace(width=390) as page:
         url = app.base + '/api/chat/conversations/' + app.fixture['direct']
@@ -237,7 +344,7 @@ if __name__ == '__main__':
                     context.close()
             with local_host(None) as fixture:
                 app = Workbench(browser, fixture, None)
-                for exercise in (lost_receipt, file_only):
+                for exercise in (lost_receipt, file_only, late_return, late_http):
                     exercise(app)
                     print(exercise.__name__, 'passed', flush=True)
         finally:
