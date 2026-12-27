@@ -485,7 +485,10 @@ export function permissionCard(a: PermissionAction, store?:Store) {
     facts.oldLines = fragmentLineCount(a.args.oldText)
     facts.newLines = fragmentLineCount(a.args.newText)
   }
-  let executionState:Phase|'failed' = a.phase === 'complete' && a.receipt?.success === false ? 'failed' : a.phase
+  let executionState: Phase | 'failed' | 'not_sent' =
+    a.phase === 'complete' && a.receipt?.success === false ? 'failed' : a.phase
+  if (a.phase === 'cancelled' && a.tool === 'roppo_remote' && a.approved === true &&
+      !a.automatic && a.remoteDispatch === 'reserved') executionState = 'not_sent'
   if (a.phase === 'complete' && currentToolName(a.tool) === 'workspace_shell') {
     const receipt = shellReceipt(a)
     const jobId = a.jobId ?? receipt?.id
@@ -501,7 +504,7 @@ export function permissionCard(a: PermissionAction, store?:Store) {
       ? 'pending'
       : a.phase === 'denied'
         ? 'denied'
-        : a.phase === 'cancelled'
+        : a.phase === 'cancelled' && executionState !== 'not_sent'
           ? 'expired'
           : 'approved'
   return {

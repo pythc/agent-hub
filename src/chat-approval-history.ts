@@ -98,7 +98,12 @@ const label = `coalesce(json_extract(body,'$.notice'),json_extract(body,'$.nativ
   json_extract(body,'$.native.params.questions[0].question'),json_extract(body,'$.fileReview.notice'),
   json_extract(body,'$.decision.question'),json_extract(body,'$.question'),
   CASE WHEN kind='chat-message' THEN json_extract(body,'$.text') END,'')`
-const result = `CASE WHEN state IN ('denied','answered') THEN state
+// A crash after local consent but before dispatch cancels execution only.
+// Match permissionCard without changing the saved phase or making it pending again.
+const unsent = `kind='chat-permission' AND json_extract(body,'$.tool')='roppo_remote'
+  AND json_type(body,'$.approved')='true' AND json_extract(body,'$.remoteDispatch')='reserved'`
+const result = `CASE WHEN state='cancelled' AND unsent THEN 'approved'
+  WHEN state IN ('denied','answered') THEN state
   WHEN state IN ('cancelled','expired','superseded','resolved') THEN 'closed' ELSE 'approved' END`
 
 // Use the immutable creation time and ID so simultaneous requests and concurrent decisions cannot shift offsets.
@@ -131,6 +136,7 @@ export function approvalHistoryPage(store:Store, conversation:string|string[], c
   const args=single?[conversation,conversation,conversation,conversation]:[JSON.stringify(conversation)]
   const rows=store.db.prepare(`WITH ${context} archive AS (
     SELECT kind,id,${source} AS conversation,${created} AS at,${display} AS label,${state} AS state,${reviewedPath} AS subject,
+      ${unsent} AS unsent,
       CASE WHEN json_extract(body,'$.fileReview.state') IS NOT NULL THEN json_extract(body,'$.text') END AS name,
       coalesce(json_extract(body,'$.tool'),json_extract(body,'$.native.method'),'') AS tool
     FROM records WHERE ${scope} AND (${created},id)<(?,?)

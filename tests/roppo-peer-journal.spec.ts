@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { ChatPermissions, type PermissionActor } from '../src/chat-permissions.ts'
+import { ChatPermissions, permissionCard, type PermissionActor } from '../src/chat-permissions.ts'
 import { PeerReceipts } from '../src/roppo-peers/receipts.ts'
 import { key, kind, recordReceipt, type Row } from '../src/roppo-peers/journal.ts'
 import type { PeerReceipt, PeerWrite } from '../src/roppo-peers/contract.ts'
@@ -57,6 +57,7 @@ it.each([false, true])('releases an approval interrupted before the payload, res
   if (reserved) f.reserve()
   const { action, row, receipts } = f.reopen()
   expect(action).toMatchObject({ phase:'cancelled', receipt:{ permission:'cancelled', success:false } })
+  expect(permissionCard(action)).toMatchObject({state:'approved', executionState:'not_sent'})
   if (reserved) {
     expect(row?.receipt).toMatchObject({ state:'rejected', issue:'peer_not_sent' })
     expect(receipts.existing('sent', f.owner, f.id, f.command, true)).toEqual(row?.receipt)

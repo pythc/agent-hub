@@ -485,3 +485,30 @@ it('skips interrupted and private drafts in current and inherited conversation p
   expect(h.chat.workspacePreview(child.id,owner)).toBe('Completed answer')
   expect(h.store.get('chat-message','message-5')).toMatchObject({status:'interrupted',text:'Partial draft'})
 })
+
+it('preserves consent for a cancelled pre-dispatch operation without creating a receipt lookup or retry', () => {
+  const {h, calls} = fixture()
+  const c = h.chat.create(owner, undefined, 'direct')
+  const beforeSend = { id:randomUUID(), actor:{conversationId:c.id,runId:'source',workerId:'router'},
+    createdAt:10, decidedAt:12, phase:'cancelled', automatic:false, approved:true, remoteDispatch:'reserved',
+    tool:'roppo_remote', facts:{peer:'Studio', target:'Notes'}, args:{text:'Do not send this'},
+    receipt:{permission:'cancelled', success:false, contentItems:[]} }
+  const closed = [
+    { ...beforeSend, id:randomUUID(), approved:false },
+    { ...beforeSend, id:randomUUID(), remoteDispatch:undefined },
+    { ...beforeSend, id:randomUUID(), tool:'workspace_shell' },
+  ]
+  for (const action of [beforeSend, ...closed]) h.store.put('chat-permission',action.id,action)
+  expect(h.chat.workCenter(owner,{view:'approvals',result:'approved'}).items).toMatchObject([
+    {id:beforeSend.id, state:'approved', execution:'not_sent'},
+  ])
+  expect(h.chat.workCenter(owner,{view:'approvals',result:'closed'}).items.map(row=>row.id).sort())
+    .toEqual(closed.map(row=>row.id).sort())
+  const detail = h.chat.workDetail(c.id,owner,'decision',beforeSend.id)
+  expect(detail).toMatchObject({request:{state:'approved',executionState:'not_sent'}})
+  expect(detail).not.toHaveProperty('peer')
+  expect(JSON.stringify(detail)).not.toContain('Do not send this')
+  expect(()=>h.chat.workDetail(c.id,owner,'request',beforeSend.id)).toThrow()
+  expect(h.store.get('chat-permission',beforeSend.id)).toEqual(beforeSend)
+  expect(calls()).toBe(0)
+})

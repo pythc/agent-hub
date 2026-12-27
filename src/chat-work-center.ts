@@ -68,7 +68,7 @@ function operationState(host: Runtime, id: string) {
   if (state === 'complete' && action.tool === 'roppo_remote')
     return !action.receipt?.success ? 'uncertain' : action.args.action === 'send' ? 'remote_accepted' : 'remote_stopped'
   if (state === 'approved') return 'ready'
-  if (['cancelled','executing','failed','uncertain'].includes(state)) return state
+  if (['cancelled','executing','failed','uncertain','not_sent'].includes(state)) return state
 }
 
 /** Include a query handle only for a real dispatched operation owned by this history item. */
