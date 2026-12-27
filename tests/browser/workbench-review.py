@@ -182,6 +182,9 @@ def records(app: Workbench):
 def keyboard(app: Workbench):
     """Search by a tool alias, move focus without loading content, then open a real file."""
     with app.workspace(lang='en') as page:
+        # Trial history and patch actions share a short label in the original interface.
+        inline = page.locator('.rp-inline-changes').first
+        expect(button(inline, 'View full changes')).to_have_text('View changes')
         panel = page.locator('#workspace-right-inspector')
         tabs = panel.get_by_role('tablist', name='Workbench tools')
         search = panel.get_by_label('Search tools or workspace files')
@@ -223,8 +226,24 @@ def keyboard(app: Workbench):
         app.frame(page, 'tools-file-search')
         search.press('Enter')
         expect(tabs.get_by_role('tab', name='Files')).to_have_attribute('aria-selected', 'true')
-        expect(panel.get_by_role('tabpanel')).to_contain_text('REVISION-B')
+        files = panel.get_by_role('tabpanel')
+        expect(files).to_contain_text('REVISION-B')
+        expect(files.get_by_label('Filter files')).to_have_attribute('placeholder', 'Filter files')
+        expect(button(files, 'Refresh files')).to_be_enabled()
+        expect(button(files, 'Copy')).to_be_enabled()
         app.frame(page, 'tools-file')
+        press(button(files, 'Quote'))
+        expect(page.locator('textarea.chat-composer-input')).to_have_value(re.compile(r'@notes\.md\s*$'))
+
+    with app.workspace(lang='en', width=390) as page:
+        files = open_pane(page, 'Files').get_by_role('tabpanel')
+        search = files.get_by_label('Filter files')
+        search.fill('notes.md')
+        button(files, 'notes.md').tap()
+        expect(files).to_contain_text('REVISION-B')
+        app.frame(page, 'tools-file')
+        button(files, 'Back to files').tap()
+        expect(search).to_have_value('notes.md')
 
 
 def approval(app: Workbench):

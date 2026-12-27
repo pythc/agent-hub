@@ -185,6 +185,7 @@ def tasks(app: Workbench):
         expect(detail).to_contain_text('notes.md')
         expect(button(detail, '允许一次')).to_be_enabled()
         expect(button(detail, '拒绝请求')).to_be_enabled()
+        expect(detail.locator('.edit-approval').get_by_text('版本标识', exact=True)).to_be_visible()
         expect(detail.locator('.edit-approval-change [data-edit=add]')).to_contain_text('REVIEW-PENDING')
         app.frame(page, 'task-permission')
         press(center.locator('.task-toolbar button').filter(has_text='审批记录'))
@@ -214,6 +215,19 @@ def tasks(app: Workbench):
         expect(approved).to_have_count(2)
         app.frame(page, 'task-history')
 
+    with app.workspace(lang='en') as page:
+        press(page.locator('.sidebar-search__tasks'))
+        center = review(page, 'tasks').locator('.task-center')
+        press(center.locator('button.task-row[data-kind="request"]'))
+        # This pending approval belongs to an independent chat.
+        action = center.locator('.task-detail-top .task-text-action')
+        expect(action).to_have_accessible_name('Open chat')
+        expect(center.locator('.edit-approval').get_by_text('Revision', exact=True)).to_be_visible()
+        app.frame(page, 'task-open-chat')
+        press(action)
+        expect(page.locator('.conversation-stage__messages')).to_contain_text('复核待批准的记录')
+        assert [a['state'] for a in app.api(page, 'approval').json()['approvals']] == ['pending']
+
 
 def original(app: Workbench):
     """Opening a 240-message-old request must keep the unloaded range explicit."""
@@ -231,7 +245,7 @@ def original(app: Workbench):
         rows = center.locator('button.task-row[data-kind="run"]')
         expect(rows).to_have_count(1)
         press(rows.first)
-        press(center.locator('.task-detail-top .task-text-action').filter(has_text='原会话'))
+        press(button(center.locator('.task-detail-top'), '打开原会话'))
         messages = page.locator('.conversation-stage__messages')
         original = messages.locator('[data-workspace-anchor]').filter(has_text='交付最早的记录')
         expect(original).to_be_focused()

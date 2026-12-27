@@ -2,6 +2,7 @@ import { useBrowserWorkbench } from '../live/browser';
 import { useTerminal } from '../live/terminal';
 import { useFileIndex, useWorkspaceFile } from '../live/workbench';
 import { useWorkspaceData } from '../live/WorkspaceData';
+import { useUiText } from '../live/interfaceText';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -40,6 +41,7 @@ export const RoppoFileManagerView: React.FC<{
   initialFile?: string;
   onInsertReference: (text: string) => void;
 }> = ({ wide, initialFile, onInsertReference }) => {
+  const t = useUiText();
   const live = useWorkspaceData();
   const index = useFileIndex(live?.selected, true);
   const files = index.files;
@@ -55,7 +57,7 @@ export const RoppoFileManagerView: React.FC<{
     if (initialFile && files.some(file => file.path === initialFile)) setSelectedPath(initialFile);
   }, [initialFile, files]);
   const reading = useWorkspaceFile(live?.selected, selectedPath);
-  const selectedFile = reading ?? (selectedPath ? { path: selectedPath, lines: ['正在读取…'] } : null);
+  const selectedFile = reading ?? (selectedPath ? { path: selectedPath, lines: [t('正在读取…')] } : null);
 
   const toggleDir = (dir: string) => {
     setCollapsedDirs((prev) =>
@@ -182,12 +184,14 @@ export const RoppoFileManagerView: React.FC<{
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="筛选文件"
+              placeholder={t('筛选文件')}
+              aria-label={t('筛选文件')}
               style={{ flex: 1, fontSize: 12, color: 'var(--workspace-control-ink, #18181B)' }}
             />
             <button
               type="button"
-              title="刷新文件"
+              title={t('刷新文件')}
+              aria-label={t('刷新文件')}
               onClick={() => setQuery('')}
               style={{ color: 'var(--workspace-subtle, #71717A)', display: 'inline-flex' }}
             >
@@ -239,7 +243,8 @@ export const RoppoFileManagerView: React.FC<{
                     <button
                       type="button"
                       onClick={() => setSelectedPath(null)}
-                      title="返回文件列表"
+                      title={t('返回文件列表')}
+                      aria-label={t('返回文件列表')}
                       style={{
                         width: 24,
                         height: 24,
@@ -293,7 +298,7 @@ export const RoppoFileManagerView: React.FC<{
                     }}
                   >
                     {copied ? <Check size={11} /> : <Copy size={11} />}
-                    {copied ? '已复制' : '复制'}
+                    {t(copied ? '已复制' : '复制')}
                   </button>
                   <button
                     type="button"
@@ -310,7 +315,7 @@ export const RoppoFileManagerView: React.FC<{
                       fontWeight: 500,
                     }}
                   >
-                    引用
+                    {t('引用')}
                   </button>
                 </div>
               </header>
@@ -366,7 +371,7 @@ export const RoppoFileManagerView: React.FC<{
               }}
             >
               <FolderOpen size={24} strokeWidth={1.6} />
-              <span>选择文件查看内容</span>
+              <span>{t('选择文件查看内容')}</span>
             </div>
           )}
         </div>

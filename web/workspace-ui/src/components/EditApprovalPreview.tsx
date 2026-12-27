@@ -53,7 +53,7 @@ export function EditApprovalPreview({ edit, onLoad, busy, failed, hideNotice }: 
     <dl>
       <dt>{t('文件')}</dt><dd>{visible(edit.path)}</dd>
       {edit.details.map(({ label, value }) => <Fragment key={label}><dt>{t(label)}</dt><dd>{visible(value)}</dd></Fragment>)}
-      <dt>{t('文件版本')}</dt><dd>{edit.revision === 'new' ? t('新建文件') : edit.revision}</dd>
+      <dt>{t('版本标识')}</dt><dd>{edit.revision === 'new' ? t('新建文件') : edit.revision}</dd>
     </dl>
     {edit.blocks?.map((part, idx) => <div key={idx} className="edit-approval-change">
       {(part.startLine || part.endLine) && <small>

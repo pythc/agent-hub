@@ -52,7 +52,7 @@ export function InlineChanges({ changes, runId, expanded }: {
   const latest = changes.at(-1)!;
   const view = shown && changes.length === 1 && latest.truncated !== false
     ? (latest.hunkCount ?? 0) > 1 ? t('查看全部 {n} 处').replace('{n}', String(latest.hunkCount)) : t('查看完整改动')
-    : t('查看');
+    : t('查看改动');
   return <div className="rp-inline-changes">
     <div className="rp-inline-changes__header">
       <button type="button" aria-expanded={shown} onClick={() => setShown(!shown)}>

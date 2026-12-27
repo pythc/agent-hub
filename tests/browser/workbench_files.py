@@ -20,6 +20,7 @@ def revisions(app: Workbench):
         source = app.api(page, 'direct', '/patches/' + patches[-1]['id']).text()
         inline = page.locator('.rp-inline-changes')
         expect(inline).to_have_count(2)
+        expect(button(inline.first, '查看完整改动')).to_have_text('查看改动')
         press(inline.last.get_by_title('查看完整改动'))
         changes = page.locator('#workspace-right-inspector .rp-changes')
         expect(changes).to_contain_text('REVISION-C')

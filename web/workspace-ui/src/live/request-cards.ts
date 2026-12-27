@@ -74,7 +74,7 @@ const methodTitles: Record<string, string> = {
 const factLabels: Record<string, string> = {
   tool: '工具', action: '操作', path: '文件', to: '移动至', change: '变更预览', target: '目标',
   command: '命令', cwd: '工作目录', connection: '连接', permissions: '权限', access: '访问权限',
-  reason: '原因', revision: '文件版本', oldLines: '原文行数', newLines: '新内容行数',
+  reason: '原因', revision: '版本标识', oldLines: '原文行数', newLines: '新内容行数',
 };
 
 export function approvalMessage(approval: Approval) {

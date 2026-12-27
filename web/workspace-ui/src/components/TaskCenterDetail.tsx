@@ -160,7 +160,7 @@ export function TaskCenterDetail({ entry, revision, source, onComplete, onRefres
       <small>{source === title ? t(kindLabels[entry.kind]) : source}</small>
       <button type="button" className="task-text-action" disabled={saving}
         onClick={() => links.onSelectConversation(conversationId, messageId)}>
-        {t('原会话')}<ArrowUpRight aria-hidden size={15} />
+        {t('打开原会话')}<ArrowUpRight aria-hidden size={15} />
       </button>
       <button type="button" title={t('刷新')} className="task-refresh task-detail-refresh"
         aria-label={t('刷新')} onClick={refresh} disabled={loading || saving}><RefreshCw size={15} aria-hidden /></button>
