@@ -3132,12 +3132,14 @@ export class ChatSessions {
     this.changed(id)
     return {state:'cancelled' as const}
   }
-  private goalRunId(g:RouterGoal){return this.delegatedGoalRun(g)?.id??g.triggerId}
+  /** Attribute delegated work to its proven Chat turn. This alone does not grant access. */
+  goalRunId(g:RouterGoal){return this.delegatedGoalRun(g)?.id??g.triggerId}
   private goalPlan(g:RouterGoal){return {...goalPlan(g),runId:this.goalRunId(g)}}
   private goalInConversation(g:RouterGoal,c:Conversation){
     return g.discussion===c.discussion||this.delegatedGoalRun(g)?.conversationId===c.id
   }
-  private acceptanceGoal(c:Conversation,taskId:string){
+  /** For an owner-visible conversation, share the task viewer's read checks with turn metrics. */
+  acceptanceGoal(c:Conversation,taskId:string){
     if(c.archived||!taskId.startsWith('goal:'))return
     const goal=this.host.goals.get(taskId.slice(5))
     if(!goal||!this.goalInConversation(goal,c)||this.host.memory.cleanup.blocked('router-goal',goal.id,goal))return

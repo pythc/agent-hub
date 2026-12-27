@@ -1,10 +1,14 @@
 import type { ChatConversation } from './chat.ts'
+import { acceptanceForRuns } from './chat-acceptance-metrics.ts'
 import { ChatError } from './chat-errors.ts'
 import { callTiming, measuredEnd, visibleCallReader, visibleRun, type StoredCall } from './chat-calls.ts'
-import type { CallTiming, ModelMetrics, PromptSample, RunInsights, ToolOutcome, ToolPhase } from './chat-insight-contract.ts'
+import type { AcceptanceMetrics, CallTiming, ModelMetrics, PromptSample, RunInsights, ToolMetric, ToolOutcome, ToolPhase } from './chat-insight-contract.ts'
 import { normalizeUsage, sumUsage, type ModelUsage } from './model-usage.ts'
 import type { Runtime } from './runtime.ts'
 import type { UsageRecord } from './usage-ledger.ts'
+
+export { acceptanceForRuns }
+export type { AcceptanceMetrics }
 
 type Period = [start: number, end: number]
 type Tools = RunInsights['tools']
@@ -51,7 +55,8 @@ function toolMetrics(calls: StoredCall[], truncated: boolean): Tools {
   const counts: Record<ToolOutcome, number> = {
     completed: 0, failed: 0, running: 0, pending: 0, denied: 0, cancelled: 0, unknown: 0, mixed: 0,
   }
-  const byName = new Map<string, {count: number; failed: number; periods: Period[]}>()
+  type Group = Omit<ToolMetric, 'name' | 'activeMs' | 'measured'> & { periods: Period[] }
+  const byName = new Map<string, Group>()
   const byPhase = new Map<ToolPhase, Tools['phases'][number]>()
   const periods: Period[] = []
   let longest: Tools['longest']
@@ -59,9 +64,10 @@ function toolMetrics(calls: StoredCall[], truncated: boolean): Tools {
     const {id, name, startedAt} = call
     const result = outcome(call)
     counts[result]++
-    const group = byName.get(name) ?? {count: 0, failed: 0, periods: []}
+    const group: Group = byName.get(name) ?? {count: 0, failed: 0, periods: []}
     group.count++
-    if (result === 'failed') group.failed++
+    if (result !== 'completed' && result !== 'running' && result !== 'pending')
+      group[result] = (group[result] ?? 0) + 1
     byName.set(name, group)
     const end = measuredEnd(call)
     if (end !== undefined) {
@@ -83,8 +89,8 @@ function toolMetrics(calls: StoredCall[], truncated: boolean): Tools {
       } else byPhase.set(phase, {phase, count: 1, longest: {callId: id, name, ms}})
     }
   }
-  const groups = Array.from(byName, ([name, group]) => ({
-    name, count: group.count, failed: group.failed, measured: group.periods.length, activeMs: durations(group.periods).activeMs,
+  const groups = Array.from(byName, ([name, {periods, ...outcomes}]) => ({
+    name, ...outcomes, measured: periods.length, activeMs: durations(periods).activeMs,
   })).sort((a, b) => (b.activeMs ?? -1) - (a.activeMs ?? -1) || b.count - a.count)
   return {
     ...counts, count: calls.length, measured: periods.length, partial: truncated || periods.length < calls.length,
@@ -169,7 +175,7 @@ export function runInsights(host: Runtime, conversationId: string, owner: string
 
 // Callers must have already resolved an owner-visible conversation and turn.
 export function inspectRunMetrics(host: Runtime, conversation: ChatConversation,
-  runId: string, limit: number): RunInsights {
+  runId: string, limit: number, pageAcceptance?: ReadonlyMap<string, AcceptanceMetrics>): RunInsights {
   const { db } = host.store
   const conversationId = conversation.id
   const visible = visibleCallReader(host, conversation)
@@ -195,5 +201,7 @@ export function inspectRunMetrics(host: Runtime, conversation: ChatConversation,
   const elapsedMs = models.length > 0 && complete && !truncated && end >= start ? end - start : null
   const stats = toolMetrics(tools, truncated)
   const usage = usageMetrics(host, models, truncated)
-  return {runId, tools: stats, usage, elapsedMs, truncated, partial: stats.partial || usage.partial || elapsedMs === null}
+  const acceptance = (pageAcceptance ?? acceptanceForRuns(host, [{conversation, run: {id: runId, conversationId}}])).get(runId)
+  return {runId, ...(acceptance && {acceptance}), tools: stats, usage, elapsedMs, truncated,
+    partial: stats.partial || usage.partial || elapsedMs === null}
 }

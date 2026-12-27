@@ -51,6 +51,10 @@ export interface ToolMetric {
   name: string
   count: number
   failed: number
+  mixed?: number
+  unknown?: number
+  cancelled?: number
+  denied?: number
   activeMs: number | null
 }
 export interface PromptSample {
@@ -73,8 +77,11 @@ export interface ModelMetrics {
   samples: PromptSample[]
   compactions: number
 }
+/** One final review per goal. Other denotes an explicit insufficient-evidence verdict. */
+export interface AcceptanceMetrics { passed: number; failed: number; other: number }
 export interface RunInsights {
   runId: string
+  acceptance?: AcceptanceMetrics
   elapsedMs: number | null
   truncated: boolean
   partial: boolean
