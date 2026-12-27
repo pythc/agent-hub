@@ -2,6 +2,7 @@ import { tasksText } from './tasks-text';
 import { evidenceUiEnglish } from './evidenceui-text';
 import { traceText } from './trace-text';
 import { diffText } from './diff-text';
+import { draftText } from './draft-text';
 import { compareText } from './compare-text';
 import { checkpointText } from './checkpoints-text';
 import { stationEnglish } from './station-text';
@@ -16,6 +17,7 @@ const english: Record<string, string> = {
   ...evidenceUiEnglish,
   ...traceText,
   ...diffText,
+  ...draftText,
   ...compareText,
   '原消息已不可用，当前展示该会话的最新内容。':'Original message unavailable. Showing the latest conversation.',
   '未能加载原消息，请重试。':'Could not load the original message. Try again.',

@@ -434,7 +434,7 @@ export const App: React.FC = () => {
             onOpenComputer={() => setComputerModalBotId(activeBot.id)}
             onOpenPrivateChat={openPrivateChat}
             draft={draft}
-            onDraftChange={value => { workspace.discardRetry(); setDraft(value); }}
+            onDraftChange={setDraft}
             onComposerListeningChange={setComposerListening}
             backendId={backendId}
             modelId={modelId}
@@ -509,7 +509,6 @@ export const App: React.FC = () => {
               frame.proposeChange = async (text,file) => {
                 if (file) await workspace.upload([{id:crypto.randomUUID(),name:file.name,sizeBytes:file.size,file}]);
                 if (!frame.isConnected) return;
-                workspace.discardRetry();
                 setDraft(previous => previous.trim() ? previous + '\n' + text : text);
                 setRightMaximized(false);
               };
@@ -531,7 +530,6 @@ export const App: React.FC = () => {
           onForkFromCheckpoint={handleForkFromCheckpoint}
           onSelectAssistant={selectCheckpointBranch}
           onInsertReference={(text) => {
-            workspace.discardRetry();
             pendingReference.current = { conversation: selected };
             if (privateRoom) { privateOrigin.current = undefined; closePrivateChat(); }
             setDraft(prev => (prev && !prev.endsWith('\n') ? prev + '\n' : prev) + text);

@@ -40,6 +40,7 @@ import { useWorkspaceData } from '../live/WorkspaceData';
 import { ChatComposerInput, ChatComposerSend, isComposerSend } from './ChatComposer';
 import { droppedAttachments, fileDrag } from './composer-drop';
 import { ComposerModelPicker } from './ComposerModelPicker';
+import { DraftNotices } from './DraftNotices';
 import { RoppoTodoList } from './RoppoTodoList';
 import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
 
@@ -451,8 +452,9 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
     textareaRef.current?.focus();
   };
 
+  const filesReady = !live || live.attachmentStatus === 'ready';
   const canSend =
-    !isStreaming && !live?.uploading && !loadingTeam &&
+    !isStreaming && filesReady && !live?.uploading && !loadingTeam &&
     (draft.trim().length > 0 || attachments.length > 0 || activeSkill !== null);
 
   const attachFiles = (files: File[]) => onAddAttachments(files.map(file => ({
@@ -461,7 +463,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
 
   // Pi separates steering a live turn from queuing a follow-up.
   const reply = live?.current?.reply;
-  const liveText = isStreaming && live?.selected === live?.current?.conversation.id && !live?.isSending &&
+  const liveText = isStreaming && filesReady && live?.selected === live?.current?.conversation.id && !live?.isSending &&
     live?.current?.conversation.executionMode === 'direct' && reply?.state === 'running' && !live.uploading && !loadingTeam && !teamDraft && !attachments.length &&
     !activeSkill && !quotedMessage && !planMode && !!draft.trim() && !/^\/plan(?:\s|$)/i.test(draft.trim());
   const steering = liveText && reply?.steeringTurnId
@@ -1126,6 +1128,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
         }}
       >
         {todo && <RoppoTodoList key={todo.id} todo={todo} />}
+        {live && <DraftNotices key={live.selected} live={live} />}
 
         {/* Mounted Draft Modifiers: Quote, Plan, Skill, Attachments */}
         <AnimatePresence initial={false}>
