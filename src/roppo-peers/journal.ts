@@ -1,3 +1,4 @@
+import type { PublicIdentity } from '../delegation/identity.ts'
 import type { Store } from '../store.ts'
 import { checkpointPeerLedger, peerCheckpointId } from '../connector-records.ts'
 import { stableDigest } from '../sources.ts'
@@ -12,6 +13,8 @@ export type Row = {
   /** Only new outgoing rows distinguish a reserved operation from a possible write. */
   dispatched?: boolean
   revision?: string
+  /** Only the original public identity can attest to a lost receipt after removal. */
+  responder?: PublicIdentity
 }
 export const kind = 'roppo-peer-receipt'
 export const key = (direction: Direction, owner: string, id: string, operationId: string) =>

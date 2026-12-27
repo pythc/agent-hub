@@ -135,7 +135,7 @@ export class PeerGrants {
     if (command.action === 'receipt')
       return this.receipts.lookup('received', row.owner, id, command.operationId, agent)
     if (command.action === 'view') return transcript(this.host, row, command.conversation, command.before)
-    return this.receipts.apply(row, command, agent)
+    return this.receipts.apply(row, command, agent, publicIdentity(me))
   }
 
   admit(conversation: ChatConversation, origin: NonNullable<ChatRun['remotePeer']>) {

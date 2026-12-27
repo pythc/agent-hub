@@ -55,6 +55,7 @@ export class RoppoPeers {
     const devices = this.host.devices.inventory(owner).devices.map(({ id, label, enabled, checkOnly }) =>
       ({ id, label, enabled, checkOnly }))
     return {
+      offlineReceipts: true,
       name: name.success ? name.data : 'Roppo', network: this.host.config.work.network, devices,
       upgradeOnSend: Number(this.host.store.db.prepare('PRAGMA user_version').get()?.user_version) < REMOTE_CHAT_DB_SCHEMA,
       approval: this.host.chat.directApprovalMode(owner), conversations: shareable(this.host, owner),
@@ -76,6 +77,9 @@ export class RoppoPeers {
       case 'decide':
       case 'revoke': return this.incoming.decide(owner, input)
       case 'forget': return this.outgoing.forget(owner, input.id)
+      case 'receipt_history': return this.receipts.history(owner, input)
+      case 'export_receipt': return this.receipts.export(owner, input.id, input.operationId, this.authority.current(owner).me)
+      case 'import_receipt': return this.receipts.import(owner, input.id, input.operationId, input.proof)
       default: {
         const { id, ...request } = input
         return this.outgoing.request(owner, id, request, operator)

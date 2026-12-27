@@ -210,7 +210,7 @@ it('requires a local account, both network switches, a one-time ticket and an ex
   expect(await a.command(input, 409)).toEqual({ code: 'peer_already_paired' })
 }, 30_000)
 
-it.each(['ok','dropped'])('requires foreground per-send consent and never relays a relay (reply %s)', async replyState => {
+it.each(['ok','dropped','offline'])('requires foreground per-send consent and never relays a relay (reply %s)', async replyState => {
   const a = await fixture(), b = await fixture()
   const target = b.create(), local = a.create()
   a.runtime.chat.setApprovalMode(a.owner, 'full')
@@ -242,7 +242,7 @@ it.each(['ok','dropped'])('requires foreground per-send consent and never relays
   expect(pending).toMatchObject({ automatic: false, phase: 'pending', args: { text: remote.text, conversation: target } })
   expect((await b.inventory()).received).toEqual([])
   const receive = b.runtime.peers.receive.bind(b.runtime.peers)
-  const disconnected = replyState === 'dropped'
+  const disconnected = replyState !== 'ok'
   const intercept = vi.spyOn(b.runtime.peers, 'receive').mockImplementation(async (socket, raw) => {
     const reply = await receive(socket, raw)
     if (disconnected && reply.operation.endsWith('/request/response'))
@@ -267,7 +267,17 @@ it.each(['ok','dropped'])('requires foreground per-send consent and never relays
     ])
     const before = a.runtime.chat.workDetail(local, a.owner, 'decision', pending.id)
     expect(before).toMatchObject({peer:{id, operationId:pending.args.operationId, state:'unknown', agent:true}})
-    const verified = await a.command({action:'receipt', id, operationId:pending.args.operationId})
+    const operation = { id, operationId: pending.args.operationId }
+    if (replyState === 'offline') {
+      await b.command({action:'revoke', id})
+      expect(await a.command({action:'receipt', ...operation}, 409)).toEqual({code:'peer_revoked'})
+      await a.command({action:'forget', id})
+      // No valid grant, route or network is needed to verify the original receipt.
+      a.runtime.config.work.network = b.runtime.config.work.network = false
+    }
+    const verified = replyState === 'offline'
+      ? await a.command({action:'import_receipt', ...operation, ...await b.command({action:'export_receipt', ...operation})})
+      : await a.command({action:'receipt', ...operation})
     expect(verified).toMatchObject({state:'accepted',runId:receipts[0]!.runId})
   }
   expect(b.calls).toHaveLength(1)
@@ -759,7 +769,21 @@ it('keeps older unknown outgoing operations discoverable without including anoth
   expect(list).toHaveLength(51)
   expect(list.filter(row => row.state === 'unknown')).toEqual([pending])
   expect(list.at(-1)).toEqual(pending)
+  const selector = { action:'receipt_history', direction:'sent', id }
+  const first = await a.command(selector)
+  expect(first.receipts).toHaveLength(30)
   const resolved = receipts.acknowledge(a.owner, pending, { ...pending, state: 'rejected', issue: 'peer_busy' })
+  const second = await a.command({ ...selector, before:first.next })
+  expect(second.receipts).toHaveLength(22)
+  expect(second.next).toBeUndefined()
+  const all = [...first.receipts, ...second.receipts]
+  expect(new Set(all.map(item => item.operationId)).size).toBe(52)
+  expect(all.at(-1)).toEqual(resolved)
+  expect(await a.command({ ...selector, operationId:pending.operationId })).toEqual({ receipts:[resolved] })
+  expect(await a.command({ ...selector, id:randomUUID() })).toEqual({ receipts:[] })
+  expect(await a.command({ ...selector, direction:'received' })).toEqual({ receipts:[] })
+  expect(await a.command({ ...selector, owner:'other' }, 400)).toEqual({ code:'peer_invalid' })
+  expect(await a.command({ ...selector, before:1.5 }, 400)).toEqual({ code:'peer_invalid' })
   expect((await a.inventory()).receipts).toHaveLength(50)
   expect(receipts.lookup('sent', a.owner, id, pending.operationId, false)).toEqual(resolved)
 }, 30_000)
@@ -786,7 +810,10 @@ it.each(['direct', 'team'] as const)('reconciles the exact %s stop after a misma
   expect(cancel).toHaveBeenCalledTimes(1)
   expect((await b.inventory()).received).toMatchObject([{ state: 'stopped', runId }])
   await b.restart()
-  const recovered = await a.command({ action: 'receipt', id, operationId: stop.operationId })
+  const handle = { id, operationId: stop.operationId }
+  const recovered = await a.command({ action: 'receipt', ...handle })
+  const exported = await b.command({ action: 'export_receipt', ...handle })
+  expect(await a.command({ action: 'import_receipt', ...handle, ...exported })).toEqual(recovered)
   expect(recovered).toMatchObject({ state: 'stopped', runId, operationId: stop.operationId })
   expect(await a.command(stop)).toEqual(recovered)
   expect(b.runtime.store.get('chat-run', runId)).toMatchObject({ cancelled: true })

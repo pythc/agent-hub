@@ -226,7 +226,7 @@ export class PeerController {
       const reply = await this.send(row, { command, agent: !!agent }, operator, () => {
         validate()
         if (command.action === 'send' || command.action === 'stop')
-          this.receipts.begin(owner, id, command, row.generation, agent?.fromRunId)
+          this.receipts.begin(owner, id, command, row.generation, agent?.fromRunId, row.target.target)
         dispatched = true
       })
       if (reply.error) {

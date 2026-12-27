@@ -1,8 +1,10 @@
 import { ChatError } from '../chat-errors.ts'
+import type { InstanceIdentity, PublicIdentity } from '../delegation/identity.ts'
+import { exportReceipt, verifiedReceipt } from './offline.ts'
 import type { ChatRun } from '../chat.ts'
 import type { Runtime } from '../runtime.ts'
 import { stableDigest } from '../sources.ts'
-import { PeerError, requirePeer, type PeerReceipt, type PeerWrite } from './contract.ts'
+import { PeerError, requirePeer, type PeerCommand, type PeerReceipt, type PeerReceiptPage, type PeerWrite } from './contract.ts'
 import { submit, validateWrite, type SharedSessions } from './sessions.ts'
 import { kind, key, recordReceipt, saveReceipt, type Direction, type Row } from './journal.ts'
 
@@ -22,6 +24,41 @@ export class PeerReceipts {
         .all(kind, owner, direction, recent.at(-1)!.rowid!)
       : []
     return recent.concat(older).map(row => (JSON.parse(String(row.body)) as Row).receipt)
+  }
+
+  history(owner: string, input: Extract<PeerCommand, {action:'receipt_history'}>): PeerReceiptPage {
+    const { direction, before, id, operationId } = input
+    const rows = this.host.store.db.prepare(`SELECT rowid, json_extract(body,'$.receipt') AS receipt
+      FROM records WHERE kind=? AND rowid<? AND json_extract(body,'$.owner')=?
+        AND json_extract(body,'$.direction')=? AND json_type(body,'$.receipt')='object'
+        AND (? IS NULL OR json_extract(body,'$.receipt.id')=?)
+        AND (? IS NULL OR json_extract(body,'$.receipt.operationId')=?)
+      ORDER BY rowid DESC LIMIT 31`).all(kind, before ?? Number.MAX_SAFE_INTEGER,
+        owner, direction, id ?? null, id ?? null, operationId ?? null, operationId ?? null)
+    // store.put updates in place. Neither an acknowledgement nor a new arrival shifts this cursor.
+    const receipts = rows.slice(0, 30).map(row => JSON.parse(String(row.receipt)) as PeerReceipt)
+    return { receipts, ...(rows.length > 30 && { next: Number(rows[29]!.rowid) }) }
+  }
+
+  export(owner: string, id: string, operationId: string, me: InstanceIdentity) {
+    const row = this.get('received', owner, id, operationId)
+    requirePeer(row, 'peer_receipt_unknown')
+    const result = exportReceipt(row, me)
+    this.host.store.audit({ event:'roppo-peer-receipt-export', owner, id, operationId, state:row.receipt.state })
+    return result
+  }
+
+  import(owner: string, id: string, operationId: string, proof: string) {
+    return this.host.store.atomic(() => {
+      const row = this.get('sent', owner, id, operationId)
+      requirePeer(row, 'peer_receipt_unknown')
+      const { receipt, revision } = verifiedReceipt(row, proof)
+      const saved = this.acknowledge(owner, row.receipt, receipt)
+      this.host.permissions.confirmRemoteEffect(owner, revision, saved)
+      if (row.receipt.state === 'unknown')
+        this.host.store.audit({ event:'roppo-peer-receipt-import', owner, id, operationId, state:saved.state })
+      return saved
+    })
   }
 
   private get(direction: Direction, owner: string, id: string, operationId: string) {
@@ -63,14 +100,15 @@ export class PeerReceipts {
   }
 
   /** One transaction binds the reservation and, for an assistant, its exact human approval. */
-  begin(owner: string, id: string, command: PeerWrite, revision: string, fromRunId?: string) {
+  begin(owner: string, id: string, command: PeerWrite, revision: string, fromRunId?: string,
+    responder?: PublicIdentity) {
     this.host.store.atomic(() => {
       const row = this.get('sent', owner, id, command.operationId)
       const agent = fromRunId !== undefined
       requirePeer(row?.dispatched === false && row.receipt.state === 'unknown' && row.receipt.agent === agent &&
         row.digest === stableDigest([command, agent]), 'peer_operation_conflict')
       if (agent) requirePeer(this.host.permissions.startRemoteEffect(owner, id, revision, fromRunId, command), 'peer_scope')
-      recordReceipt(this.host.store, { ...row, dispatched: true, revision })
+      recordReceipt(this.host.store, { ...row, dispatched: true, revision, responder })
     })
   }
 
@@ -92,11 +130,11 @@ export class PeerReceipts {
     return this.host.store.atomic(() => this.save(row))
   }
 
-  async apply(link: SharedSessions, command: PeerWrite, agent: boolean): Promise<PeerReceipt> {
+  async apply(link: SharedSessions, command: PeerWrite, agent: boolean, responder: PublicIdentity): Promise<PeerReceipt> {
     const { owner, grant } = link
     const existing = this.existing('received', owner, grant.id, command, agent)
     if (existing) return existing
-    const row = this.row('received', owner, grant.id, command, agent)
+    const row = { ...this.row('received', owner, grant.id, command, agent), responder }
     const { store } = this.host
     const pending = store.atomic(() => {
       try {
