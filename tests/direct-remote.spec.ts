@@ -6,6 +6,8 @@ import { afterEach, expect, it } from 'vitest'
 import { HostedApprovalGate } from '#roppo-harness'
 import { ChatPermissions, permissionCard, type PermissionActor, type ToolResult } from '../src/chat-permissions.ts'
 import { Store } from '../src/store.ts'
+import type { Runtime } from '../src/runtime.ts'
+import { PeerReceipts } from '../src/roppo-peers/receipts.ts'
 import { canUseRemote, DirectRemote, remoteReadOnly, remoteTool } from '../src/direct-remote.ts'
 import { restrictedTool } from '../src/direct-execution-policy.ts'
 import { isReadOnlyOperation, isParallelRead } from '../src/tool-dispatch.ts'
@@ -23,6 +25,9 @@ function fixture() {
   clean.push(()=> { store.close(); rmSync(root,{recursive:true,force:true}) })
   const permissions = new ChatPermissions(store)
   const gate = new HostedApprovalGate()
+  const receipts = new PeerReceipts({store,permissions} as Runtime)
+  const acknowledge = (receipt:PeerReceipt) =>
+    receipts.acknowledge('local', receipts.lookup('sent','local',receipt.id,receipt.operationId,true), receipt)
   const actor:PermissionActor = {mode:'full',conversationId:randomUUID(),runId:'turn',triggerId:'turn',workerId:'router'}
   store.put('chat-conversation',actor.conversationId,{owner:'local'})
   const peer = {
@@ -51,16 +56,16 @@ function fixture() {
       if (command.action==='receipt') {
         const original = writes.find(item => item.operationId===command.operationId)
         if (!original) throw Error('invalid operation')
-        return original
+        return acknowledge(original)
       }
-      expect(permissions.startRemoteEffect(owner, id, revision, run, command)).toMatchObject({
-        id:expect.stringMatching(/^permission:/), fingerprint:expect.any(String),
-      })
+      // Only the network is a test double. Reconciliation requires the original durable claim.
+      const pending = receipts.reserve(owner,id,command,true)
+      receipts.begin(owner,id,command,revision,run)
       const receipt:PeerReceipt = { id, operationId:command.operationId, conversation:command.conversation,
-        action:command.action, runId:command.action==='stop'?command.runId:'remote-run', state:command.action==='send'?'accepted':'stopped', at:Date.now(), agent:true }
+        action:command.action, runId:command.action==='stop'?command.runId:'remote-run', state:command.action==='send'?'accepted':'stopped', at:pending.at, agent:true }
       writes.push(receipt)
       if (state.lose) throw Error('Lost acknowledgement')
-      return receipt
+      return acknowledge(receipt)
     },
   }
   const signal = new AbortController().signal
@@ -76,7 +81,7 @@ function fixture() {
     return pending
   }
   const send = { action:'send', peerId:peer.id, conversation:conversation.id, text:'review the draft' }
-  return { actor,access,call,decision,state,send,writes,proofs,peer,signal,requests,permissions,store }
+  return { actor,access,call,decision,state,send,writes,proofs,peer,signal,requests,permissions,store,acknowledge }
 }
 const data = (result:ToolResult) => JSON.parse(result.contentItems[0]!.text!)
 
@@ -186,7 +191,9 @@ it('reconciles only the matching terminal receipt and leaves rejected effects fa
   const receipt={ ...f.writes[0]!, state:'rejected' as const, issue:'peer_run_changed' as const }
   const confirm=(partial:Partial<PeerReceipt>={},owner='local',revision=f.peer.revision)=>
     f.permissions.confirmRemoteEffect(owner,revision,{...receipt,...partial})
-  for (const data of [{agent:false},{runId:'two'},{id:'other'},{state:'unknown' as const},
+  expect(confirm()).toBe(false)
+  f.acknowledge(receipt)
+  for (const data of [{issue:'peer_busy' as const},{agent:false},{runId:'two'},{id:'other'},{state:'unknown' as const},
     {state:'accepted' as const},{action:'send' as const},{conversation:randomUUID()},{operationId:randomUUID()}])
     expect(confirm(data)).toBe(false)
   expect(confirm({},'other')).toBe(false)

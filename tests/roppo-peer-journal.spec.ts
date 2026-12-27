@@ -248,3 +248,32 @@ it('isolates broken receipts without inventing outcomes, releasing IDs or strand
   expect(fresh.action.phase).toBe('uncertain')
   expect(fresh.store.get(kind,f.receiptKey)).toEqual(JSON.parse(JSON.stringify(broken)))
 })
+
+it.each(['missing', 'foreign-id', 'fingerprint', 'actor'] as const)(
+  'holds a remote approval with a damaged consent binding both online and on recovery (%s)', problem => {
+    const f = claim(true)
+    const pending = f.reserve()
+    f.begin()
+    const ack = f.receipts.acknowledge(f.owner, pending, {...pending,state:'stopped',issue:undefined})
+    const row = f.store.get<Row>(kind, f.receiptKey)!
+    const consent = problem === 'missing' ? undefined : problem === 'foreign-id' ? {...row.consent!, id:'other'} :
+      problem === 'fingerprint' ? {...row.consent!, fingerprint:'wrong'} : row.consent
+    const action = f.permissions.get(f.approvalId)!
+    f.store.put(kind, f.receiptKey, {...row,consent})
+    f.store.put('chat-permission', f.approvalId, {...action,phase:'uncertain',
+      actor:problem === 'actor' ? undefined : action.actor,remoteExecutionCallId:randomUUID()})
+    expect(f.permissions.confirmRemoteEffect(f.owner, f.revision, ack)).toBe(false)
+    expect(f.reopen().action.phase).toBe('uncertain')
+    expect(f.reopen().row?.receipt.state).toBe('stopped')
+  },
+)
+
+it('can still reconcile an exact pre-binding receipt without call metadata', () => {
+  const f = claim(true)
+  const pending = f.reserve()
+  f.begin()
+  f.receipts.acknowledge(f.owner, pending, {...pending,state:'stopped',issue:undefined})
+  const row = f.store.get<Row>(kind, f.receiptKey)!
+  f.store.put(kind, f.receiptKey, {...row,consent:undefined})
+  expect(f.reopen().action.phase).toBe('complete')
+})

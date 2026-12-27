@@ -211,8 +211,10 @@ export function recoverPeerLedger(store: Store) {
 }
 
 /** Read only local acknowledgements. No live grant, I/O or resubmission is needed after restart. */
-export function dispatchedReceipt(store: Store, owner: string, args: Record<string, unknown>, action?: PermissionAction) {
-  if (!args || typeof args !== 'object') return
+export function dispatchedReceipt(store: Store, owner: string, action: PermissionAction) {
+  const {args} = action
+  if (action.tool !== 'roppo_remote' || action.remoteDispatch !== 'started' || action.approved !== true ||
+      action.automatic !== false || !action.actor?.conversationId || !args || typeof args !== 'object') return
   const { peerId, revision, ...command } = args
   const parsed = peerOperation.safeParse(command)
   if (!parsed.success || typeof peerId !== 'string' || typeof revision !== 'string') return
@@ -221,8 +223,12 @@ export function dispatchedReceipt(store: Store, owner: string, args: Record<stri
   const row = store.get<Row>(kind, key('sent', owner, peerId, write.operationId))
   if (row?.dispatched !== true || row.direction !== 'sent' || row.owner !== owner || row.revision !== revision ||
       row.digest !== stableDigest([write, true])) return
-  if (action && (row.consent?.id !== action.id ||
-      row.consent.fingerprint !== consentFor(action, owner, peerId, revision, write, row.digest).fingerprint)) return
+  // A legacy journal may predate both consent fingerprints and call links.
+  // Once either was recorded, a broken binding must not fall back to a legacy match.
+  if (row.consent !== undefined || action.remoteExecutionCallId !== undefined || action.remoteRequestCallId !== undefined) {
+    if (row.consent?.id !== action.id ||
+        row.consent.fingerprint !== consentFor(action, owner, peerId, revision, write, row.digest).fingerprint) return
+  }
   const receipt = peerReceipt.safeParse(row.receipt)
   // An unconfirmed send still needs its operation ID for local reconciliation.
   if (!receipt.success || (receipt.data.state !== 'unknown' && !terminal(receipt.data))) return

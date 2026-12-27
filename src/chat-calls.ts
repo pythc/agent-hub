@@ -181,7 +181,7 @@ function remoteApprovalForCall(host: Runtime, conversation: ChatConversation, ca
   const state = permissionCard(approval).state
   if (state === 'approved' && approval.approved !== true) return
   const receipt = state === 'approved' && approval.remoteDispatch === 'started'
-    ? dispatchedReceipt(host.store, conversation.owner, args, approval) : undefined
+    ? dispatchedReceipt(host.store, conversation.owner, approval) : undefined
   return { id, state: state === 'expired' ? 'closed' : state, ...(receipt && {receipt:receipt.state}) }
 }
 

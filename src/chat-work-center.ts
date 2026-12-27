@@ -62,12 +62,12 @@ function category(state: string): WorkGroup {
 function operationState(host: Runtime, id: string) {
   const action = host.store.get<PermissionAction>('chat-permission', id)
   if (!action || host.memory.cleanup.blocked('chat-permission', id, action)) return
-  if (action.phase === 'uncertain') return 'uncertain'
+  if (action.phase === 'uncertain' && action.tool !== 'roppo_remote') return 'uncertain'
   if (action.jobId && host.memory.cleanup.blocked('work', action.jobId,
     host.store.historyFence.current().roots.size ? host.store.get('work', action.jobId) : undefined)) return
   const state = permissionCard(action, host.store).executionState
   if (state === 'complete' && action.tool === 'roppo_remote')
-    return !action.receipt?.success ? 'uncertain' : action.args.action === 'send' ? 'remote_accepted' : 'remote_stopped'
+    return action.args?.action === 'send' ? 'remote_accepted' : action.args?.action === 'stop' ? 'remote_stopped' : 'uncertain'
   if (state === 'approved') return 'ready'
   if (['cancelled','executing','failed','uncertain','not_sent'].includes(state)) return state
 }
@@ -76,9 +76,9 @@ function operationState(host: Runtime, id: string) {
 export function approvalPeerReceipt(host: Runtime, owner: string, conversation: string, id: string) {
   const saved = host.store.get<PermissionAction>('chat-permission', id)
   if (!saved || saved.id !== id || saved.tool !== 'roppo_remote' || saved.automatic || !saved.approved ||
-      saved.actor.conversationId !== conversation || !['uncertain','complete'].includes(saved.phase) ||
+      saved.actor?.conversationId !== conversation || !['uncertain','complete'].includes(saved.phase) ||
       saved.remoteDispatch !== 'started' || host.memory.cleanup.blocked('chat-permission', id, saved)) return
-  return dispatchedReceipt(host.store, owner, saved.args)
+  return dispatchedReceipt(host.store, owner, saved)
 }
 
 function unknownRuns(host: Runtime, conversations: string[], runIds?: readonly string[]) {
@@ -91,6 +91,7 @@ function unknownRuns(host: Runtime, conversations: string[], runIds?: readonly s
     WHERE a.kind='chat-permission' AND (? IS NULL OR r.id IN (SELECT value FROM json_each(?)))
       AND json_extract(a.body,'$.actor.conversationId') IN (SELECT value FROM json_each(?))
       AND (json_extract(a.body,'$.phase')='uncertain' OR
+        (json_extract(a.body,'$.phase')='complete' AND json_extract(a.body,'$.tool')='roppo_remote') OR
         (json_extract(a.body,'$.phase')='complete' AND json_extract(a.body,'$.tool') IN (?,?)
           AND NOT EXISTS (SELECT 1 FROM records w WHERE w.kind='work' AND w.id=json_extract(a.body,'$.jobId')
             AND json_extract(w.body,'$.ticketId')=coalesce(json_extract(a.body,'$.actor.ticketId'),'direct:'||r.id)

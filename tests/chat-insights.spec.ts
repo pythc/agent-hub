@@ -520,6 +520,15 @@ it('links only the explicit peer request and claim, keeping the observed call se
     {dispatched:false},{revision:'another'},{owner:'another'},{digest:'wrong'},{receipt:{...receipt,runId:undefined}}]) {
     host.store.put(kind,receiptId,{...row,...invalid})
     expect(inspect(claim).remoteApproval).toEqual({id,state:'approved'})
+    // The original model attempt can report success before its saved evidence is damaged.
+    host.store.put('chat-permission',id,{...approved,phase:'complete',receipt:{success:true,contentItems:[]}})
+    const detail = host.chat.workDetail(conversationId,'owner','decision',id)
+    expect(detail).not.toHaveProperty('peer')
+    expect(detail).toMatchObject({request:{executionState:'uncertain'}})
+    expect(host.chat.workCenter('owner',{view:'approvals'}).items).toMatchObject([{id,execution:'uncertain'}])
+    expect(host.chat.workCenter('owner',{view:'attention'}).items).toContainEqual(
+      expect.objectContaining({id:runId,kind:'run',state:'uncertain'}))
+    host.store.put('chat-permission',id,approved)
   }
   host.store.put(kind,receiptId,row)
   for (const invalid of [{remoteExecutionCallId:undefined},{args:undefined},{facts:undefined},{automatic:true},

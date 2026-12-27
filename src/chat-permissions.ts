@@ -165,7 +165,7 @@ export class ChatPermissions {
         typeof action.actor?.conversationId !== 'string') return
     const owner = this.store.get<{ owner: string }>('chat-conversation', action.actor.conversationId)?.owner
     if (!owner) return
-    const saved = dispatchedReceipt(this.store, owner, action.args)
+    const saved = dispatchedReceipt(this.store, owner, action)
     if (saved) this.confirmRemoteEffect(owner, action.args.revision, saved)
   }
   bindConnectorReceipt(id:string,connectorReceiptId:string) {
@@ -247,13 +247,10 @@ export class ChatPermissions {
         AND json_extract(body,'$.args.operationId')=?`).all(receipt.operationId)
       if (rows.length !== 1) return false
       const action = JSON.parse(String(rows[0]!.body)) as PermissionAction
-      const { actor, args } = action
-      if (!action.approved || action.automatic || args.revision !== revision || args.peerId !== receipt.id ||
-          args.action !== receipt.action || args.conversation !== receipt.conversation ||
-          this.store.get<{ owner: string }>('chat-conversation', actor.conversationId)?.owner !== owner ||
-          (receipt.action === 'stop'
-            ? !receipt.runId || args.runId !== receipt.runId || receipt.state === 'accepted'
-            : receipt.state === 'stopped' || (receipt.state === 'accepted' && !receipt.runId))) return false
+      if (action.args?.revision !== revision || !action.actor?.conversationId ||
+          this.store.get<{ owner: string }>('chat-conversation', action.actor.conversationId)?.owner !== owner) return false
+      const saved = dispatchedReceipt(this.store, owner, action)
+      if (!saved || stableDigest(saved) !== stableDigest(receipt)) return false
       this.save({ ...action, phase: 'complete', receipt: {
         success: receipt.state !== 'rejected', contentItems: [{ type: 'inputText', text: JSON.stringify(receipt) }],
       } })
@@ -507,6 +504,14 @@ export function permissionCard(a: PermissionAction, store?:Store) {
     a.phase === 'complete' && a.receipt?.success === false ? 'failed' : a.phase
   if (a.phase === 'cancelled' && a.tool === 'roppo_remote' && a.approved === true &&
       !a.automatic && a.remoteDispatch === 'reserved') executionState = 'not_sent'
+  if (store && a.tool === 'roppo_remote' && (a.phase === 'complete' || a.phase === 'uncertain') &&
+      (a.remoteDispatch === 'started' || a.receipt?.success)) {
+    // The saved model result cannot prove delivery if the original binding is lost.
+    const owner = store.get<{owner: string}>('chat-conversation', a.actor.conversationId)?.owner
+    const receipt = owner ? dispatchedReceipt(store, owner, a) : undefined
+    executionState = !receipt || receipt.state === 'unknown' ? 'uncertain'
+      : receipt.state === 'rejected' ? 'failed' : 'complete'
+  }
   if (a.phase === 'complete' && currentToolName(a.tool) === 'workspace_shell') {
     const receipt = shellReceipt(a)
     const jobId = a.jobId ?? receipt?.id
