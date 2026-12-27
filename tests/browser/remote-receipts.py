@@ -117,6 +117,9 @@ def verify_code(operator, received, code):
     expect(panel.locator('.station-operation code')).to_have_text(received['operationId'])
     expect(panel.locator('.station-record')).to_contain_text('Unconfirmed')
     assert not operator.calls.count('import_receipt')
+    assert panel.locator('.station-archive-query input').evaluate('e => parseFloat(getComputedStyle(e).fontSize) >= 16')
+    assert panel.locator('.station-receipt-switch button, .station-copy-id, .station-proof-open').evaluate_all(
+        'buttons => buttons.every(e => e.getBoundingClientRect().height >= 40)')
     station.capture(page, 'receipt-removed')
     button(panel, 'Check offline').tap()
     field = panel.get_by_role('textbox', name='Receipt code')

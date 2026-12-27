@@ -367,7 +367,8 @@
   min-width: 0; width: 100%; min-height: 35px; background: none; font: inherit; border: 0;
 }
 :is(.station, .station-settings) .station-archive-search input:focus-visible { outline: 0; }
-:is(.station, .station-settings) .station-archive-view button {
+.station-archive-view :is(.station-archive-search, .station-proof-actions) button,
+.station-archive-view button:is(.station-earlier, .station-proof-open) {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px; color: inherit;
   padding: 5px 10px; border: 0; background: none; border-radius: 8px; min-height: 35px;
   font: inherit; font-weight: 510;
@@ -384,7 +385,7 @@
 }
 .station-archive-view .station-record > .station-operation:has(+ .station-proof-open) { grid-column: 1; }
 .station-archive-view .station-operation + .station-proof-open { grid-column: 2; }
-.station-archive-view .station-proof-open { justify-self: start; padding-inline: 6px; }
+.station-archive-view button.station-proof-open { justify-self: start; padding-inline: 6px; }
 .station-archive-view .station-earlier { width: 100%; margin-top: 8px; }
 .station-record .station-confirmed { margin-block: 6px; color: var(--station-success); outline: none; }
 .station-proof { padding-block: 5px; font-size: .97em; line-height: 1.55; }
@@ -400,10 +401,13 @@
 .station-proof-actions > span { margin-inline-end: auto; color: var(--station-muted); }
 .station-proof-actions button { line-height: 1.3; }
 @media (max-width: 800px), (pointer: coarse) {
-  .station-archive-query input, .station-proof textarea { font-size: 16px; }
+  .station-archive-view .station-archive-query input, .station-proof textarea { font-size: 16px; }
   .station-archive-query input { min-height: 38px; }
   .station-archive-view :is(.station-proof-actions button, .station-archive-search > button, .station-proof-open),
-  .station-settings .station-receipts, .station-receipt-switch button { min-height: 40px; }
+  .station-settings .station-receipts, :is(.station, .station-settings) .station-receipt-switch button {
+    min-height: 40px; min-width: 40px;
+  }
+  .station-archive-view .station-archive-query button { width: 36px; min-height: 36px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-settings-reduced-motion], [data-appearance-motion="on"]) .station-receipt-switch button::after {
