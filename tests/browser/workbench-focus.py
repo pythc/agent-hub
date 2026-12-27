@@ -26,6 +26,29 @@ def activate(target, mode):
         target.click()
 
 
+def commit_before_input(field, value):
+    """Firefox can expose the committed DOM value before the final input event."""
+    field.focus()
+    field.evaluate("""el => {
+        el.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true}))
+        el.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Enter', isComposing: true, bubbles: true, cancelable: true
+        }))
+    }""")
+    expect(field).to_be_focused()
+    field.evaluate("""(el, text) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+        setter.call(el, text)
+        el.dispatchEvent(new CompositionEvent('compositionend', {data: text, bubbles: true}))
+    }""", value)
+    # Leave a render opportunity between the two events. A controlled field
+    # must not put its old value back before the browser delivers input.
+    field.evaluate("""(el, text) => el.dispatchEvent(new InputEvent('input', {
+        data: text, inputType: 'insertCompositionText', bubbles: true
+    }))""", value)
+    assert field.input_value() == value, 'Committed search text was reset before input'
+
+
 def timeline(app, width, mode):
     with app.workspace(width=width) as page:
         panel = open_pane(page, '协作时间线')
@@ -35,7 +58,11 @@ def timeline(app, width, mode):
         activate(group, mode)
         calls = review(page, 'calls')
         search = calls.get_by_label('搜索调用')
-        search.fill('missing.md')
+        if mode == 'unfocused':
+            commit_before_input(search, '读取文件')
+            commit_before_input(search, 'missing.md')
+        else:
+            search.fill('missing.md')
         rows = calls.locator('.rp-call-list .work-entry')
         expect(rows).to_have_count(1)
         # Escape belongs to a populated search field before the enclosing dialog.
@@ -70,10 +97,24 @@ def records(app, width, mode):
         search = review(page, 'search')
         keyword = search.get_by_role('searchbox')
         expect(keyword).to_be_focused()
-        keyword.fill('notes.md')
+        if mode == 'unfocused':
+            commit_before_input(keyword, '文件版本')
+            commit_before_input(keyword, 'notes.md')
+        else:
+            keyword.fill('notes.md')
         activate(button(search, '交付'), mode)
         rows = search.locator('.record-hit')
         expect(rows).to_have_count(3)
+        if mode == 'unfocused':
+            keyword.focus()
+            # Some IMEs label their acceptance key with legacy 229 only.
+            accepted = keyword.evaluate("""el => {
+                const key = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})
+                Object.defineProperty(key, 'keyCode', {value: 229})
+                return el.dispatchEvent(key)
+            }""")
+            assert accepted, 'IME confirmation should not open a result'
+            expect(keyword).to_be_focused()
         middle = rows.nth(1)
         activate(middle, mode)
         expect(review(page, 'evidence').locator('.evidence-download')).to_be_visible()

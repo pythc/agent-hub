@@ -179,9 +179,14 @@ export function WorkSearch({ query, ...links }: Links & { query: string }) {
         <Search size={16} aria-hidden />
         <input ref={input} type="search" value={text} autoComplete="off" spellCheck={false}
           maxLength={120} placeholder={t('文件、工具、错误')} aria-label={t('搜索工作记录')}
-          onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
+          onCompositionStart={() => setComposing(true)} onCompositionEnd={event => {
+            // Keep the committed DOM value if input follows compositionend.
+            setText(event.currentTarget.value);
+            setComposing(false);
+          }}
           onChange={e => setText(e.target.value)} onKeyDown={e => {
-            if (composing || e.nativeEvent.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            if (composing || e.nativeEvent.isComposing || e.keyCode === 229 ||
+                e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
             if (e.key !== 'ArrowDown' && e.key !== 'Enter') return;
             e.preventDefault();
             const first = panel.current?.querySelector<HTMLButtonElement>('.record-hit');

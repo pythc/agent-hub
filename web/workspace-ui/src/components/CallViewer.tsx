@@ -164,6 +164,11 @@ export function CallViewer({ target, onSelectConversation }: {
   const error = (state: string) => state === 'unsupported' ? t('当前主机版本不支持完整筛选。请更新后重试。') :
     state === 'missing' ? t('记录不存在或已无权查看。') : t('暂时无法读取，请重试。');
 
+  function changeDraft(value: string) {
+    pendingFocus.current = false;
+    setDraft(value);
+  }
+
   const update = useCallback((next: Partial<Filters>) => {
     if (next.term !== undefined) setDraft(next.term);
     if (next.related === '') setPrevious(undefined);
@@ -282,7 +287,11 @@ export function CallViewer({ target, onSelectConversation }: {
         {t('查看会话')} · {other.displayTitle ?? other.name}<ChevronRight size={14} aria-hidden />
       </button>}
       <div className="work-search" spellCheck={false} autoCapitalize="off" onBlur={() => { pendingFocus.current = false; }}
-        onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
+        onCompositionStart={() => setComposing(true)} onCompositionEnd={event => {
+          // Firefox may commit the DOM value before dispatching the final input event.
+          if (event.target instanceof HTMLInputElement) changeDraft(event.target.value);
+          setComposing(false);
+        }} onKeyDown={event => {
         if (!(event.target instanceof HTMLInputElement) || composing || event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === 'Escape' && draft) {
           event.preventDefault();
@@ -303,7 +312,7 @@ export function CallViewer({ target, onSelectConversation }: {
         <RoppoInput prefixIcon={<Search size={15} />} value={draft} clearLabel={t('清空输入')}
           placeholder={t('搜索工具、文件名或执行者')}
           inputProps={{ 'aria-label': t('搜索调用'), maxLength: 256, autoComplete: 'off' }}
-          onChange={value => { pendingFocus.current = false; setDraft(value); }} />
+          onChange={changeDraft} />
       </div>
       {expanded && <FilterFields calls={calls ?? []} actor={actor} filters={filters} choices={status === 'missing' ? undefined : options.choices}
         error={search.error} update={update} />}
