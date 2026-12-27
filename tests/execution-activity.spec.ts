@@ -56,3 +56,39 @@ it('projects actual Router, Worker and tool execution without prompts, inputs, o
   expect(JSON.stringify(records)).not.toContain(secret);expect(records[0]).not.toHaveProperty('triggerId');expect(records[0]).not.toHaveProperty('sourceId');expect(data.tools).not.toContain('workspace_shell')
  }finally{await host.close();rmSync(root,{recursive:true,force:true})}
 })
+
+it('isolates transient observations by invocation and drops late work after settlement',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'roppo-observation-')),store=new Store(join(root,'state.sqlite')),activity=new ExecutionActivity(store)
+ try{
+  const observed=new Map<string,object>()
+  const settled:string[]=[]
+  activity.subscribe(call=>{
+   if(call.state==='running')return
+   expect(activity.observationFor(call.id)).toBe(observed.get(call.id))
+   settled.push(call.id)
+  })
+  function remember(){
+   const detail=activity.currentObservation()!
+   expect(detail.name).toBe('same')
+   expect([...observed.values()]).not.toContain(detail)
+   observed.set(activity.currentToolId()!,detail)
+   return detail
+  }
+  let wake!:()=>void,late!:Promise<unknown>
+  const wait=new Promise<void>(resolve=>wake=resolve)
+  const result={success:true}
+  const run=activity.tool('same',{},async()=>{
+   const outer=remember()
+   late=wait.then(()=>activity.currentObservation())
+   await activity.tool('same',{},async()=>{remember();return {success:false}})
+   expect(activity.currentObservation()).toBe(outer)
+   return result
+  })
+  await expect(activity.tool('same',{},async()=>{remember();throw Error('fixture')})).rejects.toThrow('fixture')
+  expect(await run).toBe(result)
+  expect(settled).toHaveLength(3)
+  for(const id of observed.keys())expect(activity.observationFor(id)).toBeUndefined()
+  wake()
+  expect(await late).toBeUndefined()
+ }finally{store.close();rmSync(root,{recursive:true,force:true})}
+})

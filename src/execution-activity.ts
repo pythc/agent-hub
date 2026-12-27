@@ -22,10 +22,22 @@ export interface ExecutionCall extends ExecutionContext {
 }
 export type ExecutionDetails=Pick<ExecutionCall,'action'|'target'|'trace'|'shellCallKey'>
 type ObservedToolContent = {type:string;text?:string;imageUrl?:string}
+
+/** Transient host-only presentation facts for a single invocation. No inputs, outputs or provider errors. */
+export interface ToolObservation {
+ readonly name: string
+}
 /** Execution metadata and explicit public status only; never copy prompts, arbitrary arguments, output or provider errors. */
 export class ExecutionActivity {
  private readonly activeTool=new AsyncLocalStorage<string>()
  currentToolId(){return this.activeTool.getStore()}
+ private readonly observations=new Map<string,ToolObservation>()
+ currentObservation(){
+  const id=this.currentToolId()
+  return id ? this.observations.get(id) : undefined
+ }
+ // Only the synchronous activity listener needs to read this when the invocation finishes.
+ observationFor(id:string):Readonly<ToolObservation>|undefined{return this.observations.get(id)}
  private listeners=new Set<(call:ExecutionCall)=>void>()
  subscribe(listener:(call:ExecutionCall)=>void){this.listeners.add(listener);return()=>{this.listeners.delete(listener)}}
  private changed(call:ExecutionCall){for(const listener of this.listeners)listener(call)}
@@ -85,6 +97,7 @@ export class ExecutionActivity {
  parent(context:ExecutionContext){return this.list().findLast(c=>c.kind!=='tool'&&c.state==='running'&&c.ticketId===context.ticketId&&c.agentId===context.agentId)?.id}
  async tool<T extends {success:boolean;permission?:ExecutionCall['permission'];contentItems?:readonly ObservedToolContent[]}>(name:string,context:ExecutionContext,run:()=>Promise<T>,parentId=this.parent(context),details:ExecutionDetails={},args?:unknown){
   const id=this.begin('tool',name,context,parentId,details)
+  this.observations.set(id,{name})
   try{
    const result=await this.activeTool.run(id,run)
    const webActivity=resultWebActivity(result)
@@ -101,5 +114,6 @@ export class ExecutionActivity {
    return result
   }
   catch(error){this.finish(id,'failed');throw error}
+  finally{this.observations.delete(id)}
  }
 }
