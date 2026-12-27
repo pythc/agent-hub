@@ -31,6 +31,7 @@ export interface WorkResult {
   runId: string
   schedule?: ScheduleOrigin
   title: string
+  titleTruncated?: true
   messageId?: string
   startedAt: number
   state: string
@@ -44,6 +45,23 @@ export interface WorkResult {
   changes: { edits: number; files: number }
   workflows: { id: string; name: string; state: string }[]
   commits: { sha: string; kind: 'push' | 'project'; check?: 'passed' | 'failed' }[]
+}
+
+export const isFileReceipt = (id: string) => /^(direct-file|router-file|router-retained|pickup-file|worker-diff):/.test(id)
+
+/** A worker handoff or a file card can follow the answer. Keep its evidence
+ * without treating its label or internal text as the assistant's reply. */
+export function isResultReply(m: {
+  id: string; role: string; text: string; status?: string; speaker?: { kind: string }; ticketId?: string
+  recipient?: unknown; handoff?: string; decision?: unknown; imageShare?: string; fileReview?: unknown
+  planningOnly?: boolean; workerPatchReceipt?: boolean; opening?: unknown; commentary?: boolean
+  fileChanges?: readonly unknown[]; deliveries?: readonly { name: string }[]
+}) {
+  const text = m.text.trim()
+  return m.role === 'assistant' && m.status === 'complete' && !m.opening && !m.commentary && !m.recipient
+    && !m.ticketId && !m.handoff && !m.decision && !m.imageShare && !m.fileReview && !m.planningOnly
+    && !m.workerPatchReceipt && m.speaker?.kind !== 'worker' && !m.fileChanges?.length && !isFileReceipt(m.id)
+    && !!text && text !== m.deliveries?.map(file => file.name).join(', ')
 }
 
 export interface WorkCheckRound {

@@ -128,7 +128,8 @@ it('fills a truncated transcript from the matching whole run without inventing m
     partial: false, question: 'long request', answer: 'earlier reply…', deliveries: ['worker.md', 'new.md'],
     fileCount: 3, files: ['visible.md'],
   });
-  expect(branchFacts(view, { ...result, title: 'x'.repeat(600), changes: { edits: 0, files: 0 },
+  expect(branchFacts(view, { ...result, title: 'x'.repeat(600) })?.question).toBe('x'.repeat(600));
+  expect(branchFacts(view, { ...result, title: 'x'.repeat(600), titleTruncated: true, changes: { edits: 0, files: 0 },
     reply: { id: 'direct-file:unseen', text: 'new.md', truncated: false },
   })).toMatchObject({ shortTitle: true, answer: undefined, files: [] });
 });

@@ -6,6 +6,7 @@ import { branchFacts, type BranchResult, type CheckpointCompareProps, type Works
 import { checkpointDuration } from '../live/checkpoint-history';
 import type { Snapshot } from '../live/contracts';
 import { useUiText } from '../live/interfaceText';
+import { useOpenTasks } from '../live/review-navigation';
 import { estimatedCost, formatEstimatedCost, type UnitRates } from '../live/usage-price';
 import { useCheckpointRead } from '../live/useCheckpoints';
 import { PriceAssumptions } from './PriceAssumptions';
@@ -30,7 +31,7 @@ function useOutcome(id: string) {
   const facts = view && details.data ? branchFacts(view, details.data) : recent;
   const insights = useCheckpointRead<RunInsights>(run ? threadPath(id, '/insights?run=' + encodeURIComponent(run)) : undefined);
   const metrics = run && insights.data?.runId === run ? insights.data : undefined;
-  return { snapshot, details, insights, metrics, facts };
+  return { id, snapshot, details, insights, metrics, facts };
 }
 type Outcome = ReturnType<typeof useOutcome>;
 
@@ -86,6 +87,7 @@ export function BranchCompare({ conversation, branches, onSelectBranch, selected
 
 function Results({ pair, rates }: { pair: WorkspaceBranch[]; rates?: UnitRates }) {
   const t = useUiText();
+  const openTasks = useOpenTasks();
   const columns = [useOutcome(pair[0].id), useOutcome(pair[1].id)];
   const questions = columns.map(view => view.facts?.question);
   const both = columns.every(view => view.facts && !view.facts.shortTitle);
@@ -128,8 +130,12 @@ function Results({ pair, rates }: { pair: WorkspaceBranch[]; rates?: UnitRates }
       : render('用户提问', ({ facts }) => <Excerpt text={facts?.question} />)}
     {render('最近回复', ({ facts }) => <Excerpt text={facts?.answer} />)}
     {render('交付文件', ({ facts }) => names(facts?.deliveries))}
-    {render('改动文件', ({ facts }) => !facts?.fileCount ? names(facts?.files) : <>
-      {t(facts.fileCount === 1 ? '1 个文件' : '{n} 个文件').replace('{n}', String(facts.fileCount))}
+    {render('改动文件', ({ id, facts }) => !facts?.fileCount ? names(facts?.files) : <>
+      <button type="button" className="cp-action cpv-total" title={t('查看本轮结果')}
+        onClick={() => openTasks({ conversationId: id, runId: facts.run.id })}>
+        {t(facts.fileCount === 1 ? '1 个文件' : '{n} 个文件').replace('{n}', String(facts.fileCount))}
+        <ArrowUpRight size={12} />
+      </button>
       {!!facts.files.length && names(facts.files)}
       <p className="cpv-hint">{t('仅列出当前页的文件名。')}</p>
     </>)}

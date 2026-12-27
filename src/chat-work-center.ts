@@ -12,7 +12,7 @@ import { editBlocks, editFacts, editInput } from './direct-files.ts'
 import { permissionCard, type PermissionAction } from './chat-permissions.ts'
 import { currentToolName, storedToolIdentity } from './tool-names.ts'
 import { ChatError } from './chat-errors.ts'
-import { workViews, type WorkEntry, type WorkGroup, type WorkPage, type WorkCheckRound, type WorkResult } from '../web/shared/task-center.ts'
+import { isResultReply, workViews, type WorkEntry, type WorkGroup, type WorkPage, type WorkCheckRound, type WorkResult } from '../web/shared/task-center.ts'
 
 const pageSize = 20
 export const workQuery = z.object({
@@ -278,7 +278,7 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ResultRun,
   const documents = new Map<string, WorkResult['documents'][number]>()
   const paths = new Set<string>()
   const edits = new Set<string>()
-  let title = '', messageId: string | undefined, reply: WorkResult['reply']
+  let title = '', titleTruncated = false, messageId: string | undefined, reply: WorkResult['reply']
   // Use the whole turn, not the current 100-message transcript window.
   for (const row of store.db.prepare(`SELECT body FROM records WHERE kind='chat-message'
     AND json_extract(body,'$.conversationId')=? AND json_extract(body,'$.runId')=?
@@ -290,9 +290,10 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ResultRun,
     const m: ChatMessage = JSON.parse(String(row.body))
     if (!visible('chat-message', m.id, m)) continue
     if (m.role === 'user') {
-      if (!messageId && !m.steeringTurnId) {
+      if (!messageId && !m.steeringTurnId && !m.recipient) {
         messageId = m.id
         title = m.text.slice(0, 600)
+        titleTruncated = m.text.length > title.length
       }
       continue
     }
@@ -309,7 +310,7 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ResultRun,
       edits.add(patch.id)
     }
     if ('schedule' in view && !m.id.startsWith('reply:')) continue
-    if (m.text.trim() && !m.recipient && !m.decision && !m.imageShare && m.speaker?.kind !== 'worker' && !m.handoff && !m.fileReview && !m.workerPatchReceipt) {
+    if (isResultReply(m)) {
       const text = transcriptText(m.id, m.text)
       reply = {id: m.id, text: text.slice(0, 1800), truncated: text.length > 1800}
     }
@@ -343,7 +344,7 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ResultRun,
           AND (json_extract(b.body,'$.state')='pending' OR EXISTS
             (SELECT 1 FROM jobs WHERE kind='router-batch' AND json_extract(payload,'$.batchId')=b.id AND state='pending'))
         LIMIT 1`).get(c.discussion,run.triggerId)) state = 'recorded'
-  return {...summary, title, messageId, checklist, state,
+  return {...summary, title, ...(titleTruncated && {titleTruncated}), messageId, checklist, state,
     pendingWork: view.run?.beforeWork, background: view.backgroundRuns.find(r => r.id === run.id)?.jobs}
 }
 

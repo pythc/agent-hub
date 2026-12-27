@@ -103,6 +103,12 @@
 .cpv-results thead { top: 0; box-shadow: 0 1px var(--cp-line); }
 .cpv-results tfoot { bottom: 0; }
 .cpv-results strong { font-weight: 550; }
+.cpv-results .cpv-total {
+  padding-inline: 0;
+  white-space: normal;
+  gap: 3px;
+  color: var(--text-primary);
+}
 .cpv-results thead .cpv-select { width: 100%; }
 .cpv-results .cpv-select span {
   display: -webkit-box;

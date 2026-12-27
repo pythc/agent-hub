@@ -1,5 +1,5 @@
 import type { Snapshot } from './contracts';
-import type { WorkResult } from '../../../shared/task-center';
+import { isFileReceipt, isResultReply, type WorkResult } from '../../../shared/task-center';
 
 type Pin = { point: string; version: string };
 export type WorkspaceSnapshot = Pin & { kind: 'initial' | 'reply' | 'manual'; at: number };
@@ -76,18 +76,8 @@ export function workspaceChoice(from: Pin, to: Pin, paths: string[]): Checkpoint
   return { ...pin(to), onto: pin(from), paths: [...paths].sort() };
 }
 
-type TranscriptRow = Snapshot['messages'][number] & {
-  handoff?: string; workerPatchReceipt?: true; steeringTurnId?: string; fileReview?: unknown; planningOnly?: true;
-};
-export type BranchResult = Pick<WorkResult, 'runId' | 'title' | 'documents' | 'reply' | 'changes'>;
-
-const fileReceipt = (id: string) => /^(direct-file|router-file|router-retained|pickup-file|worker-diff):/.test(id);
-function isReply(m: TranscriptRow) {
-  const text = m.text.trim();
-  return !m.recipient && !m.ticketId && !m.handoff && !m.decision && !m.imageShare && !m.fileReview
-    && !m.planningOnly && !m.workerPatchReceipt && m.speaker?.kind !== 'worker' && !m.fileChanges?.length
-    && !fileReceipt(m.id) && !!text && text !== m.deliveries?.map(file => file.name).join(', ');
-}
+type TranscriptRow = Snapshot['messages'][number] & { steeringTurnId?: string };
+export type BranchResult = Pick<WorkResult, 'runId' | 'title' | 'titleTruncated' | 'documents' | 'reply' | 'changes'>;
 
 /** The transcript carries filenames. For turns longer than its page, use the
  * same whole-turn counts, published documents and excerpts as the task center. */
@@ -98,7 +88,7 @@ export function branchFacts(view: Snapshot, result?: BranchResult) {
   const visible = rows.filter(m => !m.opening && !m.commentary && !/^(card-preview|worker:failure):/.test(m.id));
   const question = visible.find(m => m.role === 'user' && !m.recipient && !m.steeringTurnId);
   const completed = visible.filter(m => m.role === 'assistant' && m.status === 'complete');
-  const answer = completed.findLast(isReply);
+  const answer = completed.findLast(isResultReply);
   const published = new Map((view.deliveries ?? []).map(file => [file.id, file.name]));
   const changes = new Map<string, string>();
   const deliveries = new Map<string, string>();
@@ -114,9 +104,9 @@ export function branchFacts(view: Snapshot, result?: BranchResult) {
   }
   const whole = result?.runId === run.id ? result : undefined;
   const earlierReply = whole?.reply;
-  const excerpt = earlierReply && !fileReceipt(earlierReply.id) && !rows.some(m => m.id === earlierReply.id)
+  const excerpt = earlierReply && !isFileReceipt(earlierReply.id) && !rows.some(m => m.id === earlierReply.id)
     ? earlierReply.text + (earlierReply.truncated ? '…' : '') : undefined;
-  const shortTitle = !question && whole?.title.length === 600;
+  const shortTitle = !question && whole?.titleTruncated;
   const total = whole?.changes.files ?? changes.size;
   const files = changes.size > total ? [] : [...changes.values()];
   return {

@@ -179,6 +179,30 @@ it('binds a result to a single run, even for older replies, and keeps worker-onl
   expect(JSON.stringify(detail)).not.toMatch(/hidden|Not this turn/)
 })
 
+it('retains the last completed answer ahead of late file cards and member evidence across transcript pages', () => {
+  const { h } = fixture()
+  const c = h.chat.create(owner,undefined,'direct')
+  const {runId} = h.chat.send(c.id,owner,{clientMessageId:randomUUID(),text:'x'.repeat(601)})
+  h.chat.deliverDirect(runId,'results.md',Buffer.from('delivered'))
+  const file = h.chat.view(c.id,owner).deliveries[0]!
+  const add = (id:string,sequence:number,extra:Record<string,unknown>) => h.store.put('chat-message',id,{
+    id,sequence,runId,conversationId:c.id,createdAt:Date.now(),text:'internal',role:'assistant',status:'complete',...extra})
+  add('reply:'+runId,3,{text:'Completed answer'})
+  add('direct-file:late',4,{text:file.name,deliveries:[file]})
+  add('review-note',5,{text:'Private planning',planningOnly:true})
+  add('partial',6,{status:'interrupted'})
+  for (let i=0;i<104;i++) add('progress:'+i,10+i,{commentary:true})
+  for (const task of ['one','two']) add('worker:'+task,task==='one'?114:115,{
+    recipient:{id:'router'},ticketId:task,handoff:'files',deliveries:[file,{id:'missing',name:'unpublished'}],
+    fileChanges:[{id:'patch-'+task,path:'same.md'}],
+  })
+  expect(h.chat.view(c.id,owner).hasMore).toBe(true)
+  const result = h.chat.workDetail(c.id,owner,'run',runId)
+  expect(result).toMatchObject({title:'x'.repeat(600),titleTruncated:true,reply:{text:'Completed answer'},
+    documents:[{name:'results.md'}],changes:{edits:2,files:2}})
+  expect(JSON.stringify(result)).not.toMatch(/internal|Private planning|unpublished/)
+})
+
 it('reveals complete, validated file edits only on scoped review, without changing the grant or its compact preview', () => {
   const { h } = fixture()
   const chat = h.chat.create(owner,undefined,'direct'), foreign = h.chat.create(owner)
