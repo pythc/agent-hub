@@ -60,3 +60,21 @@ it('explains a partial native batch in both source and inherited details', () =>
     expect(output.includes('查看调用')).toBe(!inherited);
   }
 });
+
+it('distinguishes missing duration from measured zero and uses the call timeline units', () => {
+  const point: CheckpointRecord = {
+    id: 't:tool', at: 5, kind: 'tool', label: 'read', text: 'read',
+    tool: { name: 'router_read', state: 'completed' },
+  };
+  for (const inherited of [true, false]) {
+    expect(render({ ...point, duration: 0 }, inherited)).toContain('0 ms');
+    expect(render({ ...point, duration: 12_340 }, inherited)).toContain('12.34 秒');
+    for (const tool of [
+      { name: 'router_read', state: 'interrupted' }, { name: 'opencode/webfetch', state: 'completed' },
+    ] as const) {
+      const output = render({ ...point, tool }, inherited);
+      expect(output).toContain(tool.state === 'interrupted' ? '已中断' : '成功');
+      expect(output).not.toMatch(/\d (ms|s|min|秒|分)/);
+    }
+  }
+});

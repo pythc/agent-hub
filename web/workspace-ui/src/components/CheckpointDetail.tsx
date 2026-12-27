@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Download, FileCode2, GitFork, Handshake, MessageSquare, Package, SquareTerminal, UserRound } from 'lucide-react';
 import type { CheckpointRecord } from '../data/harness';
 import { threadPath } from '../live/api';
+import { durationText } from '../live/call-summary';
 import { useOpenCall } from '../live/call-view';
 import type { CheckpointPreview, CheckpointWorkspace } from '../live/checkpoint-compare';
-import {
-  checkpointDuration, checkpointError, toolStatus, type ForkFromCheckpoint,
-} from '../live/checkpoint-history';
+import { checkpointError, toolStatus, type ForkFromCheckpoint } from '../live/checkpoint-history';
 import { useOpenDiff } from '../live/diff-navigation';
 import { useOpenEvidence } from '../live/evidence-navigation';
 import { useUiText } from '../live/interfaceText';
@@ -41,7 +40,6 @@ export function CheckpointDetail({ point, conversation, readOnly }: {
   const status = toolStatus(point);
   const receipt = point.tool?.receipt;
   const batch = point.nativeBatch;
-  const duration = checkpointDuration(point.duration);
   const canOpenCall = !readOnly && point.id.startsWith('t:');
   const links = readOnly ? [] : point.links ?? [];
   const linked = new Set(links.map(file => file.name));
@@ -54,7 +52,7 @@ export function CheckpointDetail({ point, conversation, readOnly }: {
     </div>
     {point.tool && <div className="cp-call" data-batch={batch ? true : undefined}>
       <span data-tone={tone(status)}>{status && t(status)}</span>
-      {duration && <span>{duration}</span>}
+      {point.duration != null && <span>{durationText(point.duration, t)}</span>}
       {batch && <span>{[
         batch.completed + ' ' + t('成功'), batch.failed + ' ' + t('失败'), batch.skipped + ' ' + t('跳过'),
       ].join(' · ')}</span>}

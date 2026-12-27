@@ -1,4 +1,5 @@
 import type { ChatConversation, ChatMessage } from './chat.ts'
+import { measuredEnd } from './chat-calls.ts'
 import { deliveryRun, publicDelivery, visibleDelivery } from './chat-delivery-links.ts'
 import { ChatError } from './chat-errors.ts'
 import type { CallDetail } from './chat-insight-contract.ts'
@@ -41,6 +42,9 @@ export interface ChatCheckpoint {
 }
 
 type ChatCall = ExecutionCall & { conversationId: string; runId: string }
+// Older branch digests include the raw timestamp difference even for receipt-only
+// calls and interrupted tools. Keep it until validation, then strip it for display.
+type ProjectedCheckpoint = ChatCheckpoint & {unmeasured?: true}
 type RecordRow = { serial: number; kind: string; id: string; body: string; at: number }
 const pageSize = 60
 const historySize = 100
@@ -71,17 +75,19 @@ export function transcriptText(id:string,text:string){
   return text
 }
 
-function project(host: Runtime, conversation: string, row: RecordRow, displayLinks = false): ChatCheckpoint | undefined {
+function project(host: Runtime, conversation: string, row: RecordRow, displayLinks = false): ProjectedCheckpoint | undefined {
   if (row.kind === 'chat-call') {
     const call: ChatCall = JSON.parse(row.body)
     if (call.conversationId !== conversation || call.kind !== 'tool' || !call.endedAt ||
         internalChatTools.has(call.name) || host.memory.cleanup.blocked(row.kind, row.id, call)) return
     const {name, action, trace, receipt, state, permission} = call
+    const measured = Number.isSafeInteger(call.startedAt) && call.startedAt >= 0 && measuredEnd(call) !== undefined
     const nativeBatch = call.webBatch?.items.reduce((counts, item) => {
       counts[item.status]++
       return counts
     }, {completed:0, failed:0, skipped:0})
     return {id: 't:' + row.id, at: row.at, kind: 'tool', text: trace?.label || name,
+      ...(!measured && {unmeasured:true}),
       ...(nativeBatch && {nativeBatch}),
       tool: {name, action, trace, receipt, state, permission}, duration: Math.max(0, call.endedAt - call.startedAt)}
   }
@@ -120,7 +126,7 @@ export function checkpointPage(host: Runtime, conversation: string, before?: str
     WHERE json_extract(body,'$.conversationId')=? AND ${eligible}
     AND ${time}<=? AND (${time},rowid)<(?,?) ORDER BY at DESC,serial DESC LIMIT ?`)
   if (inclusive && bound) serial++
-  const points: ChatCheckpoint[] = []
+  const points: ProjectedCheckpoint[] = []
   const batch = limit + 1
   while (points.length <= limit) {
     const rows = query.all(conversation, at, at, serial, batch) as RecordRow[]
@@ -154,8 +160,8 @@ function settledAtBoundary(host: Runtime, conversation: string, records: ChatChe
   return records.filter(p => !uncertain.has(p.id))
 }
 
-// Batch counts enrich an existing tool record without changing its durable identity.
-function checkpointDigest({nativeBatch, ...record}: ChatCheckpoint) {
+// Display metadata is outside the durable identity of the record.
+function checkpointDigest({nativeBatch, unmeasured, ...record}: ProjectedCheckpoint) {
   return stableDigest(record)
 }
 
@@ -226,7 +232,8 @@ function resolveRefs(host: Runtime, owner: string, refs: CheckpointRef[]) {
 }
 
 // Display formatting is intentionally outside the fingerprint. A UI copy edit cannot invalidate a branch.
-export function displayCheckpoint(point: ChatCheckpoint): ChatCheckpoint {
+export function displayCheckpoint({unmeasured, ...point}: ProjectedCheckpoint): ChatCheckpoint {
+  if (unmeasured) delete point.duration
   const text = point.text.length > 6000 ? point.text.slice(0, 5999) + '…' : point.text
   const label = point.kind === 'assistant' ? messageText(text.slice(0, 300)).slice(0, 180) : undefined
   return {...point, text, label}

@@ -2920,6 +2920,73 @@ it('adds native batch counts to current and inherited checkpoints while retainin
   expect(()=>h.chat.checkpointOrigin(child.id,owner)).toThrow('selected checkpoint')
 })
 
+it('excludes downtime from checkpoint durations after restart without changing stored calls or old branch digests',async()=>{
+  const f=fixture(),owner='owner',source=f.h.chat.create(owner),{runId}=send(f.h,source.id)
+  const id=f.h.activity.begin('tool','router_read',{triggerId:runId})
+  const startedAt=Date.now()-3_600_000
+  f.h.store.put('chat-call',id,{...f.h.store.get<object>('chat-call',id),startedAt})
+  hosts.splice(hosts.indexOf(f.h),1);await f.h.close()
+  const h=new Runtime(f.config,{model:f.model});hosts.push(h)
+  const raw=h.store.get<{endedAt:number}>('chat-call',id)!
+  expect(raw).toMatchObject({state:'interrupted',startedAt})
+  expect(raw.endedAt-startedAt).toBeGreaterThanOrEqual(3_600_000)
+  expect(h.chat.inspectCalls(source.id,owner,{call:id})).toMatchObject({call:{state:'interrupted',endedAt:undefined}})
+  const key='t:'+id,child=await h.chat.forkCheckpoint(source.id,owner,key,randomUUID())
+  const saved=h.store.get<ChatConversation>('chat-conversation',child.id)!
+  const tool={name:'router_read',state:'interrupted'}
+  const legacy={id:key,at:raw.endedAt,text:tool.name,kind:'tool',tool,duration:raw.endedAt-startedAt}
+  expect(saved.fork!.history.at(-1)?.digest).toBe(stableDigest(legacy))
+  for(const page of [h.chat.checkpoints(source.id,owner),h.chat.checkpointOrigin(child.id,owner)!]){
+    const point=page.records.find(p=>p.id===key)
+    expect(point).toEqual({id:key,at:raw.endedAt,text:tool.name,kind:'tool',tool})
+    expect(point).not.toHaveProperty('duration')
+  }
+  expect(h.chat.forkContext(saved)?.records.at(-1)).toEqual({kind:'tool',text:tool.name,tool})
+  expect(h.store.get('chat-call',id)).toEqual(raw)
+  h.store.put('chat-call',id,{...raw,startedAt:startedAt+1})
+  expect(()=>h.chat.checkpointOrigin(child.id,owner)).toThrow('selected checkpoint')
+})
+
+it('shows measured checkpoint durations including zero and native batches, never substituted receipt times',async()=>{
+  const {h}=fixture(),owner='owner',source=h.chat.create(owner),{runId}=send(h,source.id)
+  const context={triggerId:runId},now=Date.now(),clock=vi.spyOn(Date,'now').mockReturnValue(now)
+  let zero:string
+  try {
+    zero=h.activity.begin('tool','router_read',context)
+    h.activity.finish(zero,'completed')
+  } finally {clock.mockRestore()}
+  const receipt={name:'opencode/webfetch',state:'completed'}
+  const unmeasured=[
+    ['reported',receipt.name,500],['missing','router_read',undefined],['invalid','router_read',null],['skew','router_read',510],
+  ] as const
+  for(const [id,name,startedAt] of unmeasured){
+    h.store.put('chat-call',id,{id,conversationId:source.id,runId,kind:'tool',name,state:'completed',startedAt,endedAt:500})
+  }
+  h.activity.webBatch(context,randomUUID(),{callId:'fixture',items:[
+    {target:'0000000000000001',status:'completed',queuedAt:100,startedAt:120,endedAt:150},
+    {target:'0000000000000002',status:'failed',queuedAt:110,startedAt:121,endedAt:177},
+  ]})
+  const page=h.chat.checkpoints(source.id,owner)
+  const batch=page.records.find(p=>p.nativeBatch)!
+  expect(h.chat.inspectCalls(source.id,owner,{call:'reported'})).toMatchObject({call:{reported:true,endedAt:undefined}})
+  expect(h.chat.inspectCalls(source.id,owner,{call:zero})).toMatchObject({call:{startedAt:now,endedAt:now}})
+  expect(h.chat.inspectCalls(source.id,owner,{call:batch.id.slice(2)})).toMatchObject({call:{startedAt:100,endedAt:177}})
+  const child=await h.chat.forkCheckpoint(source.id,owner,batch.id,randomUUID())
+  const saved=h.store.get<ChatConversation>('chat-conversation',child.id)!
+  expect(saved.fork!.history.find(p=>p.point==='t:reported')?.digest).toBe(stableDigest({
+    id:'t:reported',kind:'tool',text:receipt.name,at:500,duration:0,tool:receipt,
+  }))
+  for(const {records} of [page,h.chat.checkpointOrigin(child.id,owner)!]){
+    expect(records.find(p=>p.id==='t:'+zero)).toMatchObject({duration:0})
+    expect(records.find(p=>p.id===batch.id)).toMatchObject({duration:77,nativeBatch:{completed:1,failed:1,skipped:0}})
+    for(const [id] of unmeasured){
+      const point=records.find(p=>p.id==='t:'+id)
+      expect(point).toBeDefined()
+      expect(point).not.toHaveProperty('duration')
+    }
+  }
+})
+
 it('keeps the eventual content of an older streamed reply out of an intervening checkpoint',async()=>{
   const {h}=fixture(),owner='owner',source=h.chat.create(owner)
   const runId='legacy',conversationId=source.id

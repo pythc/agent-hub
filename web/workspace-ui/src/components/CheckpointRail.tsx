@@ -5,8 +5,9 @@ import {
 import type { CheckpointRecord } from '../data/harness';
 import { threadPath } from '../live/api';
 import { toolActionTitle } from '../live/call-labels';
+import { durationText } from '../live/call-summary';
 import {
-  checkpointBranchTitle, checkpointDuration, checkpointRevision, toolStatus, type ForkFromCheckpoint,
+  checkpointBranchTitle, checkpointRevision, toolStatus, type ForkFromCheckpoint,
 } from '../live/checkpoint-history';
 import type { CheckpointOrigin, CheckpointTarget } from '../live/contracts';
 import { useUiText } from '../live/interfaceText';
@@ -258,7 +259,7 @@ export function RoppoCheckpointsView({ target, onForkFromCheckpoint, onSelectAss
                 {showLabel && operation && <span className="cp-operation">{t(operation)} </span>}{name}
               </span>
               {alert && status && <span>{t(status)}</span>}
-              {point.tool && <span className="cp-duration">{checkpointDuration(point.duration)}</span>}
+              {point.tool && point.duration != null && <span className="cp-duration">{durationText(point.duration, t)}</span>}
               <time>{timeFormat.format(point.at)}</time>
             </button>
             {point.branches?.map(branch => {
