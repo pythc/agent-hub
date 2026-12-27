@@ -69,7 +69,7 @@ export class PeerController {
 
   list(owner: string, binding?: string) {
     return this.links(owner).map(row => {
-      const device = effective(row.device, row.binding === binding)
+      const device = effective(row.device, binding !== undefined && row.binding === binding)
       return { ...device, issue: this.routeIssue(row) ?? device.issue }
     })
   }
@@ -78,7 +78,7 @@ export class PeerController {
     if (!this.host.config.work.network) return []
     const binding = this.authority.existing(owner)
     return this.links(owner).flatMap(row => {
-      const device = effective(row.device, row.binding === binding)
+      const device = effective(row.device, binding !== undefined && row.binding === binding)
       const { id, name, fingerprint, scopes, expiresAt } = device
       return device.state === 'active' && device.agent && scopes.agent && !this.routeIssue(row)
         ? [{ id, name, fingerprint, scopes, expiresAt, revision: row.generation }] : []
@@ -161,6 +161,7 @@ export class PeerController {
   }
 
   private snapshot(row: Outgoing, raw: unknown): PeerSnapshot {
+    this.authority.validate(row)
     const parsed = remoteState.safeParse(raw)
     requirePeer(parsed.success, 'peer_unverified')
     const { state, conversations, unavailable, verification, approval } = parsed.data
@@ -182,6 +183,7 @@ export class PeerController {
   }
 
   private seen(row: Outgoing) {
+    this.authority.validate(row)
     const fresh = this.live(row)
     const device = effective(fresh.device, true)
     assertActive(device)
@@ -205,7 +207,8 @@ export class PeerController {
     const device = validate()
     if (device.state !== 'active' && device.state !== 'pending')
       return { peer: device, conversations: [], unavailable: 0 }
-    requirePeer(this.authority.existing(owner) === row.binding, 'peer_unavailable')
+    const binding = this.authority.existing(owner)
+    requirePeer(binding && binding === row.binding, 'peer_unavailable')
     let pending: PeerReceipt | undefined
     if (command.action === 'send' || command.action === 'stop') {
       requirePeer(device.scopes[command.action], 'peer_scope')

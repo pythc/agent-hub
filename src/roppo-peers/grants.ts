@@ -23,7 +23,7 @@ export class PeerGrants {
 
   list(owner: string, binding?: string) {
     return this.host.store.list<Incoming>(kind).reverse().filter(r => r.owner === owner && !!r.grant?.id)
-      .map(r => effective(r.grant, r.binding === binding))
+      .map(r => effective(r.grant, binding !== undefined && r.binding === binding))
   }
 
   private save(row: Incoming, event?: string) {
@@ -73,6 +73,8 @@ export class PeerGrants {
     const row = this.get(command.id, owner)
     const g = row.grant
     if (command.action === 'revoke') {
+      // Owner-local revocation must remain possible even while the device
+      // identity is missing or the grant belongs to a retired generation.
       row.invitationDigest = undefined
       row.grant = { ...g, state: 'revoked', verification: undefined }
       const grant = this.save(row, 'revoke')

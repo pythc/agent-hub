@@ -8,33 +8,80 @@ import { peerIdentity } from './protocol.ts'
 
 export interface Binding { owner: string; binding: string }
 const epoch = 'roppo-peer-epoch'
+interface Epoch { generation: string; revision: string; device?: string }
 
 export class PeerAuthority {
   private personal?: PersonalAccount
-  private generation?: string
+  private state?: Epoch
+  private dirty = false
   constructor(private host: Runtime) {}
+
+  private revision() {
+    try { return this.personal?.fileRevision } catch { return undefined }
+  }
 
   bind(account: PersonalAccount) {
     this.personal = account
-    const previous = this.host.store.get<{ generation:string; revision:string }>('settings', epoch)
+    const previous = this.host.store.get<Epoch>('settings', epoch)
     // An account write outside this host can be a logout-all, including a
     // rollback to an older release followed by a fresh sign-in. Never revive
     // that release's old pairing. No settings are created on unpaired hosts.
-    this.generation = undefined
+    this.state = undefined
+    this.dirty = false
     if (!previous || !account.configured) return
-    if (previous.generation && previous.revision === account.fileRevision) this.generation = previous.generation
-    else this.record(randomUUID())
+    const revision = this.revision()
+    if (!revision) return
+    if (previous.generation && previous.revision === revision) this.state = previous
+    else this.record({ generation: randomUUID(), revision, device: previous.device })
+    // Observe a replacement even on an otherwise idle startup. A temporarily
+    // unreadable file cannot prove a change. Every use checks it again.
+    try { this.identity(false) } catch { /* offline until a valid key is available */ }
   }
   saved(logoutAll: boolean) {
-    if (this.generation) this.record(logoutAll ? randomUUID() : this.generation)
-  }
-  private record(generation: string) {
-    // A failed write must leave the pairing unusable until it is re-created.
-    this.generation = undefined
-    const revision = this.personal?.fileRevision
+    const previous = this.state
+    if (!previous) return
+    this.state = undefined
+    const revision = this.revision()
     requirePeer(revision, 'peer_account_required', 403)
-    this.host.store.put('settings', epoch, {generation, revision})
-    this.generation = generation
+    this.record({ generation: logoutAll ? randomUUID() : previous.generation, revision, device: previous.device })
+    requirePeer(!this.dirty, 'peer_unavailable')
+  }
+  private record(next: Epoch) {
+    this.state = next
+    this.dirty = true
+    // A guarded chat write can be the first observer. Its rejection rolls back
+    // the surrounding transaction. Keep authority disabled until after it ends.
+    if (this.host.store.db.isTransaction) queueMicrotask(() => this.flush())
+    else this.flush()
+  }
+  flush() {
+    const { store } = this.host
+    if (!this.dirty || !this.state || !store.db.isOpen || store.db.isTransaction) return
+    try {
+      store.put('settings', epoch, this.state)
+      this.dirty = false
+    } catch { /* stay disabled and retry the new generation on the next observation */ }
+  }
+  private identity(create: boolean) {
+    const previous = this.state
+    // An identity observation can retire old access even when the account file
+    // is offline. Only account saves can advance its revision during this run.
+    const revision = create ? this.revision() : previous?.revision
+    if (create) requirePeer(revision && (!previous || previous.revision === revision), 'peer_account_required', 403)
+    const me = peerIdentity(this.host.config.stateDir, create)
+    if (previous || create) {
+      const device = stableDigest(publicIdentity(me))
+      if (previous?.device === device) this.flush()
+      else {
+        // Older epochs already included this identity in each grant's binding.
+        // Pin it in place once. Every observed change thereafter retires the
+        // generation, including when an old file is put back.
+        const generation = previous && previous.device === undefined ? previous.generation : randomUUID()
+        requirePeer(revision, 'peer_account_required', 403)
+        this.record({ generation, revision, device })
+      }
+    }
+    return me
   }
   account(owner?: string) {
     const who = this.personal?.peerPrincipal
@@ -46,14 +93,20 @@ export class PeerAuthority {
    * device key replacement, a different account or a restored database snapshot. */
   current(owner?: string, create = false) {
     const who = this.account(owner)
-    const me = peerIdentity(this.host.config.stateDir, create)
-    if (create && !this.generation) this.record(randomUUID())
-    requirePeer(this.generation, 'peer_unavailable')
+    const me = this.identity(create)
+    requirePeer(this.state && !this.dirty, 'peer_unavailable')
     const restore = this.host.store.db.prepare(
       "SELECT id FROM records WHERE kind='restore-commit' ORDER BY rowid DESC LIMIT 1",
     ).get()?.id
-    const binding = stableDigest([who, publicIdentity(me), this.generation, restore])
+    const binding = stableDigest([who, publicIdentity(me), this.state.generation, restore])
     return { owner: who.id, binding, me }
+  }
+
+  /** A backup may predate the first pairing even when a refusal was retained.
+   * The journal checks the original responder and owner independently of grants. */
+  receiptIdentity(owner: string) {
+    this.account(owner)
+    return this.identity(false)
   }
 
   existing(owner: string) {

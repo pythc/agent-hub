@@ -1,135 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { backupState, restoreState } from '../src/backup.ts'
 import { ChatError } from '../src/chat-errors.ts'
-import { configSchema } from '../src/config.ts'
 import type { ModelRequest } from '../src/model.ts'
-import { Runtime } from '../src/runtime.ts'
-import { serve } from '../src/server.ts'
 import { REMOTE_CHAT_DB_SCHEMA } from '../src/store.ts'
 import { peerIdentity, peerPath } from '../src/roppo-peers/protocol.ts'
 import { exchange, type PeerConnection } from '../src/roppo-peers/transport.ts'
-import type { PeerInventory, PeerScopes } from '../src/roppo-peers/contract.ts'
-
-const path = '/api/settings/roppo-peers'
-const cleanup: (() => void | Promise<void>)[] = []
-afterEach(async () => {
-  vi.restoreAllMocks()
-  for (const fn of cleanup.splice(0).reverse()) await fn()
-})
-
-async function fixture(router: 'assessment' | 'host' = 'assessment') {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'roppo-peers-')))
-  const cwd = join(root, 'project')
-  mkdirSync(cwd)
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }))
-  const config = configSchema.parse({
-    stateDir: join(root, 'state'), port: 0,
-    execution: { router: { mode: router }, workers: router === 'host' ? [{ id: 'builder', backend: 'codex' }] : [] },
-    work: { sandboxDriver: 'disabled', network: true },
-    sources: [{
-      id: 'local', kind: 'local', cwd, allowedActors: ['operator'], sandbox: 'workspace-write',
-      workspace: { mode: 'source' },
-    }],
-  })
-  const calls: ModelRequest[] = []
-  let perform = async (_: ModelRequest) => '已收到，正在本机处理。'
-  const open = () => serve(new Runtime(configSchema.parse(config), {
-    model: {
-      async run(request: ModelRequest) {
-        calls.push(request)
-        const threadId = request.threadId ?? randomUUID()
-        request.onThread?.(threadId)
-        return { threadId, turnId: randomUUID(), text: await perform(request) }
-      },
-    },
-  }))
-  let host = await open()
-  cleanup.push(() => host.shutdown())
-  let cookie = ''
-  async function request(route: string, body?: unknown, headers: Record<string, string> = {}) {
-    const res = await fetch(host.url + route, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers: { cookie, origin: host.url, connection: 'close', 'content-type': 'application/json', ...headers },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-    })
-    return {
-      status: res.status, data: await res.json() as any,
-      cookie: res.headers.get('set-cookie')?.split(';')[0] ?? '',
-    }
-  }
-  const bootstrap = await request('/pair', { code: new URL(host.operatorUrl).hash.slice(6) })
-  const account = { username: 'peer.user', displayName: 'Peer User', password: randomUUID(), remember: true }
-  const setup = await request('/account/setup', account, { cookie: bootstrap.cookie })
-  expect(setup.status).toBe(201)
-  cookie = setup.cookie
-  const owner: string = (await request('/account/status')).data.user.id
-  const port = Number(new URL(host.url).port)
-  config.port = port
-  const command = async (body?: unknown, status = 200) => {
-    const response = await request(path, body)
-    expect(response.status, 'Unexpected peer response ' + String(response.data.code)).toBe(status)
-    return response.data
-  }
-  const inventory = () => command() as Promise<PeerInventory>
-  const create = (project = false, mode: 'direct' | 'team' = 'direct') =>
-    host.runtime.chat.create(owner, project ? { cwd, sourceId: 'local' } : undefined, mode).id
-  const send = (id: string, text: string, local = true) =>
-    host.runtime.chat.send(id, owner, { clientMessageId: randomUUID(), text, ...(local && { localUi: true }) }).runId
-  const state = (run: string) => host.runtime.store.db.prepare('SELECT state,error FROM jobs WHERE id=?').get('direct:' + run)
-  const wait = async (condition: () => boolean) => {
-    for (let i = 0; i < 400; i++) {
-      await host.runtime.tick()
-      if (condition()) return
-      await new Promise(resolve => setTimeout(resolve, 10))
-    }
-    throw Error('Timed out waiting for the test turn. ' + JSON.stringify(host.runtime.store.db.prepare('SELECT kind,state,error FROM jobs').all()))
-  }
-  const settle = async (run: string) => {
-    await wait(() => !['pending', 'running', 'background'].includes(String(state(run)?.state)))
-    expect(state(run), String(state(run)?.error)).toMatchObject({ state: 'done' })
-  }
-  const schema = () => Number(host.runtime.store.db.prepare('PRAGMA user_version').get()?.user_version)
-  return {
-    root, config, cwd, owner, account, port, calls, command, request, inventory, create, send, wait, state, settle, schema,
-    get host() { return host },
-    get runtime() { return host.runtime },
-    model(fn: typeof perform) { perform = fn },
-    async restart(beforeOpen?: () => Promise<void>) {
-      await host.shutdown()
-      await beforeOpen?.()
-      host = await open()
-    },
-    async login() {
-      const { username, password, remember } = account
-      const result = await request('/account/login', { username, password, remember })
-      expect(result.status).toBe(200)
-      cookie = result.cookie
-    },
-  }
-}
-
-type Host = Awaited<ReturnType<typeof fixture>>
-const readOnly: PeerScopes = { history: false, agent: false, send: false, stop: false }
-async function invite(b: Host, conversations: string[], overrides: Partial<PeerScopes> = {}) {
-  return b.command({ action: 'invite', hours: 1, name: '工作台 B', conversations, scopes: { ...readOnly, ...overrides } })
-}
-async function pair(a: Host, b: Host, conversations: string[], scopes: Partial<PeerScopes> = {}, agent = false) {
-  const { invitation, grant } = await invite(b, conversations, scopes)
-  const { id } = grant
-  const peer = await a.command({ action: 'pair', invitation, controller: '笔记本 A', route: { localPort: b.port }, agent })
-  expect(peer).toMatchObject({ id, state: 'pending', verification: expect.stringMatching(/^\d{6}$/) })
-  expect((await b.inventory()).grants.find(g => g.id === id)).toMatchObject({
-    state: 'pending', verification: peer.verification, controller: '笔记本 A',
-  })
-  await b.command({ action: 'decide', id, accept: true, verification: peer.verification })
-  const snapshot = await a.command({ action: 'refresh', id })
-  expect(snapshot.peer.state).toBe('active')
-  return { id, snapshot }
-}
+import { fixture, invite, pair, path, type Host } from './fixtures/roppo-peer.ts'
 
 it('pairs two registered runtimes, confirms on the target and keeps control limited to the selected Direct conversation', async () => {
   const a = await fixture(), b = await fixture()
@@ -541,7 +420,7 @@ it('lets a disconnected controller discover approval after the claim window and 
   expect((await b.inventory()).grants.find(row => row.id === id)?.state).toBe('expired')
 }, 30_000)
 
-it('invalidates a pending workspace approval on grant withdrawal or permission epoch changes', async () => {
+it('invalidates a pending workspace approval on grant withdrawal, permission changes or device replacement', async () => {
   const a = await fixture(), b = await fixture(), conversation = b.create(true)
   const file = join(b.runtime.direct.workspaces.manager.path(conversation), 'created.txt')
   b.model(async req => {
@@ -550,18 +429,21 @@ it('invalidates a pending workspace approval on grant withdrawal or permission e
     }, randomUUID())
     return 'No changes'
   })
-  for (const reason of ['revoke', 'approval']) {
+  for (const reason of ['revoke', 'approval', 'identity']) {
     const { id } = await pair(a, b, [conversation], { send: true, workspace: true })
     const receipt = await a.command({ action: 'send', id, conversation, text: 'make a change', operationId: randomUUID() })
     const pending = () => b.runtime.permissions.forChat(conversation).find(p => p.phase === 'pending')
     await b.wait(() => !!pending())
     const card = pending()!.id
     if (reason === 'revoke') await b.command({ action: 'revoke', id })
+    else if (reason === 'identity') b.replace()
     else {
       b.runtime.chat.setApprovalMode(b.owner, 'full')
       b.runtime.chat.setApprovalMode(b.owner, 'ask')
     }
     expect(() => b.runtime.chat.answerApproval(conversation, b.owner, card, 'accept')).toThrow()
+    // The old key returns before any subsequent host tick.
+    if (reason === 'identity') b.restore()
     await b.wait(() => !pending() && b.state(receipt.runId)?.state === 'cancelled')
     expect(existsSync(file)).toBe(false)
   }

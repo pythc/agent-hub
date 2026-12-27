@@ -41,6 +41,7 @@ export class RoppoPeers {
   close() {
     this.outgoing.close()
     this.protocol = new PeerProtocol()
+    this.authority.flush()
   }
 
   accountChanged() {
@@ -81,7 +82,7 @@ export class RoppoPeers {
       case 'revoke': return this.incoming.decide(owner, input)
       case 'forget': return this.outgoing.forget(owner, input.id)
       case 'receipt_history': return this.receipts.history(owner, input)
-      case 'export_receipt': return this.receipts.export(owner, input.id, input.operationId, this.authority.current(owner).me)
+      case 'export_receipt': return this.receipts.export(owner, input.id, input.operationId, this.authority.receiptIdentity(owner))
       case 'import_receipt': return this.receipts.import(owner, input.id, input.operationId, input.proof)
       default: {
         const { id, ...request } = input

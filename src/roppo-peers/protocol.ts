@@ -1,9 +1,9 @@
-import { createPublicKey, randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync } from 'node:fs'
+import { createPrivateKey, createPublicKey, randomBytes } from 'node:crypto'
+import { lstatSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import {
-  identityFile, packet, packetSchema, publicIdentity, publicIdentitySchema, readIdentity, signature,
+  packet, packetSchema, publicIdentity, publicIdentitySchema, readIdentity, signature,
   validatePacket, verifies, type InstanceIdentity, type Packet, type PublicIdentity,
 } from '../delegation/identity.ts'
 import { stableDigest } from '../sources.ts'
@@ -38,13 +38,16 @@ export type PeerPayload = z.infer<typeof payload>['request']
 export type PeerTarget = Pick<z.infer<typeof descriptor>, 'offer' | 'ipv6' | 'target'>
 export const fingerprint = (who: PublicIdentity) => stableDigest(who).slice(0, 16).toUpperCase()
 
-/** Separate from managed team delegation. This key never enters a chat, grant, or backup. */
+/** Separate from managed delegation. The private key is excluded from native database backups. */
 export function peerIdentity(state: string, create: boolean) {
   const home = join(state, 'roppo-peers')
   try {
     if (create) mkdirSync(home, { recursive: true, mode: 0o700 })
-    requirePeer(lstatSync(home).isDirectory() && (create || existsSync(identityFile(home))), 'peer_unavailable')
-    const identity = readIdentity(home)
+    requirePeer(lstatSync(home).isDirectory(), 'peer_unavailable')
+    const identity = readIdentity(home, create)
+    // createPublicKey also accepts a public PEM. A public-only copy cannot
+    // sign anything, so it cannot count as a valid replacement device.
+    requirePeer(createPrivateKey(identity.privateKey).asymmetricKeyType === 'ed25519', 'peer_unavailable')
     key.parse(publicIdentity(identity))
     return identity
   } catch { throw new PeerError('peer_unavailable') }
