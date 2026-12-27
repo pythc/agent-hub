@@ -107,8 +107,9 @@ export class PeerReceipts {
       const agent = fromRunId !== undefined
       requirePeer(row?.dispatched === false && row.receipt.state === 'unknown' && row.receipt.agent === agent &&
         row.digest === stableDigest([command, agent]), 'peer_operation_conflict')
-      if (agent) requirePeer(this.host.permissions.startRemoteEffect(owner, id, revision, fromRunId, command), 'peer_scope')
-      recordReceipt(this.host.store, { ...row, dispatched: true, revision, responder })
+      const consent = agent && this.host.permissions.startRemoteEffect(owner, id, revision, fromRunId, command)
+      if (agent) requirePeer(consent, 'peer_scope')
+      recordReceipt(this.host.store, { ...row, dispatched: true, revision, responder, ...(consent && { consent }) })
     })
   }
 

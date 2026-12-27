@@ -175,3 +175,29 @@ it('leaves a host without possible dispatched effects free of a peer checkpoint'
   expect(state.row?.receipt.issue).toBe('peer_not_sent')
   expect(state.store.get('tool-receipt',peerCheckpointId)).toBeUndefined()
 })
+
+it.each(['matching','missing-fence','wrong-approval','wrong-target','wrong-digest','wrong-action'] as const)(
+  'only closes a deleted approval with an exact dispatch binding on restart (%s)', mode => {
+    const f = claim()
+    const pending = f.reserve()
+    f.begin()
+    f.receipts.acknowledge(f.owner, pending, { ...pending, state:'accepted', runId:'delivered', issue:undefined })
+    const action = f.permissions.get(f.approvalId)!
+    const tombstone = { id:action.id, tool:action.tool, actor:{conversationId:f.actor.conversationId,
+      triggerId:f.actor.triggerId}, createdAt:action.createdAt, phase:'uncertain' }
+    if (mode !== 'missing-fence') f.store.put('history-plan', 'cleared', {
+      roots:[f.actor.conversationId], records:[['chat-permission', action.id]],
+    })
+    f.store.put('chat-permission', f.approvalId, tombstone)
+    const row = f.store.get<Row>(kind, f.receiptKey)!
+    expect(row.consent?.id).toEqual(action.id)
+    if (mode === 'wrong-approval') row.consent!.id = randomUUID()
+    if (mode === 'wrong-target') row.receipt.conversation = randomUUID()
+    if (mode === 'wrong-digest') row.digest = 'different'
+    if (mode === 'wrong-action') row.receipt.action = 'stop'
+    f.store.put(kind, f.receiptKey, row)
+    const expected = { ...tombstone, phase:mode === 'matching' ? 'complete' : 'uncertain' }
+    expect(f.reopen().action).toEqual(expected)
+    expect(f.reopen().action).toEqual(expected)
+  },
+)

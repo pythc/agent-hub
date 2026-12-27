@@ -256,7 +256,8 @@ export class PeerController {
       if (command.action === 'refresh' && refused && ended(code))
         return { peer: this.live(row).device, conversations: [], unavailable: 0 }
       if (!pending || command.action === 'receipt') throw new PeerError(code)
-      if (dispatched && !refused) return pending
+      // A local receipt check may have completed while this stream was open.
+      if (dispatched && !refused) return this.receipts.lookup('sent', owner, id, pending.operationId, !!agent)
       return this.receipts.acknowledge(owner, pending, { ...pending, state: 'rejected', issue: code })
     }
   }

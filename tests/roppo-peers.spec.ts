@@ -210,7 +210,7 @@ it('requires a local account, both network switches, a one-time ticket and an ex
   expect(await a.command(input, 409)).toEqual({ code: 'peer_already_paired' })
 }, 30_000)
 
-it.each(['ok','dropped','offline'])('requires foreground per-send consent and never relays a relay (reply %s)', async replyState => {
+it.each(['ok','dropped','offline','erased'])('requires foreground per-send consent and never relays a relay (reply %s)', async replyState => {
   const a = await fixture(), b = await fixture()
   const target = b.create(), local = a.create()
   a.runtime.chat.setApprovalMode(a.owner, 'full')
@@ -268,20 +268,38 @@ it.each(['ok','dropped','offline'])('requires foreground per-send consent and ne
     const before = a.runtime.chat.workDetail(local, a.owner, 'decision', pending.id)
     expect(before).toMatchObject({peer:{id, operationId:pending.args.operationId, state:'unknown', agent:true}})
     const operation = { id, operationId: pending.args.operationId }
-    if (replyState === 'offline') {
+    const offline = replyState === 'offline' || replyState === 'erased'
+    if (offline) {
       await b.command({action:'revoke', id})
       expect(await a.command({action:'receipt', ...operation}, 409)).toEqual({code:'peer_revoked'})
       await a.command({action:'forget', id})
       // No valid grant, route or network is needed to verify the original receipt.
       a.runtime.config.work.network = b.runtime.config.work.network = false
     }
-    const verified = replyState === 'offline'
+    if (replyState === 'erased') {
+      for (const host of [a,b]) {
+        expect((await host.request('/api/chat/reset', {operationId:randomUUID()})).status).toBe(202)
+        await host.restart()
+      }
+      expect(a.runtime.permissions.get(pending.id)?.phase).toBe('uncertain')
+    }
+    const verified = offline
       ? await a.command({action:'import_receipt', ...operation, ...await b.command({action:'export_receipt', ...operation})})
       : await a.command({action:'receipt', ...operation})
     expect(verified).toMatchObject({state:'accepted',runId:receipts[0]!.runId})
   }
   expect(b.calls).toHaveLength(1)
   expect((await b.inventory()).received).toHaveLength(1)
+  if (replyState === 'erased') {
+    const erased = a.runtime.permissions.get(pending.id)
+    expect(erased?.phase).toBe('complete')
+    expect(erased?.args).toBeUndefined()
+    expect(erased?.receipt).toBeUndefined()
+    expect(JSON.stringify(erased)).not.toContain(remote.text)
+    expect(a.runtime.chat.workCenter(a.owner, {view:'approvals'}).items).toEqual([])
+    expect(()=>a.runtime.chat.workDetail(local, a.owner, 'decision', pending.id)).toThrow()
+    return
+  }
   expect(permission()).toMatchObject({ phase:'complete', receipt:{ success:true } })
   const history = a.runtime.chat.workCenter(a.owner, { view:'approvals' })
   expect(history.items).toMatchObject([{id: pending.id, state:'approved', execution:'remote_accepted'}])
@@ -1054,4 +1072,28 @@ it('recovers both refusal and acceptance after lost acknowledgements without rea
   expect((await b.inventory()).grants[0]?.state).toBe('revoked')
   expect(b.calls).toHaveLength(1)
   expect(a.calls).toHaveLength(0)
+}, 60_000)
+
+it('returns a verified result when a late disconnect follows offline reconciliation', async () => {
+  const a = await fixture(), b = await fixture(), conversation = b.create()
+  const {id} = await pair(a, b, [conversation], {send:true})
+  const handle = { id, operationId:randomUUID() }
+  const original = b.runtime.peers.receive.bind(b.runtime.peers)
+  const received: string[] = []
+  vi.spyOn(b.runtime.peers, 'receive').mockImplementation(async (socket, raw) => {
+    const response = await original(socket, raw)
+    if (response.operation.endsWith('/request/response')) {
+      const proof = await b.command({action:'export_receipt', ...handle})
+      const result = await a.command({action:'import_receipt', ...handle, ...proof})
+      received.push(result.runId)
+      throw Error('disconnected after local receipt check')
+    }
+    return response
+  })
+  const response = await a.command({action:'send', conversation, text:'one request', ...handle})
+  expect(received).toHaveLength(1)
+  expect(response).toMatchObject({...handle, state:'accepted', runId:received[0]})
+  await b.settle(received[0]!)
+  expect(b.calls).toHaveLength(1)
+  expect((await b.inventory()).received).toHaveLength(1)
 }, 60_000)
