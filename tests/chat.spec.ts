@@ -20,6 +20,8 @@ import {createServer,type Server} from 'node:http'
 import {chatUploadLimits} from '../src/chat-attachments.ts'
 import {chatPersonalizationChange,changeChatPersonalization} from '../src/chat-personalization.ts'
 import {blockedByRouterRecovery} from '../src/router-operation-recovery.ts'
+import type {ChatConversation,ChatMessage} from '../src/chat.ts'
+import {planChatHistory} from '../src/history-cleanup.ts'
 const roots:string[]=[],hosts:Runtime[]=[],servers:Server[]=[]
 afterEach(async()=>{for(const s of servers.splice(0)){s.closeAllConnections();await new Promise<void>(r=>s.close(()=>r()))}for(const h of hosts.splice(0))await h.close();for(const p of roots.splice(0))rmSync(p,{recursive:true,force:true})})
 const report={state:'ready',summary:'Worker checked the evidence',reply:'Worker result',question:null,askedBy:null,handbacks:[]}
@@ -2732,6 +2734,92 @@ it('jumps to an old checkpoint without crossing owners and keeps navigation data
   expect(inherited.at(-2)).not.toHaveProperty('links')
   expect(JSON.stringify(inherited)).not.toContain(patch)
   expect(JSON.stringify(inherited)).not.toContain(delivery)
+})
+
+it('keeps a pending file checkpoint frozen across approval, restart and a second generation of branches',async()=>{
+  const f=fixture(),owner='owner',source=f.h.chat.create(owner)
+  const {runId}=send(f.h,source.id,'Please review this draft')
+  const review=f.h.chat.deliverText(runId,{name:'draft.md',content:'private draft bytes',requireApproval:true})
+  if(!('messageId' in review))throw Error('Expected a pending file review')
+  const key='m:'+review.messageId
+  const child=await f.h.chat.forkCheckpoint(source.id,owner,key,randomUUID())
+  const initial=f.h.chat.checkpointOrigin(child.id,owner)!
+  const before=initial.records.at(-1)!
+  expect(before).toMatchObject({kind:'assistant',text:'draft.md'})
+  expect(before.files).toBeUndefined()
+  const old=f.h.store.get<ChatConversation>('chat-conversation',child.id)!
+  expect(old.fork!.history.at(-1)!.digest).toBe(stableDigest({id:key,at:before.at,kind:'assistant',text:'draft.md'}))
+  const context=f.h.chat.forkContext(old)
+  await f.h.close();hosts.splice(hosts.indexOf(f.h),1)
+  const h=new Runtime(f.config,{model:f.model});hosts.push(h)
+  h.chat.answerFileReview(source.id,owner,review.messageId,'approved')
+  const delivery=h.chat.checkpoints(source.id,owner).records.at(-1)!
+  expect(delivery).toMatchObject({kind:'delivery',files:['draft.md'],links:[{kind:'delivery',name:'draft.md'}]})
+  expect(h.chat.checkpointOrigin(child.id,owner)).toEqual(initial)
+  expect(h.chat.forkContext(old)).toEqual(context)
+  expect(h.chat.workspacePreview(child.id,owner)).toBe('draft.md')
+  expect(()=>h.chat.checkpointOrigin(child.id,'another-owner')).toThrow()
+  const fresh=await h.chat.forkCheckpoint(source.id,owner,key,randomUUID())
+  const published=h.chat.checkpointOrigin(fresh.id,owner)!.records.at(-1)!
+  expect(published).toMatchObject({kind:'delivery',files:['draft.md']})
+  expect(published.links).toBeUndefined()
+  expect(JSON.stringify(published)).not.toContain('private draft bytes')
+  const turn=send(h,child.id,'Branch again')
+  const next=await h.chat.forkCheckpoint(child.id,owner,'m:user:'+turn.runId,randomUUID())
+  expect(h.chat.checkpointOrigin(next.id,owner)!.records.slice(0,-1)).toEqual(initial.records)
+})
+
+it('rejects edits to reviewed checkpoint content and missing or withdrawn source records',async()=>{
+  const {h}=fixture(),owner='owner',source=h.chat.create(owner)
+  const {runId}=send(h,source.id,'Draft a file')
+  const review=h.chat.deliverText(runId,{name:'draft.md',content:'initial bytes',requireApproval:true})
+  if(!('messageId' in review))throw Error('Expected a pending file review')
+  const id=review.messageId,child=await h.chat.forkCheckpoint(source.id,owner,'m:'+id,randomUUID())
+  const stored=h.store.get<ChatConversation>('chat-conversation',child.id)!
+  const inherited=()=>h.chat.forkContext(stored)
+  const before=inherited()
+  h.chat.answerFileReview(source.id,owner,id,'approved')
+  const message=h.store.get<ChatMessage>('chat-message',id)!,file=message.deliveries![0]!
+  for(const change of [
+    {text:'renamed.md'}, {checkpointAt:0}, {fileReview:undefined}, {deliveries:[file,file]},
+    {deliveries:[{...file,id:randomUUID()}]}, {deliveries:[{...file,conversationId:child.id}]},
+    {deliveries:[{...file,size:file.size+1}]}, {attachments:[{name:'new attachment'}]},
+    {deliveries:[{...file,name:'renamed.md'}]}, {fileReview:{...message.fileReview,state:'denied'}},
+  ]){
+    h.store.put('chat-message',id,{...message,...change})
+    expect(inherited).toThrow('selected checkpoint')
+  }
+  h.store.put('chat-message',id,message)
+  const delivered=h.store.get<object>('chat-delivery',file.id)!
+  h.store.put('chat-delivery',file.id,{...delivered,published:false})
+  expect(inherited).toThrow('selected checkpoint')
+  h.store.put('chat-delivery',file.id,delivered)
+  expect(inherited()).toEqual(before)
+  const plan=planChatHistory(h.store,h.config.stateDir,'scope','reset',Date.now(),[source.id])
+  h.memory.cleanup.apply(plan)
+  expect(inherited).toThrow('selected checkpoint')
+})
+
+it('adds native batch counts to current and inherited checkpoints while retaining legacy branch digests',async()=>{
+  const {h}=fixture(),owner='owner',source=h.chat.create(owner)
+  const name='opencode/webfetch_batch',tool={name,state:'completed'}
+  const stored={conversationId:source.id,runId:'legacy',id:'batch',kind:'tool',...tool,startedAt:100,endedAt:120,
+    webBatch:{callId:'provider-private-id',items:['completed','failed','skipped'].map(status=>({
+      status,target:'1234567890abcdef',queuedAt:100,startedAt:105,endedAt:120,
+    }))}}
+  h.store.put('chat-call',stored.id,stored)
+  const key='t:batch',child=await h.chat.forkCheckpoint(source.id,owner,key,randomUUID())
+  const saved=h.store.get<ChatConversation>('chat-conversation',child.id)!
+  const legacy={id:key,kind:'tool',text:name,at:120,duration:20,tool}
+  expect(saved.fork!.history[0]!.digest).toBe(stableDigest(legacy))
+  const summary={completed:1,failed:1,skipped:1}
+  for(const point of [h.chat.checkpoints(source.id,owner).records[0],h.chat.checkpointOrigin(child.id,owner)!.records[0]]){
+    expect(point).toMatchObject({...legacy,nativeBatch:summary})
+    expect(JSON.stringify(point)).not.toMatch(/provider-private-id|1234567890abcdef/)
+  }
+  expect(h.chat.forkContext(saved)?.records).toEqual([{kind:'tool',text:name,tool}])
+  h.store.put('chat-call',stored.id,{...stored,state:'failed'})
+  expect(()=>h.chat.checkpointOrigin(child.id,owner)).toThrow('selected checkpoint')
 })
 
 it('keeps the eventual content of an older streamed reply out of an intervening checkpoint',async()=>{

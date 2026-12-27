@@ -211,7 +211,7 @@
   .cp-fork { flex-direction: column; align-items: stretch; gap: 8px; padding-inline: 3px; }
   .cp-row, .cp-branch { gap: 6px; padding-inline-end: 5px; }
   .cp-row .cp-duration { display: none; }
-  .cp-call code { max-width: 44%; }
+  .cp-call:not([data-batch]) code { max-width: 44%; }
   .cp-inherited, .cp-scope { text-wrap: balance; }
 }
 @container (max-width: 328px) {

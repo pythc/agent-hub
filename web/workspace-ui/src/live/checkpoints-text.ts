@@ -7,6 +7,7 @@ export const checkpointText: Record<string, string> = {
   '执行中': 'Running', '等待审批': 'Pending approval', '查看调用': 'View call', '查看改动': 'View changes',
   '查看交付': 'View delivery', '下载附件': 'Download', '重试': 'Retry',
   '已修改': 'Changed', '已交付': 'Delivered', '{n} 字节': '{n} bytes',
+  '批量读取网页': 'Fetch pages',
   '{n} 个文件': '{n} files', '{n} 条匹配': '{n} matches',
   '无法安全合并所选文件，请改用完整快照。': 'Could not safely apply selected files. Choose a full snapshot.',
   '快照已失效，请刷新后重新选择。': 'Snapshot no longer available. Refresh and choose again.',

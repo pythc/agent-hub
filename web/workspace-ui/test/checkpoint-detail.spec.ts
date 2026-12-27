@@ -46,3 +46,17 @@ it('shows permission results, duration and returned counts without opening sourc
   expect(inherited).toContain('未获批准');
   expect(inherited).not.toMatch(/查看调用|<button |成功/);
 });
+
+it('explains a partial native batch in both source and inherited details', () => {
+  const point: CheckpointRecord = {
+    id: 't:batch', at: 5, kind: 'tool', label: 'batch', text: 'batch', duration: 39,
+    tool: { name: 'opencode/webfetch_batch', state: 'completed' },
+    nativeBatch: { completed: 3, failed: 2, skipped: 1 },
+  };
+  for (const inherited of [true, false]) {
+    const output = render(point, inherited);
+    expect(output).toContain('data-tone="warning">部分完成');
+    for (const label of ['3 成功', '2 失败', '1 跳过']) expect(output).toContain(label);
+    expect(output.includes('查看调用')).toBe(!inherited);
+  }
+});

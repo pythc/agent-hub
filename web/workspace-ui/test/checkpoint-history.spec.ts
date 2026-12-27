@@ -59,6 +59,25 @@ it('advances a visible history when another tool settles within the same running
   expect(checkpointRevision(view)).not.toBe(revision);
 });
 
+it('shows a mixed native batch as partial when some calls failed or were skipped', () => {
+  const batch = { id: 't:b', kind: 'tool', at: 1, text: 'web', tool: { name: 'opencode/webfetch_batch', state: 'completed' } } as const;
+  for (const [failed, skipped] of [[1, 0], [0, 1], [1, 1]]) {
+    const [record] = checkpoints({ records: [{ ...batch, nativeBatch: { completed: 1, failed, skipped } }], branches: [] });
+    expect(toolStatus(record)).toBe('部分完成');
+    expect(toolStatus({ ...record, tool: { ...batch.tool, permission: 'uncertain' } })).toBe('结果未知');
+  }
+  expect(toolStatus({ ...batch, label: 'web', nativeBatch: { completed: 2, failed: 0, skipped: 0 } })).toBe('成功');
+  expect(toolStatus({ ...batch, label: 'web', tool: { ...batch.tool, state: 'failed' },
+    nativeBatch: { completed: 0, failed: 1, skipped: 1 } })).toBe('失败');
+});
+
+it('refreshes checkpoint file metadata when a draft is published in place', () => {
+  const view = { calls: [], messages: [{ id: 'draft' }], deliveries: [] } as unknown as Snapshot;
+  const before = checkpointRevision(view);
+  view.deliveries.push({ id: 'file', name: 'draft.md', size: 19 });
+  expect(checkpointRevision(view)).not.toBe(before);
+});
+
 it('describes snapshot failures without exposing host diagnostics or promising a retry of a rejected write', () => {
   for (const [code, status, expected] of [
     ['snapshot_conflict', 409, '完整快照'], ['snapshot_changed', 409, '重新选择'],

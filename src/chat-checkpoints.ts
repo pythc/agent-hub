@@ -1,5 +1,7 @@
 import type { ChatConversation, ChatMessage } from './chat.ts'
+import { deliveryRun, publicDelivery, visibleDelivery } from './chat-delivery-links.ts'
 import { ChatError } from './chat-errors.ts'
+import type { CallDetail } from './chat-insight-contract.ts'
 import { messageText } from './chat-interactions.ts'
 import { isRuntimeRecoveryQuestion } from './business-decisions.ts'
 import type { ExecutionCall } from './execution-activity.ts'
@@ -34,6 +36,8 @@ export interface ChatCheckpoint {
   speaker?: string
   tool?: Pick<ExecutionCall, 'name' | 'action' | 'trace' | 'receipt' | 'state' | 'permission'>
   duration?: number
+  /** Counts for the inspector only. Never include provider call IDs or item targets. */
+  nativeBatch?: CallDetail['nativeBatch']
 }
 
 type ChatCall = ExecutionCall & { conversationId: string; runId: string }
@@ -73,7 +77,12 @@ function project(host: Runtime, conversation: string, row: RecordRow, displayLin
     if (call.conversationId !== conversation || call.kind !== 'tool' || !call.endedAt ||
         internalChatTools.has(call.name) || host.memory.cleanup.blocked(row.kind, row.id, call)) return
     const {name, action, trace, receipt, state, permission} = call
+    const nativeBatch = call.webBatch?.items.reduce((counts, item) => {
+      counts[item.status]++
+      return counts
+    }, {completed:0, failed:0, skipped:0})
     return {id: 't:' + row.id, at: row.at, kind: 'tool', text: trace?.label || name,
+      ...(nativeBatch && {nativeBatch}),
       tool: {name, action, trace, receipt, state, permission}, duration: Math.max(0, call.endedAt - call.startedAt)}
   }
   const message: ChatMessage = JSON.parse(row.body)
@@ -145,6 +154,11 @@ function settledAtBoundary(host: Runtime, conversation: string, records: ChatChe
   return records.filter(p => !uncertain.has(p.id))
 }
 
+// Batch counts enrich an existing tool record without changing its durable identity.
+function checkpointDigest({nativeBatch, ...record}: ChatCheckpoint) {
+  return stableDigest(record)
+}
+
 export function checkpointForkHistory(host: Runtime, source: ChatConversation, key: string) {
   const page = checkpointPage(host, source.id, key, {inclusive:true, limit:historySize})
   const selected = page.records.at(-1)
@@ -154,7 +168,7 @@ export function checkpointForkHistory(host: Runtime, source: ChatConversation, k
   const retained = records.length === historySize ? [] : previous.slice(records.length - historySize)
   if (retained.length) resolveRefs(host, source.owner, retained)
   const history = [...retained, ...records.map(p => ({
-    conversation:source.id, point:p.id, digest:stableDigest(p),
+    conversation:source.id, point:p.id, digest:checkpointDigest(p),
   }))]
   const truncated = page.before || source.fork?.truncated || retained.length < previous.length
   return {history, ...(truncated ? {truncated:true as const} : {}), selected}
@@ -176,6 +190,24 @@ export function inheritedCheckpointPreview(host: Runtime, c: ChatConversation) {
   }
 }
 
+// Approving a Router draft publishes one file on the original message. A branch
+// created before that decision saw only an assistant message with the file name.
+// Reconstruct that one earlier projection only for the exact published review.
+function beforeFileApproval(host: Runtime, row: RecordRow, point: ChatCheckpoint): ChatCheckpoint | undefined {
+  if (point.kind !== 'delivery' || !row.id.startsWith('router-file:')) return
+  const message: ChatMessage = JSON.parse(row.body)
+  const {fileReview, deliveries} = message
+  if (message.id !== row.id || message.role !== 'assistant' || message.status !== 'complete' ||
+      message.handoff || message.attachments?.length || message.fileChanges?.length ||
+      fileReview?.state !== 'approved' || !Number.isSafeInteger(fileReview.resolvedAt) || deliveries?.length !== 1) return
+  const file = deliveries[0]!
+  if (file.id !== fileReview.fileId || file.runId !== message.runId || file.ticketId || file.name !== message.text ||
+      !deliveryRun(host, message.conversationId, message.runId)) return
+  const saved = visibleDelivery(host, message.conversationId, file.id)
+  if (!saved || stableDigest(publicDelivery(saved)) !== stableDigest({...file, published:true})) return
+  return {...point, kind:'assistant', files:undefined}
+}
+
 function resolveRefs(host: Runtime, owner: string, refs: CheckpointRef[]) {
   const sources = new Map<string, ChatConversation>()
   return refs.map(ref => {
@@ -185,9 +217,11 @@ function resolveRefs(host: Runtime, owner: string, refs: CheckpointRef[]) {
       if (!source || source.owner !== owner || host.memory.cleanup.blocked('chat-conversation',source.id,source)) throw missing()
       sources.set(source.id, source)
     }
-    const {point} = target(host, source.id, ref.point)
-    if (stableDigest(point) !== ref.digest) throw missing()
-    return point
+    const {point, row} = target(host, source.id, ref.point)
+    if (checkpointDigest(point) === ref.digest) return point
+    const earlier = beforeFileApproval(host, row, point)
+    if (!earlier || checkpointDigest(earlier) !== ref.digest) throw missing()
+    return earlier
   })
 }
 

@@ -1,4 +1,5 @@
 import { command, threadPath, WorkspaceRequestError } from './api';
+import { outcome } from './call-summary';
 import { uncertainDelivery } from './message-attempt';
 import type { CheckpointRecord } from '../data/harness';
 import type { Checkpoints, Conversation, Snapshot } from './contracts';
@@ -55,19 +56,19 @@ export function checkpointRevision(view?: Snapshot) {
   if (!view) return '';
   const message = view.messages.findLast(row => !row.commentary && !row.opening && row.status !== 'streaming');
   const tools = view.calls.filter(row => row.kind === 'tool' && row.endedAt != null);
-  return [view.run?.id, view.run?.state, message?.id, tools.length, tools.at(-1)?.id].join('|');
+  // Publishing a reviewed draft updates the same message and may leave the run unchanged.
+  return [view.run?.id, view.run?.state, message?.id, tools.length, tools.at(-1)?.id, view.deliveries?.length].join('|');
 }
 
 export function toolStatus(point: CheckpointRecord) {
   const { tool } = point;
   if (!tool) return undefined;
-  switch (tool.permission) {
+  switch (outcome({ id: point.id, state: tool.state, permission: tool.permission, nativeBatch: point.nativeBatch })) {
     case 'cancelled': return '已取消';
     case 'denied': return '未获批准';
     case 'uncertain': return '结果未知';
     case 'pending': return '等待审批';
-  }
-  switch (tool.state) {
+    case 'partial': return '部分完成';
     case 'completed': return '成功';
     case 'failed': return '失败';
     case 'interrupted': return '已中断';

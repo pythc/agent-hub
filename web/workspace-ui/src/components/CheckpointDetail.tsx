@@ -40,6 +40,7 @@ export function CheckpointDetail({ point, conversation, readOnly }: {
   const openEvidence = useOpenEvidence();
   const status = toolStatus(point);
   const receipt = point.tool?.receipt;
+  const batch = point.nativeBatch;
   const duration = checkpointDuration(point.duration);
   const canOpenCall = !readOnly && point.id.startsWith('t:');
   const links = readOnly ? [] : point.links ?? [];
@@ -51,9 +52,12 @@ export function CheckpointDetail({ point, conversation, readOnly }: {
       {point.speaker && <span className="roppo-name" dir="auto">{point.speaker}</span>}
       <time>{new Date(point.at).toLocaleString([], { hour12: false })}</time>
     </div>
-    {point.tool && <div className="cp-call">
+    {point.tool && <div className="cp-call" data-batch={batch ? true : undefined}>
       <span data-tone={tone(status)}>{status && t(status)}</span>
       {duration && <span>{duration}</span>}
+      {batch && <span>{[
+        batch.completed + ' ' + t('成功'), batch.failed + ' ' + t('失败'), batch.skipped + ' ' + t('跳过'),
+      ].join(' · ')}</span>}
       {receipt && receipt.kind !== 'shell' && Number.isFinite(receipt.count) && <span>
         {t(receipt.kind === 'files' ? '{n} 个文件' : receipt.kind === 'matches' ? '{n} 条匹配' : '{n} 字节')
           .replace('{n}', receipt.count.toLocaleString())}

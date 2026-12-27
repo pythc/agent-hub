@@ -32,6 +32,7 @@ const dayFormat = new Intl.DateTimeFormat();
 function action(point: CheckpointRecord) {
   if (point.kind === 'edit') return '已修改';
   if (point.kind === 'delivery') return '已交付';
+  if (point.nativeBatch && point.tool?.name === 'opencode/webfetch_batch') return '批量读取网页';
   if (point.tool) return toolActionTitle(point.tool);
   return '';
 }

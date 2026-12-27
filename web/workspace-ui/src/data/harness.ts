@@ -156,6 +156,7 @@ export interface CheckpointRecord {
     receipt?: { kind: 'files' | 'matches' | 'bytes'; count: number } | { kind: 'shell'; jobId: string };
   };
   duration?: number;
+  nativeBatch?: import('../live/call-details').CallDetail['nativeBatch'];
   links?: Array<{ kind: 'patch' | 'delivery' | 'attachment'; id: string; name: string }>;
   speaker?: string;
   label: string;
