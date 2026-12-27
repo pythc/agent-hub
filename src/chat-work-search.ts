@@ -101,6 +101,10 @@ function conversationScope(host: Runtime, conversation: ChatConversation) {
     if (!text(key) || !text(body?.name,100) || !text(body.runId,600) || !['direct','router','worker','subagent','tool'].includes(body.kind) ||
         !['completed','running','failed','interrupted'].includes(body.state) ||
         (body.permission !== undefined && !['pending','denied','uncertain','cancelled'].includes(body.permission))) return
+    // The original inspector counts the status of every batch item. Older
+    // rows can lack timing data, but must still be readable there.
+    if (body.webBatch && (!Array.isArray(body.webBatch.items) ||
+        body.webBatch.items.some(item => !item || !['completed','failed','skipped'].includes(item.status)))) return
     if (read(key,body) && run(body.runId)) return body
   }
   return {conversationId:id,conversation:title,run,call}
@@ -250,8 +254,15 @@ function* messageHits(host:Runtime, owner:string, scope:Scope, message:ChatMessa
   for (const [i,ref,id] of references(message.deliveries,start-changes.length)) {
     if (!text(ref.name) || !match('文件 交付 产物 成果 file delivery artifact',ref.name)) continue
     const file = visibleDelivery(host,conversationId,id)
-    if (!file || file.runId !== runId || file.name !== ref.name || !deliveryRun(host,conversationId,runId) ||
-        deliveryMessage(host,file)?.id !== messageId) continue
+    if (!file || file.runId !== runId || file.name !== ref.name || !deliveryRun(host,conversationId,runId)) continue
+    try {
+      if (deliveryMessage(host,file)?.id !== messageId) continue
+    } catch (error) {
+      // The original lookup extracts each reference with json_each. A legacy
+      // text entry can make that one origin unreadable. Keep unrelated errors.
+      if (error instanceof Error && 'code' in error && error.code === 'ERR_SQLITE_ERROR' && error.message === 'malformed JSON') continue
+      throw error
+    }
     if (file.retained && (!file.reference || file.reference.sha256 !== (file.provenance?.sha256 ?? file.sha256) ||
         !host.chat.retained.canDescribe(runId,file.reference))) continue
     yield [changes.length+i,{...source,kind:'delivery',deliveryId:file.id,name:file.name,size:file.size}]

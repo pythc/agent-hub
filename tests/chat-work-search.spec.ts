@@ -348,3 +348,19 @@ it('keeps linked file operations, skips malformed records and limits repeated vi
   h.store.put('chat-run',runId,{...turn,roppoDelivery:{}})
   expect(search()).toEqual({items:[]})
 })
+
+it('skips damaged source references instead of breaking other chats or linking an unreadable batch', () => {
+  const {h,create,send,call,search,changes}=fixture()
+  const bad=create(), old=send(bad), good=create(), current=send(good)
+  const createFile=(run:string)=>h.chat.deliverDirect(run,'summary.txt',Buffer.from('example')).url.split('/').at(-1)!
+  const damaged=createFile(old), readable=createFile(current)
+  const message=h.store.list<ChatMessage>('chat-message').find(m=>m.deliveries?.[0]?.id===damaged)!
+  h.store.put('chat-message',message.id,{...message,deliveries:['legacy-reference',...message.deliveries!]})
+  for (const webBatch of [{items:[null]},{items:'invalid'},{}])
+    call(bad.id,old,{name:'opencode/webfetch_batch',state:'failed',webBatch})
+  const count=changes()
+  expect(search({view:'deliveries'}).items).toMatchObject([{deliveryId:readable}])
+  expect(search({view:'issues'})).toEqual({items:[]})
+  expect(search().items).toMatchObject([{deliveryId:readable}])
+  expect(changes()).toBe(count)
+})
