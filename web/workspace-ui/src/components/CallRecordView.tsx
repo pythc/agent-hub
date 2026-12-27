@@ -83,9 +83,9 @@ function Identifiers({ call }: { call: CallDetail }) {
 
 const parentLabels = { direct: '主助理', router: '调度助理', worker: '工作助理', subagent: '子智能体', tool: '工具' };
 
-export function CallRecordView({ data, actor, conversationId, related }: {
+export function CallRecordView({ data, actor, conversationId, taskId, related }: {
   related: (call: CallDetail) => void;
-  data: CallRecord; actor: string; conversationId: string;
+  data: CallRecord; actor: string; conversationId: string; taskId?: string;
 }) {
   const t = useUiText();
   const { language } = useInterfacePreferences();
@@ -111,14 +111,16 @@ export function CallRecordView({ data, actor, conversationId, related }: {
     <dl className="rp-call-facts">
       <div><dt>{t('工具')}</dt><dd className="rp-call-tool"><code>{call.name}</code>{call.action && <span>{call.action}</span>}
         <button type="button" className="rp-call-inline" onClick={() => related(call)}>
-          {t(label ? '本轮同工具与目标' : '本轮同工具调用')}<ChevronRight size={13} aria-hidden />
+          {t(taskId ? (label ? '本任务同工具与目标' : '本任务同工具调用')
+            : label ? '本轮同工具与目标' : '本轮同工具调用')}<ChevronRight size={13} aria-hidden />
         </button>
       </dd></div>
       <div><dt>{t(call.reported ? '回执时间' : '开始时间')}</dt><dd>{clock.format(call.startedAt)}</dd></div>
       {elapsed !== undefined && <div><dt>{t('结束时间')}</dt><dd>{clock.format(call.endedAt)}</dd></div>}
       {model && <div><dt>{t('模型')}</dt><dd>{model}</dd></div>}
       {parent && <div><dt>{t('上级调用')}</dt><dd>{parent.kind === 'tool'
-        ? <button type="button" className="rp-call-inline" onClick={() => openCall({ conversationId, runId: parent.runId, callId: parent.id })}>
+        ? <button type="button" className="rp-call-inline" onClick={() => openCall({ conversationId, callId: parent.id,
+          ...(taskId ? { taskId } : { runId: parent.runId }) })}>
           {parent.name}<ChevronRight size={14} aria-hidden />
         </button> : t(parentLabels[parent.kind])}</dd></div>}
       {!!call.trace?.sites?.length && <div><dt>{t('站点')}</dt><dd>{call.trace.sites.join(' · ')}</dd></div>}

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { ChevronRight, ListTree, RefreshCw, Search, SlidersHorizontal } from 'lucide-react';
 import { useWorkspaceData } from '../live/WorkspaceData';
 import type { CallDetail } from '../live/call-details';
-import { actorKey, callSubject, emptyFilters, filterCalls, type Filters, type Scope } from '../live/call-history';
+import { actorKey, callSubject, emptyFilters, filterCalls, initialScope, type Filters, type Scope } from '../live/call-history';
 import { toolActionTitle } from '../live/call-labels';
 import { callDuration, callStats, countLabel, countsText, durationText, needsAttention, outcome, outcomeLabels } from '../live/call-summary';
 import type { CallTarget } from '../live/call-view';
@@ -101,7 +101,8 @@ export function CallViewer({ target, onSelectConversation }: {
   const [runId, setRunId] = useState(target.runId);
   const query = useMemo(() => ({ ...target, runId }), [target, runId]);
   const group = !!(target.callIds?.length && runId);
-  const [scope, setScope] = useState<Scope>(group ? 'group' : runId ? 'run' : 'conversation');
+  const [scope, setScope] = useState<Scope>(() => initialScope(target));
+  const taskId = scope === 'task' ? target.taskId : undefined;
   const [filters, setFilters] = useState<Filters>({ ...emptyFilters, status: target.attention ? 'attention' : '',
     actor: target.agentId ?? '', tool: target.tool ?? '' });
   const [expanded, setExpanded] = useState(false);
@@ -115,9 +116,9 @@ export function CallViewer({ target, onSelectConversation }: {
   const history = useCallHistory(query, scope, active, live);
   const { language } = useInterfacePreferences();
   const stamp = useMemo(() => new Intl.DateTimeFormat(language === 'en' ? 'en-US' : 'zh-CN', {
-    ...(scope === 'conversation' && { month: 'numeric', day: 'numeric' }),
+    ...((scope === 'conversation' || scope === 'task') && { month: 'numeric', day: 'numeric' }),
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-    ...(scope !== 'conversation' && { fractionalSecondDigits: 3 }),
+    ...((scope === 'run' || scope === 'group') && { fractionalSecondDigits: 3 }),
   }), [language, scope]);
   const calls = history.calls ?? [];
   const matches = useMemo(() => filterCalls(history.calls ?? [], filters, call =>
@@ -127,11 +128,11 @@ export function CallViewer({ target, onSelectConversation }: {
   const preferred = matches.find(call => needsAttention(outcome(call))) ?? matches[0];
   // A task or checkpoint can refer to an older call outside the loaded page.
   // Only a user changing the query should drop that explicit selection.
-  const id = selected ?? preferred?.id;
+  const id = history.status === 'missing' ? undefined : selected ?? preferred?.id;
   const current = matches.find(call => call.id === id);
   const hint = snapshot?.calls.find(call => call.id === id);
   const record = useCallRecord(conversationId, id, active && (!narrow || reading),
-    [hint?.state, hint?.permission, hint?.endedAt].join('/'), scope === 'conversation' ? undefined : runId);
+    [hint?.state, hint?.permission, hint?.endedAt].join('/'), scope === 'conversation' ? undefined : runId, taskId);
   const error = (missing: boolean) => missing ? t('记录不存在或已无权查看。') : t('暂时无法读取，请重试。');
 
   function update(next: Partial<Filters>) {
@@ -142,8 +143,10 @@ export function CallViewer({ target, onSelectConversation }: {
   }
 
   function related(call: CallDetail) {
-    setRunId(call.runId);
-    setScope('run');
+    if (!taskId) {
+      setRunId(call.runId);
+      setScope('run');
+    }
     update({ ...emptyFilters, tool: call.name, exactTarget: callSubject(call) });
     setSelected(call.id);
     requestAnimationFrame(() => list.current?.focus({ preventScroll: true }));
@@ -192,14 +195,14 @@ export function CallViewer({ target, onSelectConversation }: {
   return <section className="work-columns rp-calls" aria-label={t('工具调用')} data-detail={reading}>
     <aside className="work-list" aria-label={t('调用列表')}>
       <div className="work-list-head">
-        {runId ? <select aria-label={t('调用范围')} value={scope} onChange={e => {
+        {scope === 'task' ? <h3>{t('本任务调用')}</h3> : runId ? <select aria-label={t('调用范围')} value={scope} onChange={e => {
           setScope(e.target.value as Scope);
           update(emptyFilters);
         }}>
           {group && <option value="group">{t('本组调用')}</option>}
           <option value="run">{t('本轮调用')}</option>
           <option value="conversation">{t('整个会话')}</option>
-        </select> : <h3>{t('整个会话')}</h3>}
+        </select> : <h3>{t(scope === 'group' ? '本组调用' : '整个会话')}</h3>}
         <div className="rp-call-tools">
           <RoppoButton variant="ghost" size="icon" title={t('刷新调用')} icon={<RefreshCw size={15} />}
             disabled={history.status === 'loading'} onClick={() => { history.reload(); record.refresh(); }} />
@@ -264,7 +267,8 @@ export function CallViewer({ target, onSelectConversation }: {
     </aside>
     <section ref={reader} tabIndex={-1} className="work-reader" aria-label={t('调用详情')}>
       {record.data ? <div className="work-record" key={record.data.call.id}>
-        <CallRecordView data={record.data} related={related} actor={actor(actorKey(record.data.call))} conversationId={conversationId} />
+        <CallRecordView data={record.data} related={related} actor={actor(actorKey(record.data.call))}
+          conversationId={conversationId} taskId={taskId} />
       </div> : (id ? record.status : history.status) === 'loading' ?
         <p className="review-placeholder" role="status">{t('正在加载…')}</p> :
         id ? <WorkNotice error={error(record.status === 'missing')} retry={record.refresh} /> :

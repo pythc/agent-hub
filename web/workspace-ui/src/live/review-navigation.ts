@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useRef } from 
 
 export type CallTarget = {
   conversationId: string;
+  taskId?: string;
   callId?: string;
   runId?: string;
   callIds?: readonly string[];

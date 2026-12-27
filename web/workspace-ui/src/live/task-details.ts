@@ -30,7 +30,7 @@ export type TaskExecution = {
   };
   rounds: WorkCheckRound[];
   events: { id: string; kind: string; at: number; runId?: string; waitMs?: number; state?: string }[];
-  calls: { id: string }[]; callsTruncated: boolean;
+  calls: { id: string }[]; callsTruncated: boolean; unlinkedCalls?: true;
 };
 
 type ScheduleRecord = {

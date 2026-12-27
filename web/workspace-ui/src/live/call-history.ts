@@ -36,20 +36,32 @@ export function filterCalls(rows: readonly CallDetail[], filters: Filters, displ
   });
 }
 
-export type Scope = 'group' | 'run' | 'conversation';
+export type Scope = 'task' | 'group' | 'run' | 'conversation';
 export type HistoryCursor = { before: string } | { offset: number };
+
+// Incomplete group links fail closed instead of opening the whole thread.
+export function initialScope(target: CallTarget): Scope {
+  return target.taskId !== undefined ? 'task' : target.callIds !== undefined ? 'group' :
+    target.runId !== undefined ? 'run' : 'conversation';
+}
 
 /** Group requests retain every distinct host call, even with identical targets.
  * Never use a pathname or provider call id as the database cursor. */
 export function historyRequest(target: CallTarget, scope: Scope, cursor?: HistoryCursor) {
   const args = new URLSearchParams();
-  if (scope !== 'conversation' && target.runId) args.set('run', target.runId);
+  if (scope === 'task') {
+    if (!target.taskId) return;
+    args.set('task', target.taskId);
+  } else if (scope !== 'conversation') {
+    if (!target.runId) return;
+    args.set('run', target.runId);
+  }
   let next: HistoryCursor | undefined;
   if (scope === 'group') {
     const ids = [...new Set(target.callIds)];
     const offset = cursor && 'offset' in cursor ? cursor.offset : 0;
     const group = ids.slice(offset, offset + 100);
-    if (!target.runId || !group.length) return;
+    if (!group.length) return;
     args.set('ids', group.join(','));
     if (offset + group.length < ids.length) next = { offset: offset + group.length };
   } else if (cursor && 'before' in cursor) {

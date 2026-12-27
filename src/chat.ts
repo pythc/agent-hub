@@ -74,7 +74,7 @@ import {comparisonPage,intakeProfile,type ComparisonQuery,type IntakeProfile} fr
 import {approvalPeerReceipt,fullEditRequest,requestEntries,resultForRun,workCenterPage,workChecks,type WorkQuery} from './chat-work-center.ts'
 import {commitEvidenceForRun} from './chat-commit-evidence.ts'
 import {taskActivities,type ChatTask} from './chat-task-activity.ts'
-import {taskExecutionDetail,type TaskExecutionDetail} from './chat-task-detail.ts'
+import {taskCallLimit, taskCallScope, taskExecutionDetail,type TaskExecutionDetail} from './chat-task-detail.ts'
 import {retainedGoalDelivery} from './goal-acceptance.ts'
 import {basename,isAbsolute,join,relative,resolve,sep} from 'node:path'
 import {setupWorkspace} from './onboarding.ts'
@@ -369,7 +369,8 @@ export class ChatSessions {
   inspectCalls(id:string,owner:string,input:CallQuery){
     const conversation=this.get(id,owner)
     if(conversation.roppoDelivery)throw new ChatError('conversation_missing','Conversation not found.',404)
-    return inspectChatCalls(this.host,conversation,input,call=>this.shellCommand(call))
+    const scope='task' in input&&input.task ? this.workTask(conversation,input.task).filter : undefined
+    return inspectChatCalls(this.host,conversation,input,call=>this.shellCommand(call),scope)
   }
   private shellCommand(call:ChatCall){
     const {store,memory}=this.host
@@ -3045,6 +3046,12 @@ export class ChatSessions {
       },
     })
   }
+  private workTask(c:Conversation,item:string){
+    const activity=!c.archived&&!c.roppoDelivery&&this.visibleWorkActivities(c).find(row=>row.id===item)
+    if(!activity)throw new ChatError('work_missing','This item is no longer available.',404)
+    const source=this.taskSource(c,item)
+    return {activity,source,filter:taskCallScope(this.host.store,c.id,activity,source,source.visible).filter}
+  }
   workDetail(id:string,owner:string,kind:'request'|'run'|'schedule'|'task'|'decision'|'goal',item:string){
     const c=this.get(id,owner)
     const missing=()=>new ChatError('work_missing','This item is no longer available.',404)
@@ -3065,12 +3072,14 @@ export class ChatSessions {
       return {...record,request,...(peer&&{peer})}
     }
     if(kind==='task'){
-      const activity=this.visibleWorkActivities(c).find(row=>row.id===item)
-      if(!activity)throw missing()
-      const detail=this.taskDetail(id,owner,item)
+      const {activity,filter,source}=this.workTask(c,item)
+      const detail=this.readTask(c,source)
+      const page=inspectChatCalls(this.host,c,{task:item},()=>undefined,filter,taskCallLimit)
+      if(!('calls' in page))throw missing()
       const goal=this.acceptanceGoal(c,item)
       if(detail.activity.state==='needs_input')activity.state='needs_input'
-      return {activity,events:detail.events,calls:detail.calls.map(call=>({id:call.id})),callsTruncated:detail.callsTruncated,
+      return {activity,events:detail.events,calls:page.calls.map(call=>({id:call.id})),callsTruncated:!!page.before,
+        ...(page.unlinked&&{unlinkedCalls:true as const}),
         acceptance:detail.acceptance,rounds:goal?workChecks(this.host,goal):[]}
     }
     if(kind==='goal'){
@@ -3158,7 +3167,11 @@ export class ChatSessions {
     return result
   }
   taskDetail(id:string,owner:string,taskId:string):TaskExecutionDetail {
-    const c=this.get(id,owner),{conversationPlans,goals,tasks}=this.conversationTasks(c)
+    const c=this.get(id,owner)
+    return this.readTask(c,this.taskSource(c,taskId))
+  }
+  private taskSource(c:Conversation,taskId:string){
+    const {conversationPlans,goals,tasks}=this.conversationTasks(c)
     const cleanup=this.host.memory.cleanup
     const cleaning=cleanup.plans().length>0
     const visible=(kind:string,key:string,value:unknown)=>!cleaning||!cleanup.blocked(kind,key,value)
@@ -3169,6 +3182,11 @@ export class ChatSessions {
     if(!activity || plan&&!visible('chat-plan',plan.id,plan) || goal&&!visible('router-goal',goal.id,goal))
       throw new ChatError('task_missing','Task not found in this conversation.',404)
     const planTurn=plan&&this.turnPlan(c.id,plan.runId)===plan.id?plan.runId:undefined
+    return {activity,plan,planTurn,goal,visible}
+  }
+  private readTask(c:Conversation,source:ReturnType<ChatSessions['taskSource']>):TaskExecutionDetail {
+    const {activity,plan,planTurn,goal,visible}=source
+    const id=c.id,taskId=activity.id
     const detail=taskExecutionDetail(this.host.store,c.id,activity,{plan,planTurn,goalCreatedAt:goal?.at},visible)
     const acceptance=goal&&this.host.goals.acceptanceStatus(goal)
     if(goal&&acceptance&&this.acceptanceGoal(c,taskId)){

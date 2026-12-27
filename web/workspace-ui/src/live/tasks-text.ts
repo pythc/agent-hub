@@ -31,6 +31,7 @@ export const tasksText: Record<string, string> = {
   暂无审批记录: 'No past approvals', 暂无待处理事项: 'Nothing needs attention', 暂无执行历史: 'No run history',
   有调用失败: 'Failed calls', 未命名会话: 'Untitled chat', 本机权限: 'Local access', 本轮结果: 'Run summary',
   查看本轮结果: 'View run summary', 查看本轮调用: 'View calls', 查看相关调用: 'Related calls',
+  '旧工具记录缺少轮次信息，无法查看对应详情。': 'Older tool records without a turn ID have no inspectable details.',
   查看答复后的执行: 'View follow-up run', 检查出错: 'Check error', 检查失败: 'Check failed', 检查通过: 'Check passed',
   模型评估: 'Model review', 正在取消: 'Cancelling', 没有可显示的答复: 'No public answer',
   没有符合条件的记录: 'No matches', 混合结果: 'Mixed', 清除筛选: 'Clear filters', 状态未知: 'Unknown',

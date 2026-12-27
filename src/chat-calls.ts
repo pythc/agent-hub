@@ -6,12 +6,15 @@ import type { CallDetail, CallPage, CallRecord, CallTiming } from './chat-insigh
 import { deliveriesForCall } from './chat-delivery-links.ts'
 import { commitsForCall } from './chat-commit-evidence.ts'
 import { internalChatTools } from './chat-visible-tools.ts'
+import { taskCallWhere, type TaskCallFilter } from './chat-task-detail.ts'
 import type { ExecutionCall } from './execution-activity.ts'
 import type { Runtime } from './runtime.ts'
 
 const key = z.string().min(1).max(256)
+const task = z.string().min(1).max(1000)
 export const callQuery = z.union([
-  z.object({call: key, toolCommands: z.literal('1').optional()}).strict(),
+  z.object({call: key, task: task.optional(), toolCommands: z.literal('1').optional()}).strict(),
+  z.object({task, before: key.optional()}).strict(),
   z.object({run: key, ids: z.string().max(3700).transform(value => value.split(','))
     .pipe(z.array(z.string().uuid()).min(1).max(100))}).strict(),
   z.object({run: key.optional(), before: key.optional()}).strict(),
@@ -124,7 +127,12 @@ function project(call: StoredCall, parentId?: string): CallDetail {
 }
 
 export function inspectChatCalls(host: Runtime, conversation: ChatConversation, input: CallQuery,
-  shellCommand: (call: StoredCall) => string | undefined): CallPage | CallRecord {
+  shellCommand: (call: StoredCall) => string | undefined, scope?: TaskCallFilter, limit = 100): CallPage | CallRecord {
+  const db = host.store.db
+  if (('task' in input ? input.task : undefined) !== scope?.task || scope && scope.conversationId !== conversation.id)
+    throw missing()
+  const member = (id: string) => !scope || db.prepare(`SELECT 1 FROM records WHERE kind='chat-call'
+    AND json_extract(body,'$.conversationId')=? AND id=? AND ${taskCallWhere}`).get(conversation.id,id,...scope.params)
   const visible = visibleCallReader(host, conversation)
   const parents = new Map<string, StoredCall | undefined>()
   const parentOf = (call: StoredCall) => {
@@ -135,8 +143,9 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
   }
   if ('call' in input) {
     const call = visible(input.call)
-    if (call?.kind !== 'tool') throw missing()
-    const parent = parentOf(call)
+    if (call?.kind !== 'tool' || !member(call.id)) throw missing()
+    const candidate = parentOf(call)
+    const parent = candidate && member(candidate.id) ? candidate : undefined
     const detail = project(call, parent?.id)
     if (input.toolCommands && conversation.executionMode === 'direct') detail.shellCommand = shellCommand(call)
     const deliveries = deliveriesForCall(host, conversation.id, call.runId, call.id)
@@ -147,20 +156,23 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
 
   // The cursor is the oldest visible host id from the previous page. Do not trust
   // caller-supplied sort times or silently skip ties when multiple calls start together.
-  const db = host.store.db
   const where = ["kind='chat-call'", "json_extract(body,'$.conversationId')=?", "json_extract(body,'$.kind')='tool'"]
-  const params: (string | number)[] = [conversation.id]
-  if (input.run) {
-    if (!visibleRun(host, conversation.id, input.run)) throw missing()
+  const params: (string | number | null)[] = [conversation.id]
+  const run = 'run' in input ? input.run : undefined
+  if (scope) {
+    where.push(taskCallWhere)
+    params.push(...scope.params)
+  } else if (run) {
+    if (!visibleRun(host, conversation.id, run)) throw missing()
     where.push("json_extract(body,'$.runId')=?")
-    params.push(input.run)
+    params.push(run)
   }
   if ('ids' in input) {
     where.push('id IN (SELECT value FROM json_each(?))')
     params.push(JSON.stringify(input.ids))
   } else if (input.before) {
     const cursor = visible(input.before)
-    if (cursor?.kind !== 'tool' || (input.run && cursor.runId !== input.run)) throw missing()
+    if (cursor?.kind !== 'tool' || (run && cursor.runId !== run) || !member(cursor.id)) throw missing()
     where.push("(json_extract(body,'$.startedAt'),rowid) < (?,(SELECT rowid FROM records WHERE kind='chat-call' AND id=?))")
     params.push(cursor.startedAt, cursor.id)
   }
@@ -168,11 +180,18 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
     " ORDER BY json_extract(body,'$.startedAt') DESC,rowid DESC").iterate(...params)
   const calls: CallDetail[] = []
   let before: string | undefined
+  let unlinked = false
   for (const row of rows) {
-    const call = visible(String(row.id), JSON.parse(String(row.body)))
+    const id = String(row.id)
+    const raw = JSON.parse(String(row.body)) as StoredCall
+    if (scope && !raw.runId && raw.id === id && validTime(raw.startedAt) && !internalChatTools.has(raw.name) &&
+        !host.memory.cleanup.blocked('chat-call',id,raw)) unlinked = true
+    const call = visible(id, raw)
     if (!call) continue
-    if (calls.length === 100) { before = calls.at(-1)!.id; break }
-    calls.push(project(call, parentOf(call)?.id))
+    if (calls.length === limit) { before = calls.at(-1)!.id; break }
+    // Task parents are checked on drill-down. Do not run the recursive
+    // membership query for every list row or return out-of-task parent ids.
+    calls.push(project(call, scope ? undefined : parentOf(call)?.id))
   }
-  return {calls: calls.reverse(), before}
+  return {calls: calls.reverse(), before, ...(unlinked && {unlinked:true as const})}
 }

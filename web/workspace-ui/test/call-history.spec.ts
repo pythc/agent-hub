@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { leadTimeline } from '../src/components/preserved/lead-timeline'
 import { groupProcessEntries } from '../src/components/preserved/process-groups'
 import type { CallDetail } from '../src/live/call-details'
-import { actorKey, emptyFilters, filterCalls, historyRequest, mergeChatCalls, mergePage } from '../src/live/call-history'
+import { actorKey, emptyFilters, filterCalls, historyRequest, initialScope, mergeChatCalls, mergePage } from '../src/live/call-history'
 import { toolActionTitle } from '../src/live/call-labels'
 import { callDuration, callPhases, callStats, countsText, durationText, outcome, processDuration,
   receiptMetadata, visibleCall } from '../src/live/call-summary'
@@ -224,6 +224,13 @@ describe('call navigation', () => {
     expect(new URL(next.path, 'https://example.org').searchParams.get('ids')!.split(',')).toEqual(ids.slice(100))
     expect(next.next).toBeUndefined()
     expect(historyRequest({ conversationId: 'c', callIds: ids }, 'group')).toBeUndefined()
+    const missingRun = { conversationId: 'c', callIds: ids }
+    expect(historyRequest(missingRun, initialScope(missingRun))).toBeUndefined()
+    const task = { conversationId:'b', taskId:'plan:a & b' }
+    expect(initialScope(task)).toBe('task')
+    expect(historyRequest(task,'task',{before:'id/1'})!.path).toBe(
+      '/api/chat/conversations/b/calls?task=plan%3Aa+%26+b&before=id%2F1')
+    expect(historyRequest({...task,taskId:''},'task')).toBeUndefined()
     expect(historyRequest(target, 'conversation')!.path).toBe('/api/chat/conversations/a%2Fb%3F/calls')
     expect(historyRequest(target, 'run', { before: 'id?x' })!.path).toMatch(/run=run%26123&before=id%3Fx$/)
     const rows = [example('n2'), example('n3')]

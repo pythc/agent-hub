@@ -26,8 +26,10 @@ function useRefresh(active: boolean, running: boolean, onRefresh: () => void) {
   }, [active, running, onRefresh]);
 }
 
-export function useCallRecord(conversationId: string, id: string | undefined, active: boolean, revision: string, runId?: string) {
-  const path = id ? threadPath(conversationId, '/calls?call=' + encodeURIComponent(id) + '&toolCommands=1') : '';
+export function useCallRecord(conversationId: string, id: string | undefined, active: boolean, revision: string,
+  runId?: string, taskId?: string) {
+  const path = id ? threadPath(conversationId, '/calls?call=' + encodeURIComponent(id) + '&toolCommands=1' +
+    (taskId ? '&task=' + encodeURIComponent(taskId) : '')) : '';
   const [loaded, setLoaded] = useState<Loaded<CallRecord>>();
   const value = loaded?.key === path ? loaded : undefined;
   const [attempt, setAttempt] = useState(0);
@@ -123,7 +125,7 @@ export function useCallHistory(target: CallTarget, scope: Scope, active: boolean
   const running = (live && scope !== 'group') || !!calls?.some(call => call.state === 'running');
   useRefresh(active && value?.status !== 'loading', running && depth.current.pages <= 1, load);
   return {
-    calls, status: value?.status ?? 'loading', reload: () => load(),
+    calls, status: first ? value?.status ?? 'loading' : 'missing', reload: () => load(),
     more: value?.data?.next ? () => load(value.data?.next) : undefined,
   };
 }

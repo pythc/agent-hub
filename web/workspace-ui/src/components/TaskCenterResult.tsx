@@ -154,7 +154,7 @@ export function TaskResult({ item, entry, onSelectConversation, submit, disabled
       <h4>{t('下一步')}</h4><p className="task-text">{activity.nextAction}</p>
     </>}
     {(!!calls.length || !!activity.steps.length) && <div className="task-links">
-      {!!calls.length && <button type="button" onClick={() => openCalls({ conversationId, callIds: calls.map(call => call.id) })}>
+      {!!calls.length && <button type="button" onClick={() => openCalls({ conversationId, taskId: entry.id })}>
         <ListTree size={16} aria-hidden /><span>{t('查看相关调用')} · {calls.length}{item.callsTruncated && '+'}</span>
         <ChevronRight size={15} aria-hidden />
       </button>}
@@ -162,6 +162,7 @@ export function TaskResult({ item, entry, onSelectConversation, submit, disabled
         <span>{step.title}</span>{step.state && <small>{t(workLabel(step.state))}</small>}
       </p>)}
     </div>}
+    {item.unlinkedCalls && <p>{t('旧工具记录缺少轮次信息，无法查看对应详情。')}</p>}
     {acceptance && <>
       <h4>{t('验收进度')} · {t(workLabel(acceptance.state))}</h4>
       {acceptance.state === 'held' && <p>{acceptance.reason === 'size'

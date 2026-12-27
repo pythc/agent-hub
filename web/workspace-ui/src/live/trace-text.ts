@@ -13,6 +13,7 @@ export const traceText: Record<string, string> = {
   查看调用详情: 'View call details', 查看本轮调用: 'View calls for this turn', 查看需留意的调用: 'Review issues',
   工具调用: 'Tool calls', 调用详情: 'Call details', 调用列表: 'Calls', 调用范围: 'Call scope',
   本轮调用: 'This turn', 本组调用: 'This group', 整个会话: 'Conversation', 刷新调用: 'Refresh calls',
+  本任务调用: 'This task', 本任务同工具与目标: 'Same tool and target in task', 本任务同工具调用: 'Same tool in task',
   筛选调用: 'Filter calls', 查看会话: 'Go to conversation', 状态: 'Status', 全部状态: 'Any status',
   全部工具: 'All tools', 执行者: 'Actor', 全部执行者: 'Any actor', 从: 'From', 至: 'To', 时间范围: 'Time range',
   '结束时间早于开始时间。': 'End time precedes start time.',

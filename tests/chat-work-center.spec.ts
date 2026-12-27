@@ -6,6 +6,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { editFacts } from '../src/direct-files.ts'
 import { permissionActionId } from '../src/chat-permissions.ts'
 import { workChecks } from '../src/chat-work-center.ts'
+import { callQuery } from '../src/chat-calls.ts'
+import type { CallPage } from '../src/chat-insight-contract.ts'
 import type { RouterGoal } from '../src/router-goals.ts'
 import { configSchema } from '../src/config.ts'
 import { Runtime } from '../src/runtime.ts'
@@ -312,6 +314,60 @@ it('links an explicit public task plan to its originating run and removes it whe
   h.store.put('history-plan','clearing',{id:'clearing',records:[['chat-plan',task.id]]})
   expect(h.chat.workCenter(owner,{view:'all'}).items.some(row=>row.id===task.id)).toBe(false)
   expect(()=>h.chat.workDetail(c.id,owner,'task',task.id)).toThrow()
+})
+
+it('scopes linked calls to visible tools across the exact plan and its continuation, before pagination', () => {
+  const {h} = fixture(), c = h.chat.create(owner), other = h.chat.create(owner)
+  const first = h.chat.send(c.id,owner,{clientMessageId:randomUUID(),text:'Check a plan'}).runId
+  const next = randomUUID(), hidden = randomUUID()
+  h.store.put('chat-run', next, {id:next, conversationId:c.id, triggerId:next, createdAt:100})
+  h.store.put('chat-run', hidden, {id:hidden, conversationId:c.id, feedback:true, createdAt:100})
+  const add = (runId:string|undefined, extra:object={}) => {
+    const row = {id:randomUUID(),kind:'tool',runId,triggerId:runId,conversationId:c.id,
+      state:'completed',startedAt:100,name:'direct_read',...extra}
+    h.store.put('chat-call',row.id,row)
+    return row.id
+  }
+  const parent = add(first,{kind:'router',name:'router',state:'running'})
+  expect(h.chat.publishPlan(parent,{title:'Inspect',steps:[{id:'draft',title:'Check',state:'running'}]})).toBe(true)
+  const task = h.chat.workCenter(owner,{view:'running'}).items.find(row=>row.kind==='task')!.id
+  const decision = randomUUID()
+  h.store.put('chat-message',decision,{id:decision,conversationId:c.id,runId:first,createdAt:101,role:'assistant',
+    status:'complete',decision:{planId:task,replyRunId:next}})
+  const missing = add(undefined,{parentId:parent})
+  const internal = add(first,{name:'chat_status_update'})
+  const feedback = add(hidden,{parentId:parent})
+  const foreign = add(first,{conversationId:other.id})
+  const neighbor = add(first,{triggerId:randomUUID()})
+  const read = (cursor?:string) => h.chat.inspectCalls(c.id,owner,{task,before:cursor}) as CallPage
+  const detail = () => h.chat.workDetail(c.id,owner,'task',task)
+  expect(detail()).toMatchObject({calls:[],callsTruncated:false,unlinkedCalls:true})
+  expect(read().calls).toEqual([])
+  // Legacy timeline still shows the activation and history lacking a run, without a link.
+  const raw = h.chat.taskDetail(c.id,owner,task)
+  expect(raw.calls.map(row=>row.id)).toContain(missing)
+  for(const call of [parent,internal,missing,feedback,foreign,neighbor]){
+    expect(()=>h.chat.inspectCalls(c.id,owner,{call,task})).toThrow('unavailable')
+    expect(()=>read(call)).toThrow('unavailable')
+  }
+  expect(()=>h.chat.inspectCalls(other.id,owner,{task})).toThrow()
+  expect(()=>h.chat.inspectCalls(c.id,'stranger',{task})).toThrow()
+  for (const query of [{task,run:first},{task,ids:neighbor},{task:'',call:neighbor},{task,before:parent,call:neighbor}])
+    expect(()=>callQuery.parse(query)).toThrow()
+  const ids = Array.from({length:205},(_,i)=>add(i%2 ? next : first))
+  // Non-tools and internal calls cannot consume a tool slot or hide earlier calls.
+  for(let i=0;i<210;i++) add(first,{kind:'router',name:'router',startedAt:200})
+  const last = read(), mid = read(last.before), early = read(mid.before)
+  expect(early.before).toBeUndefined()
+  expect([...early.calls,...mid.calls,...last.calls].map(call=>call.id)).toEqual(ids)
+  expect(detail()).toMatchObject({calls:ids.slice(-200).map(id=>({id})),callsTruncated:true})
+  expect(h.chat.inspectCalls(c.id,owner,{task,call:ids[1]!})).toMatchObject({call:{runId:next}})
+  h.store.put('history-plan','clearing',{id:'clearing',records:[['chat-run',next]]})
+  expect(read().calls.every(call=>call.runId===first)).toBe(true)
+  expect(()=>h.chat.inspectCalls(c.id,owner,{task,call:ids[1]!})).toThrow()
+  h.store.put('history-plan','clearing',{id:'clearing',records:[['chat-plan',task]]})
+  expect(()=>read()).toThrow()
+  expect(()=>h.chat.inspectCalls(c.id,owner,{task,call:ids[0]!})).toThrow()
 })
 
 it('reconciles interrupted shell jobs against the approved ticket even when the grant already completed', () => {

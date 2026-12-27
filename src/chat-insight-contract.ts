@@ -42,7 +42,7 @@ export interface CallRecord {
   deliveries?: {id: string; name: string}[]
   commits?: {kind: 'push' | 'project'; sha: string}[]
 }
-export interface CallPage {calls: CallDetail[]; before?: string}
+export interface CallPage {calls: CallDetail[]; before?: string; unlinked?: true}
 
 export type ToolOutcome = 'mixed' | 'completed' | 'failed' | 'running' | 'pending' | 'denied' | 'cancelled' | 'unknown'
 export type ToolPhase = 'response' | 'enqueue' | 'queue' | 'dispatch' | 'hostQueue' | 'execution' | 'receipt' | 'handoff' | 'nextInference'
