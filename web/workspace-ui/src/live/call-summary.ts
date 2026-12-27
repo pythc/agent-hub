@@ -17,7 +17,7 @@ export const outcomeLabels: Record<Outcome, string> = {
 // precise reason, particularly when a write must not be retried.
 export const outcome = (call: Observation): Outcome => callOutcome(call);
 
-export function receiptMetadata(call: Call): Pick<Observation, 'nativeBatch' | 'reported'> {
+export function receiptMetadata(call: Pick<Call, 'kind' | 'name' | 'webBatch'>): Pick<Observation, 'nativeBatch' | 'reported'> {
   if (call.webBatch) {
     const nativeBatch = { completed: 0, failed: 0, skipped: 0 };
     for (const item of call.webBatch.items) nativeBatch[item.status]++;

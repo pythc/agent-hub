@@ -1,18 +1,27 @@
 import type { WorkEntry, WorkPage } from '../../../shared/task-center.ts';
 
+import { needsAttention, outcome, receiptMetadata, visibleCall, type Outcome } from './call-summary.ts';
+import type { Call } from './contracts.ts';
+
 export interface ResultSnapshot {
   messages: {
     id: string; runId: string; role: string; text: string; status?: string;
     speaker?: { kind: string }; recipient?: object; opening?: boolean; commentary?: boolean; imageShare?: string;
     fileChanges?: unknown[]; deliveries?: unknown[]; decision?: object;
   }[];
-  calls: { runId: string; kind: string; state: string }[];
+  calls: Pick<Call, 'id' | 'name' | 'runId' | 'kind' | 'state' | 'permission' | 'webBatch' | 'nativeBatch'>[];
   reply?: { runId: string; state: string } | null;
   workflowResults?: Record<string, unknown[]>;
   publicPlans?: { runId: string; steps: unknown[] }[];
 }
 
-export type ReplyResult = { runId: string; changed: boolean; delivered: boolean; failed: boolean };
+export type ReplyResult = { runId: string; changed: boolean; delivered: boolean; note?: string };
+
+// An execution observation may precede a final decision or a reconciled receipt.
+const alertText: Partial<Record<Outcome, string>> = {
+  failed: '有调用失败', partial: '有调用部分完成', interrupted: '有调用中断', denied: '有调用被拒绝',
+  uncertain: '调用时未确认结果', cancelled: '有调用已取消', pending: '调用曾等待审批',
+};
 
 /** A single link on the latest public reply. Snapshots are paged, so don't
  * claim totals (or success) here. The opened result uses the complete turn. */
@@ -21,12 +30,17 @@ export function resultLinks(view?: ResultSnapshot | null) {
   if (!view) return links;
   const runs = new Map<string, ReplyResult>();
   const mark = (runId: string) => {
-    const info = runs.get(runId) ?? { runId, changed: false, delivered: false, failed: false };
+    const info = runs.get(runId) ?? { runId, changed: false, delivered: false };
     runs.set(runId, info);
     return info;
   };
   for (const call of view.calls) {
-    if (call.kind === 'tool') mark(call.runId).failed ||= call.state === 'failed';
+    if (!visibleCall(call)) continue;
+    const info = mark(call.runId);
+    const state = outcome({ ...call, ...receiptMetadata(call) });
+    if (!needsAttention(state)) continue;
+    const note = alertText[state];
+    info.note = info.note && info.note !== note ? '有调用需留意' : note;
   }
   for (const plan of view.publicPlans ?? []) if (plan.steps.length) mark(plan.runId);
   const last = new Map<string, string>();

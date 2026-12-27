@@ -330,13 +330,13 @@ export function ConversationStage({
                             </button>
                             )}
                             {result && <button type="button" className="message-result"
-                              title={t(result.failed ? '有调用失败' : '查看本轮结果')}
+                              title={t(result.note ?? '查看本轮结果')}
                               onClick={() => openTasks({ conversationId: id, runId: result.runId })}>
                               {t('本轮结果')}{result.delivered && result.changed ? ' · ' + t('文件与变更')
                                 : result.delivered ? ' · ' + t('已交付文件') : result.changed ? ' · ' + t('文件变更')
-                                : result.failed ? ' · ' + t('有调用失败') : ''}
-                              {result.failed && (result.delivered || result.changed) &&
-                                <CircleAlert aria-label={t('有调用失败')} role="img" size={12} />}
+                                : result.note ? ' · ' + t(result.note) : ''}
+                              {result.note && (result.delivered || result.changed) &&
+                                <CircleAlert aria-label={t(result.note)} role="img" size={12} />}
                               <ChevronRight size={12} aria-hidden />
                             </button>}
                           </div>

@@ -7,7 +7,8 @@ import type { WorkEntry } from '../web/shared/task-center.ts'
 it('links the last public, completed reply once, with scoped evidence instead of counting the paged snapshot', () => {
   const msg = (id:string,runId='a') => ({id,runId,role:'assistant',text:id,status:'complete'})
   const view = {
-    calls: [{kind:'tool',state:'failed',runId:'a'},{kind:'status',state:'completed',runId:'b'}],
+    calls: [{kind:'tool',id:'failed',name:'read',state:'failed',runId:'a'},
+      {kind:'status',id:'status',name:'idle',state:'completed',runId:'b'}],
     messages: [
       msg('first'),msg('last'),{...msg('worker'),speaker:{kind:'worker'}},
       {...msg('patch'),recipient:{id:'router'},fileChanges:[{id:'old',path:'test'}]},
@@ -18,9 +19,26 @@ it('links the last public, completed reply once, with scoped evidence instead of
   } satisfies ResultSnapshot
   const links = resultLinks(view)
   expect([...links.keys()]).toEqual(['last','files','workflow'])
-  expect(links.get('last')).toEqual({runId:'a',changed:true,failed:true,delivered:false})
-  expect(links.get('files')).toMatchObject({runId:'c',delivered:true,changed:false,failed:false})
+  expect(links.get('last')).toEqual({runId:'a',changed:true,note:'有调用失败',delivered:false})
+  expect(links.get('files')).toMatchObject({runId:'c',delivered:true,changed:false})
   expect(resultLinks({...view,reply:{runId:'a',state:'running'}}).has('last')).toBe(false)
+})
+
+it('describes a call as observed, without turning declined, unresolved or cancelled work into failures', () => {
+  const call = {id:'request',kind:'tool',name:'roppo_remote',state:'failed' as const,runId:'a'}
+  const summary = (...calls:ResultSnapshot['calls']) => resultLinks({calls,messages:[
+    {id:'reply',role:'assistant',text:'Answer',status:'complete',runId:'a'}
+  ]}).get('reply')
+  expect(summary(call)?.note).toBe('有调用失败')
+  expect(summary({...call, permission:'uncertain'})?.note).toBe('调用时未确认结果')
+  expect(summary({...call, permission:'cancelled'})?.note).toBe('有调用已取消')
+  expect(summary({...call, permission:'denied'})?.note).toBe('有调用被拒绝')
+  expect(summary({...call, permission:'pending'})?.note).toBe('调用曾等待审批')
+  expect(summary(call,{...call, id:'other',permission:'uncertain'})?.note).toBe('有调用需留意')
+  expect(summary({...call,state:'completed',webBatch:{items:[{status:'completed'},{status:'failed'}]}})?.note)
+    .toBe('有调用部分完成')
+  expect(summary({...call, name:'chat_status_update'})).toBeUndefined()
+  expect(summary({...call, id:'capture:old'})).toBeUndefined()
 })
 
 it('merges pages without duplicate keys and removes no longer visible conversations',()=>{
