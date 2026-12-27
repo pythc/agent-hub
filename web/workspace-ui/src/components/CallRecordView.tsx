@@ -97,7 +97,7 @@ export function CallRecordView({ data, actor, conversationId, taskId, related }:
   const elapsed = callDuration(call);
   const clock = new Intl.DateTimeFormat(language === 'en' ? 'en-US' : 'zh-CN', {
     year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-    second: '2-digit', fractionalSecondDigits: 3, hourCycle: 'h23',
+    second: '2-digit', fractionalSecondDigits: 3, hourCycle: 'h23', timeZoneName: 'short',
   });
   const model = [call.backend ?? parent?.backend, call.model ?? parent?.model].filter(Boolean).join(' · ');
   return <article className="work-article rp-call-detail clean-scroll" tabIndex={0}>

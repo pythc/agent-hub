@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { markHostToolStart, ToolTimings, watchHostTiming } from '../src/backends/tool-timing.ts'
 import { callQuery, type StoredCall } from '../src/chat-calls.ts'
+import { verbKey } from '../src/chat-call-search.ts'
 import { runInsights } from '../src/chat-insights.ts'
 import type { CallPage, CallRecord, CallTiming } from '../src/chat-insight-contract.ts'
 import { contextReading } from '../src/chat-team-context.ts'
@@ -215,6 +216,64 @@ it('advances through tied visible issues, keeping outcome and cursor identity co
   const cursor = a.after!
   vi.spyOn(host.memory.cleanup,'blocked').mockImplementation((kind,key)=>kind==='chat-call'&&key===cursor)
   expect(()=>page('attention',cursor)).toThrow('unavailable')
+})
+
+it('searches the visible projection across a whole turn, including early actors, dates and localized labels', () => {
+  const {host,conversationId,runId,add,other} = fixture()
+  const first = add({name:'direct_edit', workerId:'archive-editor', trace:{kind:'resource',label:'初稿.md'},
+    target:'hidden/path', state:'failed'})
+  const second = add({trace:{kind:'read',label:'public/初稿.md'}, agentId:'reader',workerId:'shared',startedAt:220})
+  const website = add({trace:{kind:'website',sites:['project.example'],webActivity:{kind:'read',
+    sources:[{host:'project.example',url:'https://project.example/private-route'}]}},startedAt:223})
+  const internal = add({name:'chat_status_update',workerId:'internal'})
+  const neighbor = add({conversationId:other,trace:{kind:'read',label:'初稿.md'},agentId:'unrelated'})
+  const ids = host.store.atomic(()=>Array.from({length:205},(_,i)=>add({trace:{kind:'read',label:'item-'+i}, startedAt:300})))
+  const page = (search:object,query:object={}) => host.chat.inspectCalls(conversationId,'owner',
+    callQuery.parse({run:runId,search,...query})) as CallPage
+  const result = (search:object,query?:object) => page(search,query).calls.map(row=>row.id)
+  expect(result({term:'初稿.MD'})).toEqual([first,second])
+  expect(result({term:'public/初稿.md'})).toEqual([second])
+  expect(result({term:'editor'})).toEqual([first])
+  expect(result({term:'project.example'})).toEqual([website])
+  for(const term of ['private-route','hidden/path','chat_status_update','unrelated'])
+    expect(result({term})).toEqual([])
+  expect(result({actor:'worker:archive-editor'}, {status:'attention'})).toEqual([first])
+  expect(result({actor:'worker:shared'})).toEqual([])
+  expect(result({actor:'reader'})).toEqual([second])
+  expect(result({windows:[[100,220],[223,224]]})).toEqual([first,website])
+  const choices = page({choices:true})
+  expect(choices.calls).toEqual([])
+  expect(choices.choices?.actors).toEqual(['worker:archive-editor','reader','lead'])
+  expect(choices.choices?.verbs.map(verb=>verb.name)).toEqual(['direct_edit','direct_read','direct_read'])
+  expect(JSON.stringify(choices)).not.toMatch(/初稿|hidden|internal|private-route|project.example/)
+  expect(result({term:'审稿',actors:['reader']})).toEqual([second])
+  expect(result({term:'编辑',verbs:[verbKey(choices.choices!.verbs[0]!)]})).toEqual([first])
+  expect(result({term:'初稿',windows:[[100,220]]}, {related:first})).toEqual([first])
+  const search = {term:'item-',actor:'lead'}
+  const a = page(search), b=page(search,{after:a.after}), c=page(search,{after:b.after})
+  expect([...a.calls,...b.calls,...c.calls].map(row=>row.id)).toEqual(ids)
+  expect(c.after).toBeUndefined()
+  for(const after of [first,internal,neighbor]) expect(()=>page(search,{after})).toThrow('unavailable')
+  expect(()=>host.chat.inspectCalls(conversationId,'stranger',callQuery.parse({run:runId,search}))).toThrow()
+  for(const q of [{term:' '},{term:'a'.repeat(257)},{windows:[]},{windows:[[5,5]]},{windows:[[1.2,3]]},
+    {actors:[first]}, {term:'hello',command:true}, {choices:true,term:'foo'}]) expect(()=>page(q)).toThrow()
+  expect(()=>page(search,{before:ids[3]})).toThrow()
+  expect(()=>page(search,{call:ids[3]})).toThrow()
+  vi.spyOn(host.memory.cleanup,'blocked').mockImplementation((kind,key)=>kind==='chat-call' && key===first)
+  expect(result({term:'初稿.md'})).toEqual([second])
+  expect(page({choices:true}).choices?.actors).not.toContain('worker:archive-editor')
+})
+
+it('paginates filter options using only visible host keys without fetching per-call evidence', () => {
+  const {host,conversationId,runId,add} = fixture()
+  const ids=host.store.atomic(()=>Array.from({length:520},(_,i)=>add({agentId:'actor-'+i})))
+  const page=(after?:string)=>host.chat.inspectCalls(conversationId,'owner',
+    callQuery.parse({run:runId,search:{choices:true},after})) as CallPage
+  const first=page(),last=page(first.after)
+  expect(first.after).toBe(ids[511])
+  expect(first.choices?.actors.length).toBe(512)
+  expect(last.choices?.actors).toEqual(Array.from({length:8},(_,i)=>'actor-'+(i+512)))
+  expect(last.after).toBeUndefined()
 })
 
 it('accounts for overlaps and every attempt without counting cache twice or mixing summary and active windows', () => {

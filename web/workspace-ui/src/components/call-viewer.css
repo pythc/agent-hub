@@ -37,6 +37,8 @@
 .rp-call-owner { margin: -3px 22px 8px; }
 .rp-call-more { margin: 8px auto; }
 .rp-calls .work-search { padding-bottom: 6px; }
+.rp-calls .work-search input:focus-visible { outline: none; }
+.rp-calls .work-search > div:focus-within { outline: 2px solid var(--work-focus); outline-offset: 1px; }
 .rp-call-overview, .rp-call-applied, .rp-call-filters {
   color: var(--work-muted);
   font-size: 12px;
@@ -47,7 +49,8 @@
 .rp-call-applied > button { flex: none; font-size: inherit; }
 .rp-call-filters {
   flex: 0 0 auto;
-  max-height: min(240px, 38dvh);
+  max-height: 288px;
+  max-height: min(288px, 48dvh);
   padding-block: 4px;
   border-bottom: 1px solid var(--work-line);
   animation: rp-call-enter .16s var(--call-ease);
@@ -67,8 +70,14 @@
   color: var(--text-primary);
   font-size: 13px;
 }
-.rp-call-filters p { color: var(--workspace-danger); }
+.rp-call-filters p { text-align: end; padding: 3px 0 6px; }
+.rp-call-filters [role=alert] { color: var(--workspace-danger); }
 .rp-call-list { min-height: 64px; }
+.rp-call-list .work-entry { transition: opacity .15s ease-out, background-color .14s ease-out; }
+.rp-call-list[aria-busy=true] .work-entry { opacity: .64; }
+.rp-call-origin { color: var(--text-primary); font-weight: 600; }
+.rp-call-list .work-list-empty small { display: block; font-size: 12px; margin-top: 6px; line-height: 1.55; }
+.rp-call-list .work-list-empty .rp-call-inline { margin: 4px auto 0; color: var(--text-primary); }
 .rp-call-list .work-meta { gap: 4px 10px; }
 .rp-call-state[data-attention=true] { color: var(--workspace-danger); }
 .rp-call-state[data-state=completed] { color: var(--call-success); }

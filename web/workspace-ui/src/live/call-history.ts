@@ -1,5 +1,7 @@
 import type { CallDetail, CallPage } from './call-details';
 import { callSubject } from '../../../../src/chat-insight-contract.ts';
+import { callActor, matchesCall, searchText, verbKey, type CallChoices, type CallSearch, type CallVerb } from '../../../../src/chat-call-search.ts';
+import { callRange } from './call-time';
 import type { Call, Snapshot } from './contracts';
 import type { CallTarget } from './call-view';
 import { threadPath } from './api';
@@ -18,29 +20,47 @@ export interface Filters {
 
 export const emptyFilters: Filters = { term: '', status: '', actor: '', tool: '', exactTarget: '', related: '', start: '', end: '' };
 export { callSubject };
-export const actorKey = (call: CallDetail) => call.agentId ?? (call.workerId ? 'worker:' + call.workerId : 'lead');
+export const actorKey = callActor;
 
-export function filterCalls(rows: readonly CallDetail[], filters: Filters, display: (call: CallDetail) => string) {
-  const term = filters.term.trim().toLocaleLowerCase();
-  const start = filters.start ? new Date(filters.start).getTime() : -Infinity;
-  // The picker resolves to minutes. Include the entire selected last minute.
-  const end = filters.end ? new Date(filters.end).getTime() + 60_000 : Infinity;
+export function filterCalls(rows: readonly CallDetail[], filters: Filters, display: (call: CallDetail) => string | string[]) {
+  const { windows, error } = callRange(filters.start, filters.end);
+  if (error) return [];
+  const accepts = matchesCall({ term: filters.term, actor: filters.actor, windows }, display);
   return rows.filter(call => {
-    if (filters.actor && actorKey(call) !== filters.actor) return false;
     if (filters.tool && call.name !== filters.tool) return false;
     // Same target is only a navigation aid. Labels are not retry identifiers.
     if (filters.exactTarget && callSubject(call) !== filters.exactTarget) return false;
     if (filters.status === 'attention' ? !needsAttention(outcome(call)) :
       filters.status && outcome(call) !== filters.status) return false;
-    if (call.startedAt < start || call.startedAt >= end) return false;
-    return !term || [call.name, call.action, call.target, call.trace?.label, call.trace?.sites?.join(' '),
-      call.id, display(call)].some(value => value?.toLocaleLowerCase().includes(term));
+    return accepts(call);
   });
+}
+
+export function searchCalls(filters: Filters, choices: CallChoices | undefined, actor: (key: string) => string,
+  title: (verb: CallVerb) => string) {
+  const { windows, error } = callRange(filters.start, filters.end);
+  const term = searchText(filters.term.trim());
+  const criteria: CallSearch = {};
+  if (filters.actor) criteria.actor = filters.actor;
+  if (windows?.length) criteria.windows = windows;
+  if (term) {
+    criteria.term = filters.term.trim();
+    criteria.actors = choices?.actors.filter(key => (!filters.actor || key === filters.actor) && searchText(actor(key)).includes(term));
+    criteria.verbs = choices?.verbs.filter(verb => (!filters.tool || verb.name === filters.tool) && searchText(title(verb)).includes(term)).map(verbKey);
+  }
+  const body = Object.keys(criteria).length ? JSON.stringify(criteria) : undefined;
+  const overflow = (criteria.actors?.length ?? 0) > 1024 || (criteria.verbs?.length ?? 0) > 512 ||
+    (body && new TextEncoder().encode(body).length > 64 * 1024);
+  // Extremely large matching label sets still use the same authorized
+  // pages. Preserve exact actor/time constraints and filter text locally.
+  const bounded = criteria.actor || criteria.windows ?
+    JSON.stringify({ actor: criteria.actor, windows: criteria.windows }) : undefined;
+  return { body: overflow ? bounded : body, overflow: !!overflow, error, empty: windows?.length === 0 };
 }
 
 export type Scope = 'task' | 'group' | 'run' | 'conversation';
 export type HistoryCursor = { before: string } | { after: string } | { offset: number };
-type Selection = Pick<Filters, 'status' | 'related' | 'tool'>;
+type Selection = Pick<Filters, 'status' | 'related' | 'tool'> & { body?: string };
 
 // Incomplete group links fail closed instead of opening the whole thread.
 export function initialScope(target: CallTarget): Scope {
@@ -73,14 +93,15 @@ export function historyRequest(target: CallTarget, scope: Scope, cursor?: Histor
     if (status) args.set('status', status);
     if (related) args.set('related', related);
     else if (tool) args.set('tool', tool);
-    forward = !!(status || related || tool);
+    forward = !!(status || related || tool || selection?.body);
     if (cursor) {
       if (forward && 'after' in cursor) args.set('after', cursor.after);
       else if (!forward && 'before' in cursor) args.set('before', cursor.before);
       else return;
     }
   }
-  return { path: threadPath(target.conversationId, '/calls') + (args.size ? '?' + args : ''), next, forward };
+  return { path: threadPath(target.conversationId, '/calls') + (args.size ? '?' + args : ''),
+    body: scope === 'group' ? undefined : selection?.body, next, forward };
 }
 
 export function mergePage(existing: readonly CallDetail[], page: CallPage, forward: boolean) {

@@ -1183,9 +1183,19 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         if(!res.destroyed)send(res,200,result)
         return
       }
-      if(chatId && req.method==='GET' && path==='/api/chat/conversations/'+chatId+'/calls'){
+      if(chatId && (req.method==='GET'||req.method==='POST') && path==='/api/chat/conversations/'+chatId+'/calls'){
         res.setHeader('Cache-Control','private, no-store')
-        send(res,200,runtime.chat.inspectCalls(chatId,owner,callQuery.parse(Object.fromEntries(query))));return
+        // Search text may contain filenames. Keep it out of URLs and never
+        // echo arbitrary request fields in validation errors.
+        const scope=Object.fromEntries(query)
+        if(req.method==='GET'){send(res,200,runtime.chat.inspectCalls(chatId,owner,callQuery.parse(scope)));return}
+        const active=runtime
+        const search=await operatorBody(req,64/1024)
+        if(active!==runtime||(account.status(req).user?.id??'local-operator')!==owner)
+          throw new AccountError('operator_session_ended','Operator session ended',401)
+        const parsed=callQuery.safeParse({...scope,search})
+        if(!parsed.success){send(res,400,{code:'validation_error',error:'Invalid call query.'});return}
+        send(res,200,runtime.chat.inspectCalls(chatId,owner,parsed.data));return
       }
       if(chatId && req.method==='GET' && path==='/api/chat/conversations/'+chatId+'/insights'){
         const {run}=z.object({run:z.string().min(1).max(256).optional()}).strict().parse(Object.fromEntries(query))

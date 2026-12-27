@@ -4,6 +4,7 @@ import type { ChatConversation, ChatRun } from './chat.ts'
 import { ChatError } from './chat-errors.ts'
 import type { CallDetail, CallPage, CallRecord, CallTiming } from './chat-insight-contract.ts'
 import { callNeedsAttention, callOutcome, callOutcomes, callSubject } from './chat-insight-contract.ts'
+import { callActor, matchesCall, verbKey, type CallVerb } from './chat-call-search.ts'
 import { deliveriesForCall } from './chat-delivery-links.ts'
 import { commitsForCall } from './chat-commit-evidence.ts'
 import { internalChatTools } from './chat-visible-tools.ts'
@@ -13,7 +14,20 @@ import type { Runtime } from './runtime.ts'
 
 const key = z.string().min(1).max(256)
 const task = z.string().min(1).max(1000)
+const instant = z.number().int().min(0).max(8_640_000_000_000_001)
+const window = z.tuple([instant,instant]).refine(([a,b])=>a < b)
+const search = z.union([
+  z.object({choices:z.literal(true)}).strict(),
+  z.object({
+    actor: z.string().min(1).max(1000).optional(),
+    term: z.string().trim().min(1).max(256).optional(),
+    windows: z.array(window).min(1).max(6).optional(),
+    actors: z.array(z.string().min(1).max(1000)).max(1024).optional(),
+    verbs: z.array(z.string().min(1).max(4096)).max(512).optional(),
+  }).strict().refine(s => !!s.term || (!!(s.actor || s.windows) && !s.actors && !s.verbs)),
+])
 const selection = {
+  search: search.optional(),
   status: z.enum(['attention', ...callOutcomes]).optional(),
   tool: z.string().min(1).max(1000).optional(),
   related: key.optional(),
@@ -22,8 +36,8 @@ const selection = {
 }
 // Plain history loads earlier pages. Filtered investigations start with
 // the first matching event and advance in time, including same-time ties.
-const validPage = (p: {status?:string; tool?:string; related?:string; before?:string; after?:string}) =>
-  !(p.tool && p.related) && (p.status || p.tool || p.related ? !p.before : !p.after)
+const validPage = (p: {status?:string; tool?:string; related?:string; search?:z.output<typeof search>; before?:string; after?:string}) =>
+  !(p.tool && p.related) && (p.status || p.tool || p.related || p.search ? !p.before : !p.after)
 export const callQuery = z.union([
   z.object({call: key, task: task.optional(), toolCommands: z.literal('1').optional()}).strict(),
   z.object({task, ...selection}).strict().refine(validPage),
@@ -172,13 +186,17 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
   const params: (string | number | null)[] = [conversation.id]
   const run = 'run' in input ? input.run : undefined
   const filter = 'ids' in input ? {} : input
-  const forward = !!(filter.status || filter.related || filter.tool)
+  const forward = !!(filter.status || filter.related || filter.tool || filter.search)
+  const choices = filter.search && 'choices' in filter.search
+  const criteria = filter.search && !('choices' in filter.search) ? filter.search : undefined
+  const accepts = criteria && matchesCall(criteria)
   const anchor = filter.related ? visible(filter.related) : undefined
   if (filter.related && (anchor?.kind !== 'tool' || (run && anchor.runId !== run) || !member(anchor.id))) throw missing()
   const name = anchor?.name ?? filter.tool
   const subject = anchor && callSubject(project(anchor))
   const matches = (detail: CallDetail) => {
     if ((name && detail.name !== name) || (subject && callSubject(detail) !== subject)) return false
+    if (accepts && !accepts(detail)) return false
     if (!filter.status) return true
     const state = callOutcome(detail)
     return filter.status === 'attention' ? callNeedsAttention(state) : state === filter.status
@@ -195,19 +213,32 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
     where.push("json_extract(body,'$.name')=?")
     params.push(name)
   }
+  if (criteria?.windows) {
+    // Seek through chat_call_turn or chat_call_conversation. A repeated
+    // local hour can split the exact range into two disjoint windows.
+    where.push("json_extract(body,'$.startedAt')>=? AND json_extract(body,'$.startedAt')<?")
+    params.push(Math.min(...criteria.windows.map(w=>w[0])),Math.max(...criteria.windows.map(w=>w[1])))
+  }
   if ('ids' in input) {
     where.push('id IN (SELECT value FROM json_each(?))')
     params.push(JSON.stringify(input.ids))
   } else if (input.before || input.after) {
     const cursor = visible(input.before ?? input.after!)
     if (cursor?.kind !== 'tool' || (run && cursor.runId !== run) || !member(cursor.id) || !matches(project(cursor))) throw missing()
-    where.push(`(json_extract(body,'$.startedAt'),rowid) ${forward ? '>' : '<'} (?,(SELECT rowid FROM records WHERE kind='chat-call' AND id=?))`)
-    params.push(cursor.startedAt, cursor.id)
+    // SQLite does not always seek into expression indexes for a tuple
+    // comparison. Give it the time bound and preserve exact rowid ties.
+    const direction = forward ? '>' : '<'
+    where.push(`json_extract(body,'$.startedAt') ${direction}= ? AND
+      (json_extract(body,'$.startedAt'),rowid) ${direction} (?,(SELECT rowid FROM records WHERE kind='chat-call' AND id=?))`)
+    params.push(cursor.startedAt, cursor.startedAt, cursor.id)
   }
   const order = forward ? 'ASC' : 'DESC'
   const rows = db.prepare("SELECT id,body FROM records WHERE " + where.join(' AND ') +
     ` ORDER BY json_extract(body,'$.startedAt') ${order},rowid ${order}`).iterate(...params)
   const calls: CallDetail[] = []
+  const actors = new Set<string>()
+  const verbs = new Map<string,CallVerb>()
+  let seen = 0, previous: string | undefined
   let cursor: string | undefined
   let unlinked = false
   for (const row of rows) {
@@ -219,6 +250,17 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
     if (!call) continue
     const detail = project(call)
     if (!matches(detail)) continue
+    if (choices) {
+      // A bounded, on-demand directory of visible filter options. Do not
+      // fetch parents, commands or file evidence for these lookups.
+      if (seen++ === 4096 || actors.size >= 512 || verbs.size >= 512) { cursor = previous; break }
+      previous = id
+      actors.add(callActor(detail))
+      const key = verbKey(detail)
+      if (!verbs.has(key)) verbs.set(key,{name:detail.name,action:detail.action,
+        ...(detail.trace && {trace:{kind:detail.trace.kind}})})
+      continue
+    }
     if (calls.length === limit) { cursor = calls.at(-1)!.id; break }
     // Task parents are checked on drill-down. Do not run the recursive
     // membership query for every list row or return out-of-task parent ids.
@@ -226,5 +268,6 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
     calls.push(detail)
   }
   return {calls: forward ? calls : calls.reverse(), ...(forward ? {after:cursor} : {before:cursor}),
+    ...(choices && {choices:{actors:[...actors],verbs:[...verbs.values()]}}),
     ...(unlinked && {unlinked:true as const})}
 }

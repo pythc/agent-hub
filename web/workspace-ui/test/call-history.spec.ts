@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { leadTimeline } from '../src/components/preserved/lead-timeline'
 import { groupProcessEntries } from '../src/components/preserved/process-groups'
 import type { CallDetail } from '../src/live/call-details'
-import { actorKey, emptyFilters, filterCalls, historyRequest, initialScope, mergeChatCalls, mergePage } from '../src/live/call-history'
+import { actorKey, emptyFilters, filterCalls, historyRequest, initialScope, mergeChatCalls, mergePage, searchCalls } from '../src/live/call-history'
+import { callRange } from '../src/live/call-time'
 import { toolActionTitle } from '../src/live/call-labels'
 import { callDuration, callPhases, callStats, countsText, durationText, outcome, processDuration,
   receiptMetadata, visibleCall } from '../src/live/call-summary'
@@ -268,5 +269,46 @@ describe('call navigation', () => {
     expect(matches({ status: 'uncertain', actor: 'worker:reader' })).toEqual(['c'])
     expect(matches({ start: '2025-11-07T15:40', end: '2025-11-07T15:40' })).toEqual(['a','b'])
     expect(matches({ tool: 'other' })).toEqual([])
+  })
+
+  it('keeps search terms and actor labels out of URLs and matches only visible metadata', () => {
+    const call = { ...example('abc'), agentId:'audit', target:'hidden/token', shellCommand:'echo sensitive' }
+    const choices = { actors:['audit'], verbs:[call] }
+    const prepare = (term: string) => searchCalls({...emptyFilters,term}, choices, () => 'Éditeur', toolActionTitle)
+    const selection = {...emptyFilters,body:prepare('private/file').body}
+    const target = {conversationId:'thread',taskId:'task'}
+    const next = historyRequest(target,'task',{after:'visible-id'},selection)!
+    expect(next.path).toMatch(/calls\?task=task&after=visible-id$/)
+    expect(next.forward).toBe(true)
+    expect(JSON.parse(next.body!)).toMatchObject({term:'private/file'})
+    expect(JSON.parse(prepare('e\u0301dit').body!)).toMatchObject({actors:['audit']})
+    expect(JSON.parse(prepare('读取').body!).verbs).toHaveLength(1)
+    const find = (term:string) => filterCalls([call], {...emptyFilters,term}, () => ['Éditeur','读取'])
+    expect(find('e\u0301dit')).toEqual([call])
+    expect(find('hidden')).toEqual([])
+    expect(find('sensitive')).toEqual([])
+    expect(find('abc')).toEqual([call])
+    expect(searchCalls({...emptyFilters,term:'agent'}, {actors:Array.from({length:1025},(_,i)=>String(i)),verbs:[]},
+      ()=>'agent',toolActionTitle)).toMatchObject({overflow:true,body:undefined})
+  })
+
+  it('rejects invalid local minutes and uses exact inclusive wall minutes across DST gaps and repeated times', () => {
+    const old = process.env.TZ
+    const minute = (time:string) => callRange(time,time).windows?.map(([from,to])=>[new Date(from).toISOString(),to-from])
+    try {
+      process.env.TZ = 'America/New_York'
+      expect(callRange('2025-03-09T02:30','').error).toBeTruthy()
+      expect(callRange('2025-02-30T08:00','').error).toBeTruthy()
+      expect(callRange('2025-05-01T12:35','2025-05-01T12:34').error).toBeTruthy()
+      expect(minute('2025-11-02T01:30')).toEqual([['2025-11-02T05:30:00.000Z',60000],['2025-11-02T06:30:00.000Z',60000]])
+      expect(minute('2025-03-09T01:59')).toEqual([['2025-03-09T06:59:00.000Z',60000]])
+      process.env.TZ = 'Australia/Lord_Howe'
+      expect(minute('2025-04-06T01:45')).toEqual([['2025-04-05T14:45:00.000Z',60000],['2025-04-05T15:15:00.000Z',60000]])
+      process.env.TZ = 'Asia/Kathmandu'
+      expect(minute('2025-03-01 12:30')).toEqual([['2025-03-01T06:45:00.000Z',60000]])
+    } finally {
+      if (old === undefined) delete process.env.TZ
+      else process.env.TZ = old
+    }
   })
 })

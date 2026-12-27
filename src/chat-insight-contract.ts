@@ -42,7 +42,13 @@ export interface CallRecord {
   deliveries?: {id: string; name: string}[]
   commits?: {kind: 'push' | 'project'; sha: string}[]
 }
-export interface CallPage {calls: CallDetail[]; before?: string; after?: string; unlinked?: true}
+export interface CallPage {
+  calls: CallDetail[]
+  before?: string
+  after?: string
+  unlinked?: true
+  choices?: import('./chat-call-search.ts').CallChoices
+}
 
 // Filtering must classify the projected record exactly as the reader does.
 export const callOutcomes = ['completed','failed','interrupted','running','denied','uncertain','pending','cancelled','partial'] as const
