@@ -71,7 +71,7 @@ import {ChatError} from './chat-errors.ts'
 import {chatRunControl} from './chat-run-control.ts'
 import {messageText,normalizeExcerpt,isReaction,chatReactionSchema,type AgentReaction,type ChatQuote,type ChatQuoteView} from './chat-interactions.ts'
 import {comparisonPage,intakeProfile,type ComparisonQuery,type IntakeProfile} from './run-comparison.ts'
-import {fullEditRequest,requestEntries,resultForRun,workCenterPage,workChecks,type WorkQuery} from './chat-work-center.ts'
+import {approvalPeerReceipt,fullEditRequest,requestEntries,resultForRun,workCenterPage,workChecks,type WorkQuery} from './chat-work-center.ts'
 import {commitEvidenceForRun} from './chat-commit-evidence.ts'
 import {taskActivities,type ChatTask} from './chat-task-activity.ts'
 import {taskExecutionDetail,type TaskExecutionDetail} from './chat-task-detail.ts'
@@ -3058,7 +3058,11 @@ export class ChatSessions {
         const published=!!(run&&file&&file.runId===message.runId&&message.deliveries?.some(ref=>ref.id===file.id))
         return {...record,published,schedule:run?.schedule,...(published&&{runId:message.runId})}
       }
-      return record.kind==='approval'?{...record,request:fullEditRequest(this.host,id,record.request)}:record
+      if(record.kind!=='approval')return record
+      const request=fullEditRequest(this.host,id,record.request)
+      const peer=request.method==='roppo/tool'&&request.facts.tool==='roppo_remote'
+        ? approvalPeerReceipt(this.host,owner,id,item) : undefined
+      return {...record,request,...(peer&&{peer})}
     }
     if(kind==='task'){
       const activity=this.visibleWorkActivities(c).find(row=>row.id===item)

@@ -210,7 +210,7 @@ it('requires a local account, both network switches, a one-time ticket and an ex
   expect(await a.command(input, 409)).toEqual({ code: 'peer_already_paired' })
 }, 30_000)
 
-it('offers a paired assistant only in foreground local runs, requires per-send consent and never relays a relay', async () => {
+it.each(['ok','dropped'])('requires foreground per-send consent and never relays a relay (reply %s)', async replyState => {
   const a = await fixture(), b = await fixture()
   const target = b.create(), local = a.create()
   a.runtime.chat.setApprovalMode(a.owner, 'full')
@@ -241,17 +241,46 @@ it('offers a paired assistant only in foreground local runs, requires per-send c
   const pending = permission()!
   expect(pending).toMatchObject({ automatic: false, phase: 'pending', args: { text: remote.text, conversation: target } })
   expect((await b.inventory()).received).toEqual([])
+  const receive = b.runtime.peers.receive.bind(b.runtime.peers)
+  const disconnected = replyState === 'dropped'
+  const intercept = vi.spyOn(b.runtime.peers, 'receive').mockImplementation(async (socket, raw) => {
+    const reply = await receive(socket, raw)
+    if (disconnected && reply.operation.endsWith('/request/response'))
+      throw Error('Drop the acknowledgement after commit')
+    return reply
+  })
   const approved = await a.request('/api/chat/conversations/' + local + '/approvals', { id: pending.id, value: 'accept' })
   expect(approved.status).toBe(200)
   await a.settle(run)
-  expect(results.at(-1)?.success).toBe(true)
+  intercept.mockRestore()
+  expect(results.at(-1)?.success).toBe(!disconnected)
   const receipts = (await b.inventory()).received
   expect(receipts).toHaveLength(1)
   expect(receipts[0]).toMatchObject({ operationId: pending.args.operationId, action: 'send', agent: true, state: 'accepted' })
   await b.settle(receipts[0]!.runId!)
   expect(available(b.calls.at(-1)!)).toBe(false)
   expect(b.calls.at(-1)?.input).toContain(remote.text)
+  if (disconnected) {
+    expect(permission()).toMatchObject({ phase:'uncertain' })
+    expect(a.runtime.chat.workCenter(a.owner, {view:'approvals'}).items).toMatchObject([
+      {id: pending.id, state:'approved', execution:'uncertain'},
+    ])
+    const before = a.runtime.chat.workDetail(local, a.owner, 'decision', pending.id)
+    expect(before).toMatchObject({peer:{id, operationId:pending.args.operationId, state:'unknown', agent:true}})
+    const verified = await a.command({action:'receipt', id, operationId:pending.args.operationId})
+    expect(verified).toMatchObject({state:'accepted',runId:receipts[0]!.runId})
+  }
+  expect(b.calls).toHaveLength(1)
+  expect((await b.inventory()).received).toHaveLength(1)
   expect(permission()).toMatchObject({ phase:'complete', receipt:{ success:true } })
+  const history = a.runtime.chat.workCenter(a.owner, { view:'approvals' })
+  expect(history.items).toMatchObject([{id: pending.id, state:'approved', execution:'remote_accepted'}])
+  const decision = a.runtime.chat.workDetail(local, a.owner, 'decision', pending.id)
+  expect(decision).toMatchObject({
+    kind:'approval', peer:{ id, conversation:target, operationId:pending.args.operationId, agent:true, state:'accepted' },
+  })
+  expect(JSON.stringify(decision)).not.toMatch(/localPort|privateKey|generation/)
+  expect(() => a.runtime.chat.workDetail(local, 'other', 'decision', pending.id)).toThrow()
 }, 60_000)
 
 it('confines opt-in file tools to the managed project and requires a fresh local approval for each patch', async () => {

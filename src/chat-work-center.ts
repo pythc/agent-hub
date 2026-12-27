@@ -10,7 +10,8 @@ import { sidebarPreviewText } from './chat-sidebar.ts'
 import { transcriptText } from './chat-checkpoints.ts'
 import { editBlocks, editFacts, editInput } from './direct-files.ts'
 import { permissionCard, type PermissionAction } from './chat-permissions.ts'
-import { currentToolName, storedToolIdentity } from './tool-names.ts'
+import { dispatchedReceipt } from './roppo-peers/journal.ts'
+import { storedToolIdentity } from './tool-names.ts'
 import { ChatError } from './chat-errors.ts'
 import { isResultReply, workViews, type WorkEntry, type WorkGroup, type WorkPage, type WorkCheckRound, type WorkResult } from '../web/shared/task-center.ts'
 
@@ -53,14 +54,26 @@ function category(state: string): WorkGroup {
 
 // A grant can be complete as soon as a shell starts. Read its durable job
 // outcome using the same ticket check as the original approval detail.
-function unknownOperation(host: Runtime, id: string) {
+function operationState(host: Runtime, id: string) {
   const action = host.store.get<PermissionAction>('chat-permission', id)
-  if (!action || host.memory.cleanup.blocked('chat-permission', id, action)) return false
-  if (action.phase === 'uncertain') return true
-  if (action.phase !== 'complete' || currentToolName(action.tool) !== 'workspace_shell') return false
+  if (!action || host.memory.cleanup.blocked('chat-permission', id, action)) return
+  if (action.phase === 'uncertain') return 'uncertain'
   if (action.jobId && host.memory.cleanup.blocked('work', action.jobId,
-    host.store.historyFence.current().roots.size ? host.store.get('work', action.jobId) : undefined)) return false
-  return permissionCard(action, host.store).executionState === 'uncertain'
+    host.store.historyFence.current().roots.size ? host.store.get('work', action.jobId) : undefined)) return
+  const state = permissionCard(action, host.store).executionState
+  if (state === 'complete' && action.tool === 'roppo_remote')
+    return !action.receipt?.success ? 'uncertain' : action.args.action === 'send' ? 'remote_accepted' : 'stopped'
+  if (state === 'approved') return 'ready'
+  if (['cancelled','executing','failed','uncertain'].includes(state)) return state
+}
+
+/** Include a query handle only for a real dispatched operation owned by this history item. */
+export function approvalPeerReceipt(host: Runtime, owner: string, conversation: string, id: string) {
+  const saved = host.store.get<PermissionAction>('chat-permission', id)
+  if (!saved || saved.id !== id || saved.tool !== 'roppo_remote' || saved.automatic || !saved.approved ||
+      saved.actor.conversationId !== conversation || !['uncertain','complete'].includes(saved.phase) ||
+      saved.remoteDispatch !== 'started' || host.memory.cleanup.blocked('chat-permission', id, saved)) return
+  return dispatchedReceipt(host.store, owner, saved.args)
 }
 
 function unknownRuns(host: Runtime, conversations: string[], runIds?: readonly string[]) {
@@ -78,7 +91,7 @@ function unknownRuns(host: Runtime, conversations: string[], runIds?: readonly s
             AND json_extract(w.body,'$.ticketId')=coalesce(json_extract(a.body,'$.actor.ticketId'),'direct:'||r.id)
             AND json_extract(w.body,'$.state')!='interrupted')))`).iterate(
     JSON.stringify(runIds) ?? null, JSON.stringify(runIds) ?? null, JSON.stringify(conversations), 'workspace_shell', storedToolIdentity('workspace_shell'))
-  for (const row of rows) if (unknownOperation(host, String(row.id))) runs.add(String(row.run))
+  for (const row of rows) if (operationState(host, String(row.id)) === 'uncertain') runs.add(String(row.run))
   return runs
 }
 
@@ -159,9 +172,8 @@ function approvalRows(host: Runtime, conversations: ChatConversation[], input: W
       items.push({ id: record.id, kind: 'decision', group: 'approvals', conversationId: c.id,
         ...(record.kind === 'chat-message' && { messageId: record.id }),
         title: sidebarPreviewText(source ? title + ' · ' + source.schedule.name : title), at: record.createdAt, state: record.result,
-        execution: record.kind === 'chat-permission' &&
-          (record.state === 'uncertain' || (record.state === 'complete' &&
-            currentToolName(record.tool) === 'workspace_shell' && unknownOperation(host, record.id))) ? 'uncertain' : undefined })
+        execution: record.kind === 'chat-permission' && record.result === 'approved'
+          ? operationState(host, record.id) : undefined })
     }
     before = page.next ?? undefined
   } while (before && items.length < pageSize)

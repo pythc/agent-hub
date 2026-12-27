@@ -132,7 +132,7 @@ it('combines approval history over tied timestamps without disclosing proposals 
   expect([...first.items,...second.items,...last.items].map(i=>i.id)).toEqual(
     Array.from({length:45},(_,i)=>'item-'+String(44-i).padStart(2,'0')))
   expect(first.items[0]).toMatchObject({state:'approved',id:'item-44'})
-  expect(first.items[0]?.execution).toBeUndefined()
+  expect(first.items[0]?.execution).toBe('failed')
   expect(h.chat.workDetail(b.id,owner,'decision','item-44')).toMatchObject({
     request:{executionState:'failed',facts:{command:'sensitive proposal'}}
   })
@@ -311,6 +311,13 @@ it('reconciles interrupted shell jobs against the approved ticket even when the 
   const decisions = h.chat.workCenter(owner,{view:'approvals'}).items
   expect(decisions).toMatchObject([{id,state:'approved',execution:'uncertain'}])
   expect(JSON.stringify([attention(),result(),decisions])).not.toMatch(/sensitive command|private output/)
+  for (const [work, execution] of [
+    ['cancelled','cancelled'], ['failed','failed'], ['running','executing'], ['interrupted','uncertain'],
+  ]) {
+    h.store.put('work',jobId,{...job,state:work})
+    expect(h.chat.workCenter(owner,{view:'approvals'}).items).toMatchObject([{id,state:'approved',execution}])
+    expect(h.chat.workDetail(c.id,owner,'decision',id)).toMatchObject({request:{state:'approved',executionState:execution}})
+  }
   h.store.put('work',jobId,{...job,ticketId:'other'})
   expect(attention()).toEqual([])
   expect(result()).toMatchObject({uncertain:false})
