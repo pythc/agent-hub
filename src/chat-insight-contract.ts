@@ -45,6 +45,11 @@ export interface RemoteApproval {
 export interface CallRecord {
   call: CallDetail
   parent?: CallDetail
+  command?: import('../web/shared/task-center.ts').CommandOutcome
+  web?: { kind: 'search' | 'read'; sites: string[]; queryCount?: number }
+  screenshot?: { id: string; site?: string }
+  pageReceipts?: Pick<import('./backends/native-tool-batch.ts').NativeToolBatch['items'][number],
+    'status' | 'startedAt' | 'endedAt' | 'httpStatus' | 'failure' | 'reused'>[]
   remoteApproval?: RemoteApproval
   timing?: CallTiming
   deliveries?: {id: string; name: string}[]

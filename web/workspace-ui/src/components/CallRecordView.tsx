@@ -1,4 +1,5 @@
-import { Check, ChevronRight, CircleAlert, Clock3, File, UserRound } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowUpRight, Check, ChevronRight, CircleAlert, Clock3, CornerDownLeft, File, UserRound } from 'lucide-react';
 import type { CallDetail, CallRecord, CallTiming, RemoteApproval } from '../live/call-details';
 import { visibleFileIssue, workspaceFileIssues } from '../../../../src/workspace-file-issues';
 import { callSubject } from '../live/call-history';
@@ -10,15 +11,20 @@ import { useOpenEvidence } from '../live/evidence-navigation';
 import { useInterfacePreferences } from '../live/interfacePreferences';
 import { useUiText } from '../live/interfaceText';
 import { CopyButton } from './preserved/CopyButton';
+import { threadPath } from '../live/api';
+import { CommandOutput, CommandState } from './CommandReceipt';
 
 export function CallStatus({ call, approval }: { call: CallDetail; approval?: RemoteApproval }) {
   const t = useUiText();
   const state = outcome(call);
   const confirmed = state === 'uncertain' && approval?.receipt && approval.receipt !== 'unknown';
   const decided = state === 'pending' && approval && approval.state !== 'pending';
-  const Icon = state === 'completed' ? Check : state === 'running' || confirmed || decided ? Clock3 : CircleAlert;
-  return <span className="rp-call-state" data-state={state} data-attention={needsAttention(state)}>
-    <Icon size={13} aria-hidden />{t(confirmed ? '调用时未确认结果' : decided ? '调用时等待审批' : outcomeLabels[state])}
+  const returned = state === 'completed' && call.receipt?.kind === 'shell';
+  const Icon = returned ? CornerDownLeft : state === 'completed' ? Check :
+    state === 'running' || confirmed || decided ? Clock3 : CircleAlert;
+  return <span className="rp-call-state" data-state={state} data-returned={returned} data-attention={needsAttention(state)}>
+    <Icon size={13} aria-hidden />{t(returned ? '调用已返回' : confirmed ? '调用时未确认结果' :
+      decided ? '调用时等待审批' : outcomeLabels[state])}
   </span>;
 }
 
@@ -34,7 +40,7 @@ const notes: Partial<Record<Outcome, string>> = {
 const remoteState = { pending:'待审批', approved:'已同意', denied:'已拒绝', closed:'已关闭' };
 const receiptState = { accepted:'远端已接收', stopped:'已处理停止请求', unknown:'结果待核实', rejected:'远端已拒绝' };
 
-function Result({ call, approval }: { call: CallDetail; approval?: RemoteApproval }) {
+function Result({ call, remoteApproval: approval, command, pageReceipts }: CallRecord) {
   const t = useUiText();
   const { language } = useInterfacePreferences();
   const issue = visibleFileIssue(call);
@@ -42,17 +48,61 @@ function Result({ call, approval }: { call: CallDetail; approval?: RemoteApprova
   const verified = approval?.receipt && approval.receipt !== 'unknown';
   const note = call.permission === 'uncertain' && verified ? '调用结束时没有拿到回执，后续已核实。'
     : call.permission === 'pending' && approval && approval.state !== 'pending' ? '此调用已提交审批，处理结果见审批记录。'
-    : issue ? workspaceFileIssues[issue][language] : notes[outcome(call)];
+    : issue ? workspaceFileIssues[issue][language]
+    : (command || pageReceipts) && outcome(call) === 'failed' ? undefined : notes[outcome(call)];
   const units = { files: ['1 个文件', '{n} 个文件'], bytes: ['1 字节', '{n} 字节'], matches: ['1 项匹配', '{n} 项匹配'] };
   return <>
     {note && <p className="rp-call-note">{t(note)}</p>}
     {nativeBatch && <p>{t('批量任务')} · {[
       nativeBatch.completed + ' ' + t('成功'), nativeBatch.failed + ' ' + t('失败'), nativeBatch.skipped + ' ' + t('跳过'),
     ].join(' · ')}</p>}
-    {receipt && <p>{t('回执')} · {receipt.kind === 'shell' ? t('命令任务') + ' ' + receipt.jobId :
+    {receipt && receipt.kind !== 'shell' && <p>{t('回执')} · {
       t(units[receipt.kind][receipt.count === 1 ? 0 : 1]).replace('{n}', receipt.count.toLocaleString())}</p>}
+    {receipt?.kind === 'shell' && !command && <p className="rp-call-note">{t('当前无法核对命令结果。')}</p>}
     {call.reported && <p className="rp-call-note">{t('仅收到执行回执，无法确定实际耗时。')}</p>}
   </>;
+}
+
+const pageFailures = {
+  http: '响应错误', content: '页面内容不可用', transport: '连接失败', timeout: '请求超时',
+  cancelled: '已取消', repeated_failure: '重复失败', retry_wait: '等待重试',
+};
+function PageReceipts({ items, clock }: { items: NonNullable<CallRecord['pageReceipts']>; clock: Intl.DateTimeFormat }) {
+  const t = useUiText();
+  return <details className="rp-page-receipts">
+    <summary>{t('各页面回执')} · {items.length}</summary>
+    <ol>{items.map((item, i) => <li key={i}>
+      <span data-state={item.status}>{[
+        t('页面 {n}').replace('{n}', String(i + 1)),
+        t(item.status === 'completed' ? '成功' : item.status === 'failed' ? '失败' : '跳过'),
+        item.reused && t('复用已有内容'), item.httpStatus && 'HTTP ' + item.httpStatus,
+        item.failure && t(pageFailures[item.failure]),
+        item.status !== 'skipped' && !item.reused && durationText(item.endedAt - item.startedAt, t),
+      ].filter(Boolean).join(' · ')}</span>
+      <time>{clock.format(item.endedAt)}</time>
+    </li>)}</ol>
+  </details>;
+}
+
+function Capture({ conversationId, image }: { conversationId: string; image: NonNullable<CallRecord['screenshot']> }) {
+  const t = useUiText();
+  const [state, setState] = useState<'closed' | 'loading' | 'ready' | 'missing'>('closed');
+  const src = threadPath(conversationId, '/process-images/' + encodeURIComponent(image.id) + '?preview=1');
+  const open = state === 'loading' || state === 'ready';
+  return <div>
+    <dt>{t('页面截图')}</dt>
+    <dd className="rp-call-tool">
+      {image.site && <span>{image.site}</span>}
+      <button type="button" className="rp-call-inline" aria-expanded={open}
+        onClick={() => setState(open ? 'closed' : 'loading')}>{t(open ? '收起截图' : '查看截图')}</button>
+      {state === 'missing' && <span role="status">{t('截图暂不可用。')}</span>}
+      {state === 'loading' && <span role="status">{t('正在加载…')}</span>}
+      {open && <a className="rp-capture" href={src} target="_blank" rel="noreferrer noopener">
+        <img src={src} alt={t('页面截图')} onLoad={() => setState('ready')} onError={() => setState('missing')} />
+        {t('打开原图')}<ArrowUpRight size={13} aria-hidden />
+      </a>}
+    </dd>
+  </div>;
 }
 
 function Timing({ timing }: { timing?: CallTiming }) {
@@ -81,6 +131,7 @@ function Identifiers({ call }: { call: CallDetail }) {
   const fields = [
     ['调用 ID', call.id], ['轮次 ID', call.runId], ['上级 ID', call.parentId],
     ['智能体 ID', call.agentId], ['工作进程 ID', call.workerId],
+    ['命令任务 ID', call.receipt?.kind === 'shell' ? call.receipt.jobId : undefined],
   ];
   return <details className="rp-call-ids">
     <summary>{t('调用标识')}</summary>
@@ -104,7 +155,7 @@ export function CallRecordView({ data, actor, conversationId, taskId, related }:
   const openCall = useOpenCall();
   const openEvidence = useOpenEvidence();
   const openTasks = useOpenTasks();
-  const { call, parent, timing, deliveries, commits, remoteApproval: approval } = data;
+  const { call, parent, timing, deliveries, commits, remoteApproval: approval, command, web, screenshot } = data;
   const action = t(toolActionTitle(call));
   const label = callSubject(call);
   const elapsed = callDuration(call);
@@ -120,8 +171,11 @@ export function CallRecordView({ data, actor, conversationId, taskId, related }:
       {elapsed !== undefined && <span><Clock3 size={13} aria-hidden />{t('工具用时')} {durationText(elapsed, t)}</span>}
       <span><UserRound size={13} aria-hidden />{actor}</span>
     </div>
-    <Result call={call} approval={approval} />
+    <Result {...data} />
     <dl className="rp-call-facts">
+      {command && <div>
+        <dt>{t(command.background ? '后台命令' : '命令任务')}</dt><dd><CommandState job={command} /></dd>
+      </div>}
       {approval && <div>
         <dt>{t(approval.receipt ? '最新回执' : '审批状态')}</dt>
         <dd className="rp-call-tool">
@@ -139,7 +193,9 @@ export function CallRecordView({ data, actor, conversationId, taskId, related }:
         </button>
       </dd></div>
       <div><dt>{t(call.reported ? '回执时间' : '开始时间')}</dt><dd>{clock.format(call.startedAt)}</dd></div>
-      {elapsed !== undefined && <div><dt>{t('结束时间')}</dt><dd>{clock.format(call.endedAt)}</dd></div>}
+      {elapsed !== undefined && <div><dt>{t(web || screenshot ? '回执时间' : command ? '调用返回' : '结束时间')}</dt>
+        <dd>{clock.format(call.endedAt)}</dd></div>}
+      {command?.endedAt !== undefined && <div><dt>{t('命令结束')}</dt><dd>{clock.format(command.endedAt)}</dd></div>}
       {model && <div><dt>{t('模型')}</dt><dd>{model}</dd></div>}
       {parent && <div><dt>{t('上级调用')}</dt><dd>{parent.kind === 'tool'
         ? <button type="button" className="rp-call-inline" onClick={() => openCall({ conversationId, callId: parent.id,
@@ -147,15 +203,23 @@ export function CallRecordView({ data, actor, conversationId, taskId, related }:
           {parent.name}<ChevronRight size={14} aria-hidden />
         </button> : t(parentLabels[parent.kind])}</dd></div>}
       {!!call.trace?.sites?.length && <div><dt>{t('站点')}</dt><dd>{call.trace.sites.join(' · ')}</dd></div>}
+      {web && <div><dt>{t(web.kind === 'search' ? '搜索来源' : '读取来源')}</dt>
+        <dd>{[web.queryCount && t('{n} 次搜索').replace('{n}', String(web.queryCount)),
+          web.sites.join(' · ') || t('未记录公开站点')].filter(Boolean).join(' · ')}</dd>
+      </div>}
+      {screenshot && <Capture conversationId={conversationId} image={screenshot} />}
       {commits?.map(({ kind, sha }) => <div key={kind + ':' + sha}>
         <dt>{t(kind === 'push' ? '本次推送' : '项目提交')}</dt>
         <dd><code>{sha}</code><CopyButton value={sha} label={t('复制提交 SHA')} className="rp-call-copy" /></dd>
       </div>)}
     </dl>
+    {data.pageReceipts && <PageReceipts items={data.pageReceipts} clock={clock} />}
     {call.shellCommand && <section className="rp-call-command">
       <h3>{t('命令')}<CopyButton value={call.shellCommand} label={t('复制命令')} className="rp-call-copy" /></h3>
       <pre dir="auto">{call.shellCommand}</pre>
     </section>}
+    {command && call.receipt?.kind === 'shell' &&
+      <CommandOutput conversationId={conversationId} id={call.receipt.jobId} job={command} />}
     {!!deliveries?.length && <section className="rp-call-files">
       <h3>{t('交付文件')}</h3>
       {deliveries.map(item => <button key={item.id} type="button" className="rp-call-inline"

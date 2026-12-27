@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request, threadPath, WorkspaceRequestError } from './api';
+import { commandRunning } from '../../../shared/task-center';
 import type { CallDetail, CallPage, CallRecord } from './call-details';
 import type { CallTarget } from './call-view';
 import { emptyFilters, historyRequest, mergePage, type Filters, type HistoryCursor, type Scope } from './call-history';
@@ -40,10 +41,11 @@ export function useCallRecord(conversationId: string, id: string | undefined, ac
   const value = loaded?.key === path ? loaded : undefined;
   const [attempt, setAttempt] = useState(0);
   const refresh = useCallback(() => setAttempt(n => n + 1), []);
-  useRefresh(active && !!path && value?.status !== 'loading', value?.data?.call.state === 'running', refresh);
+  const following = value?.data?.call.state === 'running' || !!(value?.data?.command && commandRunning(value.data.command));
+  useRefresh(active && !!path && value?.status !== 'loading', following, refresh);
   // The sheet stays mounted on Back and while reviewing a linked delivery.
   // A command needs a fresh owner check before the detail is shown again.
-  const commandKey = loaded?.data?.call.shellCommand ? loaded.key : undefined;
+  const commandKey = loaded?.data?.call.shellCommand || loaded?.data?.command || loaded?.data?.screenshot ? loaded.key : undefined;
   useEffect(() => {
     if (!commandKey) return;
     const conceal = () => {

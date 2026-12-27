@@ -80,12 +80,33 @@
 .rp-call-list .work-list-empty .rp-call-inline { margin: 4px auto 0; color: var(--text-primary); }
 .rp-call-list .work-meta { gap: 4px 10px; }
 .rp-call-state[data-attention=true] { color: var(--workspace-danger); }
-.rp-call-state[data-state=completed] { color: var(--call-success); }
+.rp-call-state[data-state=completed]:not([data-returned=true]), .rp-command-state[data-state=completed] { color: var(--call-success); }
+.rp-command-state:is([data-state=failed], [data-state=interrupted]) { color: var(--workspace-danger); }
+.rp-command-state { font-variant-numeric: tabular-nums; }
 .rp-call-state:is([data-state=uncertain], [data-state=pending]) { color: var(--call-warn); }
 .rp-call-detail h3, .rp-call-ids summary { font-size: 13px; font-weight: 600; }
 .rp-call-detail > section, .rp-call-detail > p { margin-bottom: 14px; }
 .rp-call-command h3 { gap: 5px; }
 .rp-call-command pre { margin-top: 2px; }
+.rp-call-command .rp-call-inline[aria-expanded=false] svg { transform: rotate(-90deg); }
+.rp-job-controls { display: flex; flex-wrap: wrap; column-gap: 18px; }
+.rp-job-output pre { max-height: min(42dvh, 380px); overflow: auto; }
+.rp-job-output p { color: var(--work-muted); font-size: 13px; }
+.rp-capture { flex-basis: 100%; min-width: 0; font-size: 12px; color: var(--work-muted); }
+.rp-capture img { width: 100%; max-height: 32dvh; object-fit: contain; object-position: left; margin-block: 5px; }
+.rp-capture svg { display: inline; margin-inline-start: 4px; }
+.rp-capture:is(:focus-visible, :hover) { color: var(--text-primary); text-decoration: underline; }
+.rp-page-receipts { margin-block: 10px 18px; font-size: 13px; }
+.rp-page-receipts summary { cursor: pointer; font-weight: 600; padding-block: 8px; }
+.rp-page-receipts li { display: flex; flex-wrap: wrap; column-gap: 12px; padding-block: 8px; border-bottom: 1px solid var(--work-line); }
+.rp-page-receipts time { color: var(--work-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rp-page-receipts [data-state=failed] { color: var(--workspace-danger); }
+@keyframes rp-job-appear { from { opacity: 0; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: no-preference) {
+  .review-window[data-reduced=false] :is(.rp-capture, .rp-job-output) { animation: rp-job-appear .16s var(--call-ease); }
+  .review-window[data-reduced=false] .rp-call-command .rp-call-inline svg { transition: transform .16s var(--call-ease); }
+  .review-window[data-reduced=false] .rp-command-state { transition: color .16s; }
+}
 .rp-call-note { color: var(--work-muted); font-size: 13px; }
 .rp-call-facts { margin-block: 12px 20px; font-size: 13px; }
 .rp-call-facts > div {

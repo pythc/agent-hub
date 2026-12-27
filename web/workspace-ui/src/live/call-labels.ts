@@ -35,6 +35,7 @@ const TOOL_ZH_NAMES: Record<string, string> = {
   connector_tool_call: '调用连接工具',
   'opencode/websearch': '搜索网页',
   'opencode/webfetch': '读取网页',
+  'opencode/webfetch_batch': '批量读取网页',
   agent_spawn: '分派子任务',
 };
 
@@ -65,6 +66,10 @@ export function toolActionTitle(call: { name: string; action?: string; trace?: {
   const kind = call.trace?.kind;
   const actions = Object.hasOwn(actionTitles, call.name) && actionTitles[call.name];
   if (actions && call.action && Object.hasOwn(actions, call.action)) return actions[call.action];
+  if (call.name === 'workspace_shell' && kind === 'command') return TOOL_ZH_NAMES[call.name];
+  if (call.name === 'web_search') return '搜索网页';
+  if (call.name === 'web_read') return '读取网页';
+  if (['opencode/websearch', 'opencode/webfetch', 'opencode/webfetch_batch'].includes(call.name)) return TOOL_ZH_NAMES[call.name];
   if (kind === 'website') return '打开';
   if (kind === 'command') return '运行';
   if (kind === 'read') return '读取';

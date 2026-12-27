@@ -12,6 +12,9 @@ import { peerWriteIntent } from './roppo-peers/contract.ts'
 import { dispatchedReceipt } from './roppo-peers/journal.ts'
 import { commitsForCall } from './chat-commit-evidence.ts'
 import { internalChatTools } from './chat-visible-tools.ts'
+import { siteHostname } from './tool-sites.ts'
+import { webActivityForCall } from './web-activity.ts'
+import { nativeToolBatchSchema } from './backends/native-tool-batch.ts'
 import { taskCallWhere, type TaskCallFilter } from './chat-task-detail.ts'
 import type { ExecutionCall } from './execution-activity.ts'
 import type { Runtime } from './runtime.ts'
@@ -147,15 +150,39 @@ function project(call: StoredCall, parentId?: string): CallDetail {
     startedAt, endedAt: measuredEnd(call), parentId, permission,
     ...(reportedOnly(call) && {reported: true}),
     ...(fileIssue && {fileIssue}),
-    ...(trace && {trace: {kind: trace.kind, label: trace.label, sites: trace.sites}}),
+    ...(trace && {trace: {kind: trace.kind, label: trace.label,
+      sites: Array.isArray(trace.sites) ? trace.sites.flatMap(value => siteHostname(value) ?? []) : undefined}}),
     ...(receipt && {receipt: receipt.kind === 'shell' ? {kind: receipt.kind, jobId: receipt.jobId} :
       {kind: receipt.kind, count: receipt.count}}),
-    ...(webBatch && {nativeBatch: {
-      completed: webBatch.items.filter(item => item.status === 'completed').length,
-      failed: webBatch.items.filter(item => item.status === 'failed').length,
-      skipped: webBatch.items.filter(item => item.status === 'skipped').length,
+    ...(Array.isArray(webBatch?.items) && {nativeBatch: {
+      completed: webBatch.items.filter(item => item?.status === 'completed').length,
+      failed: webBatch.items.filter(item => item?.status === 'failed').length,
+      skipped: webBatch.items.filter(item => item?.status === 'skipped').length,
     }}),
   }
+}
+
+function webSources(host: Runtime, c: ChatConversation, call: StoredCall): CallRecord['web'] {
+  const activity = webActivityForCall(host,c.id,c.executionMode === 'direct',call)
+  if (!activity || !['search','read'].includes(activity.kind) || !Array.isArray(activity.sources)) return
+  // Do not forward persisted URLs, labels, search text or page contents.
+  const sites = [...new Set(activity.sources.flatMap(source => {
+    const site = siteHostname(source?.url)?.replace(/^www\./, '')
+    return site ? [site] : []
+  }))]
+  return {kind:activity.kind, sites, ...(activity.kind === 'search' && Number.isSafeInteger(activity.queryCount) &&
+    activity.queryCount > 0 && {queryCount:activity.queryCount})}
+}
+
+function pageReceipts(call: StoredCall): CallRecord['pageReceipts'] {
+  if (call.name !== 'opencode/webfetch_batch' || call.permission || !call.webBatch) return
+  const end = measuredEnd(call), batch = nativeToolBatchSchema.safeParse(call.webBatch)
+  if (end === undefined || !batch.success ||
+      batch.data.items.some(item => item.queuedAt < call.startedAt || item.endedAt > end)) return
+  // The target digest cannot tell the user which page this was. Only the
+  // item order, times and enumerated outcomes are part of the public detail.
+  return batch.data.items.map(({status,startedAt,endedAt,httpStatus,failure,reused}) =>
+    ({status,startedAt,endedAt,httpStatus,failure,reused}))
 }
 
 // Resolve only the two host invocations explicitly recorded by the gate. Other
@@ -218,11 +245,22 @@ export function inspectChatCalls(host: Runtime, conversation: ChatConversation, 
     const candidate = parentOf(call)
     const parent = candidate && member(candidate.id) ? candidate : undefined
     const detail = project(call, parent?.id)
-    if (input.toolCommands && conversation.executionMode === 'direct') detail.shellCommand = shellCommand(call)
+    const command = call.name === 'workspace_shell' && call.receipt?.kind === 'shell' && !call.permission
+      ? host.chat.commandsForRun(conversation.id,conversation.owner,call.runId,call).get(call.receipt.jobId) : undefined
+    // Once a root job has a receipt, use its current history grant for the
+    // command as well. Child workspace commands retain their separate check.
+    if (input.toolCommands && conversation.executionMode === 'direct' &&
+        (command || call.agentId || call.receipt?.kind !== 'shell')) detail.shellCommand = shellCommand(call)
+    const web = webSources(host,conversation,call)
+    const pages = pageReceipts(call)
+    const screenshot = call.state === 'completed' && !call.permission && call.analysisImageIds
+      ? host.chat.toolImages.capture(call) : undefined
     const remoteApproval = remoteApprovalForCall(host, conversation, call)
     const deliveries = deliveriesForCall(host, conversation.id, call.runId, call.id)
     const commits = commitsForCall(host, conversation.id, call.runId, call.id)
     return {call: detail, parent: parent && project(parent), timing: callTiming(call.toolTiming),
+      ...(command && {command}),
+      ...(web && {web}), ...(screenshot && {screenshot}), ...(pages && {pageReceipts:pages}),
       ...(deliveries.length && {deliveries}), ...(commits.length && {commits}), ...(remoteApproval && {remoteApproval})}
   }
 

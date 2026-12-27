@@ -1267,9 +1267,12 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
         const id=workbench[1]!,action=workbench[2]!
         if(req.method!==(action==='reveal'?'POST':'GET')){send(res,405,{code:'method_not_allowed'});return}
         if(action==='jobs'){
-          const input=z.object({jobId:z.string().uuid().optional(),page:z.coerce.number().int().min(0).max(1000000).default(0),
-            offset:z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0)}).strict().parse(Object.fromEntries(query))
-          send(res,200,runtime.chat.workbenchJobs(id,owner,input));return
+          const jobId=z.string().uuid(),offset=z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0)
+          const input=z.union([
+            z.object({jobId,callId:z.string().uuid(),offset}).strict(),
+            z.object({jobId:jobId.optional(),page:z.coerce.number().int().min(0).max(1000000).default(0),offset}).strict()
+          ]).parse(Object.fromEntries(query))
+          send(res,200,'callId' in input?runtime.chat.commandOutput(id,owner,input):runtime.chat.workbenchJobs(id,owner,input));return
         }
         if(action==='files'){send(res,200,await listWorkbenchFiles(await runtime.chat.prepareWorkbench(id,owner)));return}
         if(action==='reveal'&&(!local||process.platform!=='darwin'||req.headers.origin!==requestOrigin||req.headers.forwarded||req.headers['x-forwarded-for']||req.headers['x-real-ip'])){

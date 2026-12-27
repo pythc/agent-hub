@@ -47,6 +47,22 @@ export function resultWebActivity(result: object) {
 
 type StoredCall = { position: number; call: ExecutionCall & { runId: string } }
 
+/** Single-call details and icons use the same conservative legacy lookup as
+ * the timeline. Keep neighbouring calls in the query to detect overlapping reads. */
+export function webActivityForCall(host: Runtime, conversation: string, direct: boolean, call: StoredCall['call']) {
+  if (call.permission || call.state !== 'completed') return
+  if (call.trace?.webActivity) return call.trace.webActivity
+  if (!direct || !(call.name === 'connector_tool_call' || call.name === 'direct_connector_read' || isWebReadTool(call.name))) return
+  const rows = host.store.db.prepare(`SELECT rowid AS position,body FROM records WHERE kind='chat-call'
+    AND json_extract(body,'$.conversationId')=? AND json_extract(body,'$.runId')=?
+    AND coalesce(json_extract(body,'$.agentId'),'')=?
+    AND json_extract(body,'$.name') IN ('connector_tool_call','direct_connector_read','web_search','web_read')`)
+    .all(conversation,call.runId,call.agentId ?? '')
+    .map(row => ({position:Number(row.position),call:JSON.parse(String(row.body)) as StoredCall['call']}))
+  restoreWebActivities(host,rows,call.id)
+  return rows.find(row => row.call.id === call.id)?.call.trace?.webActivity
+}
+
 /** Old connectors claimed their receipts after the activity row was inserted, before the call returned. */
 export function restoreWebActivities(host: Runtime, rows: StoredCall[], target?: string) {
   const actors = new Map<string, StoredCall[]>()
@@ -63,15 +79,25 @@ export function restoreWebActivities(host: Runtime, rows: StoredCall[], target?:
     AND coalesce(json_extract(body,'$.agentId'),'')=? AND rowid>? AND rowid<? LIMIT 2`)
   for (const group of actors.values()) {
     group.sort((a,b) => a.position - b.position)
+    // A long read can span several intervening calls. Check the whole time
+    // range on both sides, even if an adjacent short call has already ended.
+    const laterStart = new Array<number>(group.length)
+    let earliest = Infinity, latest = -Infinity
+    for (let i = group.length - 1; i >= 0; i--) {
+      laterStart[i] = earliest
+      earliest = Math.min(earliest, group[i]!.call.startedAt)
+    }
     for (const [i, {call, position}] of group.entries()) {
+      const overlaps = latest > call.startedAt || (call.endedAt ?? Infinity) > laterStart[i]!
+      latest = Math.max(latest, call.endedAt ?? Infinity)
       if ((target && call.id !== target) || call.trace?.webActivity || call.state !== 'completed' || !call.endedAt || call.permission) continue
       // Parallel calls or multiple receipts in one interval cannot be attributed to a single old activity.
-      const previous = group[i-1], next = group[i+1]
-      if ((previous && (previous.call.endedAt ?? Infinity) > call.startedAt) ||
-          (next && call.endedAt > next.call.startedAt)) continue
+      if (overlaps) continue
+      const next = group[i+1]
       const found = receipts.all('direct:' + call.runId, call.agentId ?? '', position, next?.position ?? Number.MAX_SAFE_INTEGER)
       if (found.length !== 1) continue
       const receipt = JSON.parse(String(found[0]!.body)) as ProductConnectorReceipt
+      if (isWebReadTool(call.name) && call.name !== receipt.tool) continue
       if (receipt.state !== 'complete' || host.memory.cleanup.blocked('tool-receipt', receipt.id, receipt) ||
           host.memory.cleanup.blocked('chat-call', call.id, call)) continue
       const payload = receipt.result as { isError?: boolean; withheld?: boolean; content?: {type:string; text?:string}[] } | undefined

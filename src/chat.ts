@@ -1,8 +1,7 @@
-import { isWebReadTool } from './connector-read-grants.ts'
 import { localFiles } from './local-files.ts'
 import { latestWorkflowPreviews, workflowOutput, workflowResult, type WorkflowPreview } from './chat-workflow-results.ts'
 import type { FlowRun } from './flow-engine.ts'
-import { restoreWebActivities } from './web-activity.ts'
+import { restoreWebActivities, webActivityForCall } from './web-activity.ts'
 import { siteHostname } from './tool-sites.ts'
 import type {WordPreview} from './connected-apps/word-preview.ts'
 import { sharedWordBusy } from './connected-apps/shared-word.ts'
@@ -17,7 +16,9 @@ import type {ScheduleOrigin} from '../web/shared/delivery-evidence.ts'
 import {chatScheduleCards,type ChatScheduleChange} from './chat-schedules.ts'
 import {clearSidebarPreviews,workspaceSidebarPreviews} from './chat-sidebar.ts'
 import {teamContext,contextReading,timelineContext} from './chat-team-context.ts'
-import {captureToolTiming, inspectChatCalls, remoteApprovalCall, type CallQuery} from './chat-calls.ts'
+import {captureToolTiming, inspectChatCalls, remoteApprovalCall, visibleCallReader, type CallQuery} from './chat-calls.ts'
+import {commandCalls, commandOutcomes} from './chat-job-evidence.ts'
+import type {CommandOutcome} from '../web/shared/task-center.ts'
 import {realpathSync,statSync} from 'node:fs'
 import {z} from 'zod'
 import {businessDecision,assertBusinessDecision,decisionActorMatches,hasOutstandingQuestion,isRuntimeRecoveryQuestion,runtimeRecoveryQuestions,type BusinessDecisionView} from './business-decisions.ts'
@@ -423,18 +424,8 @@ export class ChatSessions {
     const call=this.host.store.get<ChatCall>('chat-call',callId)
     if(call?.conversationId!==conversation||call.permission||!['completed','running'].includes(call.state)||
        this.host.memory.cleanup.blocked('chat-call',callId,call))return
-    if(web && !call.trace?.webActivity && call.state==='completed' && chat.executionMode==='direct' &&
-       (call.name==='connector_tool_call' || call.name==='direct_connector_read' || isWebReadTool(call.name))){
-      const rows=this.host.store.db.prepare(`SELECT rowid AS position,body FROM records WHERE kind='chat-call'
-        AND json_extract(body,'$.conversationId')=? AND json_extract(body,'$.runId')=?
-        AND coalesce(json_extract(body,'$.agentId'),'')=?
-        AND json_extract(body,'$.name') IN ('connector_tool_call','direct_connector_read','web_search','web_read')`)
-        .all(conversation,call.runId,call.agentId??'')
-        .map(row=>({position:Number(row.position),call:JSON.parse(String(row.body)) as ChatCall}))
-      restoreWebActivities(this.host,rows,callId)
-      call.trace=rows.find(row=>row.call.id===callId)?.call.trace
-    }
-    const host=web ? siteHostname(call.trace?.webActivity?.sources[index]?.url) : call.trace?.sites?.[index]
+    const host=web ? siteHostname(webActivityForCall(this.host,conversation,chat.executionMode==='direct',call)?.sources[index]?.url)
+      : call.trace?.sites?.[index]
     if(host)return {host,allowFetch:call.state==='completed'}
   }
   output(jobId:string,runId:string,event:ModelOutput,authorize?:()=>void){
@@ -2080,9 +2071,9 @@ export class ChatSessions {
     if(this.host.direct.workspaceFenced(id))throw new ChatError('workspace_busy','Workspace integration is in progress',409)
     return {...this.terminalScope(id,owner),commandMode}
   }
-  workbenchJobs(id:string,owner:string,input:{jobId?:string;offset:number;page:number}){
-    const c=this.get(id,owner),h=this.host
-    this.workbenchRoot(id,owner)
+  private readShellHistory<T>(c:Conversation,read:(jobs:WorkItem[])=>T,onlyRun?:string){
+    const id=c.id,h=this.host
+    const root=this.workbenchRoot(id,c.owner)
     return h.scopes.readOnly(()=>h.memory.readOnly(()=>{
       const jobs:WorkItem[]=[]
       if(c.executionMode==='direct'){
@@ -2095,6 +2086,8 @@ export class ChatSessions {
         // Edits also use managed shell internally. Only expose actual shell tool requests.
         const shellActions=new Map<string,PermissionAction[]>()
         for(const action of h.permissions.forChat(id)){
+          if(onlyRun && (action.actor.runId!==onlyRun||action.actor.ticketId||action.actor.agentId||
+            !['complete','executing','uncertain'].includes(action.phase)))continue
           if(action.tool!=='workspace_shell'||h.memory.cleanup.blocked('chat-permission',action.id,action))continue
           const group=shellActions.get(action.actor.runId)??[]
           group.push(action)
@@ -2112,14 +2105,14 @@ export class ChatSessions {
           const receipts=new Map(requests.filter(action=>action.jobId).map(action=>[action.jobId,action.id]))
           const unbound=requests.filter(action=>!action.jobId)
           for(const job of h.work.shellCommands('direct:'+run.id)){
-            if(job.assignmentId!==run.id||job.agentId||h.memory.cleanup.blocked('work',job.id,job))continue
+            if(job.assignmentId!==run.id||job.agentId||onlyRun&&job.cwd!==root||h.memory.cleanup.blocked('work',job.id,job))continue
             const receipt=receipts.get(job.id)
             if(receipt?h.work.matchesRequest(job,receipt):unbound.some(action=>h.work.matchesRequest(job,action.id)))jobs.push(job)
           }
         }
       }else{
         for(const assignment of this.rows<Delegation>('worker-assignment','discussion',c.discussion)){
-          if(!assignment.parentTrigger)continue
+          if(!assignment.parentTrigger||onlyRun&&assignment.parentTrigger!==onlyRun)continue
           const run=h.store.get<ChatRun>('chat-run',assignment.parentTrigger)
           if(!run||run.conversationId!==id||h.memory.cleanup.blocked('chat-run',run.id,run))continue
           try{
@@ -2135,6 +2128,38 @@ export class ChatSessions {
           }
         }
       }
+      return read(jobs)
+    }))
+  }
+  commandsForRun(id:string,owner:string,runId:string,selected?:ChatCall):Map<string,CommandOutcome>{
+    const c=this.get(id,owner)
+    if(c.archived||c.roppoDelivery)return new Map()
+    const calls=selected?[selected]:commandCalls(this.host,c,runId)
+    if(!calls.length)return new Map()
+    try{
+      return this.readShellHistory(c,jobs=>commandOutcomes(this.host,c,runId,calls,jobs),runId)
+    }catch{
+      // A revoked workspace or unavailable manifest must hide its jobs
+      // without making the original conversation or tool timing unreadable.
+      return new Map()
+    }
+  }
+  commandOutput(id:string,owner:string,input:{callId:string;jobId:string;offset:number}){
+    const c=this.get(id,owner),missing=()=>new ChatError('job_missing','Shell job unavailable.',404)
+    const call=visibleCallReader(this.host,c)(input.callId)
+    if(c.archived||c.roppoDelivery||!call||call.receipt?.kind!=='shell'||call.receipt.jobId!==input.jobId)throw missing()
+    // The user selected one receipt. Recheck both records and return only
+    // that page, without the terminal's command history or working directory.
+    return this.readShellHistory(c,jobs=>{
+      const job=jobs.find(row=>row.id===input.jobId)
+      if(!job||!commandOutcomes(this.host,c,call.runId,[call],[job]).has(job.id))throw missing()
+      const view=this.host.work.view(job,input.offset)
+      return {selected:{id:job.id,error:job.error,output:view.output,offset:view.outputOffset,nextOffset:view.nextOffset}}
+    },call.runId)
+  }
+  workbenchJobs(id:string,owner:string,input:{jobId?:string;offset:number;page:number}){
+    const c=this.get(id,owner),h=this.host
+    return this.readShellHistory(c,jobs=>{
       jobs.sort((a,b)=>b.createdAt-a.createdAt||b.id.localeCompare(a.id))
       const pageSize=30,first=input.page*pageSize
       const page=jobs.slice(first,first+pageSize)
@@ -2144,7 +2169,7 @@ export class ChatSessions {
       const view=selected&&h.work.view(selected,input.offset)
       return {jobs:page.map(job=>({...summary(job),command:job.command?.slice(0,180)})),hasMore:first+pageSize<jobs.length,
         selected:selected&&view?{...summary(selected),error:selected.error,output:view.output,offset:view.outputOffset,nextOffset:view.nextOffset}:null}
-    }))
+    })
   }
   async workbenchFile(id:string,owner:string,path:string,patchId?:string){
     const source=await this.prepareWorkbench(id,owner)

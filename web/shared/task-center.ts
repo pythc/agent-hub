@@ -50,7 +50,20 @@ export interface WorkResult {
   changes: { edits: number; files: number }
   workflows: { id: string; name: string; state: string }[]
   commits: { sha: string; kind: 'push' | 'project'; check?: 'passed' | 'failed' }[]
+  commands?: CommandOutcome[]
 }
+
+/** The tool may have returned before the command exited. No command, output or working directory. */
+export interface CommandOutcome {
+  callId: string
+  state: 'starting' | 'running' | 'completed' | 'failed' | 'interrupted' | 'cancelled'
+  background?: true
+  exitCode?: number
+  calledAt: number
+  endedAt?: number
+}
+
+export const commandRunning = (command: CommandOutcome) => command.state === 'starting' || command.state === 'running'
 
 export const isFileReceipt = (id: string) => /^(direct-file|router-file|router-retained|pickup-file|worker-diff):/.test(id)
 

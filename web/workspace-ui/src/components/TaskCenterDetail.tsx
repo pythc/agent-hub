@@ -8,7 +8,7 @@ import { useWorkspaceData } from '../live/WorkspaceData';
 import { kindLabels, workError, workKey, workLabel, workTime } from '../live/task-center';
 import { fetchTask, taskDescriptor, type ActionProps, type TaskCommand, type TaskData } from '../live/task-details';
 import type { ReceiptTarget } from '../live/station';
-import type { WorkEntry } from '../../../shared/task-center';
+import { commandRunning, type WorkEntry } from '../../../shared/task-center';
 import { TaskCenterRequest } from './TaskCenterRequest';
 import { RunResult, TaskResult } from './TaskCenterResult';
 import { RoppoButton } from './ui/RoppoPrimitives';
@@ -171,6 +171,24 @@ export function TaskCenterDetail({ entry, revision, source, onComplete, onRefres
     return () => controller.abort();
   }, [active, revision, key, reload, turnInputs]);
 
+  // A detached process can exit after its conversation has gone quiet.
+  // Follow just the visible detail and stop as soon as all commands settle.
+  const following = data?.kind === 'run' && data.item.commands?.some(commandRunning);
+  useEffect(() => {
+    if (!active || !following || loading || saving) return;
+    const check = () => {
+      if (document.visibilityState === 'visible') setReload(n => n + 1);
+    };
+    // The first list page also refreshes when it contains a detached job.
+    // Leave extra time for that read, which refreshes this detail in turn.
+    const timer = window.setTimeout(check, entry.execution === 'command_running' ? 5_000 : 3_000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [active, following, loading, saving, entry.execution]);
+
   const disabled = !active || loading || saving || !!sendingError;
   const submit: TaskCommand = async (path, body, message, method) => {
     if (disabled || !data || sending.has(key)) return;
@@ -224,7 +242,8 @@ export function TaskCenterDetail({ entry, revision, source, onComplete, onRefres
       {data.kind === 'request' || data.kind === 'decision' ? <RequestTimes data={data} state={state} /> :
         <div className="task-detail-meta">
           {data.kind === 'run' && data.item.schedule && <span title={data.item.schedule.id}>{t('定时执行')}</span>}
-          <span>{t(workLabel(state))}</span>
+          <span>{t(data.kind === 'run' && data.item.reply && state === 'completed' && following
+            ? '助理已回复' : workLabel(state))}</span>
           {/* Source-only entries may be sorted by the chat's last update. */}
           {data.kind !== 'source' && !!at && <time>{workTime(at)}</time>}
         </div>}

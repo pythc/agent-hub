@@ -17,9 +17,10 @@ import { localDirectInput, type TurnOrigin } from './chat-steering.ts'
 import { visibleRun } from './chat-calls.ts'
 import { runInsights } from './chat-insights.ts'
 import { comparisonModels } from './comparison-models.ts'
+import { runCommands } from './chat-job-evidence.ts'
 import type { RunInsights } from './chat-insight-contract.ts'
 import type { BranchOutcome, BranchTurn } from '../web/shared/branch-outcome.ts'
-import { isResultReply, workViews, type WorkEntry, type WorkGroup, type WorkPage, type WorkCheckRound, type WorkResult } from '../web/shared/task-center.ts'
+import { commandRunning, isResultReply, workViews, type WorkEntry, type WorkGroup, type WorkPage, type WorkCheckRound, type WorkResult } from '../web/shared/task-center.ts'
 
 const pageSize = 20
 export const workQuery = z.object({
@@ -127,11 +128,19 @@ export function requestJobStates(host: Runtime, ids: string[], runIds?: readonly
   return jobs
 }
 
-function runRows(host: Runtime, ids: string[], pending: Set<string>, add: (row: WorkEntry) => void) {
+function runRows(host: Runtime, conversations: ChatConversation[], pending: Set<string>, add: (row: WorkEntry) => void) {
+  const owners = new Map(conversations.map(c => [c.id,c.owner]))
+  const ids = [...owners.keys()]
   if (!ids.length) return
   const { store } = host
   const allowed = JSON.stringify(ids)
   const jobs = requestJobStates(host, ids)
+  // Narrow candidates using the existing live-work index. Only a visible
+  // receipt can establish that this conversation still has a command running.
+  const live = new Set(store.db.prepare(`SELECT DISTINCT json_extract(body,'$.assignmentId') AS run FROM records
+    WHERE kind='work' AND json_extract(body,'$.state') IN ('starting','running') AND json_extract(body,'$.kind')='shell'
+      AND json_extract(body,'$.backgroundSession') IN (SELECT value FROM json_each(?))`)
+    .all(allowed).map(row => String(row.run)))
   const fence = store.historyFence.current()
   const hidden = (kind: string, id: string) =>
     host.memory.cleanup.blocked(kind, id, fence.roots.size ? store.get(kind, id) : undefined)
@@ -155,9 +164,14 @@ function runRows(host: Runtime, ids: string[], pending: Set<string>, add: (row: 
     // Required input has its own actionable row. Don't count a waiting parent
     // a second time as running or already done.
     if (pending.has(id) && !['uncertain','held','background'].includes(state)) continue
-    add({ id, runId: id, messageId, conversationId: String(row.conversation), kind: 'run',
+    const conversationId = String(row.conversation)
+    const stillRunning = live.has(id) && category(state) === 'history' &&
+      [...host.chat.commandsForRun(conversationId,owners.get(conversationId)!,id).values()]
+        .some(job => job.background && commandRunning(job))
+    add({ id, runId: id, messageId, conversationId, kind: 'run',
       title: sidebarPreviewText(transcriptText(messageId ?? '', String(row.title ?? ''))),
-      at: Number(row.at), group: category(state), state })
+      at: Number(row.at), group: stillRunning ? 'running' : category(state), state,
+      ...(stillRunning && {execution:'command_running'}) })
   }
 }
 
@@ -203,7 +217,7 @@ export function workCenterPage(host: Runtime, conversations: ChatConversation[],
       if (input.view === 'scheduled') {
         if (row.kind !== 'goal' && row.kind !== 'schedule') return
       } else if (input.view !== 'all' && row.group !== input.view &&
-          !(input.view === 'history' && row.state === 'failed')) return
+          !(input.view === 'history' && (row.state === 'failed' || row.execution === 'command_running'))) return
       if (cursor && compare(position(row), cursor) <= 0) return
       if (search && ![titles.get(row.conversationId), row.title].some(t => t?.toLowerCase().includes(search))) return
       listing.items.push({ ...row, title: sidebarPreviewText(row.title) })
@@ -241,7 +255,7 @@ export function workCenterPage(host: Runtime, conversations: ChatConversation[],
           at: plan.lastRun?.at ?? c.createdAt, group: category(state), state, nextAt: plan.nextAt})
       }
     }
-    if (input.view !== 'scheduled') runRows(host, scope.map(c => c.id), pending, add)
+    if (input.view !== 'scheduled') runRows(host, scope, pending, add)
   }
   listing.items.sort((a, b) => compare(position(a), position(b)))
   const items = listing.items.slice(0, pageSize), last = items.at(-1)
@@ -290,7 +304,7 @@ export function requestEntries(c: ChatConversation, cards: Notice[], harness: Vi
   return items
 }
 
-type ResultRun = TurnOrigin & Pick<ChatRun, 'id' | 'triggerId' | 'createdAt' | 'cancelled' | 'cancelRequested' | 'recovery'>
+type ResultRun = TurnOrigin & Pick<ChatRun, 'id' | 'triggerId' | 'createdAt' | 'cancelled' | 'cancelRequested' | 'recovery' | 'backgroundWork'>
 type ScheduledView = { deliveries: View['deliveries']; schedule: NonNullable<WorkResult['schedule']>; state: string }
 
 type TurnResult = Omit<WorkResult, 'tasks' | 'workflows' | 'commits' | 'checklist'>
@@ -393,7 +407,11 @@ export function resultForRun(host: Runtime, c: ChatConversation, run: ResultRun,
   const plan = 'schedule' in view ? undefined : view.publicPlans.find(p => p.todo && p.runId === run.id)
   const checklist = plan && !host.memory.cleanup.blocked('direct-todo', run.id, store.get('direct-todo', run.id))
     ? { live: plan.live, steps: plan.steps.map(({title,state}) => ({title,state})) } : undefined
-  return {...result, ...(checklist && {checklist}), tasks: tasks.map(({id,title,state}) => ({id,title,state})), workflows, commits}
+  const commands = 'schedule' in view ? undefined :
+    runCommands(host.chat.commandsForRun(c.id,c.owner,run.id),result.background === undefined ? undefined : run.backgroundWork)
+  return {...result, ...(checklist && {checklist}), tasks: tasks.map(({id,title,state}) => ({id,title,state})), workflows, commits,
+    ...(commands?.rows.length && {commands:commands.rows}),
+    ...(commands?.additional && {background:(result.background ?? 0) + commands.additional})}
 }
 
 /** One scoped read for a comparison column, with all facts tied to the same

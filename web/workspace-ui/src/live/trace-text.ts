@@ -1,5 +1,18 @@
 // Static action labels only. Tool names, targets and commands are user data.
 export const traceText: Record<string, string> = {
+  后台命令运行中: 'Command running', 助理已回复: 'Assistant replied',
+  后台命令: 'Background command', 调用已返回: 'Tool returned', 命令结束: 'Command ended', 调用返回: 'Returned',
+  '命令任务 ID': 'Job ID', '退出码 {n}': 'Exit code {n}', 正在启动: 'Starting',
+  '当前无法核对命令结果。': 'Command outcome unavailable.',
+  '查看其余 {n} 条命令记录': 'Show remaining commands ({n})', 收起命令记录: 'Show fewer commands',
+  命令输出: 'Command output', 查看命令输出: 'Show output', 收起命令输出: 'Hide output', 刷新输出: 'Refresh output',
+  '暂时无法读取命令输出。': 'Command output unavailable.', 尚无输出: 'No output yet', 没有输出: 'No output',
+  上一段输出: 'Previous output', 下一段输出: 'Next output', 搜索来源: 'Search sources', 读取来源: 'Read sources',
+  '未记录公开站点': 'No public site recorded', '{n} 次搜索': 'Searches ({n})',
+  页面截图: 'Screenshot', 收起截图: 'Hide screenshot', 打开原图: 'Open original', '截图暂不可用。': 'Screenshot unavailable.',
+  批量读取网页: 'Read web pages', 各页面回执: 'Page receipts', '页面 {n}': 'Page {n}', 复用已有内容: 'Reused result',
+  响应错误: 'Response error', 页面内容不可用: 'Content unavailable', 连接失败: 'Connection failed',
+  请求超时: 'Request timed out', 重复失败: 'Repeated failure', 等待重试: 'Awaiting retry',
   调用时等待审批: 'Awaiting approval at call time',
   查看配对设备: 'List paired devices', 读取共享会话: 'List shared chats', 查看远程会话: 'Read remote chat',
   查看对应调用: 'Open linked call', 查看审批: 'View approval', 查看审批与回执: 'Approval and receipt',

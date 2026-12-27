@@ -108,6 +108,8 @@ it.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       expect(shell.shellTool).toBe('workspace_shell')
       const url = server.url + '/api/chat/conversations/' + chat.id + '/workbench/jobs'
       const headers = { authorization: 'Bearer ' + readFileSync(server.tokenPath, 'utf8').trim() }
+      const call = host.chat.view(chat.id,owner).calls.find(c => c.receipt?.kind === 'shell' && c.receipt.jobId === shellId)!
+      expect(call?.id).toBeTruthy()
       const assertPage = async () => {
         const response = await fetch(url, { headers })
         expect(response.status).toBe(200)
@@ -115,6 +117,12 @@ it.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         expect(page.jobs.map(job => job.id)).toEqual([shellId])
         expect(page.selected).toMatchObject({ id: shellId, command, output: 'normal output' })
         expect((await fetch(url + '?jobId=' + editId, { headers })).status).toBe(404)
+        const output = (job: string) => fetch(url + '?callId=' + call.id + '&jobId=' + job, { headers })
+        expect(await (await output(shellId)).json()).toEqual({
+          selected: { id: shellId, output: 'normal output', offset: 0, nextOffset: null },
+        })
+        expect((await output(editId)).status).toBe(404)
+        expect((await fetch(url + '?callId=' + call.id, {headers})).status).toBe(400)
       }
       await assertPage()
       // Recreate the retained pre-discriminator format, preserving the real durable request/permission links.

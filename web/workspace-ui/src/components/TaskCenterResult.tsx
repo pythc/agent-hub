@@ -11,6 +11,7 @@ import type { ActionProps, TaskExecution } from '../live/task-details';
 import { CopyButton } from './preserved/CopyButton';
 import { RoppoButton } from './ui/RoppoPrimitives';
 import type { TaskLinks } from './TaskCenterDetail';
+import { CommandLinks } from './CommandReceipt';
 
 const bytes = (value: number) => value >= 1024 * 1024 ? (value / 1024 / 1024).toFixed(1) + ' MiB'
   : value >= 1024 ? (value / 1024).toFixed(1) + ' KiB' : value + ' B';
@@ -82,6 +83,7 @@ export function RunResult({ entry, item, onOpenChanges, onSelectConversation, su
         )}>{t(item.state === 'paused' ? '继续任务' : '暂停任务')}</RoppoButton>
       </div>}
     {!item.schedule && <div className="task-links">
+      {item.commands && <CommandLinks commands={item.commands} conversationId={conversationId} runId={runId} />}
       <RunCalls conversationId={conversationId} runId={runId} revision={revision} />
       {!!changes.edits && <button type="button" onClick={() => onOpenChanges({ conversationId, runId })}>
         <FileDiff size={16} aria-hidden />

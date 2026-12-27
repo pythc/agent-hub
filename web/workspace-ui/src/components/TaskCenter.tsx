@@ -167,7 +167,8 @@ export function TaskCenter({ target, ...links }: TaskLinks & {
                 if (e.detail === 0 && !narrow) detailRef.current?.focus({ preventScroll: true });
               }}>
               <span className="task-row-meta"><Icon size={14} aria-hidden />
-                <span>{item.kind === 'request' ? label : item.execution ? t(workLabel(item.state)) : t(kindLabels[item.kind])}</span>
+                <span>{item.kind === 'request' ? label : item.execution && item.kind === 'decision'
+                  ? t(workLabel(item.state)) : t(kindLabels[item.kind])}</span>
                 {item.kind !== 'request' && <span className="task-row-state">{label}</span>}
                 <time title={workTime(item.at, false, decision)}>{workTime(item.at, true, decision)}</time>
               </span>

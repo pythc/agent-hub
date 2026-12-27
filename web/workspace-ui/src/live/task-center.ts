@@ -12,6 +12,7 @@ export const kindLabels: Record<WorkKind, string> = {
   request: '待处理', run: '本轮结果', task: '任务', schedule: '定时任务', goal: '长期委托', decision: '审批记录',
 };
 const stateLabels: Record<string, string> = {
+  command_running: '后台命令运行中',
   unrecorded: '结果未记录', not_sent: '未发出', remote_accepted: '远端已接收', remote_stopped: '已处理停止请求', ready: '等待执行',
   pending: '排队中', queued: '排队中', running: '进行中', background: '后台运行中', active: '进行中',
   failed: '失败', blocked: '遇到阻碍', paused: '已暂停', held: '需检查', rebuilding: '恢复中',
@@ -105,18 +106,19 @@ export function useWorkList(query: string) {
   }, [active, query, revision]);
 
   // Do not reset scroll or pagination while the user is reading older pages.
+  const following = current?.page?.items.some(item => item.execution === 'command_running');
   useEffect(() => {
-    if (!active) return;
+    if (!active || current?.busy) return;
     const check = () => {
       if (!paged.current && document.visibilityState === 'visible') refresh();
     };
-    const timer = window.setInterval(check, 30_000);
+    const timer = window.setInterval(check, following ? 3_000 : 30_000);
     document.addEventListener('visibilitychange', check);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [active]);
+  }, [active, following, current?.busy]);
 
   return {
     ...current, busy: !current || !!current.busy, revision, refresh,
