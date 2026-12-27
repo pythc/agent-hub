@@ -136,6 +136,73 @@ it('compares exact files and restores a user selection only in a new copy, idemp
   expect(readFileSync(join(f.source,'other.md'),'utf8')).toBe('parent\n')
 },40000)
 
+it('previews both directions before a selective fork and keeps manual edits pinned through restart and lost replies',async()=>{
+  const f=fixture(),{id,owner,h}=f
+  const {cwd,point}=await f.seed()
+  const manager=h.direct.workspaces.manager,original=manager.get(id)
+  const api=h.chat.checkpointWorkspaces
+  const initial=api.options(id,owner,point).snapshots[0]!
+  const notes=join(cwd,'notes.md'),extra=join(cwd,'later.txt'),kept=join(cwd,'kept.txt')
+  writeFileSync(notes,'Manual revision\n')
+  writeFileSync(extra,'Temporary\n')
+  writeFileSync(kept,'Keep this version\n')
+  writeFileSync(join(cwd,'.local-secret'),'private')
+  rmSync(join(cwd,'other.md'))
+  const op=randomUUID()
+  const saved=await api.save(id,owner,op,noop,signal)
+  const compare=(from:typeof saved,to:typeof saved,q?:string)=>api.compare(id,owner,
+    {from:from.point,fromVersion:from.version,to:to.point,toVersion:to.version,q,offset:0},noop,signal)
+  expect(await compare(initial,saved,'later')).toMatchObject({counts:{A:2,M:1,D:1},matched:1,omitted:true})
+  const restore=await compare(saved,initial,'notes')
+  expect(restore).toMatchObject({counts:{A:1,M:1,D:2},matched:1,files:[{path:'notes.md',status:'M'}],omitted:true})
+  expect(JSON.stringify(restore)).not.toContain('secret')
+  writeFileSync(kept,'Newer manual change\n')
+  writeFileSync(notes,'Not part of the saved snapshot\n')
+  const after=join(cwd,'after.txt')
+  writeFileSync(after,'Created after preview\n')
+  expect(await api.save(id,owner,op,noop,signal)).toEqual(saved)
+  const later=await api.save(id,owner,randomUUID(),noop,signal)
+  expect(await compare(later,initial)).toMatchObject({counts:{A:1,M:1,D:3}})
+  const operation=randomUUID(),choice={...pin(initial),onto:pin(saved),paths:['notes.md','other.md','later.txt']}
+  const created=await h.chat.forkCheckpoint(id,owner,point,operation,choice)
+  await f.restart()
+  const retry=await f.h.chat.forkCheckpoint(id,owner,point,operation,{...choice,paths:choice.paths.toReversed()})
+  expect(retry.id).toBe(created.id)
+  const dir=await f.h.chat.prepareWorkbench(retry.id,owner)
+  expect(readFileSync(join(dir,'notes.md'),'utf8')).toBe('original\n')
+  expect(readFileSync(join(dir,'other.md'),'utf8')).toBe('parent\n')
+  expect(readFileSync(join(dir,'kept.txt'),'utf8')).toBe('Keep this version\n')
+  expect(existsSync(join(dir,'later.txt')) || existsSync(join(dir,'after.txt'))).toBe(false)
+  expect(readFileSync(kept,'utf8')).toBe('Newer manual change\n')
+  expect(readFileSync(notes,'utf8')).toBe('Not part of the saved snapshot\n')
+  expect(readFileSync(extra,'utf8')).toBe('Temporary\n')
+  expect(readFileSync(after,'utf8')).toBe('Created after preview\n')
+  expect(f.h.direct.workspaces.manager.get(id)).toEqual(original)
+  expect(readFileSync(join(f.source,'notes.md'),'utf8')).toBe('original\n')
+  const fresh=await f.h.chat.forkCheckpoint(id,owner,point,randomUUID(),{...choice,onto:pin(later)})
+  const freshDir=await f.h.chat.prepareWorkbench(fresh.id,owner)
+  expect(readFileSync(join(freshDir,'kept.txt'),'utf8')).toBe('Newer manual change\n')
+  expect(readFileSync(join(freshDir,'after.txt'),'utf8')).toBe('Created after preview\n')
+},40000)
+
+it('flags a child path that cannot be added over a file and preserves the parent on conflict',async()=>{
+  const f=fixture(),{id,owner,h}=f,{cwd,point}=await f.seed()
+  const api=h.chat.checkpointWorkspaces
+  const initial=api.options(id,owner,point).snapshots[0]!
+  const name=join(cwd,'notes.md')
+  rmSync(name)
+  mkdirSync(name)
+  writeFileSync(join(name,'nested.txt'),'folder')
+  const saved=await api.save(id,owner,randomUUID(),noop,signal)
+  const query={from:initial.point,fromVersion:initial.version,to:saved.point,toVersion:saved.version,offset:0}
+  expect(await api.compare(id,owner,query,noop,signal)).toMatchObject({omitted:true,counts:{A:1,M:0,D:0},
+    files:[{path:'notes.md/nested.txt',status:'A',needsDirectory:true}]})
+  await expect(h.chat.forkCheckpoint(id,owner,point,randomUUID(),{...pin(saved),onto:pin(initial),
+    paths:['notes.md/nested.txt']})).rejects.toMatchObject({code:'snapshot_conflict'})
+  expect(api.options(id,owner,point).branches).toHaveLength(0)
+  expect(readFileSync(join(name,'nested.txt'),'utf8')).toBe('folder')
+},40000)
+
 it('indexes existing branches on upgrade for version selection and idempotent retries',async()=>{
   const f=fixture()
   const {point}=await f.seed()
@@ -405,7 +472,7 @@ it('distinguishes equal snapshots across pages, filters files before paging, and
   const query={from:initial.point,fromVersion:initial.version,to:real.point,toVersion:real.version,offset:100}
   const page=await api.compare(id,owner,query,noop,signal)
   expect(page).toMatchObject({total:105,matched:105,more:false,files:Array.from({length:5},(_,i)=>({path:'file-'+(i+100)+'.txt',status:'A'}))})
-  expect(await api.compare(id,owner,{...query,q:'FILE-10',offset:0},noop,signal)).toMatchObject({matched:5,total:105,more:false})
+  expect(await api.compare(id,owner,{...query,q:'FILE-10',offset:0},noop,signal)).toMatchObject({matched:5,total:105,counts:{A:105,M:0,D:0},more:false})
   const git=manager.gitFor(id)
   const base=await git.sealed(manager.get(id)!.base)
   const save=vi.spyOn(manager,'saveSnapshot').mockResolvedValue(base)

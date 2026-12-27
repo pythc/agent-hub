@@ -4,6 +4,7 @@ import {
   type WorkspaceSnapshot,
 } from '../src/live/checkpoint-compare';
 import type { BranchTurn } from '../../shared/branch-outcome';
+import { changeCounts, fullCopyReason, type WorkspaceChange } from '../../shared/workspace-changes';
 import { isResultReply } from '../../shared/task-center';
 
 const base: WorkspaceSnapshot = { point: 'base', version: 'a', kind: 'initial', at: 0 };
@@ -22,17 +23,36 @@ it('keeps the exact reply selected when newer versions exist and de-duplicates o
   });
 });
 
-it('copies the whole target by default and sends only the selected changes onto the exact base when checked', () => {
+it('copies the whole target only in full mode and sends only the selected changes onto the exact base', () => {
   const pins = { point: latest.point, version: latest.version };
-  const files = ['z.md', '[todo].md'];
-  expect(workspaceChoice(base, latest, [])).toEqual(pins);
+  const files: WorkspaceChange[] = [{ path: 'z.md', status: 'M' }, { path: '[todo].md', status: 'A' }];
+  expect(workspaceChoice(base, latest)).toEqual(pins);
+  expect(workspaceChoice(base, latest, [])).toBeUndefined();
+  expect(workspaceChoice(base, latest, Array.from({ length: 101 }, (_, i) => ({ path: String(i), status: 'D' })))).toBeUndefined();
   const selection = workspaceChoice(base, latest, files);
   expect(selection).toEqual({ ...pins, onto: { point: 'base', version: 'a' }, paths: ['[todo].md', 'z.md'] });
   expect(workspaceChoice(base, latest, [...files].reverse())).toEqual(selection);
-  expect(files[0]).toBe('z.md');
+  expect(files[0].path).toBe('z.md');
   const change = { path: 'a', status: 'A' as const };
   expect(orientChange(change, true).status).toBe('D');
   expect(orientChange(orientChange(change, true), true)).toEqual(change);
+});
+
+it('reverses impact and restrictions without silently losing unsupported selections', () => {
+  const rows: WorkspaceChange[] = [
+    { path: 'parent/child', status: 'D', needsDirectory: true },
+    { path: 'planned', status: 'A', intentToAdd: true },
+    { path: 'changed', status: 'M' },
+    { path: 'added', status: 'A' },
+  ];
+  expect(changeCounts(rows)).toEqual({ A: 2, M: 1, D: 1 });
+  expect(workspaceChoice(base, latest, rows)?.paths).toEqual(['added', 'changed', 'parent/child', 'planned']);
+  const reversed = rows.map(row => orientChange(row, true));
+  expect(changeCounts(reversed)).toEqual({ A: 1, M: 1, D: 2 });
+  expect(reversed.map(fullCopyReason)).toEqual(['directory', 'intent', undefined, undefined]);
+  expect(workspaceChoice(latest, base, reversed)).toBeUndefined();
+  expect(workspaceChoice(latest, base, reversed.slice(2))?.paths).toEqual(['added', 'changed']);
+  expect(reversed.map(row => orientChange(row, true))).toEqual(rows);
 });
 
 it('encodes version identifiers without interpreting them as query parameters', () => {

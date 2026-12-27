@@ -41,6 +41,16 @@ function rawEntries(raw:string){
   for(const file of entries)if(dirs.has(file.path))file.regular=false
   return entries
 }
+// If a file became a directory, Git lists the old file and each new child.
+// Adding a child alone would first have to delete that unselected file.
+function directoryConflicts(entries:ReturnType<typeof rawEntries>){
+  const parents=new Set(entries.filter(e=>!e.regular).map(e=>e.path))
+  return (path:string)=>{
+    if(!parents.size)return false
+    for(let i=path.indexOf('/');i>=0;i=path.indexOf('/',i+1))if(parents.has(path.slice(0,i)))return true
+    return false
+  }
+}
 const clone=(from:string,to:string)=>cp(from,to,{recursive:true,mode:constants.COPYFILE_FICLONE,errorOnExist:true,force:false,verbatimSymlinks:true})
 async function emptyDirs(root:string,relative='',result:string[]=[]):Promise<string[]> {
   const entries=(await readdir(join(root,relative),{withFileTypes:true})).filter(e=>e.name!=='.git')
@@ -105,9 +115,14 @@ export class WorkspaceGit {
     const actual=await git(this.state,['--git-dir='+repo,'rev-parse',...refs],signal)
     if(actual.trim()!==[version.tree,version.index,...(version.head?[version.head]:[])].join('\n'))
       throw Error('Workspace snapshot is incomplete')
-    if(version.intent && createHash('sha256').update(await readFile(join(repo,'info','workspace-intent'))).digest('hex')!==version.intent)
-      throw Error('Staged file intent is unavailable')
+    if(version.intent)await this.intentPaths(version)
     return version
+  }
+  private async intentPaths(version:WorkspaceVersion){
+    if(!version.intent)return
+    const bytes=await readFile(join(this.repo(version),'info','workspace-intent'))
+    if(createHash('sha256').update(bytes).digest('hex')!==version.intent)throw Error('Staged file intent is unavailable')
+    return new Set(bytes.toString('utf8').split('\0'))
   }
   private async comparison(before:string,after:string,signal:AbortSignal) {
     const [base,target]=await Promise.all([this.sealed(before),this.sealed(after)])
@@ -121,8 +136,14 @@ export class WorkspaceGit {
   /** Only regular files are eligible for review or restoration. A pathspec that
    * changed from file to directory could otherwise address its descendants. */
   async review(before:string,after:string,signal:AbortSignal){
-    const {entries}=await this.comparison(before,after,signal)
-    return entries.map(({path,status,regular})=>({path,status,regular}))
+    const {entries,base,target}=await this.comparison(before,after,signal)
+    const blocked=directoryConflicts(entries)
+    const [left,right]=await Promise.all([this.intentPaths(base),this.intentPaths(target)])
+    // Return symmetric facts so reversing a checked path never loses the
+    // restriction. Each applies only in one direction of the comparison.
+    return entries.map(({path,status,regular})=>({path,status,regular,
+      ...(regular && blocked(path) && {needsDirectory:true as const}),
+      ...(regular && (status==='D'?left:status==='A'?right:undefined)?.has(path) && {intentToAdd:true as const})}))
   }
   async reviewFile(before:string,after:string,path:string,signal:AbortSignal){
     const {entries,diff,base,target}=await this.comparison(before,after,signal)
@@ -146,11 +167,10 @@ export class WorkspaceGit {
     const wanted=new Set(paths)
     const chosen=entries.filter(e=>wanted.has(e.path) && e.regular)
     if(chosen.length!==wanted.size)throw Error('Workspace selection is unavailable')
-    if(base.intent){
-      const intent=await readFile(join(from.repo(base),'info','workspace-intent'),'utf8')
-      const staged=new Set(intent.split('\0'))
-      if(chosen.some(e=>e.status==='D' && staged.has(e.path)))throw Error('Cannot remove an intent-to-add path')
-    }
+    const blocked=directoryConflicts(entries)
+    if(chosen.some(e=>e.status==='A' && blocked(e.path)))throw Error('Cannot remove an unselected parent file')
+    const staged=await from.intentPaths(base)
+    if(staged && chosen.some(e=>e.status==='D' && staged.has(e.path)))throw Error('Cannot remove an intent-to-add path')
     await mkdir(this.versions,{recursive:true,mode:0o700})
     const area=await mkdtemp(join(this.versions,'.selection-'))
     try{

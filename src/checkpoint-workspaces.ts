@@ -8,6 +8,7 @@ import { visibleWorkbenchPath } from './chat-workbench-files.ts'
 import { hostPrivateFiles } from './private-files.ts'
 import type { Runtime } from './runtime.ts'
 import { stableDigest } from './sources.ts'
+import type { WorkspaceChange } from '../web/shared/workspace-changes.ts'
 
 const point = z.string().min(3).max(640)
 const version = z.string().regex(/^[a-f0-9]{64}$/)
@@ -238,11 +239,20 @@ export class CheckpointWorkspaces {
     }
     const entries=await git.review(before,after!,signal).catch(()=>{throw unavailable()})
     const current=check()
-    const files=entries.filter(file=>file.regular && current.visible(file.path) && visible(file.path))
-    const matching=q?files.filter(file=>file.path.toLowerCase().includes(q.toLowerCase())):files
-    const page=matching.slice(offset,offset+100)
-    return {files:page.map(({path,status})=>({path,status})),total:files.length,matched:matching.length,
-      more:matching.length>offset+page.length,omitted:files.length!==entries.length,identical:before===after}
+    // Filtering and pagination must not hide a deletion from the full-copy
+    // summary. Never count private paths or disclose their names.
+    const files:WorkspaceChange[]=[],counts={A:0,M:0,D:0},term=q?.toLowerCase()
+    let total=0,matched=0
+    for(const {regular,status,path,needsDirectory,intentToAdd} of entries){
+      if(!regular || !current.visible(path) || !visible(path) || (status!=='A' && status!=='M' && status!=='D'))continue
+      total++
+      counts[status]++
+      if(term && !path.toLowerCase().includes(term))continue
+      if(matched>=offset && files.length<100)
+        files.push({path,status,...(needsDirectory && {needsDirectory}),...(intentToAdd && {intentToAdd})})
+      matched++
+    }
+    return {files,counts,total,matched,more:matched>offset+files.length,omitted:total!==entries.length,identical:before===after}
   }
   validateSelection(id:string,owner:string,w:CheckpointWorkspace){
     const versions=this.versions(id,owner,w,w.onto)

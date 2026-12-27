@@ -15,7 +15,9 @@ export function CheckpointCompare(props: CheckpointCompareProps) {
   const t = useUiText();
   const [mode, setMode] = useState<Mode>();
   const [pair, setPair] = useState<[string, string]>();
+  const [selective, setSelective] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
+  const refresh = useRef<HTMLButtonElement>(null);
   const files = useRef<HTMLButtonElement>(null);
   const branches = useRef<HTMLButtonElement>(null);
   const previous = useRef<Mode>();
@@ -30,6 +32,7 @@ export function CheckpointCompare(props: CheckpointCompareProps) {
   const change = (next?: Mode) => {
     if (disabled) return;
     if (next) retry();
+    setSelective(false);
     setMode(next);
     onExpandedChange?.(!!next);
   };
@@ -54,13 +57,14 @@ export function CheckpointCompare(props: CheckpointCompareProps) {
         <ChevronLeft size={15} /><span>{t('检查点')}</span>
       </button>
       <strong>{title}</strong>
-      <button type="button" className="cp-action" disabled={disabled || (!data && !problem)}
-        onClick={retry} aria-label={t('刷新')} title={t('刷新')}><RefreshCw size={13} /></button>
+      <button ref={refresh} type="button" className="cp-action" disabled={disabled} aria-disabled={disabled || (!data && !problem)}
+        onClick={() => { if (data || problem) retry(); }} aria-label={t('刷新')} title={t('刷新')}><RefreshCw size={13} /></button>
     </div>
     {problem ? <p role="alert" className="cp-feedback">{t(problem)}
-      <button type="button" className="cp-action" onClick={retry}>{t('重试')}</button>
+      <button type="button" className="cp-action" onClick={() => { refresh.current?.focus(); retry(); }}>{t('重试')}</button>
     </p> : !data ? <p role="status" className="cp-feedback">{t('正在载入…')}</p>
-      : mode === 'files' ? <WorkspaceVersions {...props} page={data} path={path} />
+      : mode === 'files' ? <WorkspaceVersions {...props} page={data} path={path}
+        selective={selective} setSelective={setSelective} />
       : <BranchCompare {...props} branches={data.branches} selected={pair} onPair={setPair} />}
   </div>;
 }

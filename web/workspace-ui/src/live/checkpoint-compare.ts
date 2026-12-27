@@ -1,4 +1,5 @@
 import type { BranchTurn } from '../../../shared/branch-outcome';
+import { fullCopyReason, type changeCounts, type WorkspaceChange } from '../../../shared/workspace-changes';
 import { estimatedCost, type UnitRates } from './usage-price';
 
 type Pin = { point: string; version: string };
@@ -13,6 +14,7 @@ export type CheckpointPreview = {
   branchCount?: number;
 };
 export type CheckpointWorkspace = Pin & { onto?: Pin; paths?: string[] };
+export type FileChoice = { selective: boolean; setSelective: (value: boolean) => void };
 export interface CheckpointCompareProps {
   conversation: string;
   point: string;
@@ -31,7 +33,8 @@ export interface VersionPage {
   branches: WorkspaceBranch[];
 }
 export interface Comparison {
-  files: Array<{ path: string; status: 'A' | 'D' | 'M' }>;
+  files: WorkspaceChange[];
+  counts: ReturnType<typeof changeCounts>;
   total: number;
   matched: number;
   more: boolean;
@@ -45,7 +48,7 @@ type FileChange = Comparison['files'][number];
 // Reverse a choice without losing it when the two immutable endpoints swap.
 export function orientChange(row: FileChange, reverse: boolean): FileChange {
   if (!reverse || row.status === 'M') return row;
-  return { path: row.path, status: row.status === 'A' ? 'D' : 'A' };
+  return { ...row, status: row.status === 'A' ? 'D' : 'A' };
 }
 
 export function combineVersions(current: WorkspaceSnapshot[], next: WorkspaceSnapshot[]) {
@@ -68,12 +71,15 @@ export function comparisonQuery(from: Pin, to: Pin) {
   return '/checkpoints/comparison?' + query;
 }
 
-export function workspaceChoice(from: Pin, to: Pin, paths: string[]): CheckpointWorkspace {
+export function workspaceChoice(from: Pin, to: Pin, selected?: readonly FileChange[]): CheckpointWorkspace | undefined {
   const pin = ({ point, version }: Pin) => ({ point, version });
+  // An empty selection, including one cleared by changing versions, must
+  // never expand to the complete target snapshot.
+  if (!selected) return pin(to);
+  if (!selected.length || selected.length > selectionLimit || selected.some(fullCopyReason)) return;
   // Keep the command canonical across retries. Local labels and list order
   // cannot be used as version identifiers.
-  if (!paths.length) return pin(to);
-  return { ...pin(to), onto: pin(from), paths: [...paths].sort() };
+  return { ...pin(to), onto: pin(from), paths: selected.map(file => file.path).sort() };
 }
 
 export function branchState(turn: Pick<BranchTurn, 'uncertain' | 'state' | 'background'>) {
