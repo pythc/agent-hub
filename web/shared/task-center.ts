@@ -18,6 +18,8 @@ export interface WorkEntry {
   group: WorkGroup
   /** Execution and authorization have separate outcomes. */
   execution?: string
+  /** Requested replacements, independently of approval and execution. */
+  proposedEdits?: number
   nextAt?: number
 }
 

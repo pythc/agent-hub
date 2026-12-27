@@ -114,7 +114,8 @@
 }
 .task-row-meta { display: flex; align-items: center; gap: 6px; }
 .task-row-meta span { overflow: hidden; text-overflow: ellipsis; }
-.task-row-meta time { flex: none; margin-inline-start: auto; }
+.task-row-meta time { flex: none; margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.task-row-edits { font-size: .93em; font-weight: 400; color: var(--work-muted); white-space: nowrap; }
 .task-row-title {
   display: -webkit-box;
   -webkit-line-clamp: 2;

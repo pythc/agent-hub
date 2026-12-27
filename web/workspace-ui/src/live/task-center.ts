@@ -35,11 +35,20 @@ export function initialEntry(target?: TaskTarget): WorkEntry | undefined {
   };
 }
 
-export function workTime(at?: number, short = false) {
+export function workTime(at?: number, short = false, decision = false) {
   if (!at || !Number.isFinite(at)) return '';
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return '';
   const now = new Date();
+  if (decision) {
+    const showDate = !short || now.toDateString() !== date.toDateString();
+    return date.toLocaleString(undefined, {
+      ...(!short || now.getFullYear() !== date.getFullYear() ? { year: 'numeric' } : {}),
+      ...(showDate && { month: 'numeric', day: 'numeric' }),
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+      ...(!short && { fractionalSecondDigits: 3, timeZoneName: 'short' }),
+    });
+  }
   if (short && now.toDateString() === date.toDateString())
     return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   return date.toLocaleString(undefined, {

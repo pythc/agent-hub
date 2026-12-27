@@ -52,7 +52,7 @@ function Timing({ timing }: { timing?: CallTiming }) {
     timing?.receiptAtMs, timing?.handoffAtMs, timing?.nextInferenceAtMs].includes(undefined);
   return <section className="rp-call-phases">
     <h3>{t('分段耗时')}</h3>
-    <p className="rp-call-note">{t('各阶段按独立计时记录，包含工具执行前后的等待。')}
+    <p className="rp-call-note">{t('调度器独立计时，宿主执行还包含调用前后的处理。')}
       {incomplete && ' ' + t('仅显示有起止记录的阶段。')}</p>
     <ol>
       {phases.map(({ label, ms }) => <li key={label}>
@@ -104,7 +104,7 @@ export function CallRecordView({ data, actor, conversationId, taskId, related }:
     <h2>{action}{label && label !== action ? ' ' + label : ''}</h2>
     <div className="work-meta" aria-live="polite">
       <CallStatus call={call} />
-      {elapsed !== undefined && <span><Clock3 size={13} aria-hidden />{durationText(elapsed, t)}</span>}
+      {elapsed !== undefined && <span><Clock3 size={13} aria-hidden />{t('工具用时')} {durationText(elapsed, t)}</span>}
       <span><UserRound size={13} aria-hidden />{actor}</span>
     </div>
     <Result call={call} />

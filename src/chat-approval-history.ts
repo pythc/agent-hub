@@ -133,10 +133,18 @@ export function approvalHistoryPage(store:Store, conversation:string|string[], c
   const reviewedPath=single?'NULL':`CASE WHEN kind='chat-permission'
     AND json_extract(body,'$.tool') IN ('direct_edit','file_patch','file_change')
     AND json_type(body,'$.facts.path')='text' THEN json_extract(body,'$.facts.path') END`
+  // The work list distinguishes repeated file proposals without projecting
+  // paths, text, revision hashes or the number of lines that actually changed.
+  const editCount=single?'NULL':`CASE WHEN kind='chat-permission'
+    AND json_extract(body,'$.tool') IN ('direct_edit','file_patch','file_change')
+    AND json_extract(body,'$.args.path')=json_extract(body,'$.facts.path')
+    AND json_extract(body,'$.args.revision')=json_extract(body,'$.facts.revision')
+    THEN CASE WHEN json_type(body,'$.args.edits')='array' THEN json_array_length(body,'$.args.edits')
+      WHEN json_type(body,'$.args.oldText')='text' AND json_type(body,'$.args.newText')='text' THEN 1 END END`
   const args=single?[conversation,conversation,conversation,conversation]:[JSON.stringify(conversation)]
   const rows=store.db.prepare(`WITH ${context} archive AS (
     SELECT kind,id,${source} AS conversation,${created} AS at,${display} AS label,${state} AS state,${reviewedPath} AS subject,
-      ${unsent} AS unsent,
+      ${unsent} AS unsent, ${editCount} AS editCount,
       CASE WHEN json_extract(body,'$.fileReview.state') IS NOT NULL THEN json_extract(body,'$.text') END AS name,
       coalesce(json_extract(body,'$.tool'),json_extract(body,'$.native.method'),'') AS tool
     FROM records WHERE ${scope} AND (${created},id)<(?,?)
@@ -147,6 +155,7 @@ export function approvalHistoryPage(store:Store, conversation:string|string[], c
       ...args,cursor?.at??Number.MAX_SAFE_INTEGER,cursor?.id??'',filter.result??null,filter.result??null,filter.query??'',pageSize+1)
   const items=rows.slice(0,pageSize).map(row=>({
     conversationId:String(row.conversation??conversation),id:String(row.id),createdAt:Number(row.at),kind:String(row.kind),state:String(row.state),result:row.result as HistoryResult,
+    ...(typeof row.editCount==='number' && row.editCount>0 && row.editCount<=48 && {proposedEdits:row.editCount}),
     label:String(row.name||row.label||String(row.subject??'').split('/').at(-1)||'').slice(0,360),tool:String(row.tool||''),
   }))
   const last=items.at(-1)

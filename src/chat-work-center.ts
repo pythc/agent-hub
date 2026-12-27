@@ -175,6 +175,7 @@ function approvalRows(host: Runtime, conversations: ChatConversation[], input: W
       const title = record.label || record.tool
       items.push({ id: record.id, kind: 'decision', group: 'approvals', conversationId: c.id,
         ...(record.kind === 'chat-message' && { messageId: record.id }),
+        ...(record.proposedEdits && {proposedEdits: record.proposedEdits}),
         title: sidebarPreviewText(source ? title + ' · ' + source.schedule.name : title), at: record.createdAt, state: record.result,
         execution: record.kind === 'chat-permission' && record.result === 'approved'
           ? operationState(host, record.id) : undefined })

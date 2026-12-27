@@ -157,6 +157,7 @@ export function TaskCenter({ target, onSelectConversation, onOpenChanges, onOpen
             const Icon = icons[item.kind];
             const name = names.get(item.conversationId);
             const label = t(workLabel(item.execution ?? item.state));
+            const decision = item.kind === 'decision' || item.kind === 'request';
             return <button type="button" className="task-row" key={workKey(item)} data-kind={item.kind}
               tabIndex={focusKey === workKey(item) ? 0 : -1} disabled={staleSearch}
               data-group={item.group} aria-current={!!selected && workKey(item) === workKey(selected)}
@@ -167,9 +168,14 @@ export function TaskCenter({ target, onSelectConversation, onOpenChanges, onOpen
               <span className="task-row-meta"><Icon size={14} aria-hidden />
                 <span>{item.kind === 'request' ? label : item.execution ? t(workLabel(item.state)) : t(kindLabels[item.kind])}</span>
                 {item.kind !== 'request' && <span className="task-row-state">{label}</span>}
-                <time title={workTime(item.at)}>{workTime(item.at, true)}</time>
+                <time title={workTime(item.at, false, decision)}>{workTime(item.at, true, decision)}</time>
               </span>
-              <span className="task-row-title">{visibleProposal(item.title) || t(kindLabels[item.kind])}</span>
+              <span className="task-row-title">
+                {visibleProposal(item.title) || t(kindLabels[item.kind])}
+                {item.proposedEdits && <span className="task-row-edits">
+                  {' · ' + t(item.proposedEdits === 1 ? '拟改 1 处' : '拟改 {n} 处').replace('{n}', String(item.proposedEdits))}
+                </span>}
+              </span>
               {name && name !== item.title && <span className="task-row-source">{name}</span>}
               {narrow && <ChevronRight size={15} aria-hidden />}
             </button>;

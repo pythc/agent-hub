@@ -246,7 +246,7 @@ it('reveals complete, validated file edits only on scoped review, without changi
   expect(h.chat.view(chat.id,owner).approvals.find(a=>a.id===id)?.facts.change).toHaveLength(1000)
   h.store.put('chat-permission',id,{...action,phase:'complete'})
   const listed = (q:string) => h.chat.workCenter(owner,{view:'approvals',q}).items
-  expect(listed('PROJECT.TXT')).toMatchObject([{id,title:'project.txt'}])
+  expect(listed('PROJECT.TXT')).toMatchObject([{id,title:'project.txt',proposedEdits:1}])
   expect(listed('file_patch')).toEqual(listed('project.txt'))
   expect(JSON.stringify(listed(''))).not.toMatch(/folder|end of file/)
   expect(listed('end of file')).toEqual([])
@@ -254,6 +254,7 @@ it('reveals complete, validated file edits only on scoped review, without changi
   expect(()=>h.chat.workDetail(chat.id,owner,'request',id)).toThrow()
   h.store.put('chat-permission',id,{...action,phase:'complete',args:{...args,path:'elsewhere.txt'}})
   expect(JSON.stringify(h.chat.workDetail(chat.id,owner,'decision',id))).not.toContain('end of file')
+  expect(listed('')[0]).not.toHaveProperty('proposedEdits')
   h.store.put('history-plan','cleanup',{id:'cleanup',records:[['chat-permission',id]]})
   expect(h.chat.workCenter(owner,{view:'approvals'}).items).toEqual([])
   expect(()=>h.chat.workDetail(chat.id,owner,'decision',id)).toThrow()

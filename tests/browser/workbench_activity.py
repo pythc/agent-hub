@@ -55,6 +55,8 @@ def timeline(app: Workbench):
             detail = calls.locator('.rp-call-detail')
             expect(detail).to_be_visible()
             expect(detail).to_contain_text('missing.md')
+            expect(detail.locator('.work-meta')).to_contain_text('工具用时')
+            expect(detail.locator('.rp-call-phases')).to_contain_text('宿主执行还包含调用前后的处理')
             app.frame(page, 'failed-call')
             if width < 600:
                 page.locator('.review-header').get_by_title('返回').tap()
@@ -208,6 +210,9 @@ def tasks(app: Workbench):
         button(center, '审批记录').tap()
         approved = center.locator('button.task-row[data-kind="decision"]')
         expect(approved).to_have_count(2)
+        expect(approved.locator('.task-row-edits')).to_have_text(['· 拟改 2 处', '· 拟改 1 处'])
+        assert all(len(text.split(':')) == 3 for text in approved.locator('time').all_text_contents())
+        app.frame(page, 'task-history')
         check_task_filters(center)
         center.get_by_label('审批结果').select_option('denied')
         expect(center.locator('.task-rows').get_by_role('status')).to_have_text('没有符合条件的记录')
