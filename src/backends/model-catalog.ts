@@ -53,6 +53,22 @@ export function catalogRows(body:unknown):unknown[]|undefined {
   return Array.isArray(rows)?rows:undefined
 }
 
+/** The settings picker needs neither provider instructions nor hidden models. Keep provider order. */
+export function subscriptionModelOptions(body:unknown) {
+  const options=new Map<string,string>()
+  for(const row of Array.isArray(body)?body:catalogRows(body)??[]){
+    const item=catalogRecord(row)
+    if((item?.visibility!==undefined&&item.visibility!=='list')||item?.hidden===true||item?.active===false||item?.lifecycle==='retired')continue
+    const slug=typeof item?.slug==='string'?item.slug.trim():''
+    const id=slug||catalogIds(row)[0]?.trim()
+    if(!id||id.length>300||options.has(id))continue
+    const name=typeof item?.display_name==='string'?item.display_name.trim():''
+    options.set(id,name&&name.length<=300?name:id)
+    if(options.size===maxModels)break
+  }
+  return Array.from(options,([value,label])=>({value,label}))
+}
+
 export function catalogIds(row:unknown):string[] {
   const item=catalogRecord(row)
   return (typeof row==='string'?[row]:[item?.model,item?.id,item?.slug,typeof item?.name==='string'&&item.name.startsWith('models/')?item.name.slice(7):undefined])

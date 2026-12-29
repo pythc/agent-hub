@@ -150,7 +150,7 @@ it('records the exact failed sign-in stage without reflecting credentials or ups
   expect(result).toMatchObject({status:'failed',stage:'exchange',httpStatus:403,error:'http_error'})
   expect(JSON.stringify(result)).not.toMatch(/private|sensitive/)
 })
-it('requires operator access and limits diagnostics to public metadata and issuer keys',async()=>{
+it('requires operator access and keeps proxy configuration independent of service providers',async()=>{
   const cwd=root(),config=configSchema.parse({stateDir:join(cwd,'state'),port:0,work:{sandboxDriver:'disabled',network:false},sources:[{id:'local',kind:'local',cwd,allowedActors:['operator']}]})
   const n=await open(config.stateDir,none)
   const host=await serve(new Runtime(config),{},n)
@@ -161,19 +161,13 @@ it('requires operator access and limits diagnostics to public metadata and issue
   const post=(path:string,body:unknown)=>get(host.url+path,{headers,method:'POST',body:JSON.stringify(body)})
   expect((await get(host.url+'/network')).status).toBe(401)
   expect((await get(host.url+'/network',{method:'POST'})).status).toBe(401)
+  const outbound=vi.fn(async()=>new Response(null,{status:500}))
+  vi.stubGlobal('fetch',outbound)
   const {revision}=await (await get(host.url+'/network',{headers})).json()
   expect((await post('/network',{revision,settings:{mode:'direct'}})).status).toBe(200)
-  expect((await post('/network/check',{url:'http://user.invalid'})).status).toBe(400)
-  const urls:string[]=[]
-  vi.stubGlobal('fetch',async(input:URL,init:RequestInit)=>{
-    urls.push(String(input))
-    expect(init.headers).toBeUndefined()
-    return Response.json({issuer:'https://auth.openai.com',jwks_uri:'https://auth.openai.com/keys',keys:[{kid:'secret'}]})
-  })
-  const r=await (await post('/network/check',{})).json()
-  expect(urls).toEqual(['https://auth.openai.com/.well-known/openid-configuration','https://auth.openai.com/keys'])
-  expect(r).toMatchObject({network:{mode:'direct'},metadata:{status:200},keys:{status:200}})
-  expect(JSON.stringify(r)).not.toContain('secret')
+  expect(await (await get(host.url+'/network',{headers})).json()).toMatchObject({mode:'direct',source:'direct'})
+  expect((await post('/network/check',{})).status).toBe(404)
+  expect(outbound).not.toHaveBeenCalled()
 })
 it('preserves network scope through the loopback callback and reports a failed JWKS fetch separately',async()=>{
   const dir=root()

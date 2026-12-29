@@ -623,3 +623,24 @@
 .settings-card > .network-form { padding: 14px 16px; }
 .network-auth { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 184px), 1fr)); gap: 12px; }
 .network-auth > * { min-width: 0; }
+
+.subscription-account, .subscription-actions {
+  display: flex; align-items: center; gap: 10px; font-size: 13px;
+}
+.subscription-actions { flex-wrap: wrap; justify-content: space-between; }
+.subscription-actions a { color: var(--settings-focus); }
+.subscription-actions > .settings-drawer-note { overflow-wrap: anywhere; }
+.subscription-identity { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.subscription-identity strong, .subscription-identity [role="status"] { display: flex; align-items: center; gap: 8px; }
+.subscription-identity [role="status"] { color: var(--settings-heat); font-size: 12px; font-weight: 500; gap: 4px; }
+.subscription-identity .settings-drawer-note, .subscription-choices { overflow-wrap: anywhere; }
+.subscription-choices { display: grid; gap: 8px; }
+.subscription-choices summary { padding: 7px 10px; cursor: pointer; }
+.subscription-choices details button { padding-left: 24px; color: var(--settings-muted); font-size: 12px; }
+.subscription-choices button {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%;
+  border: 0; padding: 9px 10px; background: transparent; border-radius: 8px;
+  text-align: left; color: var(--settings-ink); cursor: pointer; font-size: 13px;
+}
+.subscription-choices button:hover, .subscription-choices button[aria-pressed="true"] { background: var(--settings-hover); }
+.subscription-loading { display: flex; align-items: center; min-height: 38px; font-size: 13px; color: var(--settings-muted); }

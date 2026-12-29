@@ -15,6 +15,7 @@ import {projectRoot,projectSource} from './terminal/project.ts'
 import {terminalTask} from './terminal/tasks.ts'
 import {CapabilityLibrary} from './capability-library.ts'
 import {ModelCapabilityCatalog} from './model-capabilities.ts'
+import {subscriptionModelOptions} from './backends/model-catalog.ts'
 import {workerProfiles} from './worker-pool.ts'
 import {cliMcpPreview} from './cli-mcp-profile.ts'
 import {homedir} from 'node:os'
@@ -1460,16 +1461,16 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
       const input=await operatorBody(req,0.025)
       send(res,200,await network.save(input,()=>requireCurrentOperator(req)));return
     }
-    if(req.method==='POST'&&path==='/network/check'){
-      z.object({}).strict().parse(await operatorBody(req))
-      const result=await network.check()
-      requireCurrentOperator(req);send(res,200,result);return
-    }
-    if(req.method==='GET'&&path==='/subscription/accounts'){send(res,200,runtime.subscriptions.list());return}
+    if(req.method==='GET'&&path==='/subscription/accounts'){send(res,200,runtime.subscriptions.list({withActivity:true}));return}
     if(req.method==='POST'&&path==='/subscription/login'){const input=z.object({account:z.string().optional()}).strict().parse(await body(req)),id=input.account??'account-'+randomUUID();send(res,200,{...await runtime.subscriptions.begin(id),account:id});return}
     if(req.method==='POST'&&path==='/subscription/status'){const input=z.object({attempt:z.string()}).strict().parse(await body(req));send(res,200,runtime.subscriptions.status(input.attempt));return}
+    if(req.method==='POST'&&path==='/subscription/cancel'){const input=z.object({attempt:z.string()}).strict().parse(await body(req));send(res,200,runtime.subscriptions.cancel(input.attempt));return}
     if(req.method==='POST'&&path==='/subscription/logout'){const input=z.object({account:z.string()}).strict().parse(await body(req));send(res,200,await runtime.subscriptions.logout(input.account));return}
-    if(req.method==='POST'&&path==='/subscription/models'){const input=z.object({account:z.string()}).strict().parse(await body(req));send(res,200,await runtime.subscriptions.models(input.account));return}
+    if(req.method==='POST'&&path==='/subscription/models'){
+      const input=z.object({account:z.string(),view:z.literal('picker').optional()}).strict().parse(await body(req))
+      const catalog=await runtime.subscriptions.models(input.account)
+      send(res,200,input.view==='picker'?{models:subscriptionModelOptions(catalog)}:catalog);return
+    }
     if(req.method==='POST'&&path==='/operator-link'){send(res,200,{url:sessions.link(runtime.config.http?.publicOrigin??endpoint),expiresIn:600});return}
 
     if(req.method==='GET'&&path==='/entry-setup'){send(res,200,await entries.info());return}

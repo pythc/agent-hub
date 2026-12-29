@@ -1,8 +1,19 @@
 import {afterEach, expect, it, vi} from 'vitest'
-import {apiModelCatalog,catalogModelImages,catalogModelWindow, selectableModelIds, subscriptionModelMetadata} from '../src/backends/model-catalog.ts'
+import {apiModelCatalog,catalogModelImages,catalogModelWindow, selectableModelIds, subscriptionModelMetadata, subscriptionModelOptions} from '../src/backends/model-catalog.ts'
 import {catalogReasoning} from '../src/model-capabilities.ts'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('lists only visible subscription models once in provider order and strips unrelated metadata',()=>{
+ const rows=[null,' ',{id:'internal',visibility:'hide'},{id:'retired',lifecycle:'retired'},
+  {slug:' first ',id:'ignored',visibility:'list',display_name:'First model',base_instructions:'private'},
+  {id:'first'},{slug:'disabled',active:false},{hidden:true,id:'test'},'second',{id:'third',display_name:'  '}]
+ const expected=[{value:'first',label:'First model'},{value:'second',label:'second'},{value:'third',label:'third'}]
+ for(const catalog of [rows,{models:rows},{data:rows},{data:{models:rows}}]){
+  expect(subscriptionModelOptions(catalog)).toEqual(expected)
+ }
+ expect(subscriptionModelOptions({models:'malformed'})).toEqual([])
+})
 
 it('enables compaction only for the selected model with valid token limits',()=>{
  const rows=[{id:'router',context_length:8192,top_provider:{max_completion_tokens:1024}},{id:'worker',limit:{context:32768,output:4096}},

@@ -118,6 +118,19 @@ it('restores the original API credential and selections if replacement cannot re
  expect(process.env[key]).toBe('original-key');expect(existsSync(managedFiles(f.config.stateDir).secrets)).toBe(false)
  const current=await f.get('/configuration');expect(current.body.current.revision).toBe(1);expect(current.body.connectionChecks.library).toBeUndefined()
 })
+it('keeps subscription picker requests separate from model tests and preserves the full catalog API',async()=>{
+ const f=await fixture()
+ const catalog={models:[{slug:'chosen',display_name:'Chosen',model_messages:{instructions:'ignored'}},{slug:'private',visibility:'hide'}]}
+ f.runtime.subscriptions.models=async id=>{expect(id).toBe('selected');return catalog}
+ expect((await f.post('/subscription/models',{account:'selected',view:'picker'})).body).toEqual({models:[{value:'chosen',label:'Chosen'}]})
+ expect((await f.post('/subscription/models',{account:'selected'})).body).toEqual(catalog)
+ const login=await f.post('/subscription/login',{})
+ const attempt=login.body.attempt
+ expect((await f.post('/subscription/status',{attempt})).body.status).toBe('pending')
+ expect((await f.post('/subscription/cancel',{attempt})).body.cancelled).toBe(true)
+ expect((await f.post('/subscription/status',{attempt})).body.status).toBe('failed')
+ expect((await f.get('/configuration')).body.current.revision).toBe(0)
+})
 it('automatically binds only an unambiguous local subscription identity and still requires consent',async()=>{
  const f=await fixture();f.runtime.subscriptions.list=()=>[{id:'signed-in',signedIn:true,subject:'fixture',email:'fixture@example.test',usage:'unknown',expiresAt:undefined}]
  expect((await f.get('/configuration')).body.subscriptionOwners.defaultOwner).toEqual({source:'local',actor:'operator'})

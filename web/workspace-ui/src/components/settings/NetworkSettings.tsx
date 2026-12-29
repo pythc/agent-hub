@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {ArrowUpRight, Globe, ShieldCheck} from 'lucide-react';
+import {Globe} from 'lucide-react';
 import {command, request} from '../../live/api';
 import {useInterfacePreferences} from '../../live/interfacePreferences';
 import {SettingsButton, SettingsField, SettingsInput, SettingsNotice, SettingsRow, SettingsSection, SettingsSegments} from './SettingsControls';
@@ -18,8 +18,6 @@ interface NetworkView {
   http?: string;
   https?: string;
 }
-interface Probe { status?: number; error?: string }
-interface Checks { network: NetworkView; viaProxy: boolean; metadata: Probe; keys?: Probe }
 
 export function NetworkSettings() {
   const data = useSettingsResource<NetworkView>('/network');
@@ -37,14 +35,12 @@ function NetworkEditor({initial, reload}: {initial: NetworkView; reload: () => v
   const [username, setUsername] = useState(initial.username ?? '');
   const [password, setPassword] = useState('');
   const [bypass, setBypass] = useState(initial.bypass ?? '');
-  const [checks, setChecks] = useState<Checks>();
-  const [checking, setChecking] = useState(false);
   const manual = mode === 'manual';
   const changed = mode !== saved.mode || (manual && (endpoint !== saved.endpoint ||
     username !== saved.username || Boolean(password) || bypass !== saved.bypass));
   const keepPassword = !!saved.hasPassword && endpoint === saved.endpoint && username === saved.username && !password;
   const source = {
-    environment: L('部署环境变量', 'Environment variables'), system: L('macOS 系统设置', 'macOS settings'),
+    environment: L('部署环境变量', 'Environment variables'), system: L('系统代理', 'System proxy'),
     manual: L('手动配置', 'Manual'), direct: L('已关闭代理', 'Proxy disabled'), none: L('未配置代理', 'No proxy configured'),
   }[saved.source];
   const direct = L('直连', 'Direct');
@@ -63,8 +59,8 @@ function NetworkEditor({initial, reload}: {initial: NetworkView; reload: () => v
         const view = await request<NetworkView>('/network', {signal: controller.signal, cache: 'no-store'});
         if (controller.signal.aborted) return;
         if (view.revision !== saved.revision) {reload(); return;}
-        if (JSON.stringify(view) !== JSON.stringify(saved)) {setSaved(view); setChecks(undefined);}
-      } catch { /* The manual check reports connectivity failures. */ }
+        if (JSON.stringify(view) !== JSON.stringify(saved)) setSaved(view);
+      } catch { /* Retry on the next visible interval. */ }
     }, 5000);
     return () => {controller.abort(); window.clearInterval(timer);};
   }, [saved, action.busy, changed, reload]);
@@ -75,34 +71,13 @@ function NetworkEditor({initial, reload}: {initial: NetworkView; reload: () => v
         revision: saved.revision, settings: manual ? {mode, endpoint, username, password, bypass} : {mode},
         keepPassword: manual && keepPassword,
       });
-      setSaved(next); setPassword(''); setChecks(undefined);
+      setSaved(next); setPassword('');
       setEndpoint(next.endpoint ?? ''); setUsername(next.username ?? ''); setBypass(next.bypass ?? '');
     });
   }
-  function check() {
-    void action.run(async () => {
-      setChecking(true); setChecks(undefined);
-      try {
-        const result = await command<Checks>('/network/check', {});
-        if (result.network.revision !== saved.revision) {reload(); return;}
-        setSaved(result.network); setChecks(result);
-      } finally { setChecking(false); }
-    });
-  }
-  function status(row?: Probe) {
-    if (!row) return checks ? L('未执行', 'Skipped') : checking ? L('检测中…', 'Checking…') : L('未检测', 'Not checked');
-    if (!row.error) return L('可用', 'Available') + ' · HTTP ' + row.status;
-    if (row.error === 'http') return 'HTTP ' + row.status;
-    if (row.error === 'invalid') return L('响应无效', 'Invalid response');
-    return row.error === 'timeout' ? L('连接超时', 'Timed out') : L('连接失败', 'Connection failed');
-  }
-  const modeHint = mode === 'auto'
-    ? L('优先使用部署环境变量，其次跟随 macOS 系统代理。', 'Uses environment variables first, then macOS proxy settings.')
-    : manual ? L('HTTP 和 HTTPS 请求使用同一代理。', 'Use one proxy for HTTP and HTTPS.')
-    : L('忽略系统代理和部署环境变量。', 'Ignore system and environment proxies.');
   return <>
     <SettingsSection title={L('代理设置', 'Proxy settings')}>
-      <SettingsRow title={L('连接方式', 'Connection mode')} description={modeHint}>
+      <SettingsRow title={L('连接方式', 'Connection mode')}>
         <SettingsSegments<Mode> label={L('代理模式', 'Proxy mode')} disabled={action.busy} value={mode}
           choices={[['auto', L('自动', 'Auto')], ['manual', L('手动', 'Manual')], ['direct', direct]]}
           onChange={next => {setMode(next); action.clearError();}}/>
@@ -137,16 +112,5 @@ function NetworkEditor({initial, reload}: {initial: NetworkView; reload: () => v
         (saved.http === saved.https ? saved.https ?? direct : 'HTTP · ' + (saved.http ?? direct) + '\nHTTPS · ' + (saved.https ?? direct))}/>
       <SettingsRow title={L('始终直连', 'Always direct')} description="localhost · 127.0.0.1 · ::1"/>
     </SettingsSection>
-    <SettingsSection title={L('ChatGPT 登录检测', 'ChatGPT sign-in diagnostics')} actions={
-      <SettingsButton disabled={action.busy || changed} onClick={check}>{checks ? L('重新检测', 'Check again') : L('检测连接', 'Check connection')}</SettingsButton>}>
-      <SettingsRow icon={<ArrowUpRight size={16}/>} title={L('身份认证服务', 'Identity service')} description="auth.openai.com">
-        <span className="settings-value" role="status">{status(checks?.metadata)}</span>
-      </SettingsRow>
-      <SettingsRow icon={<ShieldCheck size={16}/>} title={L('身份验证公钥', 'Signing keys')}>
-        <span className="settings-value" role="status">{status(checks?.keys)}</span>
-      </SettingsRow>
-    </SettingsSection>
-    <span className="settings-value">{checks && !issue && (checks.viaProxy ? L('本次通过代理检测。', 'Checked via proxy. ') : L('本次通过直连检测。', 'Checked directly. '))}
-      {L('仅检查公开端点，不登录账号，也不调用模型。', 'Tests public endpoints only. No sign-in or model call.')}</span>
   </>;
 }

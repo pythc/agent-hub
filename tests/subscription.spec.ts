@@ -48,11 +48,32 @@ function fixture(){
   return {attempt,url,callback}
  }}
 }
+it('isolates distinct login records even for the same email and cancels only a pending attempt',async()=>{
+ const f=fixture()
+ const previous=await f.login('previous')
+ expect((await fetch(previous.callback)).status).toBe(200)
+ const current=await f.login('current')
+ expect((await fetch(current.callback)).status).toBe(200)
+ const cancelled=await f.login('next')
+ expect(f.a.cancel(cancelled.attempt.attempt)).toEqual({cancelled:true})
+ expect(f.a.status(cancelled.attempt.attempt)).toMatchObject({status:'failed',account:'next'})
+ const choices=f.a.list({withActivity:true})
+ expect(choices.map(c=>c.id).sort()).toEqual(['current','previous'])
+ expect(choices.every(c=>c.email==='test@example.invalid'&&c.signedIn&&!!c.updatedAt)).toBe(true)
+ expect(f.a.list()[0]).not.toHaveProperty('updatedAt')
+})
 it('uses PKCE, validates identity, keeps credentials separate, serializes refresh and revokes sign-out',async()=>{
  const f=fixture(),{url,callback,attempt}=await f.login()
  expect(url.searchParams.get('client_id')).toBe('dynamic_agent_client')
  const wrong=new URL(callback);wrong.searchParams.set('state','wrong');expect((await fetch(wrong)).status).toBe(400)
- expect((await fetch(callback)).status).toBe(200);expect(f.a.status(attempt.attempt).status).toBe('completed')
+ const result=await fetch(callback)
+ expect(result.status).toBe(200);expect(f.a.status(attempt.attempt).status).toBe('completed')
+ expect(result.headers.get('cache-control')).toBe('no-store')
+ const html=await result.text()
+ expect(html).toContain('window.close()')
+ expect(html).not.toMatch(/synthetic|test@example/)
+ expect(html).not.toContain(attempt.attempt)
+ expect(f.a.cancel(attempt.attempt)).toEqual({cancelled:false})
  const exchange=f.requests.find(r=>r.body.get('grant_type')==='authorization_code')!
  expect(exchange.body.get('client_id')).toBe('oaiapp_test');expect(exchange.body.get('redirect_uri')).toBe(url.searchParams.get('redirect_uri'))
  expect(createHash('sha256').update(exchange.body.get('code_verifier')!).digest('base64url')).toBe(url.searchParams.get('code_challenge'))

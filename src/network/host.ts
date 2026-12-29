@@ -136,38 +136,4 @@ export class HostNetwork {
   child(){return childProxy(this.routes)}
   run<T>(action:()=>T){return networkScope.run(this,action)}
   close(){this.closed=true;clearInterval(this.timer);this.drain()}
-
-  /** Fixed public endpoints only. No OAuth tokens, cookies, upstream text or user-supplied URLs. */
-  async check(){
-    await this.refresh()
-    const r=this.routes
-    const probe=async(url:string)=>{
-      const signal=AbortSignal.timeout(10000)
-      try{
-        const response=await this.fetch(url,{redirect:'error',signal})
-        if(!response.ok){
-          void response.body?.cancel().catch(()=>{})
-          return {status:response.status,error:'http'}
-        }
-        const data=await response.json() as {issuer?:string;jwks_uri?:string;keys?:unknown[]}
-        return {status:response.status,data}
-      }catch{return {error:signal.aborted?'timeout':'network'}}
-    }
-    const issuer='https://auth.openai.com'
-    const meta=await probe(issuer+'/.well-known/openid-configuration')
-    let keys
-    if(meta.data?.issuer===issuer&&typeof meta.data.jwks_uri==='string'){
-      try{
-        const url=new URL(meta.data.jwks_uri)
-        if(url.origin===issuer&&!url.username&&!url.password)keys=await probe(url.href)
-      }catch{/* Malformed metadata is reported without echoing it. */}
-    }
-    if(r!==this.routes)throw Error('Network changed during check. Please retry.')
-    return {
-      network:this.view(),
-      viaProxy:!r.issue&&!!this.route(new URL(issuer)),
-      metadata:{status:meta.status,error:meta.error??(!keys?'invalid':undefined)},
-      keys:keys&&{status:keys.status,error:keys.error??(!Array.isArray(keys.data?.keys)||!keys.data.keys.length?'invalid':undefined)},
-    }
-  }
 }

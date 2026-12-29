@@ -4,9 +4,10 @@ import { ROPPO_SPRING_SNAPPY, RoppoButton, RoppoInput, RoppoSegmented, RoppoSele
 import { type BrandKey, BrandMark } from './BrandMark';
 import { command } from '../../live/api';
 import { SettingsNotice, SettingsSelect } from './SettingsControls';
+import { SubscriptionConnection } from './SubscriptionConnection';
 import { OpenRouterLogin } from './OpenRouterLogin';
 import { type ModelConnectionCheck, type ConfigurationView, useSettingsAction } from './settings-data';
-import { applyCheckedPlan, applyModelConnection, CliConnection, SubscriptionConnection, type ModelDefinition, type ApiProtocol } from './ModelConnectionEditor';
+import { applyCheckedPlan, applyModelConnection, CliConnection, type ModelDefinition, type ApiProtocol } from './ModelConnectionEditor';
 
 type ModelConnectionKind = 'api' | 'cli' | 'subscription';
 interface ApiPreset {

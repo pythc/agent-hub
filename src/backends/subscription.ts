@@ -1,7 +1,7 @@
 import {hostFetch as fetch} from '../network/context.ts'
 import {randomBytes,randomUUID,createHash,createPublicKey,verify} from 'node:crypto'
-import {createServer,type Server} from 'node:http'
-import {existsSync,mkdirSync,readFileSync,readdirSync} from 'node:fs'
+import {createServer,type Server,type ServerResponse} from 'node:http'
+import {existsSync,mkdirSync,readFileSync,readdirSync,statSync} from 'node:fs'
 import {join} from 'node:path'
 import {atomicPrivateFile} from '../managed-config.ts'
 import {ApiNetworkFailure} from './api-failure.ts'
@@ -15,6 +15,20 @@ class AuthorizationHttpError extends Error {
  constructor(readonly status:number){super('Subscription authorization HTTP '+status)}
 }
 interface Attempt {stage:Stage;httpStatus?:number;account:string;state:string;nonce:string;verifier:string;redirect:string;client:string;server:Server;timer:ReturnType<typeof setTimeout>;status:'pending'|'exchanging'|'completed'|'failed';error?:string}
+
+// The opener is deliberately detached. Only the local status endpoint confirms a login.
+function loginResult(res:ServerResponse,ok:boolean){
+ const nonce=randomBytes(16).toString('base64')
+ const title=ok?'ChatGPT 登录成功':'ChatGPT 登录未完成'
+ res.writeHead(ok?200:400,{
+  'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
+  'Content-Security-Policy':`default-src 'none'; frame-ancestors 'none'; base-uri 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'`,
+ })
+ res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>${title} · Roppo</title><style nonce="${nonce}">body{font:16px system-ui;text-align:center;margin:25vh 1rem;color-scheme:light dark}h1{font-size:22px}</style>
+ <h1>${title}</h1><p>${ok?'可以关闭此页，返回 Roppo 选择模型。':'请返回 Roppo 查看原因并重试。'}</p>
+ ${ok?`<script nonce="${nonce}">window.close()</script>`:''}</html>`)
+}
 /** Official public-client OAuth. Credentials never enter revisioned settings or status. */
 export class SubscriptionAccounts {
  private directory:string
@@ -24,7 +38,15 @@ export class SubscriptionAccounts {
  private read(account:string):Account|undefined{const path=this.file(account);return existsSync(path)?JSON.parse(readFileSync(path,'utf8')):undefined}
  private write(account:string,value:Account){mkdirSync(this.directory,{recursive:true,mode:0o700});atomicPrivateFile(this.file(account),JSON.stringify(value)+'\n')}
  signedInSubject(account:string){const a=this.read(account);return a?.access_token?a.subject:undefined}
- list(){return existsSync(this.directory)?readdirSync(this.directory).filter(f=>f.endsWith('.json')).map(f=>{const id=f.slice(0,-5),a=this.read(id)!;return {id,email:a.email,subject:a.subject,signedIn:!!a.access_token,expiresAt:a.expires_at,usage:'unknown'}}):[]}
+ list(options?:{withActivity?:boolean}){
+  if(!existsSync(this.directory))return []
+  return readdirSync(this.directory).filter(f=>f.endsWith('.json')).map(f=>{
+   const id=f.slice(0,-5),a=this.read(id)!
+   // The picker can distinguish old grants without adding timestamps to connection fingerprints.
+   return {id,email:a.email,subject:a.subject,signedIn:!!a.access_token,expiresAt:a.expires_at,usage:'unknown',
+    ...(options?.withActivity?{updatedAt:statSync(this.file(id)).mtimeMs}:{})}
+  })
+ }
  private async json(url:string,init:RequestInit={}){
   const signal=AbortSignal.timeout(20000)
   try{
@@ -65,7 +87,7 @@ export class SubscriptionAccounts {
     if((epochs.get(accountPath)??0)!==epoch||attempt.status!=='exchanging')throw Error('Sign-in was cancelled')
     attempt.stage='save'
     this.write(account,this.record(tokens,{client_id:client,subject:claims.sub,email:claims.email,scopes:[]}))
-    attempt.status='completed';res.end('Signed in. You can close this window and return to Roppo.')
+    attempt.status='completed';loginResult(res,true)
    }catch(error){
     // Never report an upstream body, callback URL, token, or low-level proxy error.
     attempt.status='failed'
@@ -74,17 +96,26 @@ export class SubscriptionAccounts {
     else if(url.searchParams.has('error'))attempt.error='authorization_declined'
     else if(error instanceof Error && error.message==='ChatGPT plan inference permission was not granted')attempt.error='scope_missing'
     else attempt.error??='authorization_failed'
-    res.writeHead(400);res.end('Sign-in failed. Return to Roppo to inspect the status.')}
+    loginResult(res,false)}
    finally{clearTimeout(attempt.timer);server.close()}
   })().catch(()=>{res.writeHead(500);res.end();server.close()})})
   await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
   const redirect='http://127.0.0.1:'+(server.address() as any).port+'/auth/callback'
   const attempt:Attempt={stage:'callback',account,state,nonce,verifier,redirect,client:saved?.client_id??'dynamic_agent_client',server,status:'pending',timer:setTimeout(()=>{attempt.status='failed';attempt.error='Sign-in expired';server.close()},600000)}
   attempt.timer.unref();this.attempts.set(state,attempt)
+  // Keep terminal status long enough for a suspended settings tab to return.
+  setTimeout(()=>this.attempts.delete(state),12*60_000).unref()
   const query=new URLSearchParams({client_id:attempt.client,ext_agent_host_id:readFileSync(hostFile,'utf8'),response_type:'code',redirect_uri:redirect,scope:scopes,resource,state,nonce,code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url'),...(!saved?{agent_name_hint:'Roppo'}:{})})
   return {attempt:state,url:issuer+'/api/accounts/authorize?'+query,expiresIn:600}
  }
  status(id:string){const a=this.attempts.get(id);if(!a)throw Error('Unknown sign-in attempt');return {account:a.account,status:a.status,stage:a.stage,error:a.error,httpStatus:a.httpStatus}}
+ cancel(id:string){
+  const a=this.attempts.get(id)
+  if(!a||a.status==='completed'||a.status==='failed')return {cancelled:false}
+  a.status='failed';a.error='Sign-in cancelled'
+  clearTimeout(a.timer);a.server.close()
+  return {cancelled:true}
+ }
  private token(values:Record<string,string>){return this.json(issuer+'/api/accounts/oauth/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(values)})}
  private async identity(token:string,client:string,nonce?:string,stage?:(value:Stage)=>void){
   if(typeof token!=='string')throw Error('Missing identity token')

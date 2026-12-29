@@ -131,12 +131,11 @@ export function ModelSettings() {
         <div className="settings-section-head"><h3>模型服务商连接</h3>
           <SettingsButton variant="secondary" icon={adding ? <X size={12}/> : <Plus size={12}/>}
             disabled={!current} aria-expanded={adding} onClick={()=>setAdding(!adding)}>{adding?'收起':'添加连接'}</SettingsButton></div>
-        <AnimatePresence initial={false}>
-          {adding && config.value && <motion.div initial={{ opacity:0,height:0 }} animate={{ opacity:1,height:'auto' }}
-            exit={{ opacity:0,height:0 }} style={{overflow:'hidden',marginBottom:12}}>
-            <ModelConnectionCreator config={config.value} onCancel={()=>setAdding(false)} applied={refresh} conflict={config.reload} />
-          </motion.div>}
-        </AnimatePresence>
+        {/* Unmount on close so nested menus and pending sign-in effects cannot hold a hidden form open. */}
+        {adding && config.value && <motion.div initial={{ opacity:0,height:0 }} animate={{ opacity:1,height:'auto' }}
+          style={{overflow:'hidden',marginBottom:12}}>
+          <ModelConnectionCreator config={config.value} onCancel={()=>setAdding(false)} applied={refresh} conflict={config.reload} />
+        </motion.div>}
         <div className="settings-card">
         {config.value && current && <>
           {config.value.backendCatalog.map(item => {
