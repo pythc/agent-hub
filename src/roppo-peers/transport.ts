@@ -15,6 +15,9 @@ class SinglePipe extends Agent {
   private used = false
   constructor(private readonly pipe: Duplex) {
     super({ keepAlive: true, maxSockets: 1, maxFreeSockets: 1, timeout: 0 })
+    // Agent.reuseSocket must run: Node removes its idle listeners before the
+    // second response. SSH stdio stays referenced by the child and lacks ref().
+    if (!('ref' in pipe)) Object.assign(pipe, { ref: () => pipe })
   }
   override createConnection(_options: ClientRequestArgs, callback?: (error: Error | null, stream: Duplex) => void) {
     if (this.used || this.pipe.destroyed) {
@@ -25,7 +28,6 @@ class SinglePipe extends Agent {
     return this.pipe
   }
   override keepSocketAlive() { return !this.pipe.destroyed }
-  override reuseSocket() { /* Also supports OpenSSH stdio, which lacks ref/unref. */ }
 }
 
 function post(agent: Agent, target: PeerTarget, body: Packet, signal: AbortSignal) {

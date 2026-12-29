@@ -85,14 +85,14 @@ it('binds each mutually signed request and reply to one handshake and one stream
   }
 })
 
-it('runs both HTTP frames through one simulated SSH process and refuses changed or check-only devices', async () => {
+it.each(['loopback', 'ssh'])('uses a single %s connection for the handshake and command, without a retry', async routeKind => {
   const dir = mkdtempSync(join(tmpdir(), 'roppo-peer-ssh-'))
   const wire = new PeerProtocol(), a = peerIdentity(join(dir, 'a'), true), b = peerIdentity(join(dir, 'b'), true)
-  const received = new Set<object>()
+  const received: object[] = []
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk)
-    received.add(req.socket)
+    received.push(req.socket)
     const result = await wire.receive(req.socket, b, JSON.parse(Buffer.concat(chunks).toString()), async () => true)
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify(result))
@@ -110,7 +110,8 @@ it('runs both HTTP frames through one simulated SSH process and refuses changed 
       socket.once('close', () => child.emit('close'))
       return child
     })
-    const owner = 'fixture', route = { deviceId: 'lab' }
+    const owner = 'fixture'
+    const route = routeKind === 'loopback' ? { localPort: port } : { deviceId: 'lab' }
     const target: PeerTarget = {
       target: publicIdentity(b), ipv6: false, offer: {
         id: randomUUID(), name: 'Target', count: 1, fingerprint: fingerprint(publicIdentity(b)), port,
@@ -119,7 +120,7 @@ it('runs both HTTP frames through one simulated SSH process and refuses changed 
     }
     const { signal } = new AbortController()
     const device = {
-      id: route.deviceId, owner, managed: true, hostAlias: 'test-fixture', directory: '/test', label: 'SSH',
+      id: 'lab', owner, managed: true, hostAlias: 'test-fixture', directory: '/test', label: 'SSH',
       generation: randomUUID(), checkOnly: false, enabled: true, tags: [], purpose: '', auth: 'key' as const,
     }
     const host = {
@@ -133,7 +134,12 @@ it('runs both HTTP frames through one simulated SSH process and refuses changed 
     }, signal, current)
     expect((await send()).data).toBe(true)
     expect(current).toHaveBeenCalledTimes(1)
-    expect(received.size).toBe(1)
+    expect(received).toHaveLength(2)
+    expect(received[1]).toBe(received[0])
+    if (routeKind === 'loopback') {
+      expect(launch).not.toHaveBeenCalled()
+      return
+    }
     device.generation = randomUUID()
     await expect(send()).rejects.toMatchObject({ code: 'peer_route_changed' })
     device.checkOnly = true
