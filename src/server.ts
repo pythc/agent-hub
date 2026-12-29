@@ -92,7 +92,8 @@ import {isOpenRouter} from './agent-options.ts'
 import {ChatError} from './chat.ts'
 import {goalControl,observationControl} from './roppo-goals.ts'
 import {roppoAssistantCreate,roppoRoomRename,roppoUserPost,roppoCreate,roppoMembers} from './chat-roppos.ts'
-import {listWorkbenchFiles,readWorkbenchFile} from './chat-workbench-files.ts'
+import {listWorkbenchFiles,readWorkbenchFile,unavailableFile} from './chat-workbench-files.ts'
+import {changeExplorer,explorerDirectory,explorerDownload,explorerFile,explorerSearch} from './chat-explorer.ts'
 import {chatTerminalRequest,terminalPath} from './chat-terminal-http.ts'
 import {openWorkerPatch,sendWorkerPatch,revealLocalFile,revealRetainedDelivery,sendRetainedDelivery} from './chat-file-http.ts'
 import {heartbeatChange} from './heartbeat.ts'
@@ -1110,10 +1111,51 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
         res.end(value.bytes);return
       }
       const terminal=path.match(terminalPath)
+      const explorer=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/workbench\/explorer$/)
+      const localWorkbench=local&&!options.configurationPreview&&!req.headers.forwarded&&!req.headers['x-forwarded-for']&&!req.headers['x-real-ip']&&
+        (req.method==='GET'||req.headers.origin===requestOrigin)
+      if(explorer){
+        requireCurrentOperator(req)
+        if(req.method==='POST'&&!localWorkbench)throw new ChatError('workspace_read_only','Local workspace required.',403)
+        const id=explorer[1]!
+        const root=await runtime.chat.prepareWorkbench(id,owner)
+        const check=()=>{
+          requireCurrentOperator(req)
+          if(runtime.chat.workbenchRoot(id,owner)!==root)throw unavailableFile()
+        }
+        const writable=()=>{
+          if(!localWorkbench)return false
+          try{return runtime.chat.terminalScope(id,owner).sandbox==='workspace-write'}catch{return false}
+        }
+        if(req.method==='POST'){
+          const authorize=()=>{
+            check()
+            if(!writable())throw new ChatError('workspace_read_only','This workspace is read-only.',403)
+            if(runtime.direct.workspaceFenced(id))throw new ChatError('workspace_busy','Workspace integration is in progress.',409)
+          }
+          authorize()
+          const input=await operatorBody(req,22)
+          authorize()
+          send(res,200,await changeExplorer(root,input,authorize))
+          return
+        }
+        if(req.method!=='GET'){send(res,405,{code:'method_not_allowed'});return}
+        const file=query.get('path')??''
+        const view=query.get('view')
+        if(view==='raw'||view==='download'){
+          const {bytes,headers}=await explorerDownload(root,file,view==='raw')
+          check()
+          res.writeHead(200,headers);res.end(bytes);return
+        }
+        const value=view==='search'?await explorerSearch(root,query.get('q')??'',()=>res.destroyed):
+          view==='file'?await explorerFile(root,file,query.get('revision')??undefined):
+          {entries:await explorerDirectory(root,file)}
+        check()
+        if(!res.destroyed)send(res,200,{...value,writable:writable(),reveal:localWorkbench&&process.platform==='darwin'})
+        return
+      }
       if(terminal){
-        const localTerminal=local&&!options.configurationPreview&&!req.headers.forwarded&&!req.headers['x-forwarded-for']&&!req.headers['x-real-ip']&&
-          (req.method==='GET'||req.headers.origin===requestOrigin)
-        const result=await chatTerminalRequest(runtime,req,res,terminal,owner,localTerminal,query,()=>operatorBody(req),()=>requireCurrentOperator(req))
+        const result=await chatTerminalRequest(runtime,req,res,terminal,owner,localWorkbench,query,()=>operatorBody(req),()=>requireCurrentOperator(req))
         if(!res.destroyed)send(res,200,result)
         return
       }

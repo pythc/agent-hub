@@ -66,7 +66,7 @@ interface ConversationStageProps {
     fileConversationId?: string;
     autoExpandDiff: boolean;
     onQuote: (ref: QuotedMessageRef) => void;
-    onOpenInspectorTab: (tab: InspectorTabId) => void;
+    onOpenInspectorTab: (tab: InspectorTabId, file?: WorkspaceReference) => void;
     onOpenWorkflow: (id: string) => void;
     onSelectChoiceOption: (cardId: string, option: ChoiceOption) => void;
     onResetChoiceOption: (cardId: string) => void;
@@ -99,6 +99,10 @@ export function ConversationStage({
   const [hoveredMsgId, setHoveredMsgId] = useState<string | null>(null);
   const [previewRef, setPreviewRef] = useState<WorkspaceReference | null>(null);
   const [imagePreview, setImagePreview] = useState<ChatMessageAttachment>();
+  const openReference = (file: WorkspaceReference) => {
+    if (actions?.fileConversationId && !file.path.startsWith('/')) actions.onOpenInspectorTab('files', file);
+    else setPreviewRef(file);
+  };
   const livePreview = useWorkspaceFile(actions?.fileConversationId, previewRef?.path);
   const isEmpty = messages.length === 0 && !isTyping && !history?.canLoad;
   const loadEarlier = () => {
@@ -248,7 +252,7 @@ export function ConversationStage({
                           entries={msg.processActivity.entries}
                           running={msg.processActivity.running}
                           elapsedSeconds={msg.processActivity.elapsedSeconds}
-                          openReference={actions ? setPreviewRef : undefined}
+                          openReference={actions ? openReference : undefined}
                           openImage={setImagePreview}
                         />
                       </div>
@@ -288,7 +292,7 @@ export function ConversationStage({
                                 <MessageAttachments key={share.id} files={share.files} openImage={setImagePreview} />
                               ))}
                               {msg.methodReceipt && msg.methodReceipt.status !== 'saved' && <MethodSaveStatus receipt={msg.methodReceipt} />}
-                              {text && <ChatMarkdown text={text} files={msg.attachments} openReference={actions ? setPreviewRef : undefined} />}
+                              {text && <ChatMarkdown text={text} files={msg.attachments} openReference={actions ? openReference : undefined} />}
                               {msg.methodReceipt?.status === 'saved' && <MethodSaveStatus receipt={msg.methodReceipt} />}
                               {msg.workflowResults && <WorkflowRunResult results={msg.workflowResults} trial={!!msg.workflowPreviews?.length} />}
                               {actions && msg.workflowPreviews?.map(flow => (
@@ -371,7 +375,7 @@ export function ConversationStage({
                           </div>
                         )}
 
-                        <ChatMarkdown text={text} files={msg.attachments} openReference={actions ? setPreviewRef : undefined} />
+                        <ChatMarkdown text={text} files={msg.attachments} openReference={actions ? openReference : undefined} />
 
                         {/* Hover Micro-Toolbar: Copy + Quote */}
                         <AnimatePresence>

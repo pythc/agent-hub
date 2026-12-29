@@ -40,7 +40,16 @@ realPty('reconnects to a real PTY and scopes input, rendered output and process 
     expect(rendered).not.toContain('\x1b'); expect(readFileSync(join(cwd,'counted'),'utf8')).toBe('ok\n')
     host.write(scope,user.id,"printf '\\344\\270\\255\\346\\226\\207\\n' | less -FRX\r",randomUUID())
     await screen(user.id,'中文')
+    if(user.shell==='zsh'){
+      await expect.poll(()=>host.lastOutput(scope,user.id)?.text).toBe('中文')
+      host.write(scope,user.id,"printf 'CASE02 CASE02\\n'; false\r",randomUUID())
+      await expect.poll(()=>host.lastOutput(scope,user.id)).toEqual({text:'CASE02 CASE02',truncated:false,exitCode:1})
+      host.write(scope,user.id,"printf 'no newline 80%%'\r",randomUUID())
+      await expect.poll(()=>host.lastOutput(scope,user.id)?.text).toBe('no newline 80%')
+    }
     const replay = await host.output(scope,user.id,undefined,new AbortController().signal)
+    const resumed=await host.output(scope,user.id,replay.cursor,AbortSignal.timeout(1000),false)
+    expect(resumed.reset).toBe(false)
     expect(replay.reset).toBe(true); expect(replay.data).toContain('COUNT=84')
     await expect(host.agent({...scope,conversation:randomUUID()},{action:'read',sessionId:user.id})).rejects.toThrow('no longer available')
     await expect(host.agent(scope,{action:'run',sessionId:user.id,command:'false'})).rejects.toThrow('your own')

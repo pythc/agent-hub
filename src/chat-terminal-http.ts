@@ -4,7 +4,7 @@ import type { Runtime } from './runtime.ts'
 import { ChatError } from './chat-errors.ts'
 import { openTerminal, terminalChange } from './terminal-contract.ts'
 
-export const terminalPath = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/workbench\/terminals(?:\/([a-f0-9-]{36})(\/output)?)?$/
+export const terminalPath = /^\/api\/chat\/conversations\/([a-f0-9-]{36})\/workbench\/terminals(?:\/([a-f0-9-]{36})(\/output|\/last)?)?$/
 export async function chatTerminalRequest(runtime: Runtime, req: IncomingMessage, res: ServerResponse,
   match: RegExpMatchArray, owner: string, local: boolean, query: URLSearchParams,
   body: () => Promise<unknown>, authorize: () => void) {
@@ -27,13 +27,14 @@ export async function chatTerminalRequest(runtime: Runtime, req: IncomingMessage
     }
     return runtime.terminals.open(current, 'user', requestId)
   }
+  if (id && output === '/last' && req.method === 'GET') return { last: runtime.terminals.lastOutput(scope(), id) }
   if (id && output && req.method === 'GET') {
     const after = z.coerce.number().int().nonnegative().safe().optional().parse(query.get('after') ?? undefined)
     const controller = new AbortController()
     const abort = () => controller.abort()
     res.once('close', abort)
     try {
-      const result = await runtime.terminals.output(scope(), id, after, controller.signal)
+      const result = await runtime.terminals.output(scope(), id, after, controller.signal, query.get('resume') !== '1')
       authorize()
       return result
     } finally { res.off('close', abort) }
@@ -41,6 +42,9 @@ export async function chatTerminalRequest(runtime: Runtime, req: IncomingMessage
   if (id && !output && req.method === 'POST') {
     const change = terminalChange.parse(await body())
     const current = scope()
+    if ((change.action === 'input' || change.action === 'interrupt' || change.action === 'resize') &&
+        runtime.terminals.list(current).sessions.some(s => s.id === id && s.author === 'agent'))
+      throw new ChatError('terminal_read_only', 'Agent terminals are read-only.', 403)
     switch (change.action) {
       case 'select': runtime.terminals.select(current, id); break
       case 'resize': runtime.terminals.resize(current, id, change.cols, change.rows); break

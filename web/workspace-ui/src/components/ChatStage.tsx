@@ -1,3 +1,4 @@
+import type { WorkspaceReference } from './preserved/InlineLink';
 import { useUiText } from '../live/interfaceText';
 import { useInterfacePreferences } from '../live/interfacePreferences';
 import React, { useMemo } from 'react';
@@ -36,7 +37,7 @@ interface ChatStageProps {
   isTyping: boolean;
   requesting: boolean;
   onStopStreaming: () => void;
-  onOpenInspectorTab: (tab: InspectorTabId) => void;
+  onOpenInspectorTab: (tab: InspectorTabId, file?: WorkspaceReference) => void;
   onOpenWorkflow: (id: string) => void;
   companionOpen: boolean;
   onToggleCompanion: () => void;

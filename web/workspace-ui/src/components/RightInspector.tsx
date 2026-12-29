@@ -1,3 +1,4 @@
+import { FilePanel, TerminalPanel, type OpenFile } from './workbench/Panels';
 import { useUiText } from '../live/interfaceText';
 import { agentDisplayName } from '../data/bots';
 import { timelineAssistants, timelineCalls } from '../live/projection';
@@ -36,8 +37,6 @@ import {
   RoppoCommitTrailView,
   RoppoContextUsageView,
   RoppoFileDiffView,
-  RoppoFileManagerView,
-  RoppoTerminalView,
 } from './RightWorkbenchTools';
 import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
 import { RIGHT_PANEL_MIN_WIDTH as MIN_WIDTH } from '../workspace-layout';
@@ -69,7 +68,7 @@ interface RightInspectorProps {
   tabs: InspectorTabId[];
   activeTab: InspectorTabId;
   onSelectTab: (tab: InspectorTabId) => void;
-  onOpenTab: (tab: InspectorTabId) => void;
+  onOpenTab: (tab: InspectorTabId, file?: {path:string}) => void;
   onCloseTab: (tab: InspectorTabId) => void;
   onToggleOpen: () => void;
   usage: ContextUsageSnapshot;
@@ -78,6 +77,9 @@ interface RightInspectorProps {
   onForkFromCheckpoint: (cp: CheckpointRecord) => void;
   onSelectAssistant?: (id: string) => void;
   diffs?: FileDiffSummary[];
+  initialFile?: OpenFile;
+  quickOpen?: string;
+  onDockTerminal?: () => void;
   onInsertReference: (text: string) => void;
 }
 
@@ -131,6 +133,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onForkFromCheckpoint,
   onSelectAssistant,
   diffs: suppliedDiffs,
+  initialFile,
+  quickOpen,
+  onDockTerminal,
   onInsertReference,
 }) => {
   const t = useUiText();
@@ -142,7 +147,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const liveCalls = useMemo(() => timelineCalls(round?.calls), [round?.calls]);
   const leadWindow = live?.timeline?.windows.find(reading => reading.role === 'direct');
   const diffs = useMemo(() => suppliedDiffs ?? (live ? snapshotDiffs(live.current) : []), [suppliedDiffs, live?.current, !!live]);
-  const [initialFile, setInitialFile] = useState<string>();
   const index = useFileIndex(live?.selected, open && activeTab === 'home' && !!launcherQuery.trim());
   const files = index.files;
   const [resizing, setResizing] = useState(false);
@@ -215,7 +219,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     []
   );
 
-  const isWide = maximized || width >= 500;
+  const toolPanel = activeTab === 'files' || activeTab === 'terminal';
 
   return (
     <>
@@ -417,6 +421,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </motion.button>
               </div>
 
+              {(maximized || width >= 440) && (['files','terminal'] as const).map(id => {
+                if (tabs.includes(id)) return null;
+                const { label, Icon } = TAB_META[id];
+                return <button key={id} className="wb-launch" type="button" title={t(label)} aria-label={t(label)}
+                  onClick={() => onOpenTab(id)}><Icon size={15} strokeWidth={1.7} /></button>;
+              })}
               {onToggleMaximize && <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
                 <motion.button
                   type="button"
@@ -449,8 +459,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               className="clean-scroll"
               style={{
                 flex: 1,
-                overflowY: 'auto',
-                padding: activeTab === 'workflow' ? 0 : activeTab === 'home' ? '20px 18px 24px' : '14px 16px 24px',
+                minHeight: 0,
+                overflow: toolPanel ? 'hidden' : 'auto',
+                padding: toolPanel || activeTab === 'workflow' ? 0 : activeTab === 'home' ? '20px 18px 24px' : '14px 16px 24px',
               }}
             >
               {/* Initial Page: Branch Search + 8 Tool Cards + Recent Changes (Pure Roppo Style) */}
@@ -506,7 +517,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                           <button
                             key={f.path}
                             type="button"
-                            onClick={() => { setInitialFile(f.path); onOpenTab('files'); }}
+                            onClick={() => { onOpenTab('files',f); }}
                             style={{
                               padding: '9px 12px',
                               borderRadius: 13,
@@ -631,17 +642,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </div>
               )}
 
-              {activeTab === 'files' && (
-                <RoppoFileManagerView
-                  key={live?.selected}
-                  wide={isWide}
-                  initialFile={initialFile}
-                  onInsertReference={onInsertReference}
-                />
-              )}
-              {activeTab === 'terminal' && (
-                <RoppoTerminalView key={live?.selected} onInsertReference={onInsertReference} />
-              )}
+              {activeTab === 'files' && <FilePanel initial={initialFile} quick={quickOpen} insert={onInsertReference} />}
+              {activeTab === 'terminal' && <TerminalPanel onMove={onDockTerminal} insert={onInsertReference} />}
               {activeTab === 'diff' && (
                 <RoppoFileDiffView
                   diffs={diffs}

@@ -12,6 +12,7 @@ export function workspaceUiPage() {
 
 const mediaTypes: Record<string, string> = {
   js: 'text/javascript',
+  mjs: 'text/javascript',
   css: 'text/css',
   json: 'application/json',
   png: 'image/png',

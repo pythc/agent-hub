@@ -8,6 +8,8 @@ import { DEFAULT_SIDEBAR_WIDTH, LeftSidebar } from './components/LeftSidebar';
 import { RoppoRoomStage } from './components/RoppoRoomStage';
 import { RoppoPrivateChatPane } from './components/RoppoPrivateChat';
 import { NewAssistantModal } from './components/NewAssistantModal';
+import type { WorkspaceReference } from './components/preserved/InlineLink';
+import { BottomTerminal, type OpenFile } from './components/workbench/Panels';
 import { InspectorTabId, RightInspector } from './components/RightInspector';
 import { WorkspaceModals, type ConversationModalTarget, type SidebarModalKind } from './components/WorkspaceModals';
 import { agentDisplayName, type BotProfile, type ChoiceOption } from './data/bots';
@@ -228,12 +230,24 @@ export const App: React.FC = () => {
     sendShortcut={sendShortcut} onEarlier={rooms.loadEarlier} onSend={rooms.send}
     onRename={name => rooms.rename(rooms.roomId, name)} onError={report} />;
 
-  const openInspectorTab = useCallback((tab: InspectorTabId) => {
+  const [dockBottom, setDockBottom] = useState(() => preferences.read('terminal-dock', 'right' as string) === 'bottom');
+  const [bottomOpen, setBottomOpen] = useState(false);
+  const [initialFile, setInitialFile] = useState<OpenFile>();
+  const [quickOpen, setQuickOpen] = useState<{thread:string; token:string}>();
+  const showBottom = bottomOpen && !compact && !separateRoom && !chatHidden;
+  const showRightTab = useCallback((tab: InspectorTabId) => {
     if (compact) setDrawer('right');
     else setInspectorOpen(true);
     setInspectorTabs(prev => prev.includes(tab) ? prev : [...prev, tab]);
     setInspectorActiveTab(tab);
   }, [compact]);
+  const openInspectorTab = useCallback((tab: InspectorTabId, file?: WorkspaceReference) => {
+    if (tab === 'files' && selected && file) setInitialFile({ ...file, thread: selected, token: crypto.randomUUID() });
+    if (tab === 'terminal' && (dockBottom || bottomOpen) && !compact) {
+      setRightMaximized(false);
+      setBottomOpen(true);
+    } else showRightTab(tab);
+  }, [compact, dockBottom, bottomOpen, selected, showRightTab]);
   const closeInspectorTab = useCallback((tab: InspectorTabId) => {
     if (tab === 'workflow') setCanvas(undefined);
     const remaining = inspectorTabs.filter(item => item !== tab);
@@ -241,6 +255,54 @@ export const App: React.FC = () => {
     setInspectorTabs(next);
     setInspectorActiveTab(value => value === tab ? next[next.length - 1] : value);
   }, [inspectorTabs]);
+  const moveTerminal = (bottom: boolean) => {
+    preferences.write('terminal-dock', bottom ? 'bottom' : 'right');
+    setDockBottom(bottom);
+    setBottomOpen(bottom);
+    setRightMaximized(false);
+    if (bottom) closeInspectorTab('terminal');
+    else showRightTab('terminal');
+  };
+  useEffect(() => {
+    if ((dockBottom || bottomOpen) && !compact && inspectorTabs.includes('terminal')) {
+      if (inspectorActiveTab === 'terminal') setBottomOpen(true);
+      closeInspectorTab('terminal');
+    }
+  }, [compact, dockBottom, bottomOpen, inspectorTabs, inspectorActiveTab, closeInspectorTab]);
+  const insertReference = (text: string) => {
+    workspace.discardRetry();
+    setDraft(previous => previous ? previous + '\n' + text : text);
+    setRightMaximized(false);
+    setDrawer(null);
+    showToast('已插入引用到输入框');
+  };
+  useEffect(() => {
+    if (separateRoom) return;
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey ||
+          document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      const primary = event[sendModifier.eventKey];
+      const inShell = (event.target as Element)?.closest?.('.xterm') && !event.metaKey;
+      if (event.ctrlKey && event.code === 'Backquote' && !event.shiftKey) {
+        if (showBottom) setBottomOpen(false);
+        else if (inspectorOpen && inspectorActiveTab === 'terminal') closeInspectorTab('terminal');
+        else openInspectorTab('terminal');
+      } else if (!inShell && primary && !event.shiftKey && event.code === 'KeyJ' && !compact) {
+        if (showBottom) setBottomOpen(false);
+        else {
+          closeInspectorTab('terminal');
+          setRightMaximized(false);
+          setBottomOpen(true);
+        }
+      } else if (!inShell && primary && ((event.shiftKey && event.code === 'KeyE') || (!event.shiftKey && event.code === 'KeyP'))) {
+        if (event.code === 'KeyP' && selected) setQuickOpen({ thread: selected, token: crypto.randomUUID() });
+        openInspectorTab('files');
+      } else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [separateRoom, showBottom, compact, selected, inspectorOpen, inspectorActiveTab, openInspectorTab, closeInspectorTab]);
   const loadInspector = workspace.loadInspector;
   const openWorkflow = (id?: string) => {
     setCanvas({ id: id ?? 'workflow-' + crypto.randomUUID(), fresh: !id, conversation: selected, openKey: crypto.randomUUID() });
@@ -382,7 +444,8 @@ export const App: React.FC = () => {
           onOpenSettings={() => openSettings('general')}
         />
 
-        <div ref={center} style={{ display: 'contents' }}>
+        <div ref={center} className={showBottom ? 'wb-center' : undefined} style={showBottom ? undefined : { display:'contents' }}>
+        <div style={showBottom ? { flex:1, display:'flex', minHeight:0, minWidth:0, position:'relative' } : {display:'contents'}}>
         {separateRoom ? roomStage : !chatHidden && (
           <RoppoPrivateChatPane detail={privateRoom && { id: privateRoom.id, content: roomStage }}
             onClose={closePrivateChat} onExitComplete={restorePrivateOrigin}>
@@ -450,6 +513,8 @@ export const App: React.FC = () => {
         )}
         </div>
 
+        {showBottom && <BottomTerminal insert={insertReference} onMove={() => moveTerminal(false)} onDismiss={() => setBottomOpen(false)} />}
+        </div>
         {/* Right Workbench Panel (Resizable, Maximizable to Full Chat Area, NO 小 Roppo tab!) */}
         {!separateRoom && <RightInspector
           open={inspectorOpen}
@@ -501,12 +566,10 @@ export const App: React.FC = () => {
           checkpoints={currentCheckpoints}
           onForkFromCheckpoint={handleForkFromCheckpoint}
           onSelectAssistant={selectBot}
-          onInsertReference={(text) => {
-            setDraft((prev) => (prev ? `${prev} ${text}` : text));
-            setRightMaximized(false);
-            setDrawer(null);
-            showToast('已插入引用到输入框');
-          }}
+          initialFile={initialFile}
+          quickOpen={quickOpen?.thread === selected ? quickOpen?.token : undefined}
+          onDockTerminal={compact ? undefined : () => moveTerminal(true)}
+          onInsertReference={insertReference}
         />}
 
         {settingsState !== 'idle' && (

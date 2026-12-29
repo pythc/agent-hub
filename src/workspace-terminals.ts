@@ -32,6 +32,39 @@ function endShell(pty: TerminalProcess) {
   pty.kill('SIGKILL')
 }
 
+// Record the rendered rows between shell execution and completion, even if
+// no browser was attached. OSC is untrusted: this is only used for draft quotes.
+function captureLastOutput(terminal:import('@xterm/headless').Terminal) {
+  let start:{marker:import('@xterm/headless').IMarker;column:number}|undefined
+  let result:{text:string;exitCode:number;truncated:boolean}|null=null
+  terminal.parser.registerOscHandler(133, data=>{
+    const buffer=terminal.buffer.active
+    if(data==='C'){
+      start?.marker.dispose()
+      const marker=terminal.registerMarker()
+      start=marker?{marker,column:buffer.cursorX}:undefined
+      result=null
+    }else if(start && /^D;\d{1,3}$/.test(data)){
+      const {marker,column}=start
+      start=undefined
+      const end=buffer.baseY+buffer.cursorY
+      const first=Math.max(0,marker.line,end-200)
+      const rows:string[]=[]
+      for(let i=first;i<=end;i++){
+        const line=buffer.getLine(i)
+        if(!line)continue
+        if(i>first&&!line.isWrapped)rows.push('\n')
+        rows.push(line.translateToString(true,i===marker.line?column:0,i===end?buffer.cursorX:undefined))
+      }
+      const text=rows.join('').trimEnd()
+      result={text:text.slice(-4096),truncated:marker.isDisposed||first>marker.line||text.length>4096,exitCode:Number(data.slice(2))}
+      marker.dispose()
+    }
+    return true
+  })
+  return ()=>result
+}
+
 export class WorkspaceTerminals extends TerminalSessions {
   get sandboxedEnabled() { return this.enabled && this.config.work.sandboxDriver!=='disabled' }
   constructor(private config: Config, current:(scope:TerminalScope)=>TerminalScope, enabled:boolean,
@@ -44,7 +77,7 @@ export class WorkspaceTerminals extends TerminalSessions {
         const terminal = new Terminal({cols,rows,scrollback:600,allowProposedApi:true,logLevel:'off'})
         const addon = new SerializeAddon()
         terminal.loadAddon(addon)
-        return {terminal,serialize:()=>addon.serialize({scrollback:300})}
+        return {terminal,lastOutput:captureLastOutput(terminal),serialize:()=>addon.serialize({scrollback:300})}
       },
       spawn(command,args,options) {
         return (require('node-pty') as typeof import('node-pty')).spawn(command,args,options)

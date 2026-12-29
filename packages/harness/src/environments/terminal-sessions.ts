@@ -14,6 +14,7 @@ export interface TerminalProcess {
   onData(handler:(text:string)=>void):void
   onExit(handler:(event:{exitCode:number})=>void):void
 }
+type LastOutput = () => { text:string; exitCode:number; truncated:boolean } | null
 interface TerminalScreen {
   readonly cols:number
   readonly rows:number
@@ -28,7 +29,7 @@ export interface TerminalDriver {
   temporaryDirectory?(scope:TerminalScope): string | undefined
   network(): boolean
   error(code:string, message:string, status?:number):Error
-  screen(cols:number,rows:number):{terminal:TerminalScreen; serialize:()=>string}
+  screen(cols:number,rows:number):{terminal:TerminalScreen; serialize:()=>string;lastOutput?:LastOutput}
   spawn(command:string,args:string[],options:{name:string;cols:number;rows:number;cwd:string;env:Record<string,string>}):TerminalProcess
   kill(pty: TerminalProcess):void
   resized?(scope:TerminalScope,pty:TerminalProcess):void
@@ -40,7 +41,7 @@ export interface TerminalScope { taskId?: string; localCommands?:boolean; localF
 type Author = 'user' | 'agent'
 type Session = {
   id: string; scope: TerminalScope; author: Author; agentKey?: string; label?: string; request: string; number: number; shell: string
-  pty: TerminalProcess; screen: TerminalScreen; serialize: ()=>string; scratch: string
+  pty: TerminalProcess; screen: TerminalScreen; serialize: ()=>string; lastOutput?:LastOutput; scratch: string
   tail: string; cursor: number; pending: number; ready: boolean; startupInput: string; released: boolean; ended?: number
   writes: Set<string>; waiters: Set<() => void>
 }
@@ -99,8 +100,21 @@ export class TerminalSessions {
     let screen: TerminalScreen | undefined
     try {
       const isZsh=shell.endsWith('/zsh'), isBash=shell.endsWith('/bash')
-      if(isZsh)writeFileSync(join(scratch,'.zshrc'),"PROMPT='%1~ %# %{"+promptReady+"%}'\n",{mode:0o600})
-      if(isBash)writeFileSync(join(scratch,'.bashrc'),"PS1='\\W \\$ \\["+promptReady+"\\]'\n",{mode:0o600})
+      // OSC 133 markers are display hints only. Older bash and sh retain manual selection.
+      const hashedDirectory=/^[0-9a-f]{64}$/.test(basename(scope.cwd))
+      if(isZsh)writeFileSync(join(scratch,'.zshrc'),[
+        ...(hashedDirectory ? ['hash -d workspace="$PWD"'] : []),
+        "PROMPT_EOL_MARK=''",
+        "PROMPT='%1~ %# %{"+promptReady+"%}'",
+        "preexec() { printf '\\033]133;C\\007'; }",
+        "precmd() { printf '\\033]133;D;%d\\007' \"$?\"; }",
+      ].join('\n')+'\n',{mode:0o600})
+      if(isBash)writeFileSync(join(scratch,'.bashrc'),[
+        ...(hashedDirectory ? ['_roppo_root=$PWD', '_roppo_pwd() { if [[ "$PWD" == "$_roppo_root" ]]; then printf "~workspace"; else printf "%s" "${PWD##*/}"; fi; }'] : []),
+        "PS1='"+(hashedDirectory ? "$(_roppo_pwd)" : "\\W")+" \\$ \\["+promptReady+"\\]'",
+        "PS0=$'\\033]133;C\\007'",
+        "PROMPT_COMMAND='printf \"\\033]133;D;%d\\007\" \"$?\"'",
+      ].join('\n')+'\n',{mode:0o600})
       if(!isZsh && !isBash)writeFileSync(join(scratch,'.shrc'),"PS1='$ "+promptReady+"'\n",{mode:0o600})
       const launch = this.driver.launch(scope,scratch,network,shell,isZsh,isBash)
       const cols = 80, rows = 24
@@ -115,7 +129,7 @@ export class TerminalSessions {
           SHELL: shell, TERM: 'xterm-256color',
           ZDOTDIR:scratch, ENV:join(scratch,'.shrc'), BASH_SILENCE_DEPRECATION_WARNING:'1', HISTFILE: '/dev/null' } })
       const s: Session = { id: randomUUID(), scope, author, agentKey, label, request, number: Math.max(0, ...sessions.map(s => s.number)) + 1,
-        pty, screen, serialize, scratch, shell: basename(shell), tail: '', cursor: 0, pending: 0, ready: false, startupInput: '', released: false, writes: new Set(), waiters: new Set() }
+        pty, screen, serialize, lastOutput:display.lastOutput, scratch, shell: basename(shell), tail: '', cursor: 0, pending: 0, ready: false, startupInput: '', released: false, writes: new Set(), waiters: new Set() }
       this.sessions.set(s.id, s)
       if (author === 'user' || !this.selected.has(scope.taskId ?? scope.conversation)) this.selected.set(scope.taskId ?? scope.conversation, s.id)
       pty.onData(data => {
@@ -184,12 +198,15 @@ export class TerminalSessions {
     signal.throwIfAborted()
     if (s.released || !equalScope(s.scope, this.current(s.scope))) throw this.driver.error('terminal_missing', 'Terminal is no longer available in this conversation.', 404)
   }
-  async output(scope: TerminalScope, id: string, after: number | undefined, signal: AbortSignal) {
+  async output(scope: TerminalScope, id: string, after: number | undefined, signal: AbortSignal, wait = true) {
     const s = this.get(scope, id)
-    await this.waitForChange(s, after, signal, 12000)
+    await this.waitForChange(s, wait ? after : undefined, signal, 12000)
     const reset = after === undefined || after < s.cursor - s.tail.length || after > s.cursor
     return { reset, data: reset ? s.serialize() : s.tail.slice(after - (s.cursor - s.tail.length)),
       cursor: s.cursor, cols: s.screen.cols, rows: s.screen.rows, exited: s.ended !== undefined && s.pending === 0 }
+  }
+  lastOutput(scope:TerminalScope,id:string){
+    return this.get(scope,id).lastOutput?.() ?? null
   }
   private read(s: Session, lines: number) {
     const buffer = s.screen.buffer.active

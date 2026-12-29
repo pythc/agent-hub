@@ -1,0 +1,129 @@
+/** After npm run build:workspace: node --import tsx tests/acceptance/workbench-ui.ts
+ * Uses an isolated local server, a synthetic account and a real interactive shell.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { chromium } from 'playwright-core'
+import { Runtime } from '../../src/runtime.ts'
+import { configSchema } from '../../src/config.ts'
+import { serve } from '../../src/server.ts'
+
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'roppo-workbench-ui-')))
+const cwd = join(dir, 'project')
+mkdirSync(cwd)
+const config = configSchema.parse({
+  stateDir: join(dir, 'state'),
+  port: 0,
+  work: { sandboxDriver: process.platform === 'darwin' ? 'seatbelt' : 'bubblewrap', network: true },
+  sources: [{ id: 'local', kind: 'local', cwd, allowedActors: ['operator'], workspace: { mode: 'source' } }],
+})
+const runtime = new Runtime(config, {
+  model: {
+    async run() {
+      throw Error('Model calls are not expected')
+    },
+  },
+})
+const host = await serve(runtime)
+let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
+try {
+  const response = await fetch(host.url + '/account/setup', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + readFileSync(host.tokenPath, 'utf8').trim(),
+      origin: host.url,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      username: 'workbench-test',
+      displayName: 'Workbench test',
+      password: 'Test!' + randomUUID(),
+      remember: true,
+    }),
+  })
+  assert.equal(response.status, 201)
+  const cookie = response.headers.get('set-cookie')!.split(';')[0]!
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? chromium.executablePath() })
+  const context = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1480, height: 880 } })
+  const equal = cookie.indexOf('=')
+  await context.addCookies([{ url: host.url, name: cookie.slice(0, equal), value: cookie.slice(equal + 1) }])
+  const page = await context.newPage()
+  page.setDefaultTimeout(10000)
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.goto(host.url + '/chat')
+  const label = (value: string) => page.getByLabel(value, { exact: true }).last()
+  const text = (value: string) => page.getByText(value, { exact: true }).last()
+  await text('文件管理器').click()
+  const workspace = page.waitForResponse((r) => r.url().endsWith('/workbench/explorer') && r.ok())
+  await text('创建会话').click()
+  const url = (await workspace).url()
+  const id = url.split('/conversations/')[1]!.split('/')[0]!
+  const root = runtime.direct.workspaces.manager.path(id)
+  writeFileSync(join(root, 'sample.csv'), 'name,score\n"a,b",0.73\n')
+  writeFileSync(join(root, 'test.py'), 'print("first")\n')
+  await label('刷新文件').click()
+  await page.locator('.wb-node[data-path="sample.csv"]').click()
+  await text('a,b').waitFor()
+  await page.locator('.wb-node[data-path="test.py"]').click()
+  await page.locator('.cm-content').click()
+  await page.keyboard.insertText(' draft')
+  await page.locator('.wb-dirty').first().waitFor()
+  writeFileSync(join(root, 'test.py'), '# changed by another writer')
+  await label('刷新文件').click()
+  await text('磁盘文件已更改，草稿已保留。').waitFor()
+  assert(await label('保存文件').isDisabled())
+  await text('另存为').click()
+  await label('工作区相对路径').fill('mine.py')
+  await text('确认').click()
+  await page.locator('.wb-node[data-path="mine.py"]').waitFor()
+  assert.match(readFileSync(join(root, 'mine.py'), 'utf8'), /draft/)
+  assert.equal(readFileSync(join(root, 'test.py'), 'utf8'), '# changed by another writer')
+  await page.keyboard.press('Control+Backquote')
+  await text('打开终端').click()
+  await text('已连接').waitFor()
+  assert(!(await page.locator('.wb-bottom').count()))
+  const run = async (line: string) => {
+    await page.locator('.wb-pty .xterm-screen').click()
+    await page.keyboard.insertText(line)
+    await page.keyboard.press('Enter')
+  }
+  await run("export WB_VALUE=82; printf 'same\\nsame\\n'")
+  await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent?.split('same').length === 5)
+  await page.getByTitle('查找终端输出').click()
+  await page.getByPlaceholder('查找', { exact: true }).fill('same')
+  await page.locator('.wb-find span').filter({ hasText: '/4' }).waitFor()
+  await label('关闭查找').click()
+  await run('sleep 1; echo $((WB_VALUE+1))')
+  await label('移到底部').click()
+  await page.locator('.wb-bottom .xterm').waitFor()
+  await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent?.includes('83'))
+  await page.locator('.wb-doc .cm-content').waitFor()
+  await label('引用上一条输出').click()
+  await text('已插入引用到输入框').waitFor()
+  const draft = await page
+    .locator('textarea:visible:not(.xterm-helper-textarea), [contenteditable=true]:visible:not(.cm-content)')
+    .first()
+    .evaluate((el) => (el as HTMLTextAreaElement).value || el.textContent || '')
+  assert.match(draft, /83/)
+  assert.doesNotMatch(draft, /same|WB_VALUE/)
+  await label('收起终端').click()
+  await page.keyboard.press('Control+Backquote')
+  await page.locator('.wb-bottom .xterm').waitFor()
+  await label('移到右侧').click()
+  await text('已连接').waitFor()
+  await run('echo $((WB_VALUE+2))')
+  await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent?.includes('84'))
+  page.once('dialog', (d) => void d.accept())
+  await label('结束终端').click()
+  await text('打开终端').waitFor()
+  assert.deepEqual(errors, [])
+  console.log('Workbench UI passed: files, conflict recovery, terminal search, quote, docking and PTY lifetime.')
+} finally {
+  await browser?.close()
+  await host.shutdown()
+  rmSync(dir, { recursive: true, force: true })
+}

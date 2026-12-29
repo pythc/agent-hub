@@ -85,6 +85,7 @@ python3 -m http.server 4173 --bind 127.0.0.1 --directory .local/agentic-web
 
 | I want to… | Start here |
 | --- | --- |
+| Edit files and run commands beside a chat | [File manager, terminal and keyboard shortcuts (Chinese)](docs/guides/chat.md) |
 | Continue a chat in my terminal | [CLI setup and login](docs/guides/cli.md) |
 | Work with issues, messages, or signed-in sites | [GitHub, Linear, Slack, and MCP](docs/guides/connectors.md) · [Browser and desktop](docs/guides/browser.md) |
 | Find models, datasets, or competitions | [Hugging Face](docs/guides/connectors.md#hugging-face) · [Kaggle](docs/guides/connectors.md#kaggle) |
