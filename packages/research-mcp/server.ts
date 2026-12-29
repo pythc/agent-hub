@@ -1,7 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import { protocol, run, read, compare, candidate, restore, idea, note } from './schema.ts'
+import { protocol, run, read, compare, trial, candidate, restore, idea, note } from './schema.ts'
 import { restoreFiles } from './artifacts.ts'
 import { ResearchError, type ResearchStore } from './store.ts'
 
@@ -12,9 +12,10 @@ function tool(name: string, description: string, schema: z.ZodObject, readOnly: 
 
 const readers = [
   tool('research_read', 'Read the current research project. Newest summaries, related(id), detail(id or request_id), handoffs(optional id) with correction flags. For detail or handoffs, watch=true returns changeWatch when current. Poll changes(ids,cursor) until more=false. Without a cursor replay invalidations. External references are unverified.', read, true),
-  tool('research_compare', 'Compare recorded runs. Delta is run minus reference, only for current measurements under the same protocol. Returns units, direction and mismatch reasons. paired=true adds case coverage, wins/losses and timing. watch=true returns changeWatch for current runs. No ranking.', compare, true)
+  tool('research_compare', 'Compare recorded runs. Delta is run minus reference, only for current measurements under the same protocol. Returns units, direction and mismatch reasons. paired=true adds coverage, wins/losses and timing. focus=1..8 also identifies gains, regressions and improvements unique among compared runs, versions and other host measurements. watch=true returns changeWatch for current runs. No ranking.', compare, true)
 ]
 const writers = [
+  tool('research_trial', 'Save a candidate and measurement under an existing or inline protocol in one transaction. No file access or execution. Identical versions and protocols are reused. Use a new request_id for a new measurement.', trial, false),
   tool('research_idea', 'Record a research question or hypothesis, optionally under a parent. Does not start work.', idea, false),
   tool('research_note', 'Record a claim with evidence_ids or a candidate handoff linking recorded runs. Revisions preserve history.', note, false),
   tool('research_candidate', 'Register a candidate with an exact version, optional source candidates and runs. Use an existing snapshot_id from research_read for archived files. References alone do not save files.', candidate, false),
@@ -35,6 +36,7 @@ export function researchServer(store: ResearchStore, restoreRoot?: string) {
       switch (params.name) {
         case 'research_read': result = store.read(read.parse(input)); break
         case 'research_compare': result = store.compare(compare.parse(input)); break
+        case 'research_trial': result = store.recordTrial(trial.parse(input)); break
         case 'research_idea': result = store.append(idea.parse(input)); break
         case 'research_note': result = store.append(note.parse(input)); break
         case 'research_candidate': result = store.append(candidate.parse(input)); break

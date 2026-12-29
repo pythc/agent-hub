@@ -24,6 +24,7 @@
         "research_candidate",
         "research_protocol",
         "research_run",
+        "research_trial",
         "research_idea",
         "research_note"
       ],

@@ -53,6 +53,25 @@ it('resolves the same capability to separate IDs, refuses ambiguous bindings and
   second.directProject!.cwd=chat.project
   expect(directGrants(config,ids,chat,template)).toEqual(['general'])
 })
+it('offers publication project records only on an explicit publication grant',()=>{
+  const publication=parseTeamTemplate(readFileSync(example('examples/teams/research-publication-team.yaml'),'utf8'))
+  const input=fixture()
+  const ids=['research']
+  expect(publication.projectConnections).toEqual(template.projectConnections)
+  expect(directGrants(configSchema.parse(input),ids,chat,publication)).toEqual([])
+  input.toolConnections.research.directProject.template=publication.id
+  const config=configSchema.parse(input)
+  expect(directGrants(config,ids,chat,template)).toEqual([])
+  expect(directGrants(config,[],chat,publication)).toEqual([])
+  expect(directGrants(config,ids,{...chat,owner:'someone-else'},publication)).toEqual([])
+  expect(directGrants(config,ids,chat,publication)).toEqual(ids)
+  const guide=projectConnectionGuide(config,ids,publication,tools)
+  expect(guide).toContain('research_trial')
+  expect(guide).toContain('research_compare')
+  expect(guide).not.toContain('project.sqlite')
+  expect(config.toolConnections.research!.assistantReadTools).toEqual([])
+})
+
 it('exposes only configured descriptions, without eagerly loading schemas or disclosing the transport',()=>{
   const config=configSchema.parse(fixture())
   const ids=['research']

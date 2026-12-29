@@ -63,7 +63,7 @@ export interface WorkItem extends WorkOwner {
   assistantId?: string
   assistantParentId?: string
   userStopped?: boolean
-  messageReceipts?: Record<string,{fingerprint:string;state:'sending'|'sent'}>
+  messageReceipts?: Record<string,{fingerprint:string;state:'sending'|'sent';attachment?:{id:string;snapshot:number;version:string}}>
   toolDigest?: string
   modelCwd?: string
   patchRoots?: string[]
@@ -219,13 +219,14 @@ export class WorkManager {
  private own(owner:WorkOwner,id:string){this.assert(owner);const item=this.store.get<WorkItem>('work',id);if(!item||!this.matching(owner,item))throw new WorkItemUnavailable();return item}
  private key(owner:WorkOwner,requestId:string){return owner.ticketId+':'+owner.assignmentId+':'+(owner.agentId??'root')+':'+requestId}
  /** Approved shell work uses the host permission receipt ID as its execution request key. */
- rememberAgentMessage(owner:WorkOwner,requestId:string,id:string,fingerprint:string,state:'sending'|'sent'){
+ rememberAgentMessage(owner:WorkOwner,requestId:string,id:string,fingerprint:string,state:'sending'|'sent',
+   attachment?:{id:string;snapshot:number;version:string}){
   return this.store.atomic(()=>{
    const item=this.agentItem(owner,id),key=this.key(owner,requestId)
    const previous=this.store.get<string>('work-request',key)
    if(previous && previous!==id)throw Error('Assistant message key was reused')
    this.store.put('work-request',key,id)
-   this.put({...item,messageReceipts:{...item.messageReceipts,[requestId]:{fingerprint,state}}})
+   this.put({...item,messageReceipts:{...item.messageReceipts,[requestId]:{fingerprint,state,...(state==='sent' && attachment && {attachment})}}})
   })
  }
  findRequest(owner:WorkOwner,requestId:string){

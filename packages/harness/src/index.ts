@@ -112,7 +112,7 @@ export { createSnapshotMount } from './environments/paged-workspace.js'
 export { createCommandSnapshot, shellInput, executeWorkspaceShell } from './environments/workspace-command.js'
 export { populateProjectFork } from './environments/project-fork.js'
 
-export { WorkspaceManager, workspaceHistoryPaths, type WorkspaceRecord, type WorkspaceIntegration } from './environments/workspace-manager.js'
+export { WorkspaceManager, workspaceHistoryPaths, type SharedSnapshot, type WorkspaceRecord, type WorkspaceIntegration } from './environments/workspace-manager.js'
 export { workspaceGitPath } from './environments/workspace-git.js'
 export { type WorkspaceVersion } from './environments/workspace-git.js'
 export { WorkingSet, observation, type Observation } from './context/working-set.js'

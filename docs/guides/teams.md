@@ -20,7 +20,9 @@
 
 > 只用现有材料判断旧结论是否成立。请区分同一划分的反例、已更正的数据和中断的尝试。无需修改记录或补跑实验。
 
-模板沿用普通团队的可编辑待办，不设固定阶段、验收口令或必派角色。需要独立复核时，可以只交接目标和原始证据。新会话不会自动获得旧工作区权限。
+模板顶层可选 `optionalTodos: true`。开启后，成员和临时助手自行决定是否用待办，初始条目仅供参考。已有待办及其依赖保留。这个选项只影响提示，不会关闭工具或修改验收条件。显式定义 `stages` 的节点仍使用原有的阶段标识和审核规则。省略时仍提示成员创建或维护自己的待办。
+
+自主实验与复核、科研六人组均已开启该选项，不设固定阶段、验收口令或必派角色。需要独立复核时，可以只交接目标和原始证据。新会话不会自动获得旧工作区权限。
 
 ## 六人组怎样接手已有工作
 
@@ -29,6 +31,8 @@
 > 这是三人组交付的实验包。只用包内证据，先找出哪些主张需要收窄，再整理成中文论文和可编辑图。缺证处保留说明，不补跑实验。
 
 > 只审这份稿件中图 2 和摘要的结论。请从原始表核算关键点，给出证据位置和最小修改建议，不改文件。
+
+若希望六人组查阅项目记录，可按[研究项目配置](../../packages/research-mcp/README.md)为当前所有者、数据源和项目目录授权，并把该连接的 `directProject.template` 设置为 `research-publication-team`。两个研究模板的工具声明相同，各自使用与模板 ID 严格匹配的连接。未配置连接时仍可直接处理获准使用的文件。示例配置中助手没有数据库读取权限，负责人可按需转交获准共享的证据。
 
 绘图成员加载 `research-figures`，写作成员加载 `topconf-writing`。使用对应成员时，当前宿主需要能按名称唯一找到该技能。生成文件和运行脚本还取决于工作区权限及本机依赖。命令环境的用户目录可能与本机终端不同。子任务继承授权范围，单次命令的环境变量只对那次命令有效。父级用绝对路径直接运行 Python 成功后，具备本地文件和命令权限的新子任务可以从 `parentPython` 获取解释器及简单的 `PYTHONPATH` 路径提示。不会自动执行父级的命令，也不会传递脚本参数或其他环境变量。复杂环境请在派工时附上必要的非敏感依赖路径，使用 `commands: true` 检查执行权限。
 
@@ -156,11 +160,15 @@ try {
 
 上面 `host` 是接入方的示意接口。`meter` 同步返回 `spent`、`heldEstimate` 和 `incomplete`，可附加 `limit`、`remainingSeconds`、`low`。已结算输入含缓存，输出含推理，每条回执按唯一标识累计一次。宿主估算在途请求并决定何时预警。缺报时不推断剩余 Token，预警本身不会拒绝调用。对于有上限的任务，计费和准入仍由宿主负责。不要在回调内请求网络、运行验证器或向模型暴露私有材料。
 
+宿主知道请求预留规则时，可以在 `meter(agentId)` 返回 `requestReserve`。主助手的 `agentId` 省略。用量完整且设有额度时，`atCurrentReserve` 表示以该成员当前的预留量计算，还容得下几次同等大小的请求。在模型请求上看到的数字包含这一次。其他任务也可继续消耗共享额度，实际结算、后续输入大小和预留规则都可能改变估计。该字段不创建预留、不改变调度，也不会结束当前任务。
+
+可独立提供 `outputs()`，返回宿主已获准检查的交付项，如 `[{id:"summary.md",present:false},{id:"result",present:null}]`。`true` 表示存在，`false` 表示未见，`null` 表示状态未知。标识符遵循与版本相同的字符范围，必须唯一。主助手看到期望数量、已出现数量以及缺失和未知的前八个标识符。读取失败与文件缺失分别呈现。子任务不接收该清单。此接口不会访问路径、判断内容正确性、移动临时文件或代为提交。
+
 `delivery` 返回当前版本 `revision`、协议版本 `protocol` 和用户或 Agent 明确指定并已读取的 `submitted`。版本标识使用 1 至 128 个 ASCII 字母、数字、点、下划线或短横线。缺少文件时省略 `revision`，读取异常时显示未知。协议标识需绑定输入数据、验证条件和环境。宿主只在固定快照验证成功时调用 `verified({revision, protocol})`。版本变化、文件消失或验证协议变化会使当前验证标识失效。旧回执只作为历史参考。外部选版操作本身须检查目标旧版本并在授权范围内完成写入。`confirmSubmission` 回读核对已验证版本和提交位置，不选择文件、不执行写入。宿主重启后需从可信记录重新绑定状态。
 
 `direct_delegate` 可省略 `wait` 沿用默认批次等待，或设置 `wait: "background"` 后台处理，以便同时做其他工作。进入最终归集阶段后，宿主仍会等待这类工作。主会话在非规划模式下还可以用 `wait: "wake"` 立即返回并在完成后唤醒。需要有限等待时，传入 1 到 300 的整数秒数，例如 `wait: 30`，首个完成、部分报告、低预算、上级新指示或超时都会提前返回。已有调用仍可按原约定使用 `background`、`wakeOnCompletion` 或毫秒单位的 `yieldMs`，请勿与 `wait` 混用。
 
-有限等待返回时，尚未收齐结果的工作会标注 `pending`，需要时通过 `team_status`、`job_control` 或 `resource_read` 继续跟进。停止、授权和最终归集仍由已有机制处理。部分报告按任务和修订去重，通知只含引用，不代表已采纳。已配置项目验证命令时沿用该命令。否则整批合并和单文件导入都需要明确的 `testCommand`。
+有限等待返回时，尚未收齐结果的工作会标注 `pending`，需要时通过 `team_status`、`job_control` 或 `resource_read` 继续跟进。停止、授权和最终归集仍由已有机制处理。部分报告按任务和修订去重，通知给出引用，启用文件交接后可附文件名和版本号。收到通知不代表已经采纳。已配置项目验证命令时沿用该命令。否则整批合并和单文件导入都需要明确的 `testCommand`。
 
 科研模板使用 `inputs` 传递项目内的相对路径。单独挂载的外部材料由接入方声明访问方式，只有实际获得该能力的成员才能访问。不要把容器挂载点写进通用工具定义。
 
@@ -168,3 +176,60 @@ try {
 ### 可选的版本交接
 
 模板顶层设置 `artifactReports: true` 后，成员可用 `report_checkpoint` 的 `artifact` 记录版本 `version_ref`、可选基线 `baseline_ref` 与条件 `conditions`。它们与 `report`、`sources`、`unresolved` 成组保存在原任务报告内。成员自报的版本信息不改变宿主验证、文件访问或项目写入权限。未启用的模板沿用普通报告。研究项目可按需使用 [候选交接与对照摘要](../../packages/research-mcp/README.md#候选交接与对照摘要)。
+
+#### 提前交付一个可用版本
+
+同一选项还允许持有项目私有可写副本、文件读取和报告权限的直属成员主动发布指定文件。作者继续编辑不改变已发布版本。普通进度、仅写 `artifact` 和最终交付仍沿用原来方式。宿主不会替成员决定何时发布、交给谁或是否采用。
+
+以下是几个可以独立选用的动作。把 `JOB` 换成发布者的任务 UUID，数字使用实际回执。以下假定发布回执里的 `snapshot` 是 2。版本号是该任务下第几条检查点，纯文本检查点也会占一个序号。它与项目数据库的候选 ID、最终变更集和文件摘要各有用途。
+
+```js
+// 作者用 report_checkpoint 发布最多 8 个普通文件，总计不超过 16 MiB
+report_checkpoint({report: "第一版已跑完，仍在复测边界条件", files: ["model.py", "run.csv", "plot.png"]})
+
+// 负责人可在作者结束前查看清单，增加 path 可分页读取其中的文本
+job_control({action: "workspace", id: JOB, snapshot: 2})
+view_image({path: "plot.png", job: {id: JOB, snapshot: 2}})
+
+// 让还在工作的同批成员只读这一版。READER 是接收者当前任务 UUID
+assistant_message({id: READER, delivery: "note", message: "有需要时可检查这个版本",
+  attachSnapshot: {id: JOB, snapshot: 2}})
+
+// 模板允许同伴直接分享时，发布者也可以自行选定一名活跃同伴
+assistant_message({scope: "peer", id: PEER, message: "可按需复验这一版", offerSnapshot: 2})
+
+// 已收到明确授权的成员可以把一份文本复制到自己工作区的新路径
+// 取消息所列的发布者 JOB 和发布序号，路径必须在这次发布的文件清单中
+file_patch({path: "local-model.py", revision: "new",
+  fromSnapshot: {id: JOB, snapshot: 2, path: "model.py"}})
+
+// 在自己当前任务的报告或直属子任务的报告中读取一个检查点。省略 checkpoint 可读整个报告
+resource_read({resource: "job/" + JOB + "/report", checkpoint: 2})
+
+// 派另一个项目任务，复制指定版本到新成员的 prior 目录
+direct_delegate({tasks: [{
+  task: "复现 prior/model.py 并检查结果中的例外", commands: true,
+  fromSnapshot: {id: JOB, snapshot: 2, folder: "prior"}
+}]})
+
+// 只导入一个文件。已有目标必须填写 direct_read 读到的当前 revision
+job_control({action: "integrate", id: JOB, snapshot: 2, path: "model.py",
+  to: "candidate.py", targetRevision: "new", testCommand: "python3 -m py_compile candidate.py"})
+```
+
+- `direct_delegate` 的 `fromSnapshot` 给出正常项目副本及一个新建的顶层目录。需要父级的工作区写权限、读取和任务控制权限。该入口只面向当前负责人直接委派的新项目任务，不与 `after`、`snapshotOnly`、文件限定授权或规划模式混用。目标已存在或项目忽略规则漏掉文件会报错。原成员的私有目录不会被挂载。新成员对该目录的编辑仍在自己的副本里。
+- `view_image` 的 `job` 可预览上述授权范围内的单张图片，并返回同一批字节的版本、大小和相对路径。负责人省略 `snapshot` 时只能读取已结束的子工作区。其他成员需要负责人或作者明确共享的版本。此入口也要求 `view_image`、`direct_read` 和 `job_control` 权限。预览不合并文件。
+- 顶层 `peerFileOffers: true` 需要同时开启 `artifactReports`。两份研究示例已开启。省略时仍可由负责人转交。作者可用 `assistant_message({scope:"peer", list:true})` 选择同一父级下的活跃同伴，随消息附上自己已发布的 `offerSnapshot`。接收方确认消息进入上下文后，才可用消息中的 `files.id` 和 `files.snapshot` 读取这一版。排队、未确认、撤权、切换任务实例时均不授予读取权限。接收方无权据此合并、再次授权或读取作者的其他内容。普通文字消息不携带授权。
+- `file_patch` 的 `fromSnapshot` 可将同伴或负责人明确共享的文件原样复制到接收者的私有工作区。模板须开启 `peerFileOffers`，接收者须为可写项目成员且拥有 `assistant_message`、`direct_read`、`job_control` 和 `file_patch` 权限。只支持在新路径创建 UTF-8 文本，最多 48,000 个 UTF-16 代码单元，不含 NUL。`revision` 填 `"new"`，省略 `edits` 与 `sourceRef`。沿用普通文件的审批、数量和冲突检查。成功时返回目标 `revision` 和来源 `fromSnapshot`。这一步不改动作者或负责人的文件，也不执行复制来的代码。
+- `attachSnapshot` 由负责人用 `note` 或 `steer` 发送给正在工作的项目成员。发送成功后，对方可用同一 `job_control` 的 `workspace` 操作查看清单或读取指定版本的文本。要求同一父级、同一项目起点以及相容的数据源和工具权限。每次读取重新核对授权。仅当前接收任务可以读这一版，不能据此打开其他版本、报告或原工作区。该操作不会改写正在进行的工作。需要可编辑的独立目录时可给新任务指定 `fromSnapshot`。
+- 版本号只引用宿主保存的文件。验证、单文件目标版本校验、审批及原变更集保留规则仍生效。导入一份中间文件不会宣布整个任务完成。发布内容是指定文件的字节集合，需要一致性时由发布者先准备好成套文件，暂停并发写入。
+- 可在部分进度通知中看到新发布的版本及少量路径预览。`team_status` 中的 `published` 可定位该任务最近的版本。完整清单以 `workspace` 为准。保留期与工作区相同。长期归档请另行使用项目快照。
+- 若报告上一次返回了 `pageId`，下一次使用同样的资源、检查点、偏移和长度并附上 `ifPage`。内容未变化时只返回位置和 `unchanged`，不返回正文。省略 `ifPage` 随时重读。检查点读取范围限定为本次任务的直属成员。其他成员授权的最终报告不会因此暴露中间记录。
+
+### 工作中的成员向直属负责人提问
+
+仅需汇报时，有权限的成员可用 `report_checkpoint` 记录进展，并继续自己的工作。需要负责人答复时，`assistant_message({scope: "parent", message: "…" })` 会等待最多 90 秒。负责人可以使用 `assistant_message({decisionId, message: "…" })` 作答。答复不会更改权限，超时也不代表同意。
+
+使用支持 `runUpdates` 的 API 后端时，直属负责人下一次请求的 `runtimeStatus.childDecisions` 可携带待答问题。宿主按问题检查双方当前权限，每次最多给出四个完整问题，正文合计最多 8,000 个 UTF-16 代码单元。问题属于成员提供的未核实信息。运行中的请求或工具不会被打断。长时间运行的步骤仍可能错过截止时间。
+
+只有在请求获准进入推理后，系统才会确认这批提示。未获答复的问题仍可在正常等待或汇合时再提醒一次。没有步骤回调的后端沿用原有的汇合机制。该路径不会代替成员决定下一步，也不要求负责人作答。

@@ -47,8 +47,12 @@ const template = z.strictObject({
   })).min(1).max(12).refine(items=>new Set(items.map(x=>x.capability)).size===items.length,
     'Duplicate project capability').optional(),
   artifactReports: z.boolean().optional(),
+  peerFileOffers: z.boolean().optional(),
+  optionalTodos: z.boolean().optional(),
   commandLogs: z.enum(['explicit','task-plan']).optional(),
-}).superRefine(({root,commandLogs},ctx)=>{
+}).superRefine(({root,commandLogs,artifactReports,peerFileOffers},ctx)=>{
+  if (peerFileOffers && !artifactReports)
+    ctx.addIssue({code:'custom',path:['peerFileOffers'],message:'Peer file offers require artifactReports'})
   if (commandLogs==='task-plan' && root.stages?.filter(s=>
       root.children.some(c=>c.id===s.role && c.validator==='task-plan')).length!==1)
     ctx.addIssue({code:'custom',path:['commandLogs'],message:'Select one task-plan stage for command logs'})
@@ -73,23 +77,29 @@ export function parseTeamTemplate(raw: string): TeamTemplate {
   return result.data
 }
 
+type PromptOptions = {committed?:boolean; optionalTodos?:boolean}
+
 /** Same instructions for every activation. Only the first one needs the seed.
  * A saved board with zero items was deliberately cleared and must stay empty. */
-function promptParts(node: TeamNode | undefined, board: TodoBoard | undefined, hasTodos: boolean, committed=false) {
+function promptParts(node: TeamNode | undefined, board: TodoBoard | undefined, hasTodos: boolean, {committed,optionalTodos}:PromptOptions) {
+  const optional = optionalTodos && !node?.stages
   const guide = hasTodos && (node?.stages
     ? 'Keep the stage Todo IDs. Use todo_write to reflect actual progress. Stage acceptance is recorded separately by team_review.'
+    : optional
+    ? 'If useful for a multi-step task, you may track work with todo_write and todo_read. A Todo is optional and never gates tools, delegation or handoff. Respect limits on tools and the requested response format.'
     : 'Maintain your own Todo with todo_write. You can set active items to running on creation, combine status changes and start independent reads in the same reply. Use todo_read as needed. Adjust steps and dependencies freely and verify before completion. Todo never gates tools, delegation or handoff.')
   const progress = !hasTodos ? undefined : board
-      ? 'Continue your existing Todo (' + board.items.filter(item => item.status === 'completed').length + '/' +
+      ? (optional ? 'Existing Todo (' : 'Continue your existing Todo (') + board.items.filter(item => item.status === 'completed').length + '/' +
         board.items.length + ' completed). Do not reinitialize it.'
       : node
-        ? 'Adapt this initial Todo to your assignment and initialize with todo_write: ' + JSON.stringify({ items: node.todo })
-        : 'Create your own Todo for the assignment with todo_write.'
+        ? (optional ? 'Optional checklist suggestions: ' : 'Adapt this initial Todo to your assignment and initialize with todo_write: ') + JSON.stringify({ items: node.todo })
+        : optional ? undefined : 'Create your own Todo for the assignment with todo_write.'
   const role = node && 'Your role: ' + node.id + ' — ' + node.description + '\n' + node.instructions
   const rest = [
     node?.tools?.length && 'Optional tool suggestions: ' + node.tools.join(', '),
     node?.children.length && 'Direct members: ' + JSON.stringify(node.children.map(({ id, description, validator }) => ({ id, description, validator }))) +
-      '\nUse a role ID as direct_delegate template for a new instance or assistant_message id to contact a member. Use the returned instance ID to continue a specific assistant. Optionally pass parentTodoId to link work to your Todo. Update your own progress after reviewing results.',
+      '\nUse a role ID as direct_delegate template for a new instance or assistant_message id to contact a member. Use the returned instance ID to continue a specific assistant.' +
+      (optional ? ' If using a Todo, parentTodoId can link related work.' : ' Optionally pass parentTodoId to link work to your Todo. Update your own progress after reviewing results.'),
     node?.children.some(child=>child.validator) &&
       'A child with a validator must supply structured data. The host renders its checked data as a table. Correct the underlying values and the related prose, never request deletion of a required table. If the same issue recurs, verify your assumption against the input before retrying.',
     node?.stages
@@ -114,11 +124,11 @@ function promptParts(node: TeamNode | undefined, board: TodoBoard | undefined, h
   }
 }
 
-export function teamPrompt(node: TeamNode | undefined, board: TodoBoard | undefined, hasTodos=true) {
-  return promptParts(node, board, hasTodos).source
+export function teamPrompt(node: TeamNode | undefined, board: TodoBoard | undefined, hasTodos=true, options:PromptOptions={}) {
+  return promptParts(node, board, hasTodos, options).source
 }
 
-export function withTeamPrompt(request: ModelRequest, node: TeamNode | undefined, board: TodoBoard | undefined, hasTodos: boolean, committed=false): ModelRequest {
-  const layout = promptParts(node, board, hasTodos, committed)
+export function withTeamPrompt(request: ModelRequest, node: TeamNode | undefined, board: TodoBoard | undefined, hasTodos: boolean, options:PromptOptions={}): ModelRequest {
+  const layout = promptParts(node, board, hasTodos, options)
   return { ...request, directLayout: layout, instructions: layout.source + '\n' + request.instructions }
 }

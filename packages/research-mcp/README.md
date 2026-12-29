@@ -19,7 +19,9 @@ node cli.ts serve /absolute/path/to/project.sqlite
 
 ### 推荐方式 · 在科研模板中使用项目库
 
-[自主实验与复核模板](../../examples/teams/roppo-research-exploration.yaml) 声明了 `research` 能力。宿主只在匹配的 Direct 项目会话中列出获准的工具名称和用途。需要参数时由模型自行查找具体工具。加载模板不启动实验、不登记结果，也不要求读库或写库。配置只说明已授权，实际调用才能确认服务可用。没有匹配连接时仍可用项目文件。
+[自主实验与复核模板](../../examples/teams/roppo-research-exploration.yaml) 和[科研六人组](../../examples/teams/research-publication-team.yaml)均声明了 `research` 能力。宿主只在匹配的 Direct 项目会话中列出获准的工具名称和用途。需要参数时由模型自行查找具体工具。加载模板不启动实验、不登记结果，也不要求读库或写库。配置只说明已授权，实际调用才能确认服务可用。没有匹配连接时仍可用项目文件。
+
+六人组使用同一份项目配置示例时，把 `toolConnections.research.directProject.template` 设为 `research-publication-team`。原配置中的 `roppo-research-exploration` 只匹配自主实验与复核模板。两份模板需要并行连接时，请分别设置连接 ID 与对应的项目授权。模板没有权力选定数据库。六人组的角色技能见[团队指南](../../docs/guides/teams.md)。
 
 1. 为每个项目创建独立的数据库。按下文安装两份角色技能。将 [项目配置片段](project.example.json) 合入宿主配置，保留其他连接和授权。替换 Node、cli.ts 和库文件的绝对路径。连接 ID 可改为项目独有名称，保持与 `execution.direct.toolConnections` 中的 ID 一致。
 2. 设置 `directProject.sourceId` 为本地来源 ID，`cwd` 为该来源项目根的规范绝对路径（可在项目根执行 `pwd -P`），`owner` 为会话所有者标识。保持 `template` 与 `capability` 分别对应模板 ID 和模板声明的能力。模板中不写启动命令、数据库路径或授权范围。模型不能通过工具参数选择数据库。
@@ -34,13 +36,14 @@ node cli.ts serve /absolute/path/to/project.sqlite
 |---|---:|---|
 | 未接入 | 0 | 关闭，现有团队和通用 Harness 均保持原样 |
 | `serve DB --read-only` | 2 | 关闭 |
-| `serve DB` | 7 | 关闭，允许登记问题、笔记、候选和实验 |
-| `serve DB --restore-root ABS_DIR` | 8 | 仅在预先建好的私有目录交付，Direct 还需在 allowedTools 显式加入 research_restore |
+| `serve DB` | 8 | 关闭，允许登记问题、笔记、候选和实验 |
+| `serve DB --restore-root ABS_DIR` | 9 | 仅在预先建好的私有目录交付，Direct 还需在 allowedTools 显式加入 research_restore |
 
 ## 工具
 
 | 名称 | 规则 |
 |---|---|
+| research_trial | 一次写入协议、候选和实测记录，任一项失败则整笔回滚。需单独列入允许工具 |
 | research_idea | 追加一个研究问题或假设。可选 parent_id 关联已有问题 |
 | research_note | 保存解释、反例或选择依据。可关联问题、引用原始记录、修订旧笔记 |
 | research_candidate | 追加不可变候选。可关联已归档的快照、多个来源候选及已有的实验记录 |
@@ -308,3 +311,28 @@ research_run 仍可只记录原有测量。需要复核时，execution 支持 co
 ```
 
 在 research_compare 原参数外增加 paired=true。以目标运行相对参考运行的方向报告 wins、ties、losses，尊重协议的 minimize 或 maximize。shared 按样本 ID 交集计算，paired 仅统计两侧均 measured 的样本，failed_pairs 是交集中其余样本。only_reference、only_sample 是单侧缺失数。两侧失败数各自按全表计算。timing 只对双方均有 elapsed_ms 的有效配对求均值。失败状态可用 failed、timeout、invalid，不能给失败行填写数值。没有逐例记录时报告 missing_cases，协议不同、被更正或未测量时不配对。运行总值沿用原协议，不由样本表推断。
+
+### 一次记录和查看局部差异
+
+提供写权限并在 `allowedTools` 中单独加入 `research_trial` 后，模型可以用一次调用保存一组记录。原来分步登记的工具仍可用。也可将同样的 JSON 存成文件，在可信项目入口运行 `node packages/research-mcp/cli.ts record /absolute/project.sqlite /absolute/trial.json`。命令只读取明确传入的这份 JSON，里面的证据字段仅为引用。
+
+```json
+{
+  "request_id": "eval-001",
+  "candidate": {"label": "experiment", "version_ref": "v5"},
+  "protocol": {
+    "dataset": "heldout-v1", "split": "dev", "evaluator": "local-v1",
+    "metric": "MAE", "unit": "ms", "direction": "minimize", "conditions": "seed 7"
+  },
+  "measurement": {
+    "outcome": "measured", "value": 3, "observation": "两项均完成",
+    "evidence": ["eval-001.log"],
+    "cases": [{"id":"a","status":"measured","value":2},{"id":"b","status":"measured","value":4}]
+  }
+}
+```
+
+- 回执中的 `id` 指一次测量，另有 `candidate_id` 和 `protocol_id`。也可直接传已有协议 ID。协议描述及候选描述完全相同时分别复用此前通过此接口创建的记录。相同 `request_id` 只接受完全相同的重放。真正复测要用新键。用 `candidate.source_ids` 声明来源，用 `measurement.prior_run_id` 表明接续关系。纠错沿用 `research_run.corrects_id`。
+- 实验接入方获得项目授权后，可把实际评测结果交给进程内的 `ResearchStore.recordEvaluation`。这个方法不对模型开放。`research_trial`、CLI 和常规手动登记显示为 `reported`。`host` 表示记录来源，不能单凭此标签认定测量正确或相互独立。
+- `research_compare({reference_id, run_ids, focus: 3})` 按稳定样本 ID 配对。`focus` 取 1 至 8，自动包含覆盖情况、每版改善和退步最大的样本。正 `gain` 始终表示改善，`delta` 保留原始方向。覆盖有缺口时不报告总体 `gain`。至少两个候选时，只有所有方案均有有效测量且恰有一个超过基线，才计入该候选的 `unique_count`。例子会截短，总数独立保存。
+- `context.other_host_runs` 只统计同候选 ID、同协议 ID 下未更正的其他宿主测量，给出次数和极值。若协议不一致、有更正、未测量或缺少样本表，整组 `contrasts` 为 null，逐对诊断仍保留。超出数值范围的样本差会计数并跳过。多个方案在不同样本领先不能证明实际组合会提高得分。

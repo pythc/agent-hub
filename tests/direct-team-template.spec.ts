@@ -64,6 +64,28 @@ it('gives each depth its own editable seed, role instructions and direct members
   expect(teamPrompt(undefined, undefined)).toContain('Create your own Todo')
 })
 
+it('can offer a checklist without instructing the agent to initialize it',()=>{
+  const template=parseTeamTemplate('optionalTodos: true\n'+source)
+  expect(template.optionalTodos).toBe(true)
+  const {root}=template,options={optionalTodos:true}
+  for(const node of [root, root.children[0], undefined]){
+    const initial=teamPrompt(node,undefined,true,options)
+    expect(initial).toContain('A Todo is optional')
+    expect(initial).not.toMatch(/initialize with|Create your own Todo|Maintain your own Todo/)
+    if(node)expect(initial).toContain(JSON.stringify({items:node.todo}))
+    const progress=writeTodos(undefined,{items:[{id:'x',title:'Private',status:'completed'}]})
+    const resume=teamPrompt(node,progress,true,options)
+    expect(resume).toContain('1/1 completed')
+    expect(resume).not.toContain('Private')
+    expect(resume).not.toContain('Optional checklist suggestions')
+    expect(teamPrompt(node,undefined,false,options)).not.toMatch(/todo_write|todo_read/)
+  }
+  const staged={...root,stages:[{role:root.children[0]!.id,todo:root.todo[0]!.id}]}
+  expect(teamPrompt(staged,undefined,true,options)).toEqual(teamPrompt(staged,undefined))
+  expect(teamPrompt(staged,undefined,true,options)).toContain('Keep the stage Todo IDs')
+  expect(()=>parseTeamTemplate('optionalTodos: "true"\n'+source)).toThrow(/optionalTodos/)
+})
+
 it('reports compact progress for existing boards, even after all items have been removed', () => {
   const root = parseTeamTemplate(source).root
   const progress = writeTodos(undefined, { items: [{ id: 'new', title: '用户更新后的标题', status: 'completed' }] })

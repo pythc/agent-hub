@@ -295,3 +295,13 @@ A child can cite a local passage such as `m3.0` or a tool receipt that produced 
 每个接收者在一个授权范围和一条连接下用 `createChangeInbox({source, cursor, ids})` 关注 1 至 64 个对象。宿主负责授权和保存 JSON 状态。拉取后在同一事务内复核授权和订阅身份，重读状态，再用 `appendChanges(state, expectedCursor, page)` 一起保存新游标和待投递事件。旧请求晚到时进度保持不变。每页最多 50 条，积压超过 128 条会拒绝整页，先处理积压后可按原游标重试。源端用 `reset` 标识权威快照第一页，宿主继续按 `more` 读取，直到覆盖完成。
 
 `takeChanges(state, limit)` 默认返回最多 10 条，不会清空队列。存在 `state.resetCursor` 时，即使事件为空也要提示旧游标失效。宿主在已持久化本批输入后，用 `ackChanges(latestState, batch, resetCursor)` 确认实际投递的事件和缺口提醒。系统保留最近 256 条已确认事件用于去重。确认只代表投递，接收者可以自行决定是否复核和使用。`revokeChangeInbox(state)` 会清空队列并停止接收。重新授权时应使用独立的新订阅身份。
+
+### 在成员仍工作时共享文件
+
+`WorkspaceManager.freezeFiles(session, id, files, signal)` 接受宿主已授权、核对过的相对路径与字节，返回 `SharedSnapshot`。一次最多 8 个文件，共 16 MiB。宿主负责检查真实来源、读取权限和文件身份，并将回执绑定到对应成员的检查点。模型提交的版本说明没有这个权限。发布不调用 `submit`，也不移动工作树。
+
+`seedFromSnapshot(session, parentId, base, sourceId, version, folder, signal)` 在父级指定的基础版本上放入一个新目录，返回可用于 `fork` 的版本 ID。复制后核对整个目录的 Git 树。所选文件通过已有的 `integrate` 单文件流程发布，选择项使用 `snapshot: true` 和发布时的 `submitted` 版本 ID。仍需校验来源摘要、目标摘要、授权和验证命令。中途退出可用 `recover` 处理父级的未决发布，不回写作者后续进展。
+
+`PeerTeam.send` 可携带宿主已授权的 `fileOffer`，包含 `sourceJob`、`targetJob`、`snapshot` 和 `version`。`peerInput` 仅提供来源任务 ID 和序号。`receivedFileVersion` 在接收方确认后解析精确的发送实例、接收实例和版本，换实例后失效。宿主仍须在发送、送达和读取时独立核对源授权、版本和权限。请在输入实际进入接收者上下文后再确认。
+
+这些接口只管理版本和传递。使用者可自由决定何时委派、复验、停止或交付。Direct 的工具参数和权限边界见[团队交接](../../docs/guides/teams.md#提前交付一个可用版本)。

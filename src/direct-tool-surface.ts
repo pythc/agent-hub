@@ -299,7 +299,7 @@ export function withDirectToolSurface(
     !tools.some(t=>t.name==='team_review') && surface.tools.some(t => t.name === 'direct_delegate') &&
       'Use sufficient reports directly. For gaps follow readResult if present, or page by offset with job_control(action="report") or resource_read. job_control(action="read") retrieves result JSON.',
     surface.tools.some(t => t.name === 'todo_write') &&
-      'Use one todo_write for all current changes, e.g. {"updates":[{"id":"a","status":"completed"},{"id":"b","status":"running"}]}. Pair it with independent tool calls in the same response when useful. Mark complete only after verification.',
+      'When updating a checklist, batch current changes in one todo_write, e.g. {"updates":[{"id":"a","status":"completed"},{"id":"b","status":"running"}]}. Pair it with independent tool calls in the same response when useful. Mark complete only after verification.',
   ]
     .filter(Boolean)
     .join(' ')

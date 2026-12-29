@@ -6,12 +6,19 @@ import { initialize, openProject, reserve, upgrade, version } from './store.ts'
 import { researchServer } from './server.ts'
 
 import { makeManifest, stage, restoreFiles, verify } from './artifacts.ts'
-import { restore } from './schema.ts'
+import { restore, trial } from './schema.ts'
 
 async function main() {
   const [command, path, extra, ...rest] = process.argv.slice(2)
-  const usage = 'Usage: cli.ts init DB NAME | serve DB [--read-only | --restore-root DIR] | backup DB NEW_DB | upgrade DB NEW_DB | export DB | manifest DIR VERSION ROLE=FILE... | stage DB DIR MANIFEST | verify DB CANDIDATE DIR | restore DB CANDIDATE ROOT KEY (absolute paths)'
+  const usage = 'Usage: cli.ts init DB NAME | record DB TRIAL_JSON | serve DB [--read-only | --restore-root DIR] | backup DB NEW_DB | upgrade DB NEW_DB | export DB | manifest DIR VERSION ROLE=FILE... | stage DB DIR MANIFEST | verify DB CANDIDATE DIR | restore DB CANDIDATE ROOT KEY (absolute paths)'
   if (!path || !isAbsolute(path)) throw new Error(usage)
+  if (command === 'record' && extra && isAbsolute(extra) && !rest.length) {
+    const data=trial.parse(JSON.parse(readFileSync(extra,'utf8')))
+    const store=openProject(path)
+    try { console.log(JSON.stringify(store.recordTrial(data))) }
+    finally { store.db.close() }
+    return
+  }
   if (command === 'manifest' && extra && rest.length) {
     console.log(JSON.stringify(makeManifest(path,extra,rest),null,2))
     return

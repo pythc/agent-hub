@@ -1,13 +1,17 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { WorkspaceGit, workspaceKey, workspaceGitPath, type WorkspaceVersion, type WorkspaceSelection, type WorkspaceCopy } from './workspace-git.js'
 
 type State='preparing'|'active'|'retained'|'submitted'|'integrating'|'conflict'|'integrated'|'recovery_required'|'released'
+export interface SharedSnapshot {
+  version:string
+  files:{path:string;bytes:number;revision:string}[]
+}
 export interface WorkspaceRecord {
   id:string; session:string; parent?:string; source:string; cwd:string; base:string; checkpoint:string; seed?:string
-  generation:number; status:State; submitted?:string
+  generation:number; status:State; submitted?:string; shared?:string[]
   changes?:{count:number;files:{path:string;status:string}[]}
   publication?:{target:string; before:string; afterTree:string; area:string; selection?:WorkspaceSelection}
   dependencies?:string[]; conflicts?:string[]; checkpointError?:string
@@ -124,6 +128,63 @@ export class WorkspaceManager {
       return version
     })
   }
+  /** The host supplies only bytes which the writer is authorized to share.
+   * Build a separate tree, never capture unrelated working files or advance HEAD. */
+  async freezeFiles(session:string,id:string,files:readonly {path:string;bytes:Uint8Array}[],signal:AbortSignal):Promise<SharedSnapshot>{
+    if(!files.length || files.length>8 || files.reduce((n,f)=>n+f.bytes.byteLength,0)>16*1024*1024)
+      throw Error('Share 1–8 files totalling at most 16 MiB')
+    const selected=files.map(({path,bytes})=>{
+      if(!path || path.length>512 || /[\\\0]/.test(path) || path.split('/').some(s=>!s || s==='.' || s==='..' || s.toLowerCase()==='.git'))
+        throw Error('Invalid shared path')
+      return {path,bytes:Buffer.from(bytes)}
+    })
+    if(new Set(selected.map(f=>f.path)).size!==selected.length)throw Error('Duplicate shared path')
+    return this.locked(id,async()=>{
+      const child=this.child(session,id)
+      if(child.status!=='active' || child.submitted || child.publication)throw Error('Writer is not active')
+      const git=new WorkspaceGit(this.state,async(_,root)=>{
+        for(const {path,bytes} of selected){
+          signal.throwIfAborted()
+          const dest=join(root,path)
+          await mkdir(dirname(dest),{recursive:true,mode:0o700})
+          await writeFile(dest,bytes,{flag:'wx',mode:0o600})
+        }
+      },session)
+      const shared=child.shared??[]
+      if(shared.length>=24)throw Error('Shared snapshot limit reached')
+      const version=(await git.capture(this.checkedPath(id,true),signal)).id
+      signal.throwIfAborted()
+      if(!shared.includes(version))this.save({...child,shared:[...shared,version]})
+      return {version,files:selected.map(({path,bytes})=>({path,bytes:bytes.length,revision:createHash('sha256').update(bytes).digest('hex')}))}
+    })
+  }
+  /** Add an explicitly selected immutable input to a new private fork. Do not
+   * modify the parent, attach the publisher's worktree, or overwrite a path. */
+  async seedFromSnapshot(session:string,parentId:string,base:string,sourceId:string,version:string,folder:string,signal:AbortSignal){
+    const child=this.child(session,sourceId)
+    if(child.parent!==parentId || !child.shared?.includes(version))throw Error('Unknown shared snapshot')
+    if(!/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,79}$/u.test(folder) || folder.toLowerCase()==='node_modules')
+      throw Error('Choose a new top-level folder')
+    const git=this.gitFor(session)
+    const areas=join(this.state,'workspace-integrations',workspaceKey(session))
+    await mkdir(areas,{recursive:true,mode:0o700})
+    const area=await mkdtemp(join(areas,'seed-')),cwd=join(area,'work')
+    try{
+      await git.checkout(await git.version(base),cwd,signal)
+      const dir=join(cwd,folder)
+      await mkdir(dir,{mode:0o700})
+      const source=await git.version(version)
+      await git.checkout(source,dir,signal)
+      const seeded=await git.capture(cwd,signal)
+      // The project may have ignore rules for the destination or a nested path.
+      // Do not issue a usable checkpoint until every shared byte survived capture.
+      await git.assertDirectory(seeded,folder,source,signal)
+      return seeded.id
+    }finally{
+      await rm(workspaceGitPath(this.state,cwd),{recursive:true,force:true})
+      await rm(area,{recursive:true,force:true})
+    }
+  }
   async submit(session:string,id:string,signal:AbortSignal){
     return this.locked(id,async()=>{
       const record=this.child(session,id)
@@ -214,7 +275,10 @@ export class WorkspaceManager {
       }
       if(selection && child.status==='integrated')throw Error('The entire changeset was already integrated')
       if(child.status==='integrated')return {status:'integrated'}
-      if(!child.submitted)throw Error('Assistant work must be submitted first')
+      const frozen=selection?.snapshot===true
+      if(frozen && !child.shared?.includes(selection.submitted))throw Error('Unknown shared snapshot')
+      const version=frozen?selection.submitted:child.submitted
+      if(!version)throw Error('Assistant work must be submitted first')
       for(const upstreamId of child.dependencies??[]){
         const upstream=this.get(upstreamId)
         if(upstream?.parent!==targetId || !['integrated','released'].includes(upstream.status))
@@ -227,14 +291,14 @@ export class WorkspaceManager {
       await guard()
       const before=await git.capture(cwd,signal)
       if(expectedTarget && before.id!==expectedTarget)return {status:'stale'}
-      const change=await git.version(child.submitted),base=await git.version(child.base)
+      const change=await git.version(version),base=await git.version(child.base)
       const areas=join(this.state,'workspace-integrations',workspaceKey(session))
       await mkdir(areas,{recursive:true,mode:0o700})
       const area=await mkdtemp(join(areas,'attempt-'))
       try{
         const merged=await git.merge(base,before,change,area,signal,selection)
         if(merged.conflicted){
-          this.save({...child,status:'conflict',conflicts:merged.conflicts})
+          if(!frozen)this.save({...child,status:'conflict',conflicts:merged.conflicts})
           return {status:'conflict',files:merged.conflicts}
         }
         const candidate=join(area,'candidate')
@@ -248,11 +312,16 @@ export class WorkspaceManager {
         if(current.id!==before.id)return {status:'stale'}
         const publication={target:id,before:before.id,afterTree:merged.tree,area,...(selection && {selection})}
         this.save({...parent,publication})
-        this.save({...child,status:'integrating',publication})
+        // A writer can publish further snapshots or finish during verification.
+        // Only the target owns the recovery intent for an intermediate import.
+        if(!frozen)this.save({...child,status:'integrating',publication})
         try{
           await git.publish(merged.repo,cwd,before.tree,merged.tree,guard,signal)
-          return await this.reconcile(this.child(session,id),new AbortController().signal)
-        }catch(error){this.save({...this.child(session,id),status:'recovery_required'});throw error}
+          return await this.reconcile(frozen?{...child,publication}:this.child(session,id),new AbortController().signal)
+        }catch(error){
+          if(!frozen)this.save({...this.child(session,id),status:'recovery_required'})
+          throw error
+        }
       }finally{
         if(!this.get(targetId)?.publication){
           await rm(workspaceGitPath(this.state,join(area,'candidate')),{recursive:true,force:true})
@@ -266,6 +335,8 @@ export class WorkspaceManager {
     return this.locked(targetId,async()=>{
       let record=this.child(session,id)
       const parent=this.get(targetId)!
+      if(parent.publication?.target===id && parent.publication.selection?.snapshot)
+        return this.reconcile({...record,publication:parent.publication},signal,keepCurrent)
       // A crash may separate the two durable intent writes.
       if(!record.publication && parent.publication?.target===id)record=this.save({...record,publication:parent.publication,status:'integrating'})
       if(record.publication)return this.reconcile(record,signal,keepCurrent)
@@ -278,11 +349,11 @@ export class WorkspaceManager {
     const before=await this.gitFor(child.session).version(intent.before)
     const complete=current.tree===intent.afterTree && current.head===before.head && current.index===before.index && current.intent===before.intent
     if(!complete && current.id!==before.id && !keepCurrent){
-      this.save({...child,status:'recovery_required'})
+      if(!intent.selection?.snapshot)this.save({...child,status:'recovery_required'})
       return {status:'recovery_required'}
     }
     // Clear the parent last. A repeat can finish either interrupted metadata write.
-    this.save({...child,publication:undefined,status:complete && !intent.selection?'integrated':'submitted',conflicts:undefined})
+    if(!intent.selection?.snapshot)this.save({...child,publication:undefined,status:complete && !intent.selection?'integrated':'submitted',conflicts:undefined})
     this.save({...parent,checkpoint:current.id,publication:undefined,generation:parent.generation+(complete?1:0)})
     await rm(intent.area,{recursive:true,force:true})
     return {status:complete?'integrated':'stale',...(intent.selection && {selection:intent.selection})}

@@ -1,3 +1,4 @@
+import {maxSubagents} from '../src/execution-limits.ts'
 import {delegateTool} from '../src/direct-assistant-tools.ts'
 import {withDirectToolSurface} from '../src/direct-tool-surface.ts'
 import {channel} from 'node:diagnostics_channel'
@@ -1219,7 +1220,9 @@ it('keeps the typed delegation envelope and repairs double-encoded values before
    onTool:async(_name,input)=>{seen.push(input);return {success:true,contentItems:[{type:'inputText',text:'accepted'}]}}
  }))
  const props=(prepared.tools!.find(t=>t.name==='direct_delegate')!.inputSchema as any).properties
- expect(props.tasks).toMatchObject({type:'array',maxItems:8,items:{type:'object',required:expect.arrayContaining(['task'])}})
+ // With no per-run grant the schema exposes the host capacity, independent of the default team size.
+ expect(props.tasks).toMatchObject({type:'array',maxItems:maxSubagents,items:{type:'object',required:expect.arrayContaining(['task'])}})
+ expect(props.readers).toMatchObject({minimum:2,maximum:maxSubagents})
  expect(props.wait.anyOf).toEqual([{type:'integer',minimum:1,maximum:300},{type:'string',enum:['background','wake']}])
  for(const key of ['background','yieldMs','wakeOnCompletion'])expect(props).not.toHaveProperty(key)
  const fixture=await server(body=>body.input.some((i:any)=>i.type==='function_call_output')
@@ -1231,12 +1234,15 @@ it('keeps the typed delegation envelope and repairs double-encoded values before
  expect(wire.parameters.properties).toEqual(props)
  const sent=fixture.requests[1].body.input.find((i:any)=>i.call_id==='assignment'&&i.type==='function_call')
  expect(JSON.parse(sent.arguments)).toEqual(args)
- for(const bad of [{tasks:'[]'},{tasks:'broken'},{tasks:JSON.stringify(Array(9).fill(tasks[0]))},
+ for(const bad of [{tasks:'[]'},{tasks:'broken'},{tasks:JSON.stringify(Array(maxSubagents+1).fill(tasks[0]))},
    {tasks:JSON.stringify([{task:'x',commands:'true'}])},{tasks:JSON.stringify([{task:'x',template:'unknown'}])},
    {...args,background:'yes'},{...args,background:1},{...args,wakeOnCompletion:'false'}]){
    expect((await prepared.onTool!('direct_delegate',bad,'invalid')).success).toBe(false)
  }
  expect(seen).toHaveLength(1)
+ const atLimit=Array.from({length:maxSubagents},(_,i)=>({...tasks[0],task:'Read '+i}))
+ expect((await prepared.onTool!('direct_delegate',{tasks:JSON.stringify(atLimit)},'at-limit')).success).toBe(true)
+ expect(seen).toHaveLength(2)
 })
 
 it.each([...kinds,'gemini'] as const)('%s sends a single wait choice and accepts old millisecond waits off-wire',async kind=>{

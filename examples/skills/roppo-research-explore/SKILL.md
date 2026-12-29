@@ -23,8 +23,10 @@ description: 续接已有实验、检验研究假设或比较多个候选时，�
 
 需要单个成果时，可用 job_control 的 workspace 读取已提交的成员文件及 revision。在有项目合并权限时，可用 integrate 指定 id、path、sourceRevision、targetRevision 和 testCommand，另存时指定 to。新路径用 new，替换已有文件用其当前 revision。只导入选中文件，其余变更留在成员工作区。整批合并时省略这些文件参数。
 
+若实验工具已经返回记录 ID，可直接引用，无需重复登记。若连接提供 research_trial 且授权写入，可用一次调用保存版本、协议和测量，也可分别记录。
+
 若已获授权，可用 research_candidate 的 source_ids 记录来源，在 research_run 用 candidate_id 和 protocol_id 绑定版本与协议。execution 可留命令、环境、参数或逐例文件引用，cases 可按稳定 id 留测量、耗时和失败。无需为登记而重做实验。
 
-例如总分相近时，若当前连接支持，可用 research_compare 的 paired=true 对齐样本，查看各自胜负、未配对数据、失败和耗时。可据此再看原始差异或直接选版。逐例使用已知答案择优不能当作组合方案的实测结果。
+例如总分相近时，若当前连接支持，可用 research_compare 的 paired=true 对齐样本，查看各自胜负、未配对数据、失败和耗时。可据此再看原始差异或直接选版。可选 focus=1 到 8 查看改善或退步最大的样本，以及在各方案都测过的样本中仅一个候选改善的情况。先看协议、失败、覆盖和更正状态。逐例使用已知答案择优不能当作组合方案的实测结果。
 
 成员的 reportedArtifact 是自报信息。可核对版本、条件与来源后，用 research_note 的 handoff 关联 candidate_id、run_id 和可选基线运行 reference_id、反例运行 counterexample_ids、报告位置 report_ref。可用 research_read 的 view=handoffs 按候选或问题 id 取对照摘要。注意更正、覆盖缺口和未核实的来源。无需为交接专门建库。

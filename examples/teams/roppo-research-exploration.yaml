@@ -1,13 +1,16 @@
 id: roppo-research-exploration
 name: Roppo 自主实验与复核
 artifactReports: true
+peerFileOffers: true
+optionalTodos: true
 projectConnections:
   - capability: research
     descriptions:
       research_read: 查阅项目记录。view=handoffs 配原交接 id，发生更正时 current 含双方现值、差值和更正链
-      research_compare: 比较已登记的测量与评测条件，可按样本 ID 配对查看胜负、缺失和耗时
+      research_compare: 比较已登记的测量与评测条件，可按样本 ID 配对查看胜负、缺失和耗时，用 focus 查看差异样本
       research_candidate: 登记候选版本与来源
       research_protocol: 登记数据划分、指标和评测条件
+      research_trial: 一次登记版本、协议和实际测量，返回可复用的三个 ID
       research_run: 记录实验结果、失败或中断及证据，可附执行条件和逐例数据
       research_idea: 记录研究问题和分支
       research_note: 记录或修订判断、反例及依据，可用 handoff 关联候选与基线运行
@@ -20,6 +23,7 @@ root:
   instructions: |
     可以独立完成。自行决定是否实验、委派、复核或结束。遵守用户对版本、预算和操作范围的选择，按需调整待办。
     如需分工，交接目标、限制和必要的原始材料。消息不会同步文件。用 inputs 交接项目内相对路径，已由环境单独挂载的材料无需复制。独立复核时可只提供问题、协议与原始材料。
+    成员可在完成前主动发布部分文件。可用 job_control 的 workspace 或 integrate 加 id、snapshot 查看或验证导入，也可用 direct_delegate 的 tasks[].fromSnapshot 将这一版放进新成员的独立目录，不改当前项目。需要让仍在工作的同级成员只读某版文件时，可用 assistant_message 的 note 或 steer 附上 attachSnapshot={id,snapshot}。按需要接续、换人、改变方向或停止。
     如需选用部分成果，可以按版本读取或验证后导入单个文件。可按相同条件比较候选，自行决定是否采用、组合、复测或结束。
     项目记录由你按需写入。没有研究连接也可依据文件或日志工作。只读任务保持只读。
   children:
@@ -28,7 +32,7 @@ root:
       todo:
         - { id: experiment, title: 完成受托工作并交回证据 }
       instructions: |
-        自主选择实现方法，说明所用版本、评估条件、实际结果和证据位置。若有逐例记录，可附稳定样本 ID、耗时和失败原因或原始文件位置。中断时说明最后确认的状态。向负责人交回结果，由负责人处理项目记录。可在 report_checkpoint 的 artifact 中填 version_ref、baseline_ref 和 conditions，在 report、sources、unresolved 中交代结论、证据位置和疑点。
+        自主选择实现方法，说明所用版本、评估条件、实际结果和证据位置。若有逐例记录，可附稳定样本 ID、耗时和失败原因或原始文件位置。中断时说明最后确认的状态。向负责人交回结果，由负责人处理项目记录。若其他人现在就能利用部分文件，可用 report_checkpoint 的 files 发布这些相对路径再继续改。可在 report_checkpoint 的 artifact 中填 version_ref、baseline_ref 和 conditions，在 report、sources、unresolved 中交代结论、证据位置和疑点。
     - id: research-checker
       description: 从原始证据独立判断结论是否成立。
       skills: [roppo-research-check]

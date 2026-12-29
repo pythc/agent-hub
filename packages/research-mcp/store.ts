@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, openSync, statSync } from 'node:fs'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { cases, handoff } from './schema.ts'
+import { cases, handoff, trial, type Trial } from './schema.ts'
 import type { Protocol, Run, Read, Compare, Candidate, Snapshot, Idea, Note } from './schema.ts'
 
 export class ResearchError extends Error {}
@@ -217,6 +217,43 @@ function comparePair(base: Measurement, sample: Measurement, paired?: boolean) {
     ...(paired && {paired:reasons.length || !base.protocol ? null : pairCases(base.run,sample.run,base.protocol.direction)}) }
 }
 
+// A case win is local evidence, never an estimate of the score of a
+// hypothetical ensemble. Only count unique gains on fully observed IDs.
+function caseContrasts(base:Measurement,samples:Measurement[],limit:number){
+  if(!base.run.cases || !base.protocol || base.row.corrected_by || base.run.outcome!=='measured')return
+  if(samples.some(s=>!s.run.cases || s.run.outcome!=='measured' || s.row.corrected_by ||
+    s.run.protocol_id!==base.run.protocol_id))return
+  const tables=samples.map(s=>new Map(s.run.cases!.map(v=>[v.id,v])))
+  type Example={id:string;reference:number;value:number;gain:number}
+  const details=samples.map(()=>({gains:[] as Example[],regressions:[] as Example[],unique:[] as Example[]}))
+  const direction=base.protocol.direction==='maximize'?1:-1
+  let complete=0,overflow=0
+  for(const row of base.run.cases){
+    if(row.status!=='measured')continue
+    const reference=row.value!
+    const values=tables.map(table=>table.get(row.id))
+    const all=values.every(v=>v?.status==='measured')
+    if(all)complete++
+    const improves=values.map(v=>v?.status==='measured' && (direction===1?v.value!>reference:v.value!<reference))
+    const unique=all && improves.filter(Boolean).length===1
+    for(const [i,v] of values.entries()){
+      if(v?.status!=='measured' || v.value===reference)continue
+      const value=v.value!,gain=direction*(value-reference)
+      if(!Number.isFinite(gain)){overflow++;continue}
+      const example={id:row.id,reference,value,gain}
+      const summary=details[i]!
+      if(gain>0){
+        summary.gains.push(example)
+        if(unique)summary.unique.push(example)
+      }else summary.regressions.push(example)
+    }
+  }
+  const top=(v:Example[])=>v.sort((a,b)=>Math.abs(b.gain)-Math.abs(a.gain)).slice(0,limit)
+  return {complete_cases:complete,overflow_pairs:overflow,
+    by_run:details.map((v,i)=>({id:samples[i]!.row.id,gains:top(v.gains),regressions:top(v.regressions),
+      ...(samples.length>1 && {unique_count:v.unique.length,unique:top(v.unique)})}))}
+}
+
 function handoffPair(base: Measurement, sample: Measurement, paired: boolean) {
   const comparison = comparePair(base,sample,paired)
   const pairs = comparison.paired
@@ -315,6 +352,7 @@ export class ResearchStore {
   }
 
   append(data: Entry) {
+    if ('host_evaluation' in data) throw new ResearchError('Reserved host field')
     return this.insert(data)
   }
 
@@ -350,86 +388,106 @@ export class ResearchStore {
     return {...note, evidence_ids:[...evidence]}
   }
 
-  private insert(input: Entry | Snapshot, storeFiles?: (id: string) => void) {
-    return this.transaction(true, () => {
-      const data = 'interpretation' in input ? this.noteWithLinks(input) : input
-      const isRun = 'outcome' in data
-      const kind = recordKind(data)
-      const existing = this.db.prepare(select + ' WHERE r.request_id=?').get(data.request_id) as Row | undefined
-      if (existing) {
-        if (existing.kind !== kind || !isDeepStrictEqual(JSON.parse(existing.payload), JSON.parse(JSON.stringify(data))))
-          throw new ResearchError('request_id already used for a different write')
-        return { id: existing.id, recorded_at: existing.recorded_at, replayed: true }
-      }
-      if ('idea_id' in data && data.idea_id) this.lookup(data.idea_id,'idea')
-      if ('statement' in data) {
-        if (data.parent_id) this.lookup(data.parent_id,'idea')
-      } else if ('interpretation' in data) {
-        if (!data.evidence_ids.length || data.evidence_ids.length > 50)
-          throw new ResearchError('Expected 1 to 50 evidence IDs')
-        for (const evidence of data.evidence_ids) {
-          const record = this.lookup(evidence)
-          if (record.kind === 'note' || record.kind === 'idea')
-            throw new ResearchError('Evidence must be a run, candidate, snapshot or protocol')
-        }
-        if (data.supersedes_id) {
-          const old = this.lookup(data.supersedes_id,'note')
-          if (old.superseded_by) throw new ResearchError('Note already revised by ' + old.superseded_by)
-          if (JSON.parse(old.payload).idea_id !== data.idea_id)
-            throw new ResearchError('Revisions must keep the original note scope')
-        }
-      } else if (isRun) {
-        if (data.cases){
-          if(!data.protocol_id)throw new ResearchError('Case measurements require protocol_id')
-          if(!cases.safeParse(data.cases).success)throw new ResearchError('Invalid or duplicate cases')
-        }
-        if (data.outcome === 'measured' && (!data.protocol_id || !Number.isFinite(data.value)))
-          throw new ResearchError('A measurement requires protocol_id and a finite value')
-        if (data.outcome !== 'measured' && data.value !== undefined)
-          throw new ResearchError('Only measured outcomes may have a value')
-        if (data.protocol_id) this.lookup(data.protocol_id, 'protocol')
-        if (data.prior_run_id) this.lookup(data.prior_run_id, 'run')
-        if (data.corrects_id && this.lookup(data.corrects_id, 'run').corrected_by)
-          throw new ResearchError('Already corrected. Read the replacement before making a further correction.')
-        if (data.candidate_id) this.lookup(data.candidate_id,'candidate')
-      } else if ('metric' in data) {
-        if (data.previous_id) this.lookup(data.previous_id, 'protocol')
-      } else if (!('files' in data)) {
-        if (data.snapshot_id) this.checkBinding(data,JSON.parse(this.lookup(data.snapshot_id,'snapshot').payload))
-        for (const parent of data.source_ids ?? []) this.lookup(parent,'candidate')
-        for (const run of data.run_ids ?? []) {
-          if (this.lookup(run,'run').candidate_id) throw new ResearchError('Run already linked to a candidate')
-        }
-        for (const ids of [data.source_ids,data.run_ids]) {
-          if (ids && new Set(ids).size !== ids.length) throw new ResearchError('Duplicate linked ID')
-        }
-      }
+  recordTrial(input: Trial) { return this.saveTrial(input,false) }
 
-      const id = kind[0]!.toUpperCase() + '-' + randomUUID()
-      const recorded_at = new Date().toISOString()
-      this.db.prepare(`INSERT INTO records
-        (id,kind,request_id,recorded_at,payload,protocol_id,previous_id,prior_run_id,corrects_id)
-        VALUES (?,?,?,?,?,?,?,?,?)`).run(
-        id, kind, data.request_id, recorded_at, JSON.stringify(data),
-        isRun ? data.protocol_id ?? null : null, 'metric' in data ? data.previous_id ?? null : null,
-        isRun ? data.prior_run_id ?? null : null, isRun ? data.corrects_id ?? null : null
-      )
-      const link = this.db.prepare('INSERT INTO links(child,parent,rel) VALUES (?,?,?)')
-      if ('parent_id' in data && data.parent_id) link.run(id,data.parent_id,'parent')
-      if ('idea_id' in data && data.idea_id) link.run(id,data.idea_id,'idea')
-      if ('interpretation' in data) {
-        for (const evidence of data.evidence_ids) link.run(id,evidence,'evidence')
-        if (data.supersedes_id) link.run(id,data.supersedes_id,'supersedes')
-      }
-      if (isRun && data.candidate_id) link.run(id,data.candidate_id,'candidate')
-      if ('label' in data && !('files' in data)) {
-        if (data.snapshot_id) link.run(id,data.snapshot_id,'snapshot')
-        for (const parent of data.source_ids ?? []) link.run(id,parent,'source')
-        for (const run of data.run_ids ?? []) link.run(run,id,'candidate')
-      }
-      storeFiles?.(id)
-      return { id, recorded_at, replayed: false }
+  // For an authorized in-process evaluator only. Never register this method
+  // as an MCP tool. The stamp describes the source, not a verdict or an approval.
+  recordEvaluation(input: Trial) { return this.saveTrial(input,true) }
+
+  private saveTrial(input: Trial, host: boolean) {
+    const {request_id,candidate,protocol,measurement}=trial.parse(input)
+    const key=(tag:string,body:unknown)=>tag+'-'+createHash('sha256').update(JSON.stringify(body)).digest('hex')
+    return this.transaction(true,()=>{
+      const protocol_id=typeof protocol==='string' ? protocol :
+        this.insertRow({...protocol,request_id:key('protocol',protocol)}).id
+      const candidate_id=this.insertRow({...candidate,request_id:key('candidate',candidate)}).id
+      const saved=this.insertRow({...measurement,candidate_id,protocol_id,request_id,...(host && {host_evaluation:true})})
+      return {...saved,candidate_id,protocol_id}
     })
+  }
+
+  private insert(input: Entry | Snapshot, storeFiles?: (id: string) => void) {
+    return this.transaction(true, () => this.insertRow(input,storeFiles))
+  }
+
+  private insertRow(input: Entry | Snapshot, storeFiles?: (id: string) => void) {
+    const data = 'interpretation' in input ? this.noteWithLinks(input) : input
+    const isRun = 'outcome' in data
+    const kind = recordKind(data)
+    const existing = this.db.prepare(select + ' WHERE r.request_id=?').get(data.request_id) as Row | undefined
+    if (existing) {
+      if (existing.kind !== kind || !isDeepStrictEqual(JSON.parse(existing.payload), JSON.parse(JSON.stringify(data))))
+        throw new ResearchError('request_id already used for a different write')
+      return { id: existing.id, recorded_at: existing.recorded_at, replayed: true }
+    }
+    if ('idea_id' in data && data.idea_id) this.lookup(data.idea_id,'idea')
+    if ('statement' in data) {
+      if (data.parent_id) this.lookup(data.parent_id,'idea')
+    } else if ('interpretation' in data) {
+      if (!data.evidence_ids.length || data.evidence_ids.length > 50)
+        throw new ResearchError('Expected 1 to 50 evidence IDs')
+      for (const evidence of data.evidence_ids) {
+        const record = this.lookup(evidence)
+        if (record.kind === 'note' || record.kind === 'idea')
+          throw new ResearchError('Evidence must be a run, candidate, snapshot or protocol')
+      }
+      if (data.supersedes_id) {
+        const old = this.lookup(data.supersedes_id,'note')
+        if (old.superseded_by) throw new ResearchError('Note already revised by ' + old.superseded_by)
+        if (JSON.parse(old.payload).idea_id !== data.idea_id)
+          throw new ResearchError('Revisions must keep the original note scope')
+      }
+    } else if (isRun) {
+      if (data.cases){
+        if(!data.protocol_id)throw new ResearchError('Case measurements require protocol_id')
+        if(!cases.safeParse(data.cases).success)throw new ResearchError('Invalid or duplicate cases')
+      }
+      if (data.outcome === 'measured' && (!data.protocol_id || !Number.isFinite(data.value)))
+        throw new ResearchError('A measurement requires protocol_id and a finite value')
+      if (data.outcome !== 'measured' && data.value !== undefined)
+        throw new ResearchError('Only measured outcomes may have a value')
+      if (data.protocol_id) this.lookup(data.protocol_id, 'protocol')
+      if (data.prior_run_id) this.lookup(data.prior_run_id, 'run')
+      if (data.corrects_id && this.lookup(data.corrects_id, 'run').corrected_by)
+        throw new ResearchError('Already corrected. Read the replacement before making a further correction.')
+      if (data.candidate_id) this.lookup(data.candidate_id,'candidate')
+    } else if ('metric' in data) {
+      if (data.previous_id) this.lookup(data.previous_id, 'protocol')
+    } else if (!('files' in data)) {
+      if (data.snapshot_id) this.checkBinding(data,JSON.parse(this.lookup(data.snapshot_id,'snapshot').payload))
+      for (const parent of data.source_ids ?? []) this.lookup(parent,'candidate')
+      for (const run of data.run_ids ?? []) {
+        if (this.lookup(run,'run').candidate_id) throw new ResearchError('Run already linked to a candidate')
+      }
+      for (const ids of [data.source_ids,data.run_ids]) {
+        if (ids && new Set(ids).size !== ids.length) throw new ResearchError('Duplicate linked ID')
+      }
+    }
+
+    const id = kind[0]!.toUpperCase() + '-' + randomUUID()
+    const recorded_at = new Date().toISOString()
+    this.db.prepare(`INSERT INTO records
+      (id,kind,request_id,recorded_at,payload,protocol_id,previous_id,prior_run_id,corrects_id)
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(
+      id, kind, data.request_id, recorded_at, JSON.stringify(data),
+      isRun ? data.protocol_id ?? null : null, 'metric' in data ? data.previous_id ?? null : null,
+      isRun ? data.prior_run_id ?? null : null, isRun ? data.corrects_id ?? null : null
+    )
+    const link = this.db.prepare('INSERT INTO links(child,parent,rel) VALUES (?,?,?)')
+    if ('parent_id' in data && data.parent_id) link.run(id,data.parent_id,'parent')
+    if ('idea_id' in data && data.idea_id) link.run(id,data.idea_id,'idea')
+    if ('interpretation' in data) {
+      for (const evidence of data.evidence_ids) link.run(id,evidence,'evidence')
+      if (data.supersedes_id) link.run(id,data.supersedes_id,'supersedes')
+    }
+    if (isRun && data.candidate_id) link.run(id,data.candidate_id,'candidate')
+    if ('label' in data && !('files' in data)) {
+      if (data.snapshot_id) link.run(id,data.snapshot_id,'snapshot')
+      for (const parent of data.source_ids ?? []) link.run(id,parent,'source')
+      for (const run of data.run_ids ?? []) link.run(run,id,'candidate')
+    }
+    storeFiles?.(id)
+    return { id, recorded_at, replayed: false }
   }
 
   private head(){
@@ -635,17 +693,45 @@ export class ResearchStore {
     }
   }
 
+  // Summarize other current host measurements for this exact candidate
+  // and protocol. A repeated value does not imply independent replication.
+  private contextFor({row,run}:Measurement) {
+    const origin='host_evaluation' in run && run.host_evaluation===true ? 'host' : 'reported'
+    if(!row.candidate_id)return {origin}
+    const candidate:Candidate=JSON.parse(this.lookup(row.candidate_id,'candidate').payload)
+    const version={candidate_id:row.candidate_id,version_ref:candidate.version_ref,source_ids:candidate.source_ids}
+    if(!run.protocol_id || row.corrected_by)return {origin,version}
+    const other_host_runs=this.db.prepare(`SELECT count(*) AS n,
+      min(json_extract(r.payload,'$.value')) AS minimum, max(json_extract(r.payload,'$.value')) AS maximum
+      FROM links l JOIN records r ON r.id=l.child
+      WHERE l.parent=? AND l.rel='candidate' AND r.protocol_id=? AND r.id<>?
+      AND json_extract(r.payload,'$.host_evaluation')=1 AND json_extract(r.payload,'$.outcome')='measured'
+      AND NOT EXISTS (SELECT 1 FROM records c WHERE c.corrects_id=r.id)`)
+      .get(row.candidate_id,run.protocol_id,row.id)
+    return {origin,version,other_host_runs}
+  }
+
   compare(query: Compare) {
     return this.transaction(false, () => {
       const protocols = new Map<string,ProtocolFields>()
       const base = this.measurement(query.reference_id,protocols)
       const watched = [base.row]
-      const comparisons = query.run_ids.map(id => {
-        const sample = this.measurement(id,protocols)
+      if(query.focus!==undefined && (query.focus<1 || query.focus>8 || !Number.isInteger(query.focus) ||
+          new Set([query.reference_id,...query.run_ids]).size!==query.run_ids.length+1))
+        throw new ResearchError('Use distinct runs and focus from 1 through 8')
+      const samples=query.run_ids.map(id=>this.measurement(id,protocols))
+      const comparisons = samples.map(sample => {
         if (query.watch) watched.push(sample.row)
-        return {...present(sample.row), ...comparePair(base,sample,query.paired)}
+        const comparison=query.focus ? handoffPair(base,sample,true) : comparePair(base,sample,query.paired)
+        const gain=comparison.delta==null || comparison.reasons.length ? null :
+          comparison.delta===0 ? 0 : (base.protocol?.direction==='maximize' ? comparison.delta : -comparison.delta)
+        return {...present(sample.row), ...comparison,
+          ...(query.focus && {gain,context:this.contextFor(sample)})}
       })
-      return { reference:present(base.row), comparisons, protocols:Object.fromEntries(protocols),
+      const contrasts=query.focus ? caseContrasts(base,samples,query.focus):undefined
+      return { reference:{...present(base.row),...(query.focus && {context:this.contextFor(base)})},
+        comparisons, protocols:Object.fromEntries(protocols),
+        ...(query.focus && {contrasts:contrasts??null}),
         ...this.changeWatch(query.watch,watched) }
     })
   }

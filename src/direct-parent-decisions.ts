@@ -13,6 +13,8 @@ export type DecisionRecord = DecisionQuestion & {
   answer?: string
 }
 interface Entry {
+  // A transient step observation must not consume the normal join notification.
+  stepOnly?: boolean
   record: DecisionRecord
   result: Promise<Outcome>
   finish: (outcome: Outcome) => void
@@ -76,25 +78,64 @@ export class ParentDecisions {
     this.changed()
     return result
   }
+  private awaitingJoin({ record: r, stepOnly }: Entry) {
+    return r.state === 'pending' || (r.state === 'presented' && stepOnly === true)
+  }
   pending(parent: string) {
-    return [...this.entries.values()].filter(({ record: r }) => r.parent === parent && r.state === 'pending')
+    return [...this.entries.values()].filter(entry => entry.record.parent === parent && this.awaitingJoin(entry))
+  }
+  private question({ decisionId, taskId, question, expiresAt }: DecisionRecord): DecisionQuestion {
+    return { decisionId, taskId, question, expiresAt }
+  }
+  private present(entry: Entry, stepOnly: boolean) {
+    const r = entry.record
+    if (r.expiresAt <= Date.now()) return false
+    if (r.state === 'pending') {
+      this.save({ ...r, state: 'presented' })
+      r.state = 'presented'
+    } else if (r.state !== 'presented' || !entry.stepOnly || stepOnly) return false
+    entry.stepOnly = stepOnly
+    return true
+  }
+  // Project complete questions once into an active parent's next request.
+  // Until the adapter admits that request there is no delivery and no reply grant.
+  async preview(parent: string, check: (taskId: string) => Promise<void>) {
+    const batch: Entry[] = []
+    let available = 8000
+    for (const entry of this.pending(parent)) {
+      const r = entry.record
+      if (r.state !== 'pending' || r.expiresAt <= Date.now()) continue
+      if (batch.length >= 4 || r.question.length > available) break
+      try {
+        await check(r.taskId)
+      } catch {
+        // A denied observation cannot expose a question or block unrelated work.
+        continue
+      }
+      if (r.state !== 'pending' || r.expiresAt <= Date.now()) continue
+      batch.push(entry)
+      available -= r.question.length
+    }
+    const ready = batch.filter(({ record: r }) => r.state === 'pending' && r.expiresAt > Date.now())
+    if (!ready.length) return
+    return {
+      questions: ready.map(e => this.question(e.record)),
+      ack: () => { for (const entry of ready) this.present(entry, true) },
+    }
   }
   async take(parent: string, check: (taskId: string) => Promise<void>) {
     const questions: DecisionQuestion[] = []
     const batch = this.pending(parent)
-    for (const { record: r } of batch) {
-      if (r.state !== 'pending') continue
+    for (const entry of batch) {
+      if (!this.awaitingJoin(entry)) continue
       try {
-        await check(r.taskId)
+        await check(entry.record.taskId)
       } catch (error) {
-        if (r.state === 'pending') throw error
+        if (this.awaitingJoin(entry)) throw error
       }
     }
-    for (const { record: r } of batch) {
-      if (r.state !== 'pending' || r.expiresAt <= Date.now()) continue
-      this.save({ ...r, state: 'presented' })
-      r.state = 'presented'
-      questions.push({ decisionId: r.decisionId, taskId: r.taskId, question: r.question, expiresAt: r.expiresAt })
+    for (const entry of batch) {
+      if (this.present(entry, false)) questions.push(this.question(entry.record))
     }
     return questions
   }

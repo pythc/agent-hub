@@ -46,6 +46,10 @@ export const delegateInput = z
             browser: z.boolean().optional().describe('Inherit browser access in an isolated Space. Set false to disable.'),
             restrictions: z.array(restriction).max(4).optional().describe('Additional limits inherited by all descendants.'),
             tools: z.array(z.string().trim().min(1).max(128)).max(128).optional().describe('Optional tool allowlist intersected with parent and role.'),
+            fromSnapshot: z.strictObject({
+              id:z.string().uuid(), snapshot:z.number().int().min(1).max(24),
+              folder:z.string().trim().min(1).max(80)
+            }).optional(),
             inputs: z.array(pathInput).max(24).optional().describe('Workspace inputs, or exact file list with snapshotOnly.'),
             snapshotOnly: z.boolean().optional().describe('Restrict to exact inputs without shell.'),
             startingPaths: z.array(pathInput).max(24).optional().describe('Starting points for project discovery.'),
@@ -83,7 +87,20 @@ const messageFields = z.strictObject({
   list: z.literal(true).optional(),
   offset: z.number().int().nonnegative().optional(),
 })
-export const messageInput=messageFields.transform((args,ctx)=>{
+const snapshotMessageFields=messageFields.extend({
+  attachSnapshot:z.strictObject({id:z.string().uuid(),snapshot:z.number().int().min(1).max(24)}).optional()
+})
+const offerSnapshot=z.number().int().min(1).max(24).optional()
+export const messageInput=snapshotMessageFields.extend({offerSnapshot}).transform((args,ctx)=>{
+  if(args.offerSnapshot!==undefined && (args.scope!=='peer' || !args.id || !args.message ||
+    Object.keys(args).some(k=>!['scope','id','message','offerSnapshot','question','replyTo'].includes(k)))){
+    ctx.addIssue({code:'custom',message:'offerSnapshot requires scope=peer, id and message. Select a version you have already published.'})
+    return z.NEVER
+  }
+  if(args.attachSnapshot && args.delivery!=='note' && args.delivery!=='steer'){
+    ctx.addIssue({code:'custom',message:'attachSnapshot requires note or steer to an exact active job ID.'})
+    return z.NEVER
+  }
   if(args.scope==='parent' || args.decisionId){
     if(args.message && !(args.scope && args.decisionId) &&
        Object.keys(args).every(key=>['scope','message','decisionId'].includes(key)))
@@ -99,19 +116,36 @@ export const messageInput=messageFields.transform((args,ctx)=>{
   }
   if (args.list && !args.workspaceBase && !args.history && !args.parentTodoId && !args.id && !args.message && !args.question && !args.replyTo) return {list:true as const,scope:args.scope,offset:args.offset ?? 0}
   if (!args.list && (!(args.history || args.workspaceBase) || !args.scope) && args.id && args.message && args.offset===undefined && ((!args.question && !args.replyTo) || args.scope==='peer' && !(args.question && args.replyTo)))
-    return {id:args.id,message:args.message,delivery:args.delivery,background:args.background,workspaceBase:args.workspaceBase,history:args.history,scope:args.scope,question:args.question,replyTo:args.replyTo,parentTodoId:args.parentTodoId}
+    return {id:args.id,message:args.message,attachSnapshot:args.attachSnapshot,offerSnapshot:args.offerSnapshot,delivery:args.delivery,background:args.background,workspaceBase:args.workspaceBase,history:args.history,scope:args.scope,question:args.question,replyTo:args.replyTo,parentTodoId:args.parentTodoId}
   ctx.addIssue({code:'custom',message:'Supply id and message, or list=true and an optional offset.'})
   return z.NEVER
 })
 const standardMessage=messageFields.omit({parentTodoId:true}).extend({id:z.string().uuid().optional()})
 const rootMessage='To answer a decision use decisionId and message only. For a running child use delivery=note for non-interrupting context or steer for immediate corrections. Use delivery=resume to continue a finished job, optionally with background=true. Omission steers live work or resumes finished work and waits. Read existing reports with resource_read. Integrated project children reuse their thread and latest parent files, unpublished work stays private. Or list your children with list=true.'
-const peerMessage='For a necessary parent decision send scope=parent and message only. Waits up to 90s, never grants permissions. To answer a child send decisionId and message only. Message a teammate with scope=peer, id and message. Peer data arrives between steps without interrupting tools. Add question=true for an answer or replyTo for the answer to a question. list=true with scope=peer lists teammates. Omit scope for your child. A plain message to an exact active sibling ID also routes to that peer.'
+const peerMessage='For a parent decision use scope=parent and message only. Waits up to 90s, never grants permissions. For progress use report_checkpoint if available. To answer a child send decisionId and message only. Message a teammate with scope=peer, id and message. Peer data arrives between steps without interrupting tools. Add question=true for an answer or replyTo for the answer to a question. list=true with scope=peer lists teammates. Omit scope for your child. A plain message to an exact active sibling ID also routes to that peer.'
 const teamMessage=' A direct role ID wakes its standby member. Use an instance ID for a specific child.'
 const rootOnly={scope:true,replyTo:true,question:true} as const
 export const messageTool=spec('assistant_message',rootMessage,standardMessage.omit(rootOnly))
 export const peerTool=spec('assistant_message',peerMessage,standardMessage)
 export const teamMessageTool=spec('assistant_message',rootMessage+teamMessage,messageFields.omit(rootOnly))
+// Keep the full control inline on hosts with a 2048-byte function limit.
+export const snapshotMessageTool=spec('assistant_message',
+  'List children with list=true. Role ID wakes standby. Use exact job id for delivery: note queues context, steer interrupts, resume continues finished work. Omit to steer or resume. For a running project child, note or steer can attachSnapshot={id,snapshot} for read-only files from a sibling with matching access.',
+  snapshotMessageFields.omit(rootOnly).extend({
+    delivery:messageFields.shape.delivery.describe('Explicit job id only.'),
+    background:messageFields.shape.background.describe('Resume only.'),
+    workspaceBase:messageFields.shape.workspaceBase.describe('Resume integrated work.'),
+    history:messageFields.shape.history.describe('Resume context.')
+  }))
 export const teamPeerTool=spec('assistant_message',peerMessage+teamMessage,messageFields)
+export const filePeerTool=spec('assistant_message',
+  'scope=peer with list=true lists peers. Send a peer id and message between steps. Use question=true to ask and replyTo only for replyRequested=true. Optional offerSnapshot=N shares your own published version read-only with one active peer. Read received files via job_control workspace with files.id and files.snapshot. For progress use report_checkpoint. scope=parent plus message waits up to 90s for a decision. Reply with decisionId and message. Omit scope for children.',
+  messageFields.extend({offerSnapshot,
+    delivery:messageFields.shape.delivery.describe('Exact active child for note or steer. Resume finished child.'),
+    background:messageFields.shape.background.describe('Resume only.'),
+    workspaceBase:messageFields.shape.workspaceBase.describe('Resume integrated work.'),
+    history:messageFields.shape.history.describe('Resume context.')
+  }))
 export const boardInput=z.strictObject({since:z.number().int().nonnegative().optional()})
 export const boardTool=spec('team_status','Check progress without interrupting or resuming work. Use jobId for a specific activation and report for resource_read. Pass the last cursor as since for changes only.',boardInput)
 export const planReads=new Set(['direct_list','direct_read','direct_search','direct_attachment','view_image','resource_read','direct_delegate','assistant_message','assistant_progress','report_checkpoint','team_status'])
@@ -123,6 +157,7 @@ interface DelegationGrant {
   project: boolean
   localFileAccess: boolean
   writable: boolean
+  snapshots?:boolean
   proposals: boolean
   commands: boolean
   web: readonly (typeof webReadTools[number])[]
@@ -133,11 +168,13 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
   const commands = !planning && project && (grant?.commands ?? true)
   const web = grant?.web ?? webReadTools
   const task=delegateInput.shape.tasks.element.shape
-  const {template:_template,todoId,parentTodoId,connectorReads,requires:_requires,browser,commands:commandField,inputs,snapshotOnly,startingPaths,localFileAccess,createFiles,proposeEdits,sharedWord,...common}=task
+  const {template:_template,todoId,parentTodoId,connectorReads,requires:_requires,browser,commands:commandField,inputs,fromSnapshot,snapshotOnly,startingPaths,localFileAccess,createFiles,proposeEdits,sharedWord,...common}=task
   const reads = assistantReads
     ? connectorReads.describe('Use a fixed arguments object or arguments="assistant" for a listed tool the child can call with its own arguments.')
     : z.array(delegatedRead).max(8).optional()
+  const snapshots = !planning && !grant?.nested && project && grant?.snapshots && grant.writable
   const fields={
+    ...(snapshots && {fromSnapshot}),
     ...common,
     files:project ? task.files : task.files.describe('Select only from your assigned files.'),
     ...(project && {startingPaths,inputs,snapshotOnly}),
@@ -147,7 +184,9 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
       ...(commands && {commands:commandField}),
       ...(!grant?.nested && sharedWordAvailable && {sharedWord}),
       ...((grant?.localFileAccess ?? true) && {localFileAccess}),
-      ...((grant?.proposals ?? true) && {createFiles,proposeEdits}),
+      ...((grant?.proposals ?? true) && {
+        createFiles,
+        proposeEdits}),
       ...(connectors && { connectorReads:reads, ...(assistantReads && web.length > 0 && {requires:z.array(z.enum(web)).min(1).max(web.length).optional()}) }),
     }),
   }
@@ -166,6 +205,8 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
     project ? 'Use inputs for project-relative paths only. Omit external mounts. Set snapshotOnly=true to restrict to exact inputs without shell. '+noInputsHint : delegateFilesHint,
     planning ? 'Read-only investigation only.' : grant?.writable === false ? 'Inherit the current workspace limits.'
       : 'Private writable copies by default.',
+    snapshots && fields.createFiles && 'Omit createFiles for private project copies. It only lists edit proposals with proposeEdits=true.',
+    snapshots && 'Optional task.fromSnapshot={id,snapshot,folder} adds a child’s published files under a new top-level folder in the new project copy.',
     project ? 'Omit snapshotOnly for builds and tests.'
       : 'Only assigned files are available. Descendants cannot gain project access.',
     commands ? 'Shell inherited. commands=true requires shell, false disables it.'

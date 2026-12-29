@@ -18,7 +18,7 @@ const sample = (request_id:string, protocol_id:string, value:number):Run => ({
 })
 let dir:string, path:string, db:ResearchStore
 const sessions:McpCatalog[] = []
-const allowTools = ['research_read','research_protocol','research_run','research_compare','research_candidate','research_restore','research_idea','research_note']
+const allowTools = ['research_read','research_protocol','research_run','research_trial','research_compare','research_candidate','research_restore','research_idea','research_note']
 async function connect(...options:string[]) {
   const client = await openMcpCatalog({transport:{kind:'stdio',command:process.execPath,args:[cli,'serve',path,...options]},allowTools})
   sessions.push(client)
@@ -249,6 +249,9 @@ it('round trips case evidence, provenance and paired metrics across independent 
     expect(result.isError,text).not.toBe(true)
     return JSON.parse(text)
   }
+  const base=await call('research_trial',record('combined','bytes1',[3]))
+  const other=await call('research_trial',record('combined2','bytes2',[2]))
+  expect((await call('research_compare',{reference_id:base.id,run_ids:[other.id],focus:1},reader)).contrasts.by_run[0].gains).toMatchObject([{gain:1}])
   const p=await call('research_protocol',conditions)
   const c=await call('research_candidate',{request_id:'c',label:'first',version_ref:'v1'})
   const c2=await call('research_candidate',{request_id:'c2',label:'second',version_ref:'v2',source_ids:[c.id]})
@@ -259,3 +262,82 @@ it('round trips case evidence, provenance and paired metrics across independent 
   expect((await call('research_read',{view:'detail',id:r.id},reader)).record).toMatchObject(data)
   expect((await call('research_compare',{reference_id:r.id,run_ids:[r2.id],paired:true},reader)).comparisons[0]).toMatchObject({candidate_id:c2.id,paired:{wins:1,paired:1}})
 },20000)
+
+const record = (request_id:string, version_ref:string, values:(number|null)[]) => {
+  const {request_id:_, ...protocol}=conditions
+  return {request_id,candidate:{label:'model',version_ref},protocol,
+    measurement:{outcome:'measured' as const,value:5,observation:'trial',evidence:['results.tsv'],
+      cases:values.map((value,i)=>value===null
+        ?{id:'i'+i,status:'timeout' as const}
+        :{id:'i'+i,status:'measured' as const,value})}}
+}
+
+it('records and replays an inline protocol, version and measurement atomically via CLI and store',()=>{
+  const input=record('first','v1',[1,2,3])
+  const data=join(dir,'trial.json')
+  writeFileSync(data,JSON.stringify(input))
+  const saved=JSON.parse(command('record',path,data))
+  expect(saved).toMatchObject({replayed:false})
+  expect(db.recordTrial(input)).toEqual({...saved,replayed:true})
+  expect(db.recordTrial({...input,protocol:saved.protocol_id})).toEqual({...saved,replayed:true})
+  const second=db.recordTrial({...input,request_id:'repeat',measurement:{...input.measurement,prior_run_id:saved.id}})
+  expect(second).toMatchObject({candidate_id:saved.candidate_id,protocol_id:saved.protocol_id,replayed:false})
+  expect(db.read({view:'summary'}).records).toHaveLength(4)
+  expect(()=>db.recordTrial(record('first','v3',[1,2,3]))).toThrow(/request_id/)
+  expect(()=>db.recordTrial({...record('bad','v2',[0]),protocol:'missing'})).toThrow()
+  expect(()=>db.recordTrial({...record('bad','v2',[0]),protocol:{...input.protocol,split:'other'},
+    measurement:{...input.measurement,value:undefined}})).toThrow(/measurement/)
+  expect(db.read({view:'summary'}).records).toHaveLength(4)
+  const reader=openProject(path,true)
+  try{expect(()=>reader.recordTrial(input)).toThrow(/read-only/)}
+  finally{reader.db.close()}
+})
+
+it('contrasts by stable case ID, bounds examples, counts unique gains only with complete evidence',()=>{
+  const base=db.recordTrial(record('base','v1',[5,5,5,5,5,5,5,null]))
+  const first=record('one','v2',[1,12,5,3,4,1,0,0])
+  first.measurement.cases.reverse()
+  const a=db.recordTrial(first)
+  const b=db.recordTrial(record('two','v3',[5,1,5,2,7,null]))
+  const query={reference_id:base.id,run_ids:[a.id,b.id],focus:1}
+  expect(db.compare(query)).toMatchObject({
+    comparisons:[{paired:{wins:5,losses:1,failed_pairs:1},reasons:['partial_coverage']},
+      {paired:{wins:2,losses:1,failed_pairs:1,only_reference:2}}],
+    contrasts:{complete_cases:5,overflow_pairs:0,by_run:[
+      {id:a.id,unique_count:2,unique:[{id:'i0',gain:4}],gains:[{id:'i6',gain:5}],regressions:[{id:'i1',gain:-7}]},
+      {id:b.id,unique_count:1,unique:[{id:'i1',gain:4}],regressions:[{id:'i4',gain:-2}]}]}
+  })
+  const one=db.compare({...query,run_ids:[a.id]})
+  expect(one.contrasts?.by_run[0]).not.toHaveProperty('unique_count')
+  expect(()=>db.compare({...query,run_ids:[a.id,a.id]})).toThrow(/distinct/)
+  expect(()=>db.compare({...query,focus:0})).toThrow()
+  db.append({...sample('fixed',base.protocol_id,3),corrects_id:a.id,candidate_id:a.candidate_id})
+  expect(db.compare(query)).toMatchObject({contrasts:null,comparisons:[{reasons:['superseded']},{}]})
+})
+
+it('distinguishes project reports from other live host measurements and excludes corrected repeats',()=>{
+  const data=record('r1','v1',[2,4])
+  const a=db.recordTrial(data)
+  const b=db.recordEvaluation({...data,request_id:'r2'})
+  const c=db.recordEvaluation({...data,request_id:'r3',measurement:{...data.measurement,value:4}})
+  const query={reference_id:a.id,run_ids:[b.id],focus:2}
+  expect(db.compare(query)).toMatchObject({reference:{context:{origin:'reported',version:{version_ref:'v1'},
+    other_host_runs:{n:2,minimum:4,maximum:5}}},comparisons:[{gain:0,context:{origin:'host',other_host_runs:{n:1}}}]})
+  const spoof={...data,measurement:{...data.measurement,host_evaluation:true}}
+  expect(()=>db.recordTrial(spoof)).toThrow()
+  expect(()=>db.append({...sample('spoof',a.protocol_id,4),...{host_evaluation:true}})).toThrow()
+  db.append({...sample('fix',a.protocol_id,9),corrects_id:c.id,candidate_id:a.candidate_id})
+  expect(db.compare(query)).toMatchObject({comparisons:[{context:{other_host_runs:{n:0}}}]})
+})
+
+it('respects maximization, refuses cross-protocol contrasts and leaves overflow explicit',()=>{
+  const save=(key:string,v:number[])=>{
+    const t=record(key,key,v)
+    return db.recordTrial({...t,protocol:{...t.protocol,direction:'maximize'}})
+  }
+  const a=save('a',[1,-1e308]), b=save('b',[3,1e308]),c=db.recordTrial(record('c','other',[1,2]))
+  expect(db.compare({reference_id:a.id,run_ids:[b.id],focus:2}).contrasts).toMatchObject({
+    complete_cases:2,overflow_pairs:1,by_run:[{gains:[{id:'i0',gain:2}]}]})
+  expect(db.compare({reference_id:a.id,run_ids:[c.id],focus:2})).toMatchObject({
+    contrasts:null,comparisons:[{delta:null,reasons:['different_protocol']}]})
+})

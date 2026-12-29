@@ -24,6 +24,8 @@ export interface WorkspaceSelection {
   sourceRevision:string
   targetRevision:string
   submitted:string
+  /** A named set of frozen files, not the writer's final submission. */
+  snapshot?:true
 }
 export interface WorkspaceVersion { id:string; head:string|null; index:string; tree:string; commit:string; intent?:string; git:boolean; emptyDirs:string[] }
 export type WorkspaceCopy=(source:string, emptyDestination:string, signal:AbortSignal)=>Promise<void>
@@ -47,6 +49,12 @@ export class WorkspaceGit {
   async version(id:string):Promise<WorkspaceVersion>{
     if(!isId(id))throw Error('Invalid workspace checkpoint')
     return JSON.parse(await readFile(join(this.versions,id,'version.json'),'utf8'))
+  }
+  async assertDirectory(version:WorkspaceVersion,folder:string,expected:WorkspaceVersion,signal:AbortSignal){
+    const entry=await git(this.versions,['--git-dir='+this.repo(version),'--literal-pathspecs',
+      'ls-tree','-d','-z',version.tree,'--',folder],signal)
+    if(!entry.startsWith('040000 tree '+expected.tree+'\t'))
+      throw Error('The project copy excluded shared files. Choose a visible folder and visible paths.')
   }
   async inherit(from:WorkspaceGit,id:string){
     const version=await from.version(id)

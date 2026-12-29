@@ -6,25 +6,70 @@ export type RunMeter = {
   remainingSeconds?: number
   incomplete: boolean
   low?: boolean
+  // Optional reserve for one further call by this actor, in the host's own units.
+  requestReserve?: number
 }
 export type RunContract = {
-  meter?: () => RunMeter
+  meter?: (agentId?:string) => RunMeter
+  // Caller-supplied, opaque output identifiers. Presence never counts as verification.
+  outputs?: () => readonly {id:string; present:boolean|null}[]
   // Exact opaque IDs, including the verifier inputs/environment in the protocol revision.
   delivery?: () => { revision?: string; protocol: string; submitted?: string }
 }
 type Verified = {revision:string; protocol:string}
 const natural=(x:number)=>Number.isSafeInteger(x) && x>=0
 const valid=(id:string)=>typeof id==='string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(id)
-function readMeter(get:NonNullable<RunContract['meter']>) {
+type MeterSnapshot = {
+  spent?:number
+  heldEstimate?:number
+  limit?:number
+  remainingSeconds?:number
+  incomplete:boolean
+  low?:boolean
+  remainingEstimate?:number
+  atCurrentReserve?:{tokensPerRequest:number; estimatedRequests:number}
+}
+function readMeter(get:NonNullable<RunContract['meter']>,agentId?:string):MeterSnapshot {
   try {
-    const {spent,heldEstimate,limit,remainingSeconds,incomplete,low}=get()
+    const {spent,heldEstimate,limit,remainingSeconds,incomplete,low,requestReserve}=get(agentId)
     if(natural(spent) && natural(heldEstimate) && (limit===undefined || natural(limit)) &&
-        (remainingSeconds===undefined || natural(remainingSeconds)) && typeof incomplete==='boolean')
-      return {spent,heldEstimate,limit,remainingSeconds,incomplete,
-        remainingEstimate:limit===undefined||incomplete?undefined:Math.max(0,limit-spent-heldEstimate),
-        low:low===true}
+        (remainingSeconds===undefined || natural(remainingSeconds)) && typeof incomplete==='boolean'){
+      const remainingEstimate=limit===undefined||incomplete?undefined:Math.max(0,limit-spent-heldEstimate)
+      const reserve=typeof requestReserve==='number' && natural(requestReserve) && requestReserve>0 ? requestReserve : undefined
+      return {spent,heldEstimate,limit,remainingSeconds,incomplete,remainingEstimate,low:low===true,
+        ...(remainingEstimate!==undefined && reserve!==undefined && {atCurrentReserve:{
+          tokensPerRequest:reserve, estimatedRequests:Math.floor(remainingEstimate/reserve),
+        }})}
+    }
   } catch { /* Losing telemetry must not cancel the turn. */ }
   return {incomplete:true}
+}
+function readOutputs(get:NonNullable<RunContract['outputs']>) {
+  try {
+    const outputs=get(),ids=new Set<string>()
+    if(!Array.isArray(outputs) || !outputs.length)return {unavailable:true}
+    const missing:string[]=[],unknown:string[]=[]
+    for(const {id,present} of outputs){
+      if(!valid(id)||ids.has(id)||!(present===null || typeof present==='boolean'))return {unavailable:true}
+      ids.add(id)
+      if(present===false)missing.push(id)
+      if(present===null)unknown.push(id)
+    }
+    return {expected:ids.size,present:ids.size-missing.length-unknown.length,
+      missing:missing.slice(0,8),...(unknown.length>0 && {unknown:unknown.slice(0,8)}),
+      ...(missing.length>8 && {moreMissing:missing.length-8}),...(unknown.length>8 && {moreUnknown:unknown.length-8})}
+  } catch { return {unavailable:true} }
+}
+type RunSnapshot = {
+  teamTokens?:MeterSnapshot
+  outputs?:ReturnType<typeof readOutputs>
+  delivery?:{unknown:true; lastVerified?:Verified} | {
+    working:string|null
+    protocol:string
+    lastVerified?:Verified
+    verified:boolean
+    submitted:string|null
+  }
 }
 export class DirectRunFacts {
   private last?:Verified
@@ -52,13 +97,15 @@ export class DirectRunFacts {
       throw Error('Submitted revision or verification changed')
     return {...this.last}
   }
-  meter(){ return this.contract.meter && readMeter(this.contract.meter) }
-  snapshot(lead=true){
-    const teamTokens=this.meter()
-    if(!lead || !this.contract.delivery)return {teamTokens}
+  meter(agentId?:string){ return this.contract.meter && readMeter(this.contract.meter,agentId) }
+  snapshot(lead=true,agentId?:string):RunSnapshot{
+    const teamTokens=this.meter(agentId)
+    if(!lead || agentId!==undefined)return {teamTokens}
+    const summary=this.contract.outputs ? {teamTokens,outputs:readOutputs(this.contract.outputs)} : {teamTokens}
+    if(!this.contract.delivery)return summary
     const now=this.current()
     const lastVerified=this.last && {...this.last}
-    return {teamTokens,delivery:now ?
+    return {...summary,delivery:now ?
       {working:now.revision??null, protocol:now.protocol, lastVerified,
         verified:!!lastVerified && lastVerified.revision===now.revision && lastVerified.protocol===now.protocol,
         submitted:now.submitted??null} : {unknown:true,lastVerified}}

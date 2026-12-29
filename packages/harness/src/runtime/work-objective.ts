@@ -42,6 +42,8 @@ export interface ReportCheckpoint {
   sources?: string[]
   unresolved?: string
   artifact?: z.infer<typeof reportedArtifact>
+  /** Assigned only by an authorized host. The tool accepts file names, not a snapshot ID. */
+  snapshot?: import('../environments/workspace-manager.js').SharedSnapshot
 }
 
 export const reportCheckpointInput = z.strictObject({
@@ -67,7 +69,8 @@ export function createReportCheckpointTool(publish: (checkpoint: ReportCheckpoin
 }
 
 // Keep each observation intact when equal results or sources refer to different versions.
-function checkpointParts({artifact, report, sources, unresolved}: ReportCheckpoint) {
+function checkpointParts({artifact, report, sources, unresolved, snapshot}: ReportCheckpoint, index:number) {
+  if (snapshot) return [JSON.stringify({snapshot:index+1,files:snapshot.files.map(file=>file.path),reportedArtifact:artifact,report,sources,unresolved})]
   if (!artifact) return [report, ...(sources ?? []), unresolved]
   const {version_ref, baseline_ref, conditions} = artifact
   return [JSON.stringify({reportedArtifact:{version_ref, baseline_ref, conditions}, report, sources, unresolved})]
@@ -81,6 +84,7 @@ export function appendReportCheckpoint(saved: readonly ReportCheckpoint[], check
         prior.artifact?.version_ref !== checkpoint.artifact?.version_ref ||
         prior.artifact?.baseline_ref !== checkpoint.artifact?.baseline_ref ||
         prior.artifact?.conditions !== checkpoint.artifact?.conditions ||
+        JSON.stringify(prior.snapshot)!==JSON.stringify(checkpoint.snapshot) ||
         JSON.stringify(prior.sources ?? []) !== JSON.stringify(checkpoint.sources ?? [])) {
       throw Error('Checkpoint key reused with different content')
     }
@@ -90,19 +94,19 @@ export function appendReportCheckpoint(saved: readonly ReportCheckpoint[], check
   return [...saved, checkpoint]
 }
 
-export function checkpointReport(checkpoints: readonly ReportCheckpoint[], finalReport?: string): string {
-  if (!finalReport?.trim()) return checkpoints.map(entry =>
-    checkpointParts(entry).filter(Boolean).join('\n')).join('\n\n')
+export function checkpointReport(checkpoints: readonly ReportCheckpoint[], finalReport?: string, start=0): string {
+  if (!finalReport?.trim()) return checkpoints.map((entry,index) =>
+    checkpointParts(entry,start+index).filter(Boolean).join('\n')).join('\n\n')
 
   // A final message may only acknowledge the handoff. Keep its conclusion first and
   // retain any distinct evidence behind the same paged resource after completion.
   let text = finalReport
   for (const [index, entry] of checkpoints.entries()) {
     const additional: string[] = []
-    for (const part of checkpointParts(entry)) {
+    for (const part of checkpointParts(entry,start+index)) {
       if (part && !text.includes(part) && !additional.some(line => line.includes(part))) additional.push(part)
     }
-    if (additional.length) text += `\n\n[Saved checkpoint ${index + 1}]\n${additional.join('\n')}`
+    if (additional.length) text += `\n\n[Saved checkpoint ${start + index + 1}]\n${additional.join('\n')}`
   }
   return text
 }

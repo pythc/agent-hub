@@ -717,6 +717,21 @@ it('lets a team fork an ad hoc assistant without inheriting the parent checklist
   expect(f.h.chat.view(f.c.id,'owner').publicPlans).toEqual([])
 })
 
+it('respects optional Todo guidance on a lead and temporary helper without creating a board',async()=>{
+  const f=fixture(async req=>{
+    expect(req.instructions).toContain('A Todo is optional')
+    expect(req.instructions).not.toMatch(/Create your own Todo|initialize with todo_write/)
+    if(req.role==='subagent')return 'OK'
+    const [job]=await use(req,'direct_delegate',{tasks:[{task:'Reply OK',files:[]}]})
+    expect(job).toMatchObject({state:'completed',result:{report:'OK'}})
+    return 'OK'
+  })
+  const teamTemplate=JSON.stringify({...JSON.parse(researchTeam),optionalTodos:true})
+  await f.settle(f.h.chat.send(f.c.id,'owner',{teamTemplate,text:'Check',clientMessageId:randomUUID()}).runId)
+  expect(f.calls).toHaveLength(2)
+  expect(f.h.chat.view(f.c.id,'owner').publicPlans).toEqual([])
+})
+
 it('uses the configured quick model only for independent, unbound assistants', async () => {
   const f=fixture(async req=>{
     if(req.role==='subagent')return 'Checked'
@@ -9030,6 +9045,52 @@ for (const background of [true, false])
     expect(events).toEqual(['ask', 'decide', 'answered', 'completed'])
   })
 
+for (const replyAtStep of [true, false])
+  it('presents a child decision between active parent steps and preserves join fallback=' + !replyAtStep, async () => {
+    const events: string[] = []
+    const f = fixture(async (r) => {
+      const input = JSON.parse(r.input)
+      if (r.role === 'subagent') {
+        const answer = await use(r, 'assistant_message', { scope: 'parent', message: 'Which variant?' })
+        expect(answer).toEqual({ status: 'answered', answer: 'green' })
+        events.push('answered')
+        return 'green report'
+      }
+      if (input.completed?.length) {
+        expect(input.completed[0].result.report).toBe('green report')
+        events.push('complete')
+        return 'done'
+      }
+      if (input.decisions?.length) {
+        events.push('join')
+        await use(r, 'assistant_message', { decisionId: input.decisions[0].decisionId, message: 'green' })
+        return 'sent'
+      }
+      const [job] = await use(r, 'direct_delegate', {
+        tasks: [{ task: 'choose', files: [] }], background: true, wakeOnCompletion: true,
+      })
+      const view = await vi.waitFor(async () => {
+        const update = await r.runUpdates!()
+        const status = JSON.parse(update?.text ?? '{}').runtimeStatus
+        expect(status?.childDecisions?.items).toHaveLength(1)
+        return { update: update!, status }
+      })
+      expect(view.status).toMatchObject({
+        taskChanged: false, permissionsChanged: false,
+        childDecisions: { verified: false, items: [{ taskId: job.id, question: 'Which variant?', source: { task: 'choose' } }] },
+      })
+      const q = view.status.childDecisions.items[0]
+      expect(JSON.parse((await r.runUpdates!())!.text).runtimeStatus.childDecisions.items[0].decisionId).toBe(q.decisionId)
+      view.update.ack()
+      expect(JSON.parse((await r.runUpdates!())?.text ?? '{}').runtimeStatus?.childDecisions).toBeUndefined()
+      events.push('step')
+      if (replyAtStep) await use(r, 'assistant_message', { decisionId: q.decisionId, message: 'green' })
+      return 'working'
+    })
+    await f.settle(f.send('Active parent', true))
+    expect(events).toEqual(['step', ...(replyAtStep ? [] : ['join']), 'answered', 'complete'])
+  })
+
 it('P0 routes a grandchild question to its immediate supervisor only', async () => {
   const steps: string[] = []
   const f = fixture(async (r) => {
@@ -9694,6 +9755,9 @@ it.each(['checkpoint','budget','timeout'] as const)('yields on %s without ending
       const sampled=await r.runUpdates!()
       expect(sampled?.text).toContain('teamTokens')
       expect(sampled?.text).not.toContain('privateVersion')
+      expect(sampled?.text).not.toContain('outputs')
+      expect(JSON.parse(sampled!.text).runtimeStatus).toMatchObject({reserveEstimateIncludesCurrentRequest:true,
+        teamTokens:{atCurrentReserve:{tokensPerRequest:42,estimatedRequests:11}}})
       sampled?.ack()
       if(mode==='checkpoint'){
         const tool=r.tools?.find(t=>t.name==='report_checkpoint')
@@ -9713,6 +9777,9 @@ it.each(['checkpoint','budget','timeout'] as const)('yields on %s without ending
     try {
       const first=await r.runUpdates!()
       expect(first?.text).toContain('privateVersion')
+      expect(JSON.parse(first!.text).runtimeStatus).toMatchObject({reserveEstimateIncludesCurrentRequest:true,
+        outputs:{expected:1,present:0,missing:['owner.txt']},
+        teamTokens:{atCurrentReserve:{tokensPerRequest:190,estimatedRequests:2}}})
       first?.ack()
       const input={tasks:[{task:'investigate',inputs:[]}],wait:mode==='timeout'?1:4}
       for(const incompatible of [{background:true},{background:false},{yieldMs:1},{wakeOnCompletion:true},
@@ -9746,7 +9813,9 @@ it.each(['checkpoint','budget','timeout'] as const)('yields on %s without ending
   const id=f.send('Investigate',true)
   const registered=f.h.direct.observeRun(id,{
     delivery:()=>({revision:'privateVersion',protocol:'check1'}),
-    meter:()=>({spent:20,heldEstimate:500,limit:1000,incomplete:false,low:mode==='budget'}),
+    outputs:()=>[{id:'owner.txt',present:false}],
+    meter:agentId=>({spent:20,heldEstimate:500,limit:1000,incomplete:false,low:mode==='budget',
+      requestReserve:agentId?42:190}),
   })
   expect(f.h.direct.runFacts(id)).toEqual(registered.facts.snapshot())
   expect(()=>f.h.direct.observeRun(id,{})).toThrow()
@@ -9935,6 +10004,354 @@ it('retains a user-locked model when loading a team with its own root model and 
   expect(store.get<any>('chat-run',runId).router).toMatchObject({model:'base',options:{effort:'low'}})
   expect(chat.roppo(owner,self).team?.id).toBe(team.id)
 })
+
+it('lets the current author page one of its own saved notes through the same grant as its full report',async()=>{
+  const template=JSON.parse(researchTeam)
+  delete template.root.children[0].tools
+  template.artifactReports=true
+  const checks:string[]=[]
+  const f=projectFixture(async r=>{
+    if(r.role==='subagent'){
+      const {resource}=await use(r,'report_checkpoint',{report:'original observation'})
+      const all=await use(r,'resource_read',{resource})
+      expect(all.text).toContain('original observation')
+      checks.push('whole')
+      const first=await use(r,'resource_read',{resource,checkpoint:1})
+      expect(first.text).toContain('original observation')
+      expect(first.pageId).not.toEqual(all.pageId)
+      expect((await r.onTool!('resource_read',{resource,checkpoint:2},randomUUID())).success).toBe(false)
+      await use(r,'report_checkpoint',{report:'newer observation'})
+      const again=await use(r,'resource_read',{resource,checkpoint:1,ifPage:first.pageId})
+      expect(again).toMatchObject({unchanged:true,checkpoint:1,pageId:first.pageId})
+      expect(again.text).toBeUndefined()
+      const second=await use(r,'resource_read',{resource,checkpoint:2,ifPage:first.pageId})
+      expect(second.text).toContain('newer observation')
+      expect(second.text).not.toContain('original observation')
+      expect((await use(r,'resource_read',{resource,ifPage:all.pageId})).text).toContain('newer observation')
+      checks.push('paged')
+      return 'observations checked'
+    }
+    if(!checks.length)await use(r,'direct_delegate',{tasks:[{template:'researcher',task:'review own records',commands:true}]})
+    return 'done'
+  })
+  f.h.chat.setApprovalMode('owner','full')
+  const {runId}=f.h.chat.send(f.c.id,'owner',{text:'review a published note',allowSubagents:true,
+    teamTemplate:JSON.stringify(template),clientMessageId:randomUUID()})
+  await f.settle(runId,20000)
+  expect(checks).toEqual(['whole','paged'])
+},25000)
+
+
+it('shares only pinned files, verifies a selection and forks a new project without waiting for the publisher',async()=>{
+  const release=gateForSibling(),modified=gateForSibling(),checks:string[]=[]
+  const template=JSON.parse(researchTeam)
+  delete template.root.children[0].tools
+  template.artifactReports=true
+  const f=projectFixture(async r=>{
+    if(r.role==='subagent'){
+      const {task,fromSnapshot}=JSON.parse(r.input)
+      if(task==='reuse'){
+        expect(fromSnapshot).toMatchObject({snapshot:1,folder:'prior'})
+        await use(r,'workspace_shell',{command:'test "$(cat prior/v.txt)" = stable && test ! -e prior/other && test ! -e other && echo newer > prior/v.txt'})
+        checks.push('forked')
+        return 'checked'
+      }
+      const shell=(command:string)=>use(r,'workspace_shell',{command})
+      await shell('echo stable > v.txt; echo private > other; ln -s other link')
+      const id=randomUUID(),params={report:'interim',files:['v.txt']}
+      for(const files of [['../other'],['link'],['/etc/hosts'],['v.txt','no-file']]){
+        const attempted=await r.onTool!('report_checkpoint',{...params,files},randomUUID())
+        expect(attempted.success).toBe(false)
+      }
+      const receipt=await r.onTool!('report_checkpoint',params,id)
+      if(!receipt.success)throw Error(String(receipt.contentItems[0]?.text))
+      expect(JSON.parse(receipt.contentItems[0]!.text!)).toMatchObject({snapshot:1,files:[{path:'v.txt',revision:fileDigest('stable\n')}]})
+      await shell('echo latest > v.txt')
+      const retry=await r.onTool!('report_checkpoint',params,id)
+      expect(retry.contentItems).toEqual(receipt.contentItems)
+      expect((await r.onTool!('report_checkpoint',{...params,files:['other']},id)).success).toBe(false)
+      await use(r,'report_checkpoint',{report:'moved on'})
+      modified.resolve()
+      await release.promise
+      checks.push('ended')
+      return 'finished'
+    }
+    if(JSON.parse(r.input).completed)return 'joined'
+    try{
+      const [job]=await use(r,'direct_delegate',{tasks:[{template:'researcher',task:'share',commands:true}],wait:10})
+      expect(job).toMatchObject({pending:true,yielded:'checkpoint'})
+      await modified.promise
+      const tick=await r.runUpdates!()
+      expect(JSON.parse(tick!.text).runtimeStatus.partial.reports[0]).toMatchObject({revision:2,snapshot:1,files:['v.txt']})
+      tick!.ack()
+      expect(await r.runUpdates!()).toBeUndefined()
+      const resource='job/'+job.id+'/report'
+      const page=await use(r,'resource_read',{resource})
+      expect(page.text).toContain('interim')
+      expect(page.pageId).toMatch(/^[a-f0-9]{64}$/)
+      const note=await use(r,'resource_read',{resource,checkpoint:1})
+      expect(note.text).toContain('interim')
+      expect(note.text).not.toContain('moved on')
+      expect(note.checkpoint).toBe(1)
+      expect((await use(r,'resource_read',{resource,checkpoint:2,ifPage:note.pageId})).text).toBe('moved on')
+      expect((await r.onTool!('resource_read',{resource,checkpoint:3},randomUUID())).success).toBe(false)
+      const unchanged=await use(r,'resource_read',{resource,ifPage:page.pageId})
+      expect(unchanged).toMatchObject({unchanged:true,pageId:page.pageId})
+      expect(unchanged.text).toBeUndefined()
+      expect((await use(r,'resource_read',{resource})).text).toEqual(page.text)
+      expect((await use(r,'resource_read',{resource,ifPage:page.pageId,offset:1})).text).toEqual(page.text.slice(1))
+      expect((await use(r,'resource_read',{resource,ifPage:'0'.repeat(64)})).text).toEqual(page.text)
+      const base={id:job.id,snapshot:1}
+      const signal=await use(r,'job_control',{action:'wait',until:'checkpoint',yieldMs:100,id:job.id})
+      expect(signal.published).toMatchObject({...base,action:'workspace'})
+      const inspect={...base,action:'workspace'}
+      expect((await r.onTool!('job_control',{...base,action:'stop'},randomUUID())).success).toBe(false)
+      const meta=await use(r,'job_control',inspect)
+      expect(meta.files).toEqual([{path:'v.txt',revision:fileDigest('stable\n'),bytes:7}])
+      expect((await use(r,'job_control',{...inspect,path:'v.txt'})).text).toBe('stable\n')
+      for(const extra of [{path:'other'},{snapshot:2},{snapshot:0},{id:randomUUID()},{path:'v.txt',snapshot:undefined}]){
+        expect((await r.onTool!('job_control',{...inspect,...extra},randomUUID())).success).toBe(false)
+      }
+      const fromSnapshot={...base,folder:'prior'}
+      const task={template:'researcher',task:'reuse',fromSnapshot,commands:true}
+      for(const extra of [{fromSnapshot:{...fromSnapshot,folder:'../escape'}},{snapshotOnly:true,inputs:[],commands:false}]){
+        expect((await r.onTool!('direct_delegate',{tasks:[{...task,...extra}]},randomUUID())).success).toBe(false)
+      }
+      const [check]=await use(r,'direct_delegate',{tasks:[task]})
+      expect(check.state).toBe('completed')
+      expect(existsSync(join(f.cwd,'prior'))).toBe(false)
+      const integrate={...base,action:'integrate',path:'v.txt',to:'picked',targetRevision:'new',testCommand:'grep -q stable picked && test ! -e other'}
+      for(const extra of [{sourceRevision:fileDigest('latest\n')},{path:'other'},{path:undefined},{targetRevision:undefined},{testCommand:'exit 1'}]){
+        expect((await r.onTool!('job_control',{...integrate,...extra},randomUUID())).success).toBe(false)
+        expect(existsSync(join(f.cwd,'picked'))).toBe(false)
+      }
+      const selected=await use(r,'job_control',integrate)
+      expect(selected).toMatchObject({status:'integrated',scope:'file',selection:{snapshot:true,to:'picked'}})
+      expect(readFileSync(join(f.cwd,'picked'),'utf8')).toBe('stable\n')
+      checks.push('selected')
+    }finally{release.resolve()}
+    return 'done'
+  })
+  f.h.chat.setApprovalMode('owner','full')
+  const {runId}=f.h.chat.send(f.c.id,'owner',{text:'try a checkpoint',allowSubagents:true,teamTemplate:JSON.stringify(template),clientMessageId:randomUUID()})
+  await f.settle(runId,35000)
+  expect(checks).toEqual(['forked','selected','ended'])
+},40000)
+
+const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAFElEQVQYlWM4w+CCBzGMSjNgCRYAjtZqQRUq0OMAAAAASUVORK5CYII=','base64')
+const drawPixel='node -e "require(\'fs\').writeFileSync(\'plot.png\',Buffer.from(\''+pixel.toString('base64')+'\',\'base64\'))"'
+async function expectPixel(r:ModelRequest,job:{id:string;snapshot?:number}){
+  const preview=await r.onTool!('view_image',{path:'plot.png',job},randomUUID())
+  if(!preview.success)throw Error(String(preview.contentItems[0]?.text))
+  expect(preview.contentItems[0]).toEqual({type:'inputImage',imageUrl:'data:image/png;base64,'+pixel.toString('base64')})
+  expect(JSON.parse(preview.contentItems[1]!.text!)).toEqual({...job,path:'plot.png',revision:fileDigest(pixel),bytes:pixel.length})
+}
+
+it('previews a completed child image without integrating it or resolving host paths',async()=>{
+  const template=JSON.parse(researchTeam)
+  delete template.root.children[0].tools
+  template.artifactReports=true
+  let checked=false
+  const f=projectFixture(async r=>{
+    if(r.role==='subagent'){
+      await use(r,'workspace_shell',{command:drawPixel+'; ln -s plot.png link.png'})
+      return 'rendered'
+    }
+    if(JSON.parse(r.input).completed)return 'joined'
+    const [child]=await use(r,'direct_delegate',{tasks:[{template:'researcher',task:'draw',commands:true}]})
+    const job={id:child.id}
+    expect(JSON.stringify(r.tools?.find(t=>t.name==='view_image')?.inputSchema)).toContain('snapshot')
+    await expectPixel(r,job)
+    for(const bad of [{path:'/etc/hosts'},{path:'../plot.png'},{path:'link.png'},{job:{...job,snapshot:1}},{job:{id:randomUUID()}}])
+      expect((await r.onTool!('view_image',{path:'plot.png',job,...bad},randomUUID())).success).toBe(false)
+    expect(existsSync(join(f.cwd,'plot.png'))).toBe(false)
+    checked=true
+    return 'ok'
+  })
+  f.h.chat.setApprovalMode('owner','full')
+  const {runId}=f.h.chat.send(f.c.id,'owner',{text:'inspect',allowSubagents:true,teamTemplate:JSON.stringify(template),clientMessageId:randomUUID()})
+  await f.settle(runId,25000)
+  expect(checked).toBe(true)
+},30000)
+
+it('delivers one published version to an active sibling only through a successful, authorized parent message',async()=>{
+  const release=gateForSibling(),published=gateForSibling(),ready=gateForSibling(),events:string[]=[]
+  const template=JSON.parse(researchTeam)
+  delete template.root.children[0].tools
+  template.artifactReports=true
+  let reader:ModelRequest
+  const f=projectFixture(async r=>{
+    if(r.role==='subagent'){
+      if(JSON.parse(r.input).task==='writer'){
+        await use(r,'workspace_shell',{command:drawPixel+'; echo alpha > offered; echo hidden > other'})
+        await use(r,'report_checkpoint',{files:['offered','plot.png'],report:'private note'})
+        await use(r,'workspace_shell',{command:'echo beta > offered; echo overwritten > plot.png'})
+        await use(r,'report_checkpoint',{files:['offered'],report:'another note'})
+        published.resolve()
+      }else{
+        reader=r
+        r.onActive?.({async interrupt(){},async note(text){
+          if(text.startsWith('drop'))throw Error('undelivered')
+          events.push(text)
+        },async steer(){throw Error('unexpected steer')}})
+        ready.resolve()
+      }
+      await release.promise
+      return 'done'
+    }
+    if(JSON.parse(r.input).completed)return 'joined'
+    try{
+      const tool=r.tools?.find(t=>t.name==='assistant_message')
+      expect(JSON.stringify(tool?.inputSchema)).toContain('attachSnapshot')
+      expect(Buffer.byteLength(JSON.stringify(tool))).toBeLessThanOrEqual(2048)
+      const [writer,peer]=await use(r,'direct_delegate',{wait:'background',
+        tasks:['writer','reader'].map((task)=>({task,commands:true,template:'researcher'}))})
+      await Promise.all([ready.promise,published.promise])
+      const ref={id:writer.id,snapshot:1}
+      const request={action:'workspace',...ref,path:'offered'}
+      const denied=async (args:unknown)=>expect((await reader.onTool!('job_control',args,randomUUID())).success).toBe(false)
+      await denied(request)
+      const picture={path:'plot.png',job:ref}
+      await expectPixel(r,ref)
+      expect((await r.onTool!('view_image',{...picture,job:{id:writer.id}},randomUUID())).success).toBe(false)
+      expect((await reader.onTool!('view_image',picture,randomUUID())).success).toBe(false)
+      const grant={id:peer.id,message:'inspect',delivery:'note',attachSnapshot:ref}
+      for(const extra of [{delivery:undefined},{delivery:'resume'},{message:'drop'},{id:writer.id},{attachSnapshot:{...ref,snapshot:3}}])
+        expect((await r.onTool!('assistant_message',{...grant,...extra},randomUUID())).success).toBe(false)
+      await denied(request)
+      expect((await reader.onTool!('assistant_message',{...grant,id:writer.id},randomUUID())).success).toBe(false)
+      for(let i=0;i<2;i++)expect((await r.onTool!('assistant_message',grant,'offer-v1')).success).toBe(true)
+      expect(events).toHaveLength(1)
+      expect(events[0]).toContain(writer.id)
+      await expectPixel(reader,ref)
+      for(const bad of [{path:'offered'},{job:{...ref,snapshot:2}},{job:{id:writer.id}}])
+        expect((await reader.onTool!('view_image',{...picture,...bad},randomUUID())).success).toBe(false)
+      expect((await r.onTool!('assistant_message',{...grant,attachSnapshot:{...ref,snapshot:2}},'offer-v1')).success).toBe(false)
+      expect((await use(reader,'job_control',request)).text).toBe('alpha\n')
+      for(const extra of [{path:'other'},{snapshot:2},{snapshot:undefined},{action:'integrate',testCommand:'true',targetRevision:'new'}])
+        await denied({...request,...extra})
+      expect((await reader.onTool!('resource_read',{resource:'job/'+writer.id+'/report',checkpoint:1},randomUUID())).success).toBe(false)
+      expect(existsSync(join(f.cwd,'offered'))).toBe(false)
+      events.push('checked')
+    }finally{release.resolve()}
+    return 'ok'
+  })
+  f.h.chat.setApprovalMode('owner','full')
+  const {runId}=f.h.chat.send(f.c.id,'owner',{text:'share between siblings',allowSubagents:true,teamTemplate:JSON.stringify(template),clientMessageId:randomUUID()})
+  await f.settle(runId,35000)
+  expect(events.at(-1)).toBe('checked')
+},40000)
+
+it.each([true,false])('offers a published file directly between two active project peers only with explicit opt-in (%s)',async enabled=>{
+  const release=gateForSibling(),ready=gateForSibling(),published=gateForSibling()
+  let checked=false
+  let sender:ModelRequest,receiver:ModelRequest
+  const unicode='\uFEFFα🙂\r\n下一行\n'
+  const makeFixtures="node -e \"const f=require('node:fs').writeFileSync;"+
+    "f('utf8.txt',Buffer.from('"+Buffer.from(unicode).toString('base64')+"','base64'));"+
+    "f('wide.txt','x'.repeat(48001));f('raw.bin',Buffer.from([255,254]))\""
+
+  const template=JSON.parse(researchTeam)
+  delete template.root.children[0].tools
+  template.artifactReports=true
+  if(enabled)template.peerFileOffers=true
+  const f=projectFixture(async r=>{
+    if(r.role==='subagent'){
+      if(JSON.parse(r.input).task==='sender'){
+        sender=r
+        await use(r,'workspace_shell',{command:drawPixel+'; echo published > data.txt; echo hidden > private.txt; '+makeFixtures})
+        await use(r,'report_checkpoint',{report:'one',files:['data.txt','plot.png','wide.txt','raw.bin','utf8.txt']})
+        await use(r,'workspace_shell',{command:'echo latest > data.txt; echo changed > plot.png'})
+        await use(r,'report_checkpoint',{report:'two',files:['data.txt']})
+        published.resolve()
+      }else{
+        receiver=r
+        ready.resolve()
+      }
+      await release.promise
+      return 'done'
+    }
+    if(JSON.parse(r.input).completed)return 'joined'
+    try{
+      const [first,second]=await use(r,'direct_delegate',{wait:'background',
+        tasks:['sender','receiver'].map(task=>({template:'researcher',task,commands:true}))})
+      await Promise.all([ready.promise,published.promise])
+      const tool=sender.tools?.find(t=>t.name==='assistant_message')
+      expect(JSON.stringify(tool?.inputSchema).includes('offerSnapshot')).toBe(enabled)
+      if(enabled)expect(Buffer.byteLength(JSON.stringify(tool))).toBeLessThanOrEqual(2048)
+      const ref={id:first.id,snapshot:1}
+      const read={action:'workspace',...ref,path:'data.txt'}
+      const denied=async (extra={})=>expect((await receiver.onTool!('job_control',{...read,...extra},randomUUID())).success).toBe(false)
+      const send={scope:'peer',id:second.id,message:'Use this version',offerSnapshot:1}
+      const localPatch=receiver.tools?.find(t=>t.name==='file_patch')
+      expect(localPatch).toBeDefined()
+      expect(JSON.stringify(localPatch!.inputSchema).includes('fromSnapshot')).toBe(enabled)
+      expect(Buffer.byteLength(JSON.stringify(localPatch))).toBeLessThanOrEqual(2048)
+      const copy={path:'mine.txt',revision:'new',fromSnapshot:{...ref,path:'data.txt'}}
+      const rejectCopy=async (extra={},actor=receiver)=>{
+        expect((await actor.onTool!('file_patch',{...copy,...extra},randomUUID())).success).toBe(false)
+      }
+      await rejectCopy()
+      await rejectCopy({},sender)
+      await rejectCopy({},r)
+      await denied()
+      for(const extra of [{id:first.id},{scope:'parent'},{delivery:'note'},{scope:undefined},{offerSnapshot:3},{offerSnapshot:0}]){
+        expect((await sender.onTool!('assistant_message',{...send,...extra},randomUUID())).success).toBe(false)
+      }
+      expect((await r.onTool!('assistant_message',send,randomUUID())).success).toBe(false)
+      const receipt=await sender.onTool!('assistant_message',send,'offer-peer')
+      if(enabled && !receipt.success)throw Error(String(receipt.contentItems[0]?.text))
+      expect(receipt.success).toBe(enabled)
+      await denied()
+      if(enabled){
+        expect((await sender.onTool!('assistant_message',send,'offer-peer')).contentItems).toEqual(receipt.contentItems)
+        expect((await sender.onTool!('assistant_message',{...send,offerSnapshot:2},'offer-peer')).success).toBe(false)
+        const batch=await receiver.peerUpdates!()
+        expect(JSON.parse(batch!.text).messages).toMatchObject([{text:send.message,files:ref}])
+        await denied()
+        await rejectCopy()
+        batch!.ack()
+        expect((await use(receiver,'job_control',read)).text).toBe('published\n')
+        for(const fromSnapshot of [{...ref,path:'wide.txt'},{...ref,path:'raw.bin'},{...ref,path:'plot.png'},{...ref,path:'private.txt'},{...ref,path:'../data.txt'},
+          {...ref,snapshot:2,path:'data.txt'},{id:first.id,path:'data.txt'},{id:second.id,snapshot:1,path:'data.txt'}]){
+          await rejectCopy({fromSnapshot})
+        }
+        for(const extra of [{path:'../outside.txt'},{path:'/outside.txt'},{revision:'1'.repeat(64)},
+            {edits:[{oldText:'',newText:'invalid'}]},{sourceRef:'read_'+'1'.repeat(20)}]){
+          await rejectCopy(extra)
+        }
+        expect(await use(receiver,'file_patch',copy)).toMatchObject({path:'mine.txt',staged:true,fromSnapshot:copy.fromSnapshot})
+        expect((await use(receiver,'direct_read',{path:'mine.txt'})).text).toBe('published\n')
+        const utf8={...ref,path:'utf8.txt'}
+        await rejectCopy({fromSnapshot:utf8})
+        expect((await use(receiver,'direct_read',{path:'mine.txt'})).text).toBe('published\n')
+        const saved=await use(receiver,'file_patch',{...copy,path:'text.txt',fromSnapshot:utf8})
+        expect(saved.revision).toBe(fileDigest(unicode))
+        expect((await use(receiver,'direct_read',{path:'text.txt'})).revision).toBe(fileDigest(unicode))
+        await rejectCopy()
+        expect((await use(sender,'direct_read',{path:'data.txt'})).text).toBe('latest\n')
+        expect((await sender.onTool!('direct_read',{path:'mine.txt'},randomUUID())).success).toBe(false)
+        expect(existsSync(join(f.cwd,'mine.txt'))).toBe(false)
+        await expectPixel(receiver,ref)
+        expect(await receiver.peerUpdates!()).toBeUndefined()
+      }
+      await denied({path:'private.txt'})
+      if(!enabled)await rejectCopy()
+      const existing=await use(receiver,'file_patch',{path:'usual.txt',revision:'new',edits:[{oldText:'',newText:'usual'}]})
+      expect(existing.revision).toBe(fileDigest('usual'))
+      await denied({snapshot:2})
+      await denied({snapshot:undefined})
+      await denied({action:'integrate',testCommand:'true',targetRevision:'new'})
+      expect(existsSync(join(f.cwd,'data.txt'))).toBe(false)
+      checked=true
+    }finally{release.resolve()}
+    return 'ok'
+  })
+  f.h.chat.setApprovalMode('owner','full')
+  const {runId}=f.h.chat.send(f.c.id,'owner',{text:'peer transfer',allowSubagents:true,teamTemplate:JSON.stringify(template),clientMessageId:randomUUID()})
+  await f.settle(runId,30000)
+  expect(checked).toBe(true)
+},38000)
 
 it.each(['accept','decline'] as const)('mediates concurrent MCP catalog installs through one existing approval (%s)',async decision=>{
   const reads:string[]=[]

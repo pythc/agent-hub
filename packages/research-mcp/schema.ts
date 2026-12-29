@@ -82,6 +82,7 @@ export const read = z.strictObject({
 
 export const compare = z.strictObject({
   watch,
+  focus:z.number().int().min(1).max(8).optional().describe('Include up to this many case gains, regressions and unique gains per run. Implies paired.'),
   paired:z.boolean().optional().describe('Compare matching case IDs including coverage, direction, failures and timing.'),
   reference_id: id, run_ids: z.array(id).min(1).max(50)
 })
@@ -106,6 +107,16 @@ export const candidate = z.strictObject({
   source_ids: ids.optional().describe('Existing parent candidate IDs. No automatic merge.'),
   run_ids: ids.optional().describe('Existing runs without a candidate, if any.')
 })
+// A single optional project write. Identical protocol and version descriptions
+// are reused. All observations remain explicitly attributed to their caller.
+export const trial = z.strictObject({
+  request_id:request,
+  candidate:candidate.omit({request_id:true,run_ids:true}),
+  protocol:z.union([id,protocol.omit({request_id:true})]).describe('Existing protocol ID or complete conditions.'),
+  measurement:run.omit({request_id:true,candidate_id:true,protocol_id:true,corrects_id:true})
+})
+export type Trial=z.infer<typeof trial>
+
 export const restore = z.strictObject({
   request_id: id.describe('Delivery key scoped to the project and destination. Reuse for the same delivery only.'),
   candidate_id: id
