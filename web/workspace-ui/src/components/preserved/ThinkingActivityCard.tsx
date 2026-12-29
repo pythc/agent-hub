@@ -65,6 +65,7 @@ export type PreservedProcessEntry =
       key: string;
       kind: 'commentary';
       text: string;
+      streamStatus?: string;
       at?: number;
     }
   | {
@@ -576,7 +577,7 @@ export function ThinkingActivityCard({
 
               return (
                 <li key={entry.key} data-arrival="true" className="process-commentary">
-                  <ChatMarkdown text={entry.text} openReference={openReference} />
+                  <ChatMarkdown text={entry.text} streamStatus={entry.streamStatus} openReference={openReference} />
                 </li>
               );
             })}

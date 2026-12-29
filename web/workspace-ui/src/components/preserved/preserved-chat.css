@@ -530,7 +530,19 @@
 }
 
 .assistant-message {
+  --reply-action-size: 25px;
   margin-bottom: 12px;
+}
+
+/* Reserve the footer so completing an answer doesn't push the last line up. */
+.assistant-message[data-streaming='true'] .assistant-body {
+  padding-block-end: var(--reply-action-size);
+}
+
+/* A final snapshot can include text that's still fading in. */
+.assistant-message:has(.roppo-markdown[data-revealing]) .message-actions,
+.roppo-markdown[data-revealing] .roppo-markdown__code-header .copy-button {
+  visibility: hidden;
 }
 
 .assistant-body {
@@ -573,9 +585,9 @@
 }
 
 .message-actions .icon-button {
-  width: 25px;
-  min-width: 25px;
-  height: 25px;
+  width: var(--reply-action-size);
+  min-width: var(--reply-action-size);
+  height: var(--reply-action-size);
   padding: 0;
   border-radius: 7px;
   display: inline-flex;

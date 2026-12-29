@@ -164,7 +164,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   const isGroupChat = mascotVariant === 'grassroots-team';
   const referenceCandidates = useMemo<QuotedMessageRef[]>(() => {
     return messages
-      .filter((message) => Boolean(messageText(message)))
+      .filter((message) => message.streamStatus !== 'streaming' && Boolean(messageText(message)))
       .map((message) => messageReference(message, title))
       .reverse();
   }, [messages, title]);

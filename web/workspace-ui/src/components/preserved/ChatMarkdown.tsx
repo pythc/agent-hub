@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -6,6 +6,7 @@ import rehypeKatex from 'rehype-katex';
 import { normalizeMath, remarkDisplayMath } from '../../../../shared/math';
 import type { ChatMessageItem } from '../../data/bots';
 import { CopyButton } from './CopyButton';
+import { codeText, fadeDuration, fadeText, streamFrame, type StreamFrame } from './stream-fade';
 import { InlineLink, workspaceReference, type OpenWorkspaceReference, type WorkspaceReference } from './InlineLink';
 import 'katex/dist/katex.min.css';
 import './chat-markdown.css';
@@ -37,8 +38,7 @@ const renderCodeBlock: NonNullable<Components['pre']> = ({ node, children }) => 
   const language = Array.isArray(classes)
     ? classes.find((name): name is string => typeof name === 'string' && name.startsWith('language-'))?.slice(9)
     : undefined;
-  const content = code.children[0];
-  const value = content?.type === 'text' ? content.value.replace(/\n$/, '') : '';
+  const value = codeText(code);
   return (
     <div className="roppo-markdown__code">
       <div className="roppo-markdown__code-header">
@@ -56,22 +56,57 @@ const renderTable: NonNullable<Components['table']> = ({ children }) => (
   </div>
 );
 
+function StreamInk({ at, children }: { at: number; children: ReactNode }) {
+  // A closing Markdown delimiter can reparent text. Resume its original fade.
+  const [delay] = useState(() => Math.min(0, at - performance.now()));
+  return <span className="roppo-stream-ink" style={{ animationDelay: delay + 'ms', animationDuration: fadeDuration + 'ms' }}>
+    {children}
+  </span>;
+}
+
+const renderMark: NonNullable<Components['mark']> = ({ node, children, ...props }) => {
+  const at = node?.properties.dataStreamAt;
+  return typeof at === 'number' ? <StreamInk key={at} at={at}>{children}</StreamInk> : <mark {...props}>{children}</mark>;
+};
+
 export const ChatMarkdown = memo(function ChatMarkdown({
   text,
+  streamStatus,
   files,
   openReference,
 }: {
   text: string;
+  streamStatus?: string;
   files?: Attachments;
   openReference?: OpenWorkspaceReference;
 }) {
+  const source = useMemo(() => normalizeMath(text), [text]);
+  const [frame, setFrame] = useState<StreamFrame>();
+  if (frame || streamStatus === 'streaming') {
+    // Adjust the paint ranges before committing the new snapshot. An effect
+    // here would flash the entire suffix at full contrast for one frame.
+    const next = document.hidden || window.roppoAppearance?.motionPreference.matches
+      ? undefined : streamFrame(frame, source, streamStatus, performance.now());
+    if (next !== frame) setFrame(next);
+  }
+  useEffect(() => {
+    if (!frame?.finished) return;
+    const end = frame.batches.at(-1)!.at + fadeDuration;
+    const timer = window.setTimeout(() => setFrame(undefined), Math.max(0, end - performance.now()));
+    return () => window.clearTimeout(timer);
+  }, [frame]);
+
   return (
-    <div className="roppo-markdown">
+    <div className="roppo-markdown" data-revealing={streamStatus === 'streaming' || frame?.finished || undefined}>
       <Markdown
         remarkPlugins={[remarkGfm, remarkMath, remarkDisplayMath]}
-        rehypePlugins={[[rehypeKatex, { trust: false, strict: 'ignore', maxExpand: 1000 }]]}
+        rehypePlugins={[
+          ...(frame?.batches.length ? [fadeText(frame)] : []),
+          [rehypeKatex, { trust: false, strict: 'ignore', maxExpand: 1000 }],
+        ]}
         urlTransform={(url, key) => markdownUrl(url, key, files)}
         components={{
+          mark: renderMark,
           a: ({ href, children }) => (
             <InlineLink href={href} openReference={openReference}>{children}</InlineLink>
           ),
@@ -82,7 +117,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
           table: renderTable,
         }}
       >
-        {normalizeMath(text)}
+        {source}
       </Markdown>
     </div>
   );

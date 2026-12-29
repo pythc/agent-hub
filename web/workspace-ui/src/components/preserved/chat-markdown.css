@@ -8,6 +8,23 @@
   white-space: normal;
 }
 
+/* One translucent edge per received batch. Only the mask moves, so the text
+   stays in normal flow and keeps its natural colour, including in dark mode. */
+@keyframes roppo-stream-ink {
+  from { mask-position: 100% 0; }
+  to { mask-position: 0 0; }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  :root:not([data-appearance-motion="on"], [data-settings-reduced-motion]) .roppo-stream-ink {
+    mask-image: linear-gradient(to right, black 20%, rgb(0 0 0 / 9%) 80%);
+    mask-size: 500% 100%;
+    mask-repeat: no-repeat;
+    animation-name: roppo-stream-ink;
+    animation-timing-function: cubic-bezier(.25, .36, .48, 1);
+  }
+}
+
 .user-bubble .roppo-markdown {
   --markdown-line: rgb(255 255 255 / 22%);
   --markdown-surface: rgb(255 255 255 / 10%);

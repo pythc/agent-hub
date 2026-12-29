@@ -44,6 +44,7 @@ export interface ChatMessageItem {
   privateChat?: { roomId: string; peerId: string; peerName: string; outgoing: boolean; createdAt: number };
   /** Original message source, including Markdown whitespace. */
   text?: string;
+  streamStatus?: string;
   /** Paragraphs used by the bundled demo conversations and cards. */
   paragraphs?: string[];
   /** Optional sender badge for multi-bot group thread (草台班子) */

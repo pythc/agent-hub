@@ -111,7 +111,9 @@ export function ConversationStage({
     historyAnchor.current = { conversation: id, height: element.scrollHeight, top: element.scrollTop };
     void history.load();
   };
-  const hasRunningProcess = useMemo(() => messages.some(message => message.processActivity?.running), [messages]);
+  const hasLiveOutput = useMemo(() => messages.some(message =>
+    message.processActivity?.running || (message.streamStatus === 'streaming' && !!message.text)
+  ), [messages]);
 
   useLayoutEffect(() => {
     following.current = true;
@@ -185,6 +187,7 @@ export function ConversationStage({
                 if (msg.privateChat && privateNotices) return <PrivateChatNotice key={msg.id}
                   notice={msg.privateChat} variant={privateNotices.variant(msg.privateChat.peerId)} onOpen={privateNotices.open} />;
                 const isUser = msg.role === 'user';
+                const streaming = msg.streamStatus === 'streaming';
                 const isHovered = hoveredMsgId === msg.id;
                 const imageOnly = msg.imageShares?.[0]?.id === msg.id;
                 const text = imageOnly ? '' : messageText(msg);
@@ -192,7 +195,7 @@ export function ConversationStage({
                 return (
                   <motion.div
                     key={msg.renderKey ?? msg.id}
-                    initial={leading ? false : { opacity: 0, y: 10, scale: 0.985 }}
+                    initial={leading || reducedMotion || streaming ? false : { opacity: 0, y: 10, scale: 0.985 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     transition={ROPPO_SPRING_SNAPPY}
                     onMouseEnter={() => setHoveredMsgId(msg.id)}
@@ -260,7 +263,7 @@ export function ConversationStage({
 
                     {/* 2. Agent reply on the canvas */}
                     {!isUser && (!!text || !!msg.attachments?.length || !!msg.imageShares?.length || !!msg.workflowPreviews?.length || !!msg.workflowResults?.length) && (
-                      <div className="message assistant-message">
+                      <div className="message assistant-message" data-streaming={streaming}>
                         <div className="assistant-body">
                           <div className="message-line">
                             <div className="message-stack">
@@ -292,7 +295,8 @@ export function ConversationStage({
                                 <MessageAttachments key={share.id} files={share.files} openImage={setImagePreview} />
                               ))}
                               {msg.methodReceipt && msg.methodReceipt.status !== 'saved' && <MethodSaveStatus receipt={msg.methodReceipt} />}
-                              {text && <ChatMarkdown text={text} files={msg.attachments} openReference={actions ? openReference : undefined} />}
+                              {text && <ChatMarkdown text={text} streamStatus={msg.streamStatus} files={msg.attachments}
+                                openReference={actions ? openReference : undefined} />}
                               {msg.methodReceipt?.status === 'saved' && <MethodSaveStatus receipt={msg.methodReceipt} />}
                               {msg.workflowResults && <WorkflowRunResult results={msg.workflowResults} trial={!!msg.workflowPreviews?.length} />}
                               {actions && msg.workflowPreviews?.map(flow => (
@@ -305,19 +309,21 @@ export function ConversationStage({
                             </div>
                           </div>
 
-                          <div className="message-actions">
-                            {text && <CopyButton className="icon-button copy-button" value={text} label="复制内容" />}
-                            {actions && (
-                            <button
-                              type="button"
-                              className="icon-button"
-                              title="引用此消息到输入框"
-                              onClick={() => actions?.onQuote(messageReference(msg, title))}
-                            >
-                              <Quote size={13} />
-                            </button>
-                            )}
-                          </div>
+                          {!streaming && (
+                            <div className="message-actions">
+                              {text && <CopyButton className="icon-button copy-button" value={text} label="复制内容" />}
+                              {actions && (
+                                <button
+                                  type="button"
+                                  className="icon-button"
+                                  title="引用此消息到输入框"
+                                  onClick={() => actions.onQuote(messageReference(msg, title))}
+                                >
+                                  <Quote size={13} />
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
                     )}
@@ -692,7 +698,7 @@ export function ConversationStage({
                 );
               })}
 
-              {isTyping && !hasRunningProcess && (
+              {isTyping && !hasLiveOutput && (
                 <div className="turn-process" style={{ maxWidth: 648 }}>
                   <span className="process-sheen">正在思考</span>
                 </div>

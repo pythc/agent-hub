@@ -77,7 +77,7 @@ function message(value: Message, id: string): ChatMessageItem {
   const files = messageAttachments(value, id);
   return {
     id: value.id, role: value.role === 'user' ? 'user' : 'bot',
-    text: value.text, createdAt: value.createdAt,
+    text: value.text, createdAt: value.createdAt, streamStatus: value.status,
     ...(value.methodReceipt && { methodReceipt: value.methodReceipt }),
     senderName: value.speaker?.kind === 'worker' ? value.speaker.label : undefined,
     quote: value.quote && {
@@ -111,7 +111,8 @@ export function transcript(snapshot: Snapshot) {
   for (const value of snapshot.messages) {
     if (value.commentary || value.opening) {
       const entries = activity.get(value.runId) ?? [];
-      if (value.text) entries.push({ key: value.id, kind: 'commentary', at: value.timelineAt ?? value.createdAt, text: value.text });
+      if (value.text) entries.push({ key: value.id, kind: 'commentary', at: value.timelineAt ?? value.createdAt,
+        text: value.text, streamStatus: value.status });
       activity.set(value.runId, entries);
     }
   }
