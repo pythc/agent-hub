@@ -57,6 +57,12 @@ def context_recovery(page, url):
     expect(bar).to_have_attribute('aria-valuenow', '137')
     expect(bar).to_have_attribute('aria-valuemax', '8192')
     expect(window).to_contain_text('1.7%')
+    remaining = window.locator('.rpi-cell').filter(has_text='剩余窗口')
+    expect(remaining).to_contain_text('8,055 tokens')
+    remaining.hover()
+    expect(bar.locator('i[data-muted]').first).to_be_attached()
+    page.mouse.move(0, 0)
+    expect(bar.locator('i[data-muted]')).to_have_count(0)
 
     # Keep a clearly labelled reading on a transient outage, but drop it on access loss.
     for code in (503, 403, 200):
@@ -72,6 +78,7 @@ def context_recovery(page, url):
             expect(window.get_by_role('status')).to_have_text('上下文数据未能更新，请刷新重试。')
         if code == 403:
             expect(bar).to_have_count(0)
+            expect(remaining).to_have_count(0)
             expect(window).not_to_contain_text('137')
         else:
             expect(bar).to_have_attribute('aria-valuenow', '137')

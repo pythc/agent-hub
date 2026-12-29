@@ -179,8 +179,11 @@ def insights(app: Workbench):
         # The latest input window and the whole six-request turn use different denominators.
         expect(window).to_contain_text('3,090')
         expect(window).to_contain_text('48.5%')
-        press(window.locator('summary').filter(has_text='发送前的输入'))
-        expect(window.get_by_text('系统提示词', exact=True)).to_be_visible()
+        grid = window.locator('.rpi-grid')
+        expect(grid.get_by_text('系统提示词', exact=True)).to_be_visible()
+        expect(grid.get_by_text('工具与 MCP', exact=True)).to_be_visible()
+        assert grid.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length >= 2")
+        expect(button(turn, '运行对比')).to_be_visible()
         for value in ['17,019', '9,000', '53.5%']:
             expect(turn.locator('.rpi-tokens')).to_contain_text(value)
         slider = turn.get_by_role('slider', name='每次推理的输入')

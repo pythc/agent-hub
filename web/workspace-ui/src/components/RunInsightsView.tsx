@@ -1,11 +1,12 @@
 import { useMemo, useState, type CSSProperties } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChartNoAxesCombined, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ModelMetrics, RunInsights, ToolOutcome, ToolPhase } from '../../../../src/chat-insight-contract';
 import { toolActionTitle } from '../live/call-labels';
 import { useOpenCall } from '../live/call-view';
 import type { Assistant } from '../live/contracts';
 import { amount, duration, inputDelta, rate } from '../live/insight-format';
 import { useInsightText } from '../live/insight-text';
+import { useOpenComparison } from '../live/review-navigation';
 import { collaborationTimeline } from '../live/timeline';
 import { useRunInsights } from '../live/useRunInsights';
 import { useWorkspaceData } from '../live/WorkspaceData';
@@ -221,6 +222,8 @@ function ToolUsage({tools, conversationId, runId}: {tools: Tools; conversationId
 export function RunInsightsView({refresh, retry}: {refresh: number; retry: () => void}) {
   const t = useInsightText();
   const live = useWorkspaceData();
+  const compare = useOpenComparison();
+  const selected = live?.selected;
   const [pinned, select] = useState<string>();
   const current = live?.current;
   const conversationId = current?.conversation.id ?? '';
@@ -245,6 +248,10 @@ export function RunInsightsView({refresh, retry}: {refresh: number; retry: () =>
         {options.length > 1 && <RoppoSelect ariaLabel={t('选择分析回合')} options={options}
           value={runId} onChange={id => select(id === latest ? undefined : id)} />}
         {options.length === 1 && <span className="rpi-ellipsis" title={options[0].label}>{options[0].label}</span>}
+        {selected && <button type="button" className="rpi-history" title={t('运行对比')} aria-label={t('运行对比')}
+          onClick={event => compare({conversationId: selected}, event.currentTarget)}>
+          <ChartNoAxesCombined size={16} aria-hidden />
+        </button>}
       </header>
       {live?.canLoadOlder && <button className="rpi-link" type="button" disabled={live.loadingEarlier}
         onClick={() => void live.loadOlder().catch(() => live.report(t('暂时无法读取回合数据')))}>
