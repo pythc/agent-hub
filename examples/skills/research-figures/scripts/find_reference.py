@@ -265,6 +265,35 @@ def find(doc, query="", family=None, area=None, recipe=None, use=None):
     return [r for _, r in ranked]
 
 
+def figure1_examples():
+    """Author-only local examples, separate from numbered figures in papers."""
+    root = INDEX.parents[1]
+    examples = [
+        {
+            "layout": letter,
+            "use": cue,
+            "image": str(root / "assets" / "figure1" / f"{letter}.png"),
+        }
+        for letter, cue in [
+            ("A", "同一任务的两条路径，对齐改变的步骤和结果"),
+            ("B", "宽幅紧排，左侧基线，中间步骤，右侧用同一实例逐步演示关键操作"),
+            ("C", "紧凑单栏，顶部任务，侧边步骤，分层解释输出"),
+        ]
+    ]
+    guide = root / "references" / "figure1.md"
+    demo = root / "assets" / "figure1" / "B-query.png"
+    return {
+        "guide": str(guide),
+        "examples": examples,
+        "b_demo": str(demo),
+        "missing": [
+            str(f)
+            for f in [guide, demo, *(Path(e["image"]) for e in examples)]
+            if not f.is_file()
+        ],
+    }
+
+
 def main():
     doc = load()
     ap = argparse.ArgumentParser(description=__doc__)
@@ -286,6 +315,11 @@ def main():
         action="store_true",
         help="Include local design directions for the author only",
     )
+    ap.add_argument(
+        "--figure1",
+        action="store_true",
+        help="Use local illustrated method examples with --author, independent of paper numbering",
+    )
     ap.add_argument("--width-mm", type=float, default=174)
     a = ap.parse_args()
     if a.check:
@@ -302,7 +336,18 @@ def main():
         ap.error("limit must be positive")
     if not any([a.query, a.family, a.area, a.recipe, a.use, a.list]):
         ap.error("Specify query, a filter or --list")
-    results = find(doc, " ".join(a.query), a.family, a.area, a.recipe, a.use)
+    if a.figure1:
+        if (
+            not a.author
+            or not a.query
+            or any([a.list, a.family, a.area, a.recipe, a.use])
+        ):
+            ap.error(
+                "--figure1 needs an author question and --author without paper filters"
+            )
+        results = []
+    else:
+        results = find(doc, " ".join(a.query), a.family, a.area, a.recipe, a.use)
     if not a.list:
         results = results[: a.limit]
     if len(results) == 1 and results[0]["role"] == "主构图候选":
@@ -319,7 +364,31 @@ def main():
             brief = plan(" ".join(a.query), a.width_mm)
         except ValueError as exc:
             ap.error(str(exc))
-        if not a.json:
+        if a.figure1:
+            board = brief["figure1"] = figure1_examples()
+            if not a.json:
+                print(f"方法首图 · {a.width_mm:g} mm · 打开样图，按论文问题选择或改编")
+                print("制图与缩印复核", board["guide"])
+                for sample in board["examples"]:
+                    print(sample["layout"], sample["use"], sample["image"])
+                print("B 逐步演示 · 合成检索样例", board["b_demo"])
+                if board["missing"]:
+                    print(
+                        "以下文件缺失，按 SKILL.md 的方法首图规则继续",
+                        *board["missing"],
+                    )
+                print(
+                    "只借视觉做法。任务、对象和结果从本稿推导。核对成稿中同一对象的输入、变化和去向。"
+                )
+                return
+        elif not a.json:
+            if re.search(
+                r"(?<![a-z])fig(?:ure)?\.?\s*1(?![0-9]|\.[0-9])|首图|图\s*[一1](?![0-9]|\.[0-9])",
+                normalize(" ".join(a.query)),
+            ):
+                print(
+                    "若在设计方法首图，可加 --figure1 直接查看插图样例。查询论文图号或绘制统计图时沿用当前结果。"
+                )
             print(
                 f"作者构思 · {a.width_mm:g} mm · {brief['status']} · "
                 + " / ".join(brief["tasks"])
