@@ -96,14 +96,16 @@ export class TeamSession {
   change<T>(work:(next:TeamCheckpoint)=>T):T {
     const old=new Map(this.runtime.ledgers)
     const before=new Map([...new Set(old.values())].map(l=>[l,l.snapshot()]))
-    const next={...this.data,jobs:[...this.data.jobs]}
+    // Keep nested decisions, admission counters and prepared replies private
+    // until the transaction publishes this revision.
+    const next=structuredClone(this.data)
     let value:T
     try{
       value=this.store.atomic(()=>{
         this.current()
         const result=work(next)
         const {run,checkpoint}=this.current()
-        Object.assign(next,snapshot(this.runtime,this.store,this.runId))
+        Object.assign(next,structuredClone(snapshot(this.runtime,this.store,this.runId)))
         next.revision++
         this.store.put('chat-run',this.runId,{...run,directCheckpoint:{...checkpoint,team:next}})
         return result
@@ -112,7 +114,7 @@ export class TeamSession {
       this.runtime.ledgers.clear()
       for(const [id,ledger] of old)this.runtime.ledgers.set(id,ledger)
       for(const [ledger,state] of before)ledger.restore(state)
-      install(this.runtime,this.data)
+      install(this.runtime,structuredClone(this.data))
       throw error
     }
     this.data=next
@@ -169,7 +171,7 @@ export class TeamSession {
     }
     if(template.root.stages && !ledgers.has(this.runId))throw Error('Missing root team')
     this.runtime.ledgers=ledgers
-    install(this.runtime,this.data)
+    install(this.runtime,structuredClone(this.data))
     return this.data.jobs.map(work)
   }
   // Only accepted dependencies are publication requirements. An unrelated helper

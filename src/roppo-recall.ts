@@ -17,13 +17,23 @@ const codes=(s:string)=>new Set(s.toLowerCase().match(/[a-z]*\d+(?:[-_][a-z0-9]+
 // Score only caller-authorized facts. Unique terms (project names, ticket IDs)
 // matter much more than words common to every candidate, such as "code".
 export function rank(facts:Fact[],question:string,scores:Scores=new Map(),browse=false){
+  return selectRecall(facts,question,scores,browse).facts
+}
+
+type Match='profile'|'instruction'|'subject'|'related'|'recent'|'browse'
+export function selectRecall(facts:Fact[],question:string,scores:Scores=new Map(),browse=false){
   const query=clean(question),q=normalizeMemory(query)
   const tokens=[...memoryTokens(query)].filter(t=>t.length>1||t===q).slice(0,80)
   const ids=codes(query)
-  const qualifier=query.match(/^(.*?)(?:项目)?\s*(?:代号|编号|代称|暗号|代码|案号|名称|\bcode\b|\bnumber\b)/iu)?.[1]?.trim()
+  const qualifier=query.match(/\b(?:code|number)\s+(?:for|of)\s+(.+)/iu)?.[1]??query.match(/^(.*?)(?:项目)?\s*(?:代号|编号|代称|暗号|代码|案号|名称|\bcode\b|\bnumber\b)/iu)?.[1]?.trim()
   const subject=qualifier?.replace(/(?:项目|这次|查询|查一下|帮我查|只回复|只回答|请|还|关于|\bproject\b)/giu,'').trim()
+  // A shared project identifier can anchor a search, but cannot by itself
+  // establish a match for a named object within that project.
+  const name=subject?.replace(/\b[a-z]*\d+(?:[-_][a-z0-9]+)*\b/giu,' ').trim()
+  const phrase=normalizeMemory(name||subject||'')
+  const specific=new Set<Fact>()
   const subjectTokens=subject?[...memoryTokens(subject)].filter(t=>t.length>1):[]
-  const documents=facts.map(f=>({f,body:normalizeMemory(f.text),raw:f.text.toLowerCase()}))
+  const documents=facts.map(f=>({f,body:normalizeMemory(f.text),raw:f.text.normalize('NFKC').toLowerCase()}))
   const weights=tokens.map(t=>1+Math.log((1+facts.length)/(1+documents.filter(x=>x.raw.includes(t)).length)))
   const lex:{f:Fact;score:number}[]=[],dense:{f:Fact;score:number}[]=[]
   const profile:Fact[]=[],rules:Fact[]=[],recent:Fact[]=[]
@@ -39,9 +49,17 @@ export function rank(facts:Fact[],question:string,scores:Scores=new Map(),browse
     if(subjectTokens.length&&!subjectTokens.some(t=>raw.includes(t))&&(scores.get(factId(f))??0)<.64)continue
     const other=codes(raw)
     if(ids.size&&other.size&&![...ids].some(t=>other.has(t)))continue
+    // Do not upgrade a longer compound (e.g. 灯塔东站 vs 灯塔)
+    // on substring overlap. Unusual word order stays a searchable lead.
+    const named=phrase&&[...ids].every(t=>other.has(t))&&
+      (/(?:代号|编号|代称|暗号|代码|案号|名称)/u.test(query)
+        ? raw.split(/(?:代号|编号|代称|暗号|代码|案号|名称)/u).slice(0,-1)
+            .some(part=>normalizeMemory(part.replace(/的\s*$/u,'')).endsWith(phrase))
+        : (' '+raw.replace(/[^\p{L}\p{N}]+/gu,' ')+' ').includes(' '+(name||subject||'').replace(/[^\p{L}\p{N}]+/gu,' ').trim()+' '))
+    if(named)specific.add(f)
     let score=0
     for(const [i,t] of tokens.entries())if(raw.includes(t))score+=weights[i]!
-    if(body.includes(q))score+=5
+    if(body.includes(q)||named)score+=5
     if(score>0)lex.push({f,score:score+lexicalScore(query,f.text)})
     const sim=scores.get(factId(f))??0
     // A modest similarity between two Latin-script sentences can reflect
@@ -66,19 +84,28 @@ export function rank(facts:Fact[],question:string,scores:Scores=new Map(),browse
   }
   const related=[...merged.keys()].sort((a,b)=>merged.get(b)!-merged.get(a)!||newest(a,b))
   const output:Fact[]=[],seen=new Set<string>()
-  function take(items:Fact[],limit:number){
+  const matches=new Map<Fact,Match>()
+  const primary=related.filter(f=>specific.has(f))
+  function take(items:Fact[],limit:number,match:Match){
     let used=0
     for(const f of items){
-      const size=Buffer.byteLength(JSON.stringify(f))
+      const size=Buffer.byteLength(JSON.stringify({...f,match}))
       if(used+size>limit||seen.has(factId(f)))continue
-      output.push(f);used+=size;seen.add(factId(f))
+      output.push(f);used+=size;seen.add(factId(f));matches.set(f,match)
     }
   }
-  take(profile,1400)
-  take(rules.sort(newest),2100)
-  take(related,3400)
-  take(recent.sort(newest),browse||!question?7600:1800)
-  return output
+  take(profile,1400,'profile')
+  take(rules.sort(newest),2100,'instruction')
+  // Keep semantic alternatives available for aliases and ambiguous questions.
+  // For a named lookup, bound weak leads separately from subject matches.
+  const leads=related.filter(f=>!seen.has(factId(f))&&!specific.has(f))
+  take(phrase?[...primary,...leads.slice(0,primary.length?1:2)]:related,3400,'related')
+  for(const f of primary)if(matches.has(f))matches.set(f,'subject')
+  take(recent.sort(newest),browse||!question?7600:1800,browse||!question?'browse':'recent')
+  const kinds=new Set(matches.values())
+  const signal=browse?'browse':kinds.has('subject')?'subject':
+    kinds.has('related')||kinds.has('recent')?'related_only':'none'
+  return {facts:output,matches,signal}
 }
 
 export function summary<T extends {id:string;text:string;sequence:number}>(items:T[],query:string){

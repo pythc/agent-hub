@@ -1,3 +1,4 @@
+import { nextSequence, checkRecovery, installRecoveryChecks, publishTail, sealReceipt } from './recovery-checks.js'
 import { randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -22,7 +23,7 @@ import type {
 } from '../contracts/index.js'
 
 const applicationId = 0x52484152 // RHAR
-const schemaVersion = 6
+const schemaVersion = 7
 const terminalStatuses = new Set<RunStatus>(['completed', 'failed', 'cancelled'])
 type RunRow = Omit<RunRecord, 'output'> & { terminal: string | null }
 // The terminal event is JSON-escaped. node:sqlite on Node 22 truncates raw TEXT at an
@@ -79,14 +80,15 @@ export class SqliteRunStore implements RunStore {
         const id = this.db.prepare('PRAGMA application_id').get()!.application_id
         const version = this.db.prepare('PRAGMA user_version').get()!.user_version
         if (id === applicationId && version === schemaVersion) return
-        if (id === applicationId && (version === 1 || version === 2 || version === 3 || version === 4 || version === 5)) {
+        if (id === applicationId && typeof version === 'number' && version >= 1 && version < schemaVersion) {
           if (version === 1) this.db.exec(journalSchema)
           if (version < 3) this.db.exec(sessionSchema)
           // Keep this conversion inside SQLite: node:sqlite's TEXT accessor truncates old bodies at NUL.
           if (version < 4) this.db.exec('UPDATE commands SET body = json_quote(body)')
           this.db.exec(evidenceSchema)
           this.db.exec(originalSchema)
-          this.db.exec('PRAGMA user_version = 6')
+          installRecoveryChecks(this.db)
+          this.db.exec(`PRAGMA user_version = ${schemaVersion}`)
           return
         }
         const existing = this.db
@@ -114,6 +116,7 @@ export class SqliteRunStore implements RunStore {
           PRAGMA application_id = ${applicationId};
           PRAGMA user_version = ${schemaVersion};
         `)
+        installRecoveryChecks(this.db)
       })
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL')
       this.originalBodies = sqliteOriginals(this.db, filename === ':memory:', (principal, id, write) =>
@@ -189,6 +192,7 @@ export class SqliteRunStore implements RunStore {
         throw new Error('Run has no recoverable checkpoint')
       if (typeof row.writer !== 'string' || !writerHasExited(row.writer))
         throw new Error('Prior writer is live or its identity cannot be verified')
+      checkRecovery(this.db, run.runId)
       this.db.prepare('UPDATE runs SET writer=? WHERE id=?').run(this.writer, run.runId)
       this.insertEvent(run.runId, { type: 'run.resumed', taskId: run.runId, data: {} })
       return { fresh: true, run }
@@ -214,7 +218,9 @@ export class SqliteRunStore implements RunStore {
         this.transaction(() => {
           if (event?.type.startsWith('run.')) throw new Error('Run lifecycle events are owned by the store')
           this.requireWriter(principal, runId)
-          write.run(runId, key, encodeData(value))
+          const encoded = encodeData(value)
+          write.run(runId, key, encoded)
+          sealReceipt(this.db, runId, key, encoded)
           if (event) this.insertEvent(runId, event)
         }),
       commands: () =>
@@ -388,9 +394,11 @@ export class SqliteRunStore implements RunStore {
           throw new Error('Prior writer is live')
       } else if (run.status !== 'failed' && run.status !== 'cancelled')
         throw new Error('Run is already complete')
-      this.db
-        .prepare('UPDATE checkpoints SET value=? WHERE run_id=? AND key=?')
-        .run(encodeData({ ...op, phase: 'done', reconciled: true, content }), runId, 'tool/' + operationId)
+      checkRecovery(this.db, runId)
+      const encoded = encodeData({ ...op, phase: 'done', reconciled: true, content })
+      this.db.prepare('UPDATE checkpoints SET value=? WHERE run_id=? AND key=?')
+        .run(encoded, runId, 'tool/' + operationId)
+      sealReceipt(this.db, runId, 'tool/' + operationId, encoded)
       this.db.prepare("UPDATE runs SET status='running',output=NULL,writer=? WHERE id=?").run(released, runId)
       this.insertEvent(runId, {
         type: 'tool.reconciled',
@@ -420,6 +428,7 @@ export class SqliteRunStore implements RunStore {
       }
       if (run.status !== 'failed' && run.status !== 'completed')
         throw new Error('Selective retry requires a terminal failed task')
+      checkRecovery(this.db, runId)
       const records = new Map(
         this.db
           .prepare('SELECT key,value FROM checkpoints WHERE run_id=?')
@@ -457,11 +466,13 @@ export class SqliteRunStore implements RunStore {
       )
       const plan = planRetry(runId, taskId, run.status, records, effects, stops)
       const erase = this.db.prepare('DELETE FROM checkpoints WHERE run_id=? AND key=?')
+      const eraseCheck = this.db.prepare('DELETE FROM receipt_checks WHERE run_id=? AND key=?')
       const eraseBody = this.db.prepare('DELETE FROM original_bodies WHERE run_id=? AND ref=?')
       const budget = records.get('budget')
       let budgetChanged = false
       for (const obsolete of plan.remove) {
         erase.run(runId, obsolete)
+        eraseCheck.run(runId, obsolete)
         if (obsolete.startsWith('original/') && records.get(obsolete)?.storeId === this.originalBodies.id)
           eraseBody.run(runId, obsolete.slice('original/'.length))
         // Keep the original spend. Only a discarded operation can be charged again
@@ -516,12 +527,11 @@ export class SqliteRunStore implements RunStore {
   private insertEvent(runId: string, event: EventInput): void {
     nonempty(event.taskId, 'taskId')
     nonempty(event.type, 'event type')
-    this.db
-      .prepare(
-        `INSERT INTO events(run_id,sequence,task_id,type,data)
-      SELECT ?, COALESCE(MAX(sequence),0)+1, ?, ?, ? FROM events WHERE run_id = ?`,
-      )
-      .run(runId, event.taskId, event.type, encodeData(event.data), runId)
+    const data = encodeData(event.data)
+    const seq = nextSequence(this.db, runId)
+    this.db.prepare('INSERT INTO events(run_id,sequence,task_id,type,data) VALUES(?,?,?,?,?)')
+      .run(runId, seq, event.taskId, event.type, data)
+    publishTail(this.db, runId, seq, event.taskId, event.type, data)
   }
 
   append(principal: string, runId: string, event: EventInput): void {

@@ -7,7 +7,7 @@ import {Runtime} from '../src/runtime.ts'
 import {backupState,restoreState} from '../src/backup.ts'
 import {configSchema} from '../src/config.ts'
 import {decide,safe} from '../src/roppo-learning.ts'
-import {rank,summary,type Fact} from '../src/roppo-recall.ts'
+import {rank,selectRecall,summary,type Fact} from '../src/roppo-recall.ts'
 import {RoppoEncoder} from '../src/roppo-encoder.ts'
 import {readBook,sharedId} from '../src/roppo-memory-store.ts'
 import type {ChatConversation,ChatRun} from '../src/chat.ts'
@@ -310,4 +310,40 @@ it('preloads only the configured offline encoder at startup and chat subscriptio
   fixture().memory.warm()
   expect(warm).toHaveBeenCalledTimes(3)
   expect(score).not.toHaveBeenCalled()
+})
+
+it('keeps standing context, weak leads and subject matches distinct without suppressing conflicting versions',()=>{
+  const f=(id:string,text:string,kind:Fact['kind']='fact'):Fact=>({id,text,kind,scope:'bot',revision:1,at:1})
+  const profile=f('p','我的称呼是星栗','profile'),rule=f('r','请用中文回答','rule')
+  const a=f('a','L25 灯塔编号 Q1'),b=f('b','L25 灯塔的编号 Q2')
+  const east=f('e','L25 灯塔东站编号 R3'),other=f('o','L28 灯塔编号 K8')
+  const facts=[profile,rule,a,b,east,other]
+  const empty=selectRecall(facts,'有没有煎蛋食谱')
+  expect(empty.signal).toBe('none')
+  expect([...empty.matches.values()]).toEqual(['profile','instruction'])
+  const weak=selectRecall(facts,'L25 白栎浮标编号是什么')
+  expect(weak.signal).toBe('related_only')
+  expect(weak.facts.filter(x=>x.kind==='fact')).toHaveLength(2)
+  const hit=selectRecall(facts,'Ｌ２５ 灯塔的编号是什么？')
+  expect(hit.signal).toBe('subject')
+  expect([a,b].map(x=>hit.matches.get(x))).toEqual(['subject','subject'])
+  expect(hit.matches.get(east)).not.toBe('subject')
+  expect(hit.facts).not.toContain(other)
+  expect(selectRecall([a],'海岸设施编号',new Map([['a#1',.85]])).signal).toBe('related_only')
+  expect(selectRecall([f('k','L25 North Pier code 78')],'What is the code for L25 North Pier?').signal).toBe('subject')
+  expect(selectRecall(facts,'查看记忆',new Map(),true).signal).toBe('browse')
+})
+
+it('records only source coordinates and match metadata, and revalidates labeled facts',async()=>{
+  const {host,memory,a,say}=fixture()
+  const id=say(a,'请记住：青石码头的编号是 FJ-789')
+  const run={id:randomUUID()} as ChatRun
+  const packet=await memory.prepare(a,'青石码头的编号是什么',run,new AbortController().signal)
+  expect(packet.memoryMatch).toBe('subject')
+  expect(packet.facts[0]).toMatchObject({match:'subject',scope:'bot',id:expect.any(String)})
+  const trace=host.store.get('roppo-recall',run.id)
+  expect(trace).toMatchObject({recall:'subject',evidence:[{match:'subject'}]})
+  expect(JSON.stringify(trace)).not.toMatch(/青石|FJ-789/)
+  host.store.put('chat-message',id,{...host.store.get<object>('chat-message',id),text:'其他内容'})
+  expect(packet.validate).toThrow('memory source')
 })

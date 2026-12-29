@@ -13,7 +13,7 @@ import { StageLedger } from '../src/direct-team-stages.ts'
 import type { ChatRun } from '../src/chat.ts'
 import type { WorkItem } from '../src/work.ts'
 import type { ModelRequest } from '../src/model.ts'
-import type { RecoveryMode } from '../src/direct-team-recovery.ts'
+import { initialTeam, TeamSession, type RecoveryMode } from '../src/direct-team-recovery.ts'
 
 const cleanup:(()=>Promise<void>|void)[]=[]
 afterEach(async()=>{
@@ -581,4 +581,33 @@ it('uses a submitted reply language without reasking or changing the approved re
   await f.done()
   expect(edits).toBe(1)
   expect(f.replies()).toEqual(['The current SDK release remains at 0.2.0.\n\n---\n\n附件原样保留'])
+})
+
+it('keeps a failed publication out of nested team state, including after reopening the store',()=>{
+  const file=join(directory(),'publication.db')
+  const db=new Store(file)
+  const data=initialTeam('scope','review')
+  data.prepared={id:'draft',body:'confirmed',manifest:'m',index:0}
+  data.admission={steps:2,calls:1,maxSteps:20,maxToolCalls:10}
+  const session=new TeamSession(db,'r',{ledgers:new Map(),reportBindings:new Map()},data,()=>{})
+  try{
+    db.put('chat-run','r',{id:'r',directCheckpoint:{team:data}})
+    db.db.exec("CREATE TRIGGER reject_root BEFORE INSERT ON records WHEN NEW.kind='chat-run' BEGIN SELECT RAISE(ABORT,'publication failed'); END")
+    expect(()=>session.change(next=>{
+      next.prepared!.body='discard'
+      next.admission!.calls++
+      db.put('test-receipt','r',{published:true})
+    })).toThrow('publication failed')
+    expect(db.get('test-receipt','r')).toBeUndefined()
+    expect(session.data.prepared?.body).toBe('confirmed')
+    expect(session.data.admission?.calls).toBe(1)
+    db.db.exec('DROP TRIGGER reject_root')
+    session.change(next=>{next.admission!.steps++})
+  }finally{db.close()}
+  const reopened=new Store(file)
+  try{
+    expect(reopened.get<ChatRun>('chat-run','r')?.directCheckpoint?.team).toMatchObject({
+      revision:1,prepared:{body:'confirmed'},admission:{calls:1,steps:3}})
+    expect(reopened.get('test-receipt','r')).toBeUndefined()
+  }finally{reopened.close()}
 })

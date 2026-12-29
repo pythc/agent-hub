@@ -4,7 +4,7 @@ import type {ExecutionCall} from './execution-activity.ts'
 import type { Runtime } from './runtime.ts'
 import { stableDigest } from './sources.ts'
 import { attribute,decide,safe,shareable,topic,untag } from './roppo-learning.ts'
-import { factId,rank,summary,wantsBrowse,type Fact } from './roppo-recall.ts'
+import { factId,rank,selectRecall,summary,wantsBrowse,type Fact } from './roppo-recall.ts'
 import { putBook,readBook,sharedId,type Entry,type Notebook,type Reference,type Retraction } from './roppo-memory-store.ts'
 import { RoppoExperience } from './roppo-experience.ts'
 import { RoppoExtraction } from './roppo-extraction.ts'
@@ -378,7 +378,7 @@ export class RoppoMemory {
         // facts, never private-only notes, work receipts or the shared profile.
         this.settings?.embedding?initial.filter(f=>f.scope==='bot'||f.scope==='room'):initial,signal)
     signal.throwIfAborted()
-    const facts=rank(initial,question,scores,browse)
+    const {facts,matches,signal:recall}=selectRecall(initial,question,scores,browse)
     const ids=new Map(facts.map(f=>[factId(f),stableDigest(f)]))
     const validate=()=>{
       if(this.epoch(bot)!==epoch)throw new ChatError('roppo_memory_changed','Memory changed. Retry this turn.')
@@ -390,16 +390,18 @@ export class RoppoMemory {
       }
     }
     validate()
-    const evidence=facts.map(f=>({id:f.id,revision:f.revision,kind:f.kind,scope:f.scope}))
+    const labeled=facts.map(f=>({...f,match:matches.get(f)!}))
+    const evidence=labeled.map(({id,revision,kind,scope,match})=>({id,revision,kind,scope,match}))
     // Content-free trace for diagnostics and recall tests. Do not expose the
     // other candidates, the question, or similarity values to the transcript.
     if(allow&&(initial.length||receipt))this.store.put('roppo-recall',run.id,{
-      conversationId:bot.id,method:scores.size?'hybrid':'lexical',evidence,bytes:Buffer.byteLength(JSON.stringify(facts)),
+      conversationId:bot.id,method:scores.size?'hybrid':'lexical',recall,evidence,bytes:Buffer.byteLength(JSON.stringify(labeled)),
       at:Date.now(),elapsedMs:Math.round(performance.now()-started),epoch})
     // An empty search (including a cold fallback) is not evidence about the
     // owner. Keep unrelated, ordinary direct turns on their existing prompt.
     const emptyRecall=allow&&!receipt&&!facts.length&&!!(room||bot.roppoProfile||initial.length)
-    return {facts,receipt,validate,epoch,emptyRecall}
+    return {facts:labeled,receipt,validate,epoch,emptyRecall,
+      memoryMatch:allow&&!isControl&&(facts.length||emptyRecall)?recall:undefined}
   }
 
   private outcome(bot:ChatConversation,runId:string,id:string){
