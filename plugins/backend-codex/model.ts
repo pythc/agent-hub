@@ -1,3 +1,4 @@
+import {childEnvironment} from '../../src/network/context.ts'
 import {managedBase,managedDirectBase} from '../../src/managed-instructions.ts'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
@@ -54,7 +55,7 @@ export async function probeCodexAccount(binary:string,args:string[]=[]){
 }
 
 export function cliEnvironment(environment?:Record<string,string>){
-  const env={...process.env}
+  const env=childEnvironment(process.env)
   for(const [key,reference] of Object.entries(environment??{})){
     if(process.env[reference]===undefined)throw Error('Missing CLI environment variable '+reference)
     env[key]=process.env[reference]

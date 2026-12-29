@@ -322,7 +322,7 @@ export class Runtime {
     this.paused = this.store.get<boolean>('settings', 'paused') ?? false
     this.communicationAccounts=new CommunicationAccounts(config.stateDir,this.store)
     this.officeMcp=new OfficeMcp(config.stateDir,this.store,id=>{void this.connectorMcp.remove('@office:'+id)})
-    this.connectorMcp=new HostMcpSessions(this.officeMcp)
+    this.connectorMcp=new HostMcpSessions(this.officeMcp,()=>this.config.work.network)
     this.scopes=new RouterScopes(this.store,config,id=>this.controllers.has(id)||[...this.controllers.keys()].some(k=>k.startsWith('router:')),this.sourceRegistry)
     try{this.memory=new RouterMemory(this.store,this.scopes,config.stateDir)}catch(error){this.approvals.close();this.store.close();unlinkSync(this.lock);throw error}
     this.routerIngress=new RouterIngress(config,this.store,this.sourceRegistry,this.scopes)

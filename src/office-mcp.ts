@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, unlinkSync } from 'node:fs'

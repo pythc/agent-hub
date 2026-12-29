@@ -1,3 +1,4 @@
+import {connectionFetch,childEnvironment} from './network/context.ts'
 import {discoverMcpToolNames} from '#roppo-harness'
 import {maxWireBytes} from './execution-limits.ts'
 import {randomUUID} from 'node:crypto'
@@ -70,7 +71,9 @@ export async function discoverMcpConnection(runtime:Runtime,value:unknown){
  }
  assertCurrent()
  if(transport.kind==='http'&&!runtime.config.work.network)throw new SettingsError('restart_required','宿主已禁用任务联网。')
- const names=await discoverMcpToolNames({transport,maxWireBytes,timeoutMs:15000})
+ const names=await discoverMcpToolNames({transport:transport.kind==='http'
+   ? {...transport,fetch:connectionFetch()}
+   : {...transport,env:runtime.config.work.network?childEnvironment():{}},maxWireBytes,timeoutMs:15000})
  assertCurrent()
  return {revision,tools:names.filter(name=>name.length>0&&name.length<=200).slice(0,150),total:names.length}
 }

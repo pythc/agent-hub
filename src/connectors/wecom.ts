@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from '../network/context.ts'
 import {WSClient, decryptFile, type WSClientOptions} from '@wecom/aibot-node-sdk'
 import {createHash} from 'node:crypto'
 import {mkdirSync,writeFileSync,readFileSync,existsSync} from 'node:fs'

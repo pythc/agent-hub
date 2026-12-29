@@ -25,6 +25,7 @@ const english: Record<string, string> = {
   时间线回合:'Timeline turn', 后台运行中:'Running in background', 位子助理:'subagents', 仅主助理:'Lead only',
   '搜索工作区文件，或点击下方工具卡片打开...':'Search workspace files or open a tool below…',
   '今天想构建什么？':'What would you like to build?', 了解项目结构:'Explore the project', 定位并修复问题:'Find and fix a problem', 审查未提交改动:'Review uncommitted changes',
+  网络连接:'Network', '设置宿主代理并检查 ChatGPT 登录服务':'Configure the host proxy and check ChatGPT sign-in services',
   设置:'Settings', 通用设置:'Settings', 通用:'General', 模型与推理:'Models & reasoning', 安全与边界:'Safety & limits',
   'Git 与交付':'Git & delivery', 记忆与规则:'Memory & rules', 连接器:'Connectors', 'MCP 服务':'MCP servers',
   用量:'Usage', 账号与数据:'Account & data', 搜索设置项:'Search settings', 关闭设置:'Close settings',

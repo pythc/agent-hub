@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import {get} from 'node:https'
 import {parse} from 'parse5'
 import {publicAddress,resolveHostAddresses} from './webhook-protocol.ts'

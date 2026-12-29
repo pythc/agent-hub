@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

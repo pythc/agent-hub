@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import {z} from 'zod'
 import {createHash} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'

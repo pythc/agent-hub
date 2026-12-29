@@ -1,3 +1,4 @@
+import {childEnvironment} from '../network/context.ts'
 import {failedRead} from '../tool-dispatch.ts'
 import {modelToolCalls,maxWireBytes} from '../execution-limits.ts'
 import {WorkerToolNotDispatched,undispatchedToolResult,workerToolChildren} from '../worker-tool-dispatch.ts'
@@ -276,7 +277,7 @@ export class ProcessBackend implements Model {
   let exited:Promise<void>=Promise.resolve()
   const close=async()=>{clearTimeout(timer);request?.signal?.removeEventListener('abort',abort);fail(new BackendPluginError('process_failed',this.id));readReceipts.clear();await exited;rmSync(scratch,{recursive:true,force:true})}
   try{
-   const runner=fileURLToPath(new URL('./plugin-worker.mjs',import.meta.url)),env:Record<string,string>={PATH:process.env.PATH??'',HOME:scratch,TMPDIR:scratch,LANG:process.env.LANG??'en_US.UTF-8'}
+   const runner=fileURLToPath(new URL('./plugin-worker.mjs',import.meta.url)),env:Record<string,string>={PATH:process.env.PATH??'',HOME:scratch,TMPDIR:scratch,LANG:process.env.LANG??'en_US.UTF-8',...(pkg.manifest.network?childEnvironment():{})}
    for(const [key,reference] of Object.entries(this.definition.env)){if(process.env[reference]===undefined)throw new BackendPluginError('auth_required',this.id);env[key]=process.env[reference]!}
    for(const path of [...this.definition.readPaths,...this.definition.writePaths])if(!isAbsolute(path))throw Error('Execution backend paths must be absolute')
    const state=canonical(this.config.stateDir)

@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from '../network/context.ts'
 import {randomBytes,randomUUID,createHash,createPublicKey,verify} from 'node:crypto'
 import {createServer,type Server} from 'node:http'
 import {existsSync,mkdirSync,readFileSync,readdirSync} from 'node:fs'
@@ -9,7 +10,11 @@ const scopes='openid profile email offline_access resource.invoke chatgpt.tokens
 const locks=new Map<string,Promise<string>>()
 const epochs=new Map<string,number>(),signingOut=new Set<string>()
 interface Account {client_id:string;subject:string;email?:string;access_token?:string;refresh_token?:string;id_token?:string;expires_at?:number;scopes:string[]}
-interface Attempt {account:string;state:string;nonce:string;verifier:string;redirect:string;client:string;server:Server;timer:ReturnType<typeof setTimeout>;status:'pending'|'exchanging'|'completed'|'failed';error?:string}
+type Stage='callback'|'exchange'|'identity'|'metadata'|'keys'|'verify'|'save'
+class AuthorizationHttpError extends Error {
+ constructor(readonly status:number){super('Subscription authorization HTTP '+status)}
+}
+interface Attempt {stage:Stage;httpStatus?:number;account:string;state:string;nonce:string;verifier:string;redirect:string;client:string;server:Server;timer:ReturnType<typeof setTimeout>;status:'pending'|'exchanging'|'completed'|'failed';error?:string}
 /** Official public-client OAuth. Credentials never enter revisioned settings or status. */
 export class SubscriptionAccounts {
  private directory:string
@@ -24,7 +29,7 @@ export class SubscriptionAccounts {
   const signal=AbortSignal.timeout(20000)
   try{
    const response=await this.request(url,{...init,redirect:'error',signal})
-   if(!response.ok)throw Error('Subscription authorization HTTP '+response.status)
+   if(!response.ok){void response.body?.cancel().catch(()=>{});throw new AuthorizationHttpError(response.status)}
    return await response.json()
   }catch(error){
    // A token exchange may have rotated a credential before the connection failed.
@@ -52,31 +57,45 @@ export class SubscriptionAccounts {
     const client=url.searchParams.get('client_id')??saved?.client_id
     if(!client||client==='dynamic_agent_client'||saved&&client!==saved.client_id)throw Error('Invalid issued client ID')
     const code=url.searchParams.get('code');if(!code)throw Error('Missing authorization code')
+    attempt.stage='exchange'
     const tokens=await this.token({grant_type:'authorization_code',client_id:client,code,code_verifier:verifier,redirect_uri:attempt.redirect,resource})
-    const claims=await this.identity(tokens.id_token,client,nonce)
+    attempt.stage='identity'
+    const claims=await this.identity(tokens.id_token,client,nonce,stage=>{attempt.stage=stage})
     if(saved&&claims.sub!==saved.subject)throw Error('Signed-in identity does not match the selected account')
     if((epochs.get(accountPath)??0)!==epoch||attempt.status!=='exchanging')throw Error('Sign-in was cancelled')
+    attempt.stage='save'
     this.write(account,this.record(tokens,{client_id:client,subject:claims.sub,email:claims.email,scopes:[]}))
     attempt.status='completed';res.end('Signed in. You can close this window and return to Roppo.')
-   }catch(error){attempt.status='failed';attempt.error=String(error);res.writeHead(400);res.end('Sign-in failed. Return to Roppo to inspect the status.')}
+   }catch(error){
+    // Never report an upstream body, callback URL, token, or low-level proxy error.
+    attempt.status='failed'
+    if(error instanceof AuthorizationHttpError){attempt.httpStatus=error.status;attempt.error='http_error'}
+    else if(error instanceof ApiNetworkFailure)attempt.error=error.code
+    else if(url.searchParams.has('error'))attempt.error='authorization_declined'
+    else if(error instanceof Error && error.message==='ChatGPT plan inference permission was not granted')attempt.error='scope_missing'
+    else attempt.error??='authorization_failed'
+    res.writeHead(400);res.end('Sign-in failed. Return to Roppo to inspect the status.')}
    finally{clearTimeout(attempt.timer);server.close()}
   })().catch(()=>{res.writeHead(500);res.end();server.close()})})
   await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
   const redirect='http://127.0.0.1:'+(server.address() as any).port+'/auth/callback'
-  const attempt:Attempt={account,state,nonce,verifier,redirect,client:saved?.client_id??'dynamic_agent_client',server,status:'pending',timer:setTimeout(()=>{attempt.status='failed';attempt.error='Sign-in expired';server.close()},600000)}
+  const attempt:Attempt={stage:'callback',account,state,nonce,verifier,redirect,client:saved?.client_id??'dynamic_agent_client',server,status:'pending',timer:setTimeout(()=>{attempt.status='failed';attempt.error='Sign-in expired';server.close()},600000)}
   attempt.timer.unref();this.attempts.set(state,attempt)
   const query=new URLSearchParams({client_id:attempt.client,ext_agent_host_id:readFileSync(hostFile,'utf8'),response_type:'code',redirect_uri:redirect,scope:scopes,resource,state,nonce,code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url'),...(!saved?{agent_name_hint:'Roppo'}:{})})
   return {attempt:state,url:issuer+'/api/accounts/authorize?'+query,expiresIn:600}
  }
- status(id:string){const a=this.attempts.get(id);if(!a)throw Error('Unknown sign-in attempt');return {account:a.account,status:a.status,error:a.error}}
+ status(id:string){const a=this.attempts.get(id);if(!a)throw Error('Unknown sign-in attempt');return {account:a.account,status:a.status,stage:a.stage,error:a.error,httpStatus:a.httpStatus}}
  private token(values:Record<string,string>){return this.json(issuer+'/api/accounts/oauth/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(values)})}
- private async identity(token:string,client:string,nonce?:string){
+ private async identity(token:string,client:string,nonce?:string,stage?:(value:Stage)=>void){
   if(typeof token!=='string')throw Error('Missing identity token')
   const parts=token.split('.');if(parts.length!==3)throw Error('Invalid identity token')
   const header=JSON.parse(Buffer.from(parts[0]!,'base64url').toString()),claims=JSON.parse(Buffer.from(parts[1]!,'base64url').toString())
+  stage?.('metadata')
   const metadata=await this.json(issuer+'/.well-known/openid-configuration')
   if(metadata.issuer!==issuer||new URL(metadata.jwks_uri).origin!==issuer)throw Error('Unexpected identity issuer')
+  stage?.('keys')
   const keys=await this.json(metadata.jwks_uri),key=keys.keys?.find((k:any)=>k.kid===header.kid&&k.kty==='RSA')
+  stage?.('verify')
   if(header.alg!=='RS256'||!key||!verify('RSA-SHA256',Buffer.from(parts[0]+'.'+parts[1]),createPublicKey({key,format:'jwk'}),Buffer.from(parts[2]!,'base64url')))throw Error('Invalid identity signature')
   if(claims.iss!==issuer||!(Array.isArray(claims.aud)?claims.aud.includes(client):claims.aud===client)||Array.isArray(claims.aud)&&claims.aud.length>1&&claims.azp!==client||!Number.isFinite(claims.exp)||claims.exp<=Date.now()/1000||nonce!==undefined&&claims.nonce!==nonce||typeof claims.sub!=='string'||!claims.sub)throw Error('Invalid identity claims')
   return claims

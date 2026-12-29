@@ -1,3 +1,4 @@
+import {connectionFetch,childEnvironment} from './network/context.ts'
 import {maxWireBytes} from './execution-limits.ts'
 import {existsSync,readFileSync,statSync} from 'node:fs'
 import {dirname,isAbsolute,resolve} from 'node:path'
@@ -95,7 +96,7 @@ export function verifyCliMcpGrant(ref:Profile,tools:string[]){
   if(stableDigest(entry)!==ref.digest)throw Error('CLI MCP configuration changed. Review and renew its grant.')
   return entry
 }
-export function cliMcpTransport(ref:Profile,tools:string[]){
+export function cliMcpTransport(ref:Profile,tools:string[],network=false){
   const entry=verifyCliMcpGrant(ref,tools)
   checkTransport(ref.cli,entry)
   const expand=(value:string)=>expandValue(ref.cli,value)
@@ -106,7 +107,7 @@ export function cliMcpTransport(ref:Profile,tools:string[]){
     const inherited=Object.fromEntries((entry.env_vars??[]).map(key=>[key,envValue(key)]))
     return new StdioClientTransport({
       command:expand(command),args:args.map(expand),cwd:resolve(dirname(ref.profile),expand(entry.cwd??'.')),
-      env:{...getDefaultEnvironment(),...inherited,...values(entry.env??entry.environment)},
+      env:{...getDefaultEnvironment(),...(network?childEnvironment():{}),...inherited,...values(entry.env??entry.environment)},
       stderr:'ignore',maxBufferSize:maxWireBytes,
     })
   }
@@ -116,7 +117,7 @@ export function cliMcpTransport(ref:Profile,tools:string[]){
   const headers=values(entry.headers??entry.http_headers)
   for(const [key,variable] of Object.entries(entry.env_http_headers??{}))headers[key]=envValue(variable)
   if(entry.bearer_token_env_var)headers.Authorization='Bearer '+envValue(entry.bearer_token_env_var)
-  return new StreamableHTTPClientTransport(url,{requestInit:{headers,redirect:'error'}})
+  return new StreamableHTTPClientTransport(url,{fetch:connectionFetch(),requestInit:{headers,redirect:'error'}})
 }
 
 /** The browser can inspect the host user's standard profiles, never arbitrary paths. */

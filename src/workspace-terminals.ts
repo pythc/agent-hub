@@ -1,3 +1,4 @@
+import {childEnvironment} from './network/context.ts'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { TerminalSessions, type TerminalProcess, type TerminalScope } from '#roppo-harness'
@@ -74,8 +75,9 @@ export class WorkspaceTerminals extends TerminalSessions {
           sandboxDriver: config.work.sandboxDriver === 'codex' && process.platform === 'darwin' ? 'seatbelt' : config.work.sandboxDriver,
           codex:config.codex,cwd:scope.cwd,scratch,sandbox:scope.sandbox,network,interactive:true,
           privateState:config.stateDir,privatePaths:hostPrivateFiles(),gitDirectory:linkedGitDirectory(scope.cwd),command })
-        return {...launch, env:sandboxEnvironment(scratch, launch.developerBin, network && scope.commandMode!=='srt',
-          scope.localCommands ? scope.cwd : undefined)}
+        const allow=network && scope.commandMode!=='srt'
+        const env=sandboxEnvironment(scratch, launch.developerBin, allow, scope.localCommands ? scope.cwd : undefined)
+        return {...launch, env:allow ? childEnvironment(env) : env}
       }
     }, current, enabled)
   }

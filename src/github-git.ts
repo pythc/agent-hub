@@ -1,3 +1,4 @@
+import {childEnvironment,hostFetch as fetch} from './network/context.ts'
 import {execFile} from 'node:child_process'
 import {existsSync,lstatSync,mkdtempSync,realpathSync,renameSync,rmSync,statSync} from 'node:fs'
 import {devNull,tmpdir} from 'node:os'
@@ -97,7 +98,7 @@ function cloneError(error:unknown,attempt:number){
 async function git(cwd:string,args:string[],signal?:AbortSignal,secret?:string){
  const security=['-c','core.hooksPath=/dev/null','-c','protocol.allow=never','-c','protocol.https.allow=always','-c','http.followRedirects=false','-c','http.version=HTTP/1.1','-c','http.lowSpeedLimit=1024','-c','http.lowSpeedTime=15','-c','credential.helper=']
  const auth=secret?['--config-env=http.https://github.com/.extraHeader=ROPPO_GITHUB_GIT_HEADER']:[]
- return (await exec('git',[...security,...auth,...args],{cwd,env:{...cleanEnv,...(secret?{...proxyEnv(),ROPPO_GITHUB_GIT_HEADER:secret}:{})},
+ return (await exec('git',[...security,...auth,...args],{cwd,env:{...cleanEnv,...(secret?{...childEnvironment(proxyEnv()),ROPPO_GITHUB_GIT_HEADER:secret}:{})},
   timeout:55_000,maxBuffer:1_000_000,signal,encoding:'utf8'})).stdout.trim()
 }
 function remoteRepo(url:string){

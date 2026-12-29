@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import {backendPackages} from './backends/plugin-package.ts'
 import {isApiBackend} from './backend-config.ts'
 import {randomBytes,randomUUID,createHash} from 'node:crypto'

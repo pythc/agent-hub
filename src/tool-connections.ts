@@ -28,7 +28,7 @@ export class ToolConnections {
   private readonly calls=new Map<string,{fingerprint:string;promise:Promise<ToolResult>;controller:AbortController;owner:WorkOwner}>()
   private closing=false
   private readonly shutdown=new AbortController()
-  constructor(private readonly host:Runtime,private readonly officeMcp?:OfficeMcp,private readonly sessions=new HostMcpSessions(officeMcp)) {}
+  constructor(private readonly host:Runtime,private readonly officeMcp?:OfficeMcp,private readonly sessions=new HostMcpSessions(officeMcp,()=>host.config.work?.network===true)) {}
   configured(){return configuredConnections(this.host.config.toolConnections)}
   async workflowCatalog(){
     // Canvas runs call flowTool without a Worker, so only direct MCP transports apply.
@@ -95,7 +95,7 @@ export class ToolConnections {
     return {config:connection,environment}
   }
   private async tools(owner:WorkOwner,id:string,connection:AuthorizedConnection,signal?:AbortSignal):Promise<Tool[]>{
-    return this.sessions.listDeclared(this.host,this.key(id,connection),connection.config,()=>this.allowed(owner,id,connection),signal,connection.app)
+    return this.sessions.listDeclared(this.host,this.key(id,connection),connection.config,()=>this.allowed(owner,id,connection),signal,connection.app,owner.network!==false)
   }
   private key(id:string,connection:AuthorizedConnection){return connection.app?'@office:'+connection.app.id:id}
   inspect(id:string,refresh=false){return this.sessions.inspectConfigured(this.host,id,refresh)}
@@ -234,7 +234,7 @@ export class ToolConnections {
   }
   private async execute(owner:WorkOwner,input:{connection:string;tool:string;arguments:Record<string,unknown>;requestId:string},id:string,fingerprint:string,connection:AuthorizedConnection,signal:AbortSignal):Promise<ToolResult>{
     const {config,app}=connection,key=this.key(input.connection,connection)
-    const session=config.transport.kind==='plugin'?undefined:await this.sessions.open(key,config,signal,app)
+    const session=config.transport.kind==='plugin'?undefined:await this.sessions.open(key,config,signal,app,undefined,owner.network!==false)
     const action=session?.actions.get(input.tool)
     const tool=session?action?.definition:(await this.tools(owner,input.connection,connection,signal)).find(t=>t.name===input.tool)
     if(!tool)throw Error('Tool is not advertised by the configured MCP server')

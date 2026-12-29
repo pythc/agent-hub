@@ -16,7 +16,7 @@ import type { OfficeMcp, AppToolGrant } from './office-mcp.ts'
 export class HostMcpSessions {
   private readonly pool = new McpSessionPool<McpCatalog>()
   private readonly stopping = new AbortController()
-  constructor(private readonly office?: OfficeMcp) {}
+  constructor(private readonly office?: OfficeMcp,private readonly network=()=>false) {}
 
   async open(
     key: string,
@@ -24,7 +24,10 @@ export class HostMcpSessions {
     signal?: AbortSignal,
     app?: AppToolGrant,
     headers?: Record<string, string>,
+    allowNetwork=true,
   ) {
+    // Only process transports inherit environment variables; HTTP uses the host fetch.
+    const network=allowNetwork && (config.transport.kind==='stdio'||config.transport.kind==='cli-mcp') && this.network()
     const bound = AbortSignal.any([
       this.stopping.signal,
       AbortSignal.timeout(config.timeoutMs),
@@ -32,6 +35,7 @@ export class HostMcpSessions {
     ])
     const revision = stableDigest([
       config.transport,
+      network,
       config.allowedTools,
       environmentRevision(config),
       app?.id,
@@ -46,8 +50,8 @@ export class HostMcpSessions {
           const transport = app
             ? () => this.office!.transport(app)
             : t.kind === 'cli-mcp'
-              ? () => cliMcpTransport(t, config.allowedTools)
-              : configuredMcpTransport(config, headers)
+              ? () => cliMcpTransport(t, config.allowedTools,network)
+              : configuredMcpTransport(config, headers,network)
           return openMcpCatalog({
             transport,
             allowTools: config.allowedTools,
@@ -73,6 +77,7 @@ export class HostMcpSessions {
     authorize: () => void,
     signal?: AbortSignal,
     app?: AppToolGrant,
+    allowNetwork=true,
   ): Promise<Tool[]> {
     authorize()
     if (config.transport.kind === 'plugin') {
@@ -90,7 +95,7 @@ export class HostMcpSessions {
           inputSchema: t.inputSchema as Tool['inputSchema'],
         }))
     }
-    const session = await this.open(key, config, signal, app)
+    const session = await this.open(key, config, signal, app,undefined,allowNetwork)
     authorize()
     return [...session.actions.values()].map((action) => action.definition)
   }

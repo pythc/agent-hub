@@ -1,3 +1,4 @@
+import {HostNetwork} from './network/host.ts'
 import {flowHttp,FlowCompileError} from './flow-triggers.ts'
 import {siteIcon} from './chat-site-icons.ts'
 import { renderWordPreview } from './connected-apps/word-preview.ts'
@@ -117,7 +118,13 @@ function settingsAuthorizationPage(res:ServerResponse,accepted:boolean){
   res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>返回 Roppo 设置</title><main><h1>已回到 Roppo</h1><p>'+message+'</p></main></html>')
 }
 
-export async function serve(runtime: Runtime,options:{configurationPreview?:boolean;createRuntime?:(config:Config,activationId?:string,startupSourceIds?:readonly string[])=>Runtime|Promise<Runtime>;pluginGitHub?:PluginGitHub;clientHome?:string;clientName?:string}={}) {
+type ServeOptions={configurationPreview?:boolean;createRuntime?:(config:Config,activationId?:string,startupSourceIds?:readonly string[])=>Runtime|Promise<Runtime>;pluginGitHub?:PluginGitHub;clientHome?:string;clientName?:string}
+export async function serve(runtime:Runtime,options:ServeOptions={},network?:HostNetwork) {
+  const transport=network??await HostNetwork.open(runtime.config.stateDir)
+  try{return await transport.run(()=>serveHost(runtime,options,transport))}
+  catch(error){transport.close();throw error}
+}
+async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwork) {
   const tokenPath = join(runtime.config.stateDir, 'access-token')
   const connectionFile=join(runtime.config.stateDir,'connection.json')
   const slackLiveSearch=new SlackLiveSearch(()=>runtime)
@@ -156,7 +163,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
   const watchdogTokenPath=join(runtime.config.stateDir,'watchdog-access-token')
   let watchdogToken:string
   try{watchdogToken=readFileSync(watchdogTokenPath,'utf8').trim()}catch{watchdogToken=randomBytes(32).toString('hex');writeFileSync(watchdogTokenPath,watchdogToken,{mode:0o600,flag:'wx'})}
-  const server = createServer((request, response) => { void handle(request, response).catch(error => {
+  const server = createServer((request, response) => { void network.run(()=>handle(request, response)).catch(error => {
     if(response.headersSent){response.end();return}
     if(error instanceof ConnectorError){send(response,error.status,{code:error.code,error:error.code,...(error.issues?.length?{issues:error.issues}:{})});return}
     if(error instanceof GithubError){send(response,error.code==='conflict'?409:error.code==='rate_limited'?429:400,{code:error.code,error:error.message});return}
@@ -1448,6 +1455,16 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
     if(req.method==='GET'&&path==='/integrations'){send(res,200,{adapters:runtime.sourceRegistry.catalog(),sources:runtime.config.sources.map(s=>({id:s.id,kind:s.kind,enabled:s.enabled,capabilities:s.capabilities})),tools:configuredConnections(runtime.config.toolConnections)});return}
     if(req.method==='POST'&&path==='/workers'){send(res,200,await runtime.manager.call(await body(req)));return}
     if(req.method==='GET'&&path==='/workers'){send(res,200,runtime.manager.list());return}
+    if(req.method==='GET'&&path==='/network'){send(res,200,network.view());return}
+    if(req.method==='POST'&&path==='/network'){
+      const input=await operatorBody(req,0.025)
+      send(res,200,await network.save(input,()=>requireCurrentOperator(req)));return
+    }
+    if(req.method==='POST'&&path==='/network/check'){
+      z.object({}).strict().parse(await operatorBody(req))
+      const result=await network.check()
+      requireCurrentOperator(req);send(res,200,result);return
+    }
     if(req.method==='GET'&&path==='/subscription/accounts'){send(res,200,runtime.subscriptions.list());return}
     if(req.method==='POST'&&path==='/subscription/login'){const input=z.object({account:z.string().optional()}).strict().parse(await body(req)),id=input.account??'account-'+randomUUID();send(res,200,{...await runtime.subscriptions.begin(id),account:id});return}
     if(req.method==='POST'&&path==='/subscription/status'){const input=z.object({attempt:z.string()}).strict().parse(await body(req));send(res,200,runtime.subscriptions.status(input.attempt));return}
@@ -1703,7 +1720,7 @@ export async function serve(runtime: Runtime,options:{configurationPreview?:bool
   runtime.start()
   async function closeRuntime(){
     stopping=true;feishuPairing.close();officePairing.close();officeAuthorization.close()
-    await closeListeners();await stopRuntime()
+    try{await closeListeners();await stopRuntime()}finally{network.close()}
   }
   let shutdownPromise:Promise<void>|undefined
   function shutdown(){

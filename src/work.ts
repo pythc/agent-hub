@@ -336,7 +336,7 @@ export class WorkManager {
    const commandDeadline=commandTimeoutMs===undefined?undefined:item.createdAt+commandTimeoutMs
    writeFileSync(spec,JSON.stringify({id:item.id,commandDeadline,latex,inputMode,gitProfile,patchRoots:patchRoots.map(root=>({root,index:roots.indexOf(root)})),command,cwd:owner.cwd,sandbox:owner.sandbox,codex:this.config.codex,hostExecution,commandSandbox,localFileAccess:hostExecution && (access?.localFileAccess ?? (!scopedChild || localFileAccess)),sandboxDriver:this.config.work.sandboxDriver,network:this.config.work.network&&(owner.network??true),privateState:this.config.stateDir,privatePaths:hostPrivateFiles(),gitDirectory,attachments,writablePaths,hostPid:process.pid,hostLock:join(this.config.stateDir,'host.lock'),directory:this.directory,maxOutputBytes:this.config.work.maxOutputBytes}),{mode:0o600,flag:'wx'})
    try{
-    const child=startSandboxRunner(spec,!!inputMode)
+    const child=startSandboxRunner(spec,!!inputMode,!commandSandbox && this.config.work.network && owner.network!==false)
     this.runners.set(item.id,child)
     child.once('error',()=>{this.put({...this.store.get<WorkItem>('work',item.id)!,state:'failed',endedAt:Date.now(),error:'Unable to start managed command'})})
     child.once('exit',()=>{this.runners.delete(item.id);const current=this.store.get<WorkItem>('work',item.id);if(current&&['starting','running'].includes(current.state)&&!existsSync(join(this.directory,item.id+'.result.json')))this.put({...current,state:'interrupted',endedAt:Date.now(),error:'Managed runner exited without a durable receipt; inspect retained output before retrying'})})

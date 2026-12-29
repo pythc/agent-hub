@@ -82,7 +82,7 @@ async function integratedTest(config:Config,cwd:string,command:string,signal:Abo
  try{
   const spec=join(directory,'test.json')
   writeFileSync(spec,JSON.stringify({id:'test',directory,command,cwd,sandbox:'workspace-write',codex:config.codex,sandboxDriver:config.work.sandboxDriver,network:config.work.network,privateState:config.stateDir,privatePaths:hostPrivateFiles(),hostPid:process.pid,hostLock:join(config.stateDir,'host.lock'),maxOutputBytes:config.work.maxOutputBytes}),{mode:0o600})
-  const runner=startSandboxRunner(spec)
+  const runner=startSandboxRunner(spec,false,config.work.network)
   const stop=()=>{if(runner.pid)try{process.kill(process.platform==='win32'?runner.pid:-runner.pid,'SIGKILL')}catch{}}
   try{
    await new Promise<void>((resolve,reject)=>{

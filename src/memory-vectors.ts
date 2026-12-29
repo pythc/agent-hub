@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import type {MemoryPolicy} from './memory-policy.ts'
 
 export type EmbedMemory=(text:string,config:NonNullable<MemoryPolicy['embedding']>,signal:AbortSignal)=>Promise<number[]>

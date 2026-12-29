@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import { z } from 'zod'
 import { startQrConnect } from '@tencent-connect/qqbot-connector'
 import { wechatRegistration } from './connectors/wechat.ts'

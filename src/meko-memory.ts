@@ -1,3 +1,4 @@
+import {connectionFetch} from './network/context.ts'
 import { openMcpCatalog, ToolNotExecutedError, type JsonObject } from '#roppo-harness'
 import { z } from 'zod'
 import type { MekoSettings } from './backend-config.ts'
@@ -50,7 +51,7 @@ export async function teamMemory(
   try {
     guard()
     const session = await openMcpCatalog({
-      transport: { kind: 'http', url: config.endpoint, headers: { Authorization: 'Bearer ' + token } },
+      transport: { kind: 'http', fetch: connectionFetch(), url: config.endpoint, headers: { Authorization: 'Bearer ' + token } },
       allowTools: ['conversation_create', 'memory_add', 'memory_search'],
       signal: bound,
       timeoutMs: 20_000,

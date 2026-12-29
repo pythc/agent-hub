@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'

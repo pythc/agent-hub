@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import {execFile, spawn} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {createReadStream, createWriteStream, existsSync} from 'node:fs'

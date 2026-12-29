@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import {connectorResourceAccess,supportsConnectorResourceControls} from './connector-resource-access.ts'
 import {managedConnections} from './managed-config.ts'
 import {configuredConnections} from './connector-records.ts'

@@ -165,7 +165,7 @@ export class DirectMcp {
           ? await openManagedSshWorkspace(config.sshWorkspace, lifetime)
           : grant
           ? { transport: () => this.host.officeMcp.transport(grant), release: undefined }
-          : { transport: configuredMcpTransport(config), release: undefined }
+          : { transport: configuredMcpTransport(config,undefined,config.transport.kind==='stdio' && this.root.network!==false && this.host.config.work.network), release: undefined }
         if (!current()) throw new ToolNotExecutedError('MCP binding changed during initialization')
         const session = await openScopedMcp({
           transport: prepared.transport,

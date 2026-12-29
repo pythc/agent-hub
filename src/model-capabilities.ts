@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import {isOpenRouter} from './agent-options.ts'
 import {apiHeaders} from './backends/api-request.ts'
 import {apiModelCatalog,catalogIds as ids,catalogJson,catalogRecord as record,catalogRows,selectableModelIds} from './backends/model-catalog.ts'

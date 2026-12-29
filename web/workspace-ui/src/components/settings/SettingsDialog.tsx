@@ -1,7 +1,7 @@
 import { version } from '../../../../../package.json';
 import { useUiText } from '../../live/interfaceText';
 import { LayoutGroup, MotionConfig, motion, useReducedMotion } from 'framer-motion';
-import { BarChart3, Blocks, Brain, ChevronLeft, Cpu, GitBranch, Plug, Search, Server, ShieldCheck, SlidersHorizontal, UserRound, X } from 'lucide-react';
+import { BarChart3, Blocks, Brain, ChevronLeft, Cpu, GitBranch, Globe, Plug, Search, Server, ShieldCheck, SlidersHorizontal, UserRound, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useAppearance } from '../../../../shared/appearance-store';
 import { sendModifier, type SendShortcut } from '../../../../shared/send-shortcut';
@@ -12,6 +12,7 @@ import { ConnectorSettings } from './ConnectorSettings';
 import { DeviceSettings, type DeviceEditorHeader } from '../../../../shared/device-settings';
 import { useInterfacePreferences } from '../../live/interfacePreferences';
 import { McpSettings } from './McpSettings';
+import { NetworkSettings } from './NetworkSettings';
 import { ModelSettings } from './ModelSettings';
 import { GitSettings, MemorySettings, SafetySettings } from './RuntimeSettings';
 import { UsageSettings } from './UsageSettings';
@@ -23,6 +24,7 @@ import './settings.css';
 const groups = [
   { id: 'general', title: '通用', description: '个性化助理形象、外观基线、通知与快捷键', terms: '发送 enter 深色 浅色 主题 diff 进度 颜色 通知 快捷键 动效 称呼 语言 提醒 勿扰 风格 音效 字号', Icon: SlidersHorizontal },
   { id: 'models', title: '模型与推理', description: '默认模型路由、决策层前置判断与服务商连接管理', terms: '决策层 服务商 provider api cli 订阅 延迟', Icon: Cpu },
+  { id: 'network', title: '网络连接', description: '设置宿主代理并检查 ChatGPT 登录服务', terms: '代理 直连 proxy http https 网络 检测 chatgpt 订阅', Icon: Globe },
   { id: 'safety', title: '安全与边界', description: '审批策略、沙盒隔离、子代理并发与执行时限', terms: '审批 权限 沙箱 隔离 并发 运行 网络', Icon: ShieldCheck },
   { id: 'git', title: 'Git 与交付', description: '分支前缀、Worktree 隔离、提交规范与 PR 合并策略', terms: '分支 worktree 提交 commit 合并 pr squash rebase', Icon: GitBranch },
   { id: 'memory', title: '记忆与规则', description: '长期偏好记忆与对所有助理生效的全局行为规则', terms: '记忆 学习 提示词 规则 markdown', Icon: Brain },
@@ -98,6 +100,7 @@ function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileCh
   const panels: Record<SettingsTab, ReactNode> = {
     general: <GeneralSettings {...preferences} />,
     models: <ModelSettings />,
+    network: <NetworkSettings />,
     safety: <SafetySettings />,
     git: <GitSettings />,
     memory: <MemorySettings />,

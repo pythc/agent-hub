@@ -19,7 +19,7 @@ import type { JsonObject } from '../contracts/index.js'
 
 export type McpTransport =
   | { kind: 'stdio'; command: string; args?: string[]; cwd?: string; env?: Record<string, string> }
-  | { kind: 'http'; url: string; headers?: Record<string, string> }
+  | { kind: 'http'; url: string; headers?: Record<string, string>; fetch?: typeof fetch }
 
 export interface McpCatalogOptions {
   transport: McpTransport | (() => Transport)
@@ -94,6 +94,7 @@ function makeTransport(config: McpTransport, timeout: number, maxWireBytes: numb
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
     throw new Error('Expected an HTTP(S) MCP endpoint without embedded credentials')
   }
+  const request = config.fetch ?? fetch
   return new StreamableHTTPClientTransport(url, {
     requestInit: { headers: config.headers, redirect: 'error' },
     reconnectionOptions: {
@@ -104,10 +105,10 @@ function makeTransport(config: McpTransport, timeout: number, maxWireBytes: numb
     },
     fetch: async (input, init) => {
       // The optional GET carries catalog invalidations throughout the connection lifetime.
-      if (init?.method === 'GET') return fetch(input, { ...init, redirect: 'error' })
+      if (init?.method === 'GET') return request(input, { ...init, redirect: 'error' })
       const deadline = AbortSignal.timeout(timeout)
       const signal = init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline
-      return boundResponse(await fetch(input, { ...init, signal, redirect: 'error' }), maxWireBytes)
+      return boundResponse(await request(input, { ...init, signal, redirect: 'error' }), maxWireBytes)
     },
   })
 }

@@ -619,3 +619,7 @@
 
 [data-settings-density="compact"] :is(.settings-dialog, .workspace-workflows) { --settings-ui-delta: -1px; }
 [data-settings-density="comfortable"] :is(.settings-dialog, .workspace-workflows) { --settings-ui-delta: 1px; }
+
+.settings-card > .network-form { padding: 14px 16px; }
+.network-auth { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 184px), 1fr)); gap: 12px; }
+.network-auth > * { min-width: 0; }

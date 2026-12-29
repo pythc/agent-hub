@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import { z } from 'zod'
 import { createHash } from 'node:crypto'
 import type { Trigger, OutboundMessage,Ticket } from './vendor/dsh-core/index.ts'

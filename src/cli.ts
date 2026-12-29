@@ -1,3 +1,4 @@
+import {HostNetwork} from './network/host.ts'
 import {cliMcpFragment,cliProfileSchema} from './cli-mcp-profile.ts'
 import {upgradeWebhooks} from './webhook-upgrade.ts'
 import {pluginCommand} from './plugin-cli.ts'
@@ -106,9 +107,11 @@ async function main() {
         if(response.ok){await announceLaunch({...await response.json() as {url:string},reused:true},launch.open);return}
       }catch{}
     }
-    const host = await Runtime.create(personal?.config??loadConfig(file!))
+    const config=personal?.config??loadConfig(file!)
+    const network=await HostNetwork.open(config.stateDir)
+    const host=await network.run(()=>Runtime.create(config)).catch(error=>{network.close();throw error})
     try {
-      const result = await serve(host)
+      const result = await serve(host,{},network)
       if(personal)rememberPersonalPort(personal.file,Number(new URL(result.url).port))
       const shutdown = () => { void result.shutdown() }
       process.once('SIGINT', shutdown)

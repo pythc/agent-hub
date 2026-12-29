@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import {createHash,randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import {apiOptions} from './agent-options.ts'

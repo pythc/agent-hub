@@ -1,3 +1,4 @@
+import {connectionFetch,childEnvironment} from './network/context.ts'
 import { ToolNotExecutedError, type McpTransport } from '#roppo-harness'
 import type { ToolConnection } from './connector-config.ts'
 import { stableDigest } from './sources.ts'
@@ -15,6 +16,7 @@ export function environmentRevision(config: ToolConnection) {
 export function configuredMcpTransport(
   config: ToolConnection,
   headers?: Record<string, string>,
+  network=false,
 ): McpTransport {
   const t = config.transport
   if (t.kind !== 'http' && t.kind !== 'stdio')
@@ -30,6 +32,6 @@ export function configuredMcpTransport(
       }),
     )
   return t.kind === 'http'
-    ? { kind: 'http', url: t.url, headers: values }
-    : { kind: 'stdio', command: t.command, args: t.args, cwd: t.cwd, env: values }
+    ? { kind: 'http', url: t.url, headers: values, fetch: connectionFetch() }
+    : { kind: 'stdio', command: t.command, args: t.args, cwd: t.cwd, env: {...(network?childEnvironment():{}),...values} }
 }

@@ -1,3 +1,4 @@
+import {networkRequest} from '../network/context.ts'
 import { delegationReceipt, delegationWireArguments, delegationValidationSchema } from '../delegation-arguments.ts'
 import { replayTool, toolIntent, type ToolIntent } from './durable-tool.ts'
 import { BackgroundCompactions, measure, prefixVersion, summaryOutputLimit, type SummaryHistory } from './background-compaction.ts'
@@ -117,10 +118,9 @@ export class ApiModel implements Model {
   }
   try{
    let response:Response
-   try{response=await fetch(this.endpoint(path),{
+   try{response=await networkRequest(this.endpoint(path),{
     method:body===undefined?'GET':'POST',headers,body,signal:transport?.signal??requestSignal,redirect:'error',
-    ...(timeout?{}:{dispatcher:unboundedResponse}),
-   })}
+   },timeout?undefined:unboundedResponse)}
    catch(error){signal.throwIfAborted();throw new ApiNetworkFailure(timeout?.aborted||error instanceof Error&&(error.name==='TimeoutError'||(error.cause as any)?.code==='UND_ERR_CONNECT_TIMEOUT')?'connection_timeout':'connection_network_failed')}
    onHeaders?.(response.headers)
    if(!response.ok){try{throw await apiResponseError(response,[credential??'',...Object.values(headers)],requestSignal)}catch(error){signal.throwIfAborted();if(timeout?.aborted)throw new ApiNetworkFailure('connection_timeout');throw error}}

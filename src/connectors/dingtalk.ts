@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from '../network/context.ts'
 import { MessageSource, UncertainDelivery, bodyDigest, type Incoming, type DeliveryBinding, type SourceContext } from '../sources.ts'
 import type { SourceConfig } from '../config.ts'
 import { dingtalkBotSettings } from '../connector-config.ts'

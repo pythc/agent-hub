@@ -1,3 +1,4 @@
+import {childEnvironment} from './network/context.ts'
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -7,10 +8,10 @@ import { promisify } from 'node:util'
 import { hostPrivateFiles } from './private-files.ts'
 import { sandboxCommand, type OsSandboxDriver as SandboxDriver } from '#roppo-harness'
 export { sandboxCommand, sandboxEnvironment, networkEnvironment, type CommandSpec, type OsSandboxDriver as SandboxDriver } from '#roppo-harness'
-export function startSandboxRunner(specPath:string,interactive=false){
+export function startSandboxRunner(specPath:string,interactive=false,network=false){
  const runner=fileURLToPath(new URL('./work-runner.ts',import.meta.url))
  const loader=fileURLToPath(new URL('../node_modules/tsx/dist/loader.mjs',import.meta.url))
- return spawn(process.execPath,['--import',loader,runner,specPath],{detached:process.platform!=='win32',stdio:interactive?['ignore','ignore','ignore','ipc']:'ignore',shell:false})
+ return spawn(process.execPath,['--import',loader,runner,specPath],{env:childEnvironment(process.env,network),detached:process.platform!=='win32',stdio:interactive?['ignore','ignore','ignore','ipc']:'ignore',shell:false})
 }
 /** Windows does not deliver POSIX signals to the runner. Terminate the owned process tree. */
 export function stopWindowsProcessTree(pid:number) {

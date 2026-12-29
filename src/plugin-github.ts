@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from './network/context.ts'
 import {marketCatalogSchema,type MarketCatalog,type MarketOrigin,type MarketRelease} from './plugin-market-contract.ts'
 import {packageHash} from './plugin-archive.ts'
 

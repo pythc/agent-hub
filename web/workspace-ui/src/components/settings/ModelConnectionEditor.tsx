@@ -74,8 +74,22 @@ export function SubscriptionConnection({ config, save, busy }: SaveProps & { con
   });
   const status = () => void action.run(async () => {
     if (!attempt) return;
-    const result = await command<{ state: string }>('/subscription/status', { attempt: attempt.id });
-    if (result.state !== 'connected') throw new Error(result.state === 'failed' ? '授权失败，请重新发起登录' : '还未完成授权');
+    const result = await command<{ status: string; stage?: string; httpStatus?: number; error?: string }>('/subscription/status', { attempt: attempt.id });
+    if (result.status === 'failed') {
+      const stages: Record<string, string> = {
+        callback: '接收授权回调', exchange: '交换授权码', identity: '读取身份信息', metadata: '获取身份配置',
+        keys: '获取验证公钥', verify: '验证身份', save: '保存订阅凭据',
+      };
+      const causes: Record<string, string> = {
+        'Sign-in expired': '授权已过期，请重新登录', authorization_declined: '授权未获同意，请重新登录',
+        connection_timeout: '网络超时，请在网络连接中检查代理', connection_network_failed: '网络连接失败，请检查代理',
+        scope_missing: '此账号未授予模型调用权限',
+      };
+      throw new Error((stages[result.stage ?? ''] ?? '授权') + '失败' +
+        (result.httpStatus ? '（HTTP ' + result.httpStatus + '）' : '，' + (causes[result.error ?? ''] ?? '请重新发起登录')));
+    }
+    if (result.status !== 'completed') throw new Error(result.status === 'exchanging' ? '正在验证，请稍后再试' : '还未完成授权');
+    setModels([]); setModel('');
     setAccount(attempt.account);
     setAttempt(undefined);
     accounts.reload();

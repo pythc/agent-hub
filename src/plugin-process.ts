@@ -1,3 +1,4 @@
+import {childEnvironment} from './network/context.ts'
 import {maxWireBytes,resourcePage} from './execution-limits.ts'
 import {randomBytes,createHmac} from 'node:crypto'
 import type {StatusTarget,TransitionView} from './workflow-actions.ts'
@@ -172,7 +173,7 @@ export class ProcessSource extends MessageSource {
     readPluginPackage(this.pkg.directory,this.pkg.digest)
     const scratch=mkdtempSync(join(tmpdir(),'roppo-plugin-'));this.scratch=scratch
     try{
-      const runner=fileURLToPath(new URL('./plugin-worker.mjs',import.meta.url)),env:Record<string,string>={PATH:process.env.PATH??'',HOME:scratch,TMPDIR:scratch,...(this.pkg.manifest.network?networkEnvironment():{})}
+      const runner=fileURLToPath(new URL('./plugin-worker.mjs',import.meta.url)),env:Record<string,string>={PATH:process.env.PATH??'',HOME:scratch,TMPDIR:scratch,...(this.pkg.manifest.network?childEnvironment(networkEnvironment()):{})}
       for(const path of Object.values(this.pkg.manifest.credentials)){
         const name=pointer(this.config,path);if(name===undefined)continue
         if(typeof name!=='string'||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)||!process.env[name])throw Error('Plugin credential is unavailable')

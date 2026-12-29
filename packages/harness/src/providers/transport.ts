@@ -15,6 +15,8 @@ import type {
 } from '../contracts/index.js'
 
 export interface ConnectionOptions {
+  /** Optional host transport; protocol and cancellation remain controlled here. */
+  fetch?: typeof fetch
   /** API base URL including its version prefix. */
   baseUrl: string
   model: string
@@ -186,7 +188,7 @@ export function connection(
       }
       let response: Response
       try {
-        response = await fetch(url, {
+        response = await (options.fetch ?? fetch)(url, {
           method: 'POST',
           redirect: 'error',
           headers,

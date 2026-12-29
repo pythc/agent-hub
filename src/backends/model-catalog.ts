@@ -1,3 +1,4 @@
+import {hostFetch as fetch} from '../network/context.ts'
 import {contextWindowSize} from '../usage-contract.ts'
 import {modelWindowSchema,type ApiDefinition} from '../backend-config.ts'
 import {localOpenCode,openCodeCatalogPath,openCodeModels} from './opencode.ts'
