@@ -91,9 +91,9 @@ def check(app, page, lang, theme):
     view = editor.locator('.react-flow__viewport')
     before = view.get_attribute('style')
     if not mobile:
-        page.get_by_title(label('Expand workbench', '放大占据整个 Chat 页'), exact=True).click()
+        page.get_by_title(label('Expand workbench', '放大工作台'), exact=True).click()
         check_layout(app, page, editor, theme, expanded=True)
-        page.get_by_title(label('Restore chat', '退出全屏并恢复对话'), exact=True).click()
+        page.get_by_title(label('Restore workbench', '还原工作台'), exact=True).click()
         expect(editor.locator('.react-flow__minimap')).to_have_count(0)
         expect(view).to_have_attribute('style', before)
 

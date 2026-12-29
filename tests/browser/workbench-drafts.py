@@ -167,10 +167,10 @@ def committed(app, url, delay_receipt=False):
         field.fill(text)
         attach(page)
         posts = []
-        hold = delay_receipt
+        retry_clicked = None
 
         def hide_receipt(route):
-            if not hold:
+            if retry_clicked and retry_clicked.evaluate('clicked => clicked()'):
                 route.continue_()
                 return
             res = route.fetch()
@@ -180,7 +180,7 @@ def committed(app, url, delay_receipt=False):
                     message.pop('clientMessageId', None)
             route.fulfill(response=res, json=view)
 
-        if hold:
+        if delay_receipt:
             page.route(url + '?withPending=1&workspacePreview=1&toolCommands=1', hide_receipt)
 
         def lose_response(route):
@@ -199,9 +199,17 @@ def committed(app, url, delay_receipt=False):
             change(app, page, 'direct')
         expect(page.get_by_text(text, exact=True).last).to_be_visible()
         if delay_receipt:
-            expect(button(page, '原样重试')).to_be_visible()
-            hold = False
-            press(button(page, '原样重试'))
+            # Background refreshes must not reveal the receipt and remove Retry
+            # between Playwright focusing the button and actually pressing Enter.
+            retry = button(page, '原样重试')
+            expect(retry).to_be_visible()
+            retry_clicked = retry.evaluate_handle("""el => {
+                let clicked = false;
+                el.addEventListener('click', () => { clicked = true; }, {once: true});
+                return () => clicked;
+            }""")
+            press(retry)
+            assert retry_clicked.evaluate('clicked => clicked()')
         expect(button(page, '原样重试')).to_have_count(0)
         expect(field).to_have_value('')
         field.press('Enter')

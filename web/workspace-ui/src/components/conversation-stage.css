@@ -231,6 +231,7 @@
   }
 }
 @media (pointer: coarse) {
+  .conversation-stage .assistant-message { --reply-action-size: 34px; }
   .conversation-stage__user-actions .icon-button,
   .conversation-stage .composer-remove-quote,
   .conversation-stage .message-actions .icon-button {
@@ -243,7 +244,7 @@
   :root:not([data-settings-reduced-motion], [data-appearance-motion='on']) .conversation-stage__user-actions {
     transition: opacity .14s;
   }
-  :root:not([data-settings-reduced-motion], [data-appearance-motion='on']) .conversation-stage :is(.icon-button,.composer-remove-quote):active {
+  :root:not([data-settings-reduced-motion], [data-appearance-motion='on']) .conversation-stage .composer-remove-quote:active {
     transform: scale(.94);
   }
 }

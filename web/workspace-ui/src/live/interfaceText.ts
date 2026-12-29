@@ -68,7 +68,7 @@ const english: Record<string, string> = {
   '学习设置或来源已变更，本次方法未保存。': 'Learning settings or sources changed. No methods were saved this turn.',
   '本次方法未保存，工作经验中没有新增版本。': 'No new method versions were saved this turn.',
   工作台工具:'Workbench tools', 打开新标签页:'Open new tab', 关闭标签页:'Close tab',
-  退出全屏并恢复对话:'Restore chat', '放大占据整个 Chat 页':'Expand workbench',
+  还原工作台:'Restore workbench', 放大工作台:'Expand workbench',
   拖动调整右侧栏宽度:'Resize workbench', '拖动调整宽度，双击恢复默认':'Drag to resize, double-click to reset',
   新标签页:'New tab', 文件管理器:'Files', 终端:'Terminal', 文件改动:'Changes', 检查点:'Checkpoints',
   上下文用量:'Context usage', 提交轨迹:'Commits', 协作时间线:'Team timeline', 最近改动:'Recent changes',

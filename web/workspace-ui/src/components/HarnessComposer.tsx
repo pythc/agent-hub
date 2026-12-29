@@ -1475,21 +1475,10 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
         <div className="chat-composer-toolbar harness-toolbar">
           {/* Left Controls */}
           <div className="composer-controls">
-            <motion.button
+            <button
               type="button"
-              whileHover={{ backgroundColor: 'var(--workspace-control-hover, #F2F2F5)', color: 'var(--workspace-control-ink, #18181B)' }}
-              whileTap={{ scale: 0.92 }}
-              animate={{
-                backgroundColor:
-                  paletteOpen && paletteSource === 'plus'
-                    ? 'var(--workspace-control-hover, #EFEFF3)'
-                    : 'rgba(242, 242, 245, 0)',
-                color:
-                  paletteOpen && paletteSource === 'plus'
-                    ? 'var(--workspace-control-ink, #18181B)'
-                    : 'var(--workspace-subtle, #52525B)',
-              }}
-              transition={ROPPO_SPRING_SNAPPY}
+              className="roppo-control composer-plus"
+              data-open={(paletteOpen && paletteSource === 'plus') || undefined}
               onClick={() => openTrigger('plus')}
               title={t('对话操作与 / 命令菜单')}
               aria-expanded={paletteOpen && page === 'commands'}
@@ -1511,23 +1500,15 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               >
                 <Plus size={17} />
               </motion.span>
-            </motion.button>
+            </button>
 
             {/* Model Selector Pill */}
-            <motion.button
+            <button
               type="button"
-              whileHover={{ backgroundColor: 'var(--workspace-control-hover, #F2F2F5)' }}
-              whileTap={{ scale: 0.97 }}
-              animate={{
-                backgroundColor:
-                  paletteOpen && paletteSource === 'model'
-                    ? 'var(--workspace-control-hover, #EFEFF3)'
-                    : 'rgba(242, 242, 245, 0)',
-              }}
-              transition={ROPPO_SPRING_SNAPPY}
+              className="roppo-control composer-model"
+              data-open={(paletteOpen && paletteSource === 'model') || undefined}
               aria-expanded={paletteOpen && modelPage}
               aria-label={`${t('模型连接')} · ${modelId}${effort ? ' · ' + effortLabel : ''}`}
-              className="composer-model"
               onClick={() => openTrigger('model')}
               title={language === 'en'
                 ? `Model connection · ${modelId} (reasoning effort · ${effortLabel})`
@@ -1559,20 +1540,17 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                   {effortLabel}
                 </span>
               )}
-            </motion.button>
+            </button>
 
             {/* Approval Policy Pill */}
-            <motion.button
+            <button
               type="button"
-              whileHover={{
-                backgroundColor:
-                  approvalMode === 'full' ? 'var(--workspace-danger-bg, #FEE2E2)' : 'var(--workspace-control-hover, #F2F2F5)',
-              }}
-              whileTap={{ scale: 0.97 }}
+              className="roppo-control composer-policy"
+              data-open={(paletteOpen && paletteSource === 'permissions') || undefined}
+              data-danger={approvalMode === 'full' || undefined}
               onClick={() => openTrigger('permissions')}
               ref={policyTrigger}
               aria-expanded={policyOpen}
-              className="composer-policy"
               aria-label={approvalLabel}
               title={approvalTitle}
               style={{
@@ -1586,15 +1564,6 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
                 color: approvalMode === 'full' ? 'var(--workspace-danger, #C93B3B)' : 'var(--workspace-control-ink, #3F3F46)',
                 whiteSpace: 'nowrap',
               }}
-              animate={{
-                backgroundColor:
-                  paletteOpen && paletteSource === 'permissions'
-                    ? approvalMode === 'full'
-                      ? 'var(--workspace-danger-bg, #FEE2E2)'
-                      : 'var(--workspace-control-hover, #EFEFF3)'
-                    : 'rgba(242, 242, 245, 0)',
-              }}
-              transition={ROPPO_SPRING_SNAPPY}
             >
               {approvalMode === 'full' ? (
                 <ShieldOff size={13.5} color="var(--workspace-danger, #C93B3B)" />
@@ -1603,22 +1572,15 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               )}
               <span>{approvalLabel}</span>
               {language === 'en' && approvalMode === 'ask' && <span className="composer-policy-short">Ask</span>}
-            </motion.button>
+            </button>
           </div>
 
           {/* Right Controls: UsageRing + Send/Stop Button */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <motion.button
+            <button
               type="button"
-              whileHover={{ backgroundColor: 'var(--workspace-control-hover, #F2F2F5)' }}
-              whileTap={{ scale: 0.92 }}
-              animate={{
-                backgroundColor:
-                  paletteOpen && paletteSource === 'context'
-                    ? 'var(--workspace-control-hover, #EFEFF3)'
-                    : 'rgba(242, 242, 245, 0)',
-              }}
-              transition={ROPPO_SPRING_SNAPPY}
+              className="roppo-control context-meter"
+              data-open={(paletteOpen && paletteSource === 'context') || undefined}
               onPointerEnter={event => { if (event.pointerType === 'mouse') schedulePreview(true); }}
               onPointerLeave={() => schedulePreview(false)}
               onClick={() => { dismissPreview(); openTrigger('context'); }}
@@ -1626,7 +1588,6 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               aria-expanded={paletteVisible && page === 'context'}
               aria-description={[usagePercentLabel, usageTokensLabel, windowLabel, compactionLabel].filter(Boolean).join(' · ')}
               aria-busy={usage.compaction === 'running'}
-              className="context-meter"
               style={{
                 minWidth: 27,
                 height: 27,
@@ -1637,7 +1598,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
               }}
             >
               <UsageRing fraction={knownFraction} size={19} />
-            </motion.button>
+            </button>
 
             <ChatComposerSend disabled={!canSend} shortcut={sendShortcut} onSend={() => submitMessage()}
               onStop={isStreaming ? onStopStreaming : undefined} />

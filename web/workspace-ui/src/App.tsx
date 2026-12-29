@@ -1,5 +1,5 @@
 import type { InsertReference } from './components/FileChanges';
-import React, { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { roppoVariantFor, type MascotVariant } from './components/BlobMascot';
 import { AsyncPanel } from './components/AsyncPanel';
@@ -69,13 +69,14 @@ export const App: React.FC = () => {
   const { compact, leftSidebarOpen, inspectorOpen, chatHidden, effectiveLeftWidth, effectiveRightWidth } =
     workspaceLayout({ viewportWidth, desktopLeft, desktopRight, rightMaximized, drawer, leftWidth, rightWidth });
   const center = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (center.current) center.current.inert = chatHidden || (compact && !!drawer);
+  }, [chatHidden, compact, drawer]);
   useEffect(() => {
     if (!compact) setDrawer(null);
   }, [compact]);
   useEffect(() => {
     if (!compact || !drawer) return;
-    const pane = center.current;
-    if (pane) pane.inert = true;
     const toggle = document.querySelector<HTMLButtonElement>('.sidebar-edge-toggle[data-side="' + drawer + '"]');
     toggle?.focus({ preventScroll: true });
     const close = (event: KeyboardEvent) => {
@@ -84,10 +85,7 @@ export const App: React.FC = () => {
       toggle?.focus({ preventScroll: true });
     };
     window.addEventListener('keydown', close);
-    return () => {
-      if (pane) pane.inert = false;
-      window.removeEventListener('keydown', close);
-    };
+    return () => window.removeEventListener('keydown', close);
   }, [compact, drawer]);
   const [inspectorTabs, setInspectorTabs] = useState<InspectorTabId[]>(['home']);
   const [inspectorActiveTab, setInspectorActiveTab] = useState<InspectorTabId>('home');
@@ -275,7 +273,8 @@ export const App: React.FC = () => {
   const [bottomOpen, setBottomOpen] = useState(false);
   const [initialFile, setInitialFile] = useState<OpenFile>();
   const [quickOpen, setQuickOpen] = useState<{thread:string; token:string}>();
-  const showBottom = bottomOpen && !compact && !separateRoom && !chatHidden;
+  const mountBottom = bottomOpen && !compact && !separateRoom;
+  const showBottom = mountBottom && !chatHidden;
   const showRightTab = useCallback((tab: InspectorTabId) => {
     touchedInspector.current = true;
     if (compact) setDrawer('right');
@@ -506,9 +505,9 @@ export const App: React.FC = () => {
           onOpenSettings={() => openSettings('general')}
         />
 
-        <div ref={center} className={showBottom ? 'wb-center' : undefined} style={showBottom ? undefined : { display:'contents' }}>
-        <div style={showBottom ? { flex:1, display:'flex', minHeight:0, minWidth:0, position:'relative' } : {display:'contents'}}>
-        {separateRoom ? roomStage : !chatHidden && (
+        <div ref={center} className={mountBottom ? 'wb-center' : undefined} style={mountBottom ? undefined : { display:'contents' }}>
+        <div style={mountBottom ? { flex:1, display:'flex', minHeight:0, minWidth:0, position:'relative' } : {display:'contents'}}>
+        {separateRoom ? roomStage : (
           <RoppoPrivateChatPane detail={privateRoom && { id: privateRoom.id, content: roomStage }}
             onClose={closePrivateChat} onExitComplete={restorePrivateOrigin}>
           <ChatStage
@@ -575,7 +574,7 @@ export const App: React.FC = () => {
         )}
         </div>
 
-        {showBottom && <BottomTerminal insert={insertReference} onMove={() => moveTerminal(false)} onDismiss={() => setBottomOpen(false)} />}
+        {mountBottom && <BottomTerminal insert={insertReference} onMove={() => moveTerminal(false)} onDismiss={() => setBottomOpen(false)} />}
         </div>
         {/* Right Workbench Panel (Resizable, Maximizable to Full Chat Area, NO 小 Roppo tab!) */}
         {!separateRoom && <RightInspector
@@ -585,7 +584,7 @@ export const App: React.FC = () => {
           onResetWidth={() => setRightWidth(undefined)}
           maximized={chatHidden}
           onToggleMaximize={compact ? undefined : () => setRightMaximized(v => !v)}
-          reserveLeftToggle={!leftSidebarOpen && chatHidden}
+          leftInset={leftSidebarOpen ? effectiveLeftWidth : 0}
           tabs={visibleTabs}
           activeTab={visibleTab}
           onInteract={() => { touchedInspector.current = true; }}

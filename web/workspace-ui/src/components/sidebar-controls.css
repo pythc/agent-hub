@@ -106,14 +106,40 @@
   }
 }
 
+/* Keep the split width in flow. The workbench expands over the chat from its fixed right edge. */
+.workspace-right-slot {
+  flex: 0 0 auto;
+  min-width: 0;
+  height: 100%;
+  position: relative;
+  z-index: 25;
+}
+
+#workspace-right-inspector {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  border-inline-start: 1px solid var(--border-hairline);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-appearance-motion="on"], [data-settings-reduced-motion]) .workspace-shell:not([data-compact]) #workspace-right-inspector {
+    transition: width 240ms cubic-bezier(.2, .75, .2, 1);
+  }
+}
+
 /* Keep exiting panels out of the flex layout while the viewport changes. */
-.workspace-shell[data-compact] > aside {
+.workspace-shell[data-compact] > :is(#workspace-left-sidebar, .workspace-right-slot) {
   position: absolute !important;
   inset-block: 0;
 }
 .workspace-shell[data-compact] > #workspace-left-sidebar { inset-inline-start: 0; }
-.workspace-shell[data-compact] > #workspace-right-inspector { inset-inline-end: 0; }
-.workspace-shell[data-compact] > aside > [role="separator"] { display: none; }
+.workspace-shell[data-compact] > .workspace-right-slot { inset-inline-end: 0; }
+.workspace-shell[data-compact] > :is(#workspace-left-sidebar, .workspace-right-slot) > [role="separator"] { display: none; }
 .workspace-scrim {
   position: absolute;
   inset: 0;

@@ -1,3 +1,4 @@
+import { CloseButton } from './ui/CloseButton';
 import type { AssistantWorkProps } from './AssistantWork';
 import { useConnectors } from '../live/connectors';
 import { useWorkspaceData } from '../live/WorkspaceData';
@@ -12,7 +13,6 @@ import {
   Sparkles,
   Trash2,
   UsersRound,
-  X,
 } from 'lucide-react';
 import {
   ChatSkillItem,
@@ -138,7 +138,7 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
                   <motion.button
                     key={project.id}
                     type="button"
-                    whileHover={{ y: -1, backgroundColor: 'var(--workspace-control-hover, #F7F7F5)' }}
+                    className="roppo-control roppo-tile"
                     whileTap={{ scale: 0.99 }}
                     onClick={() => {
                       onSelectProject(project);
@@ -150,7 +150,6 @@ export const WorkspaceModals: React.FC<WorkspaceModalsProps> = ({
                       padding: '11px 13px',
                       borderRadius: 14,
                       border: '1px solid var(--workspace-border, #EAEAEF)',
-                      background: 'var(--workspace-control, #FFFFFF)',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: 4,
@@ -650,23 +649,7 @@ const ModalShell: React.FC<{
           </p>
         )}
       </div>
-      <motion.button
-        type="button"
-        whileHover={{ backgroundColor: 'var(--workspace-control-hover, #F3F3F5)' }}
-        whileTap={{ scale: 0.92 }}
-        onClick={onClose}
-        style={{
-          width: 28,
-          height: 28,
-          borderRadius: 999,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'var(--workspace-subtle, #71717A)',
-        }}
-      >
-        <X size={15} />
-      </motion.button>
+      <CloseButton onClose={onClose} />
     </div>
     <div style={{ padding: '14px 18px 18px', maxHeight: '72vh', overflowY: 'auto' }}>
       {children}

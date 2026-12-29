@@ -49,7 +49,7 @@ export function Jobs({ thread, insert, back }: { thread: string; insert: Insert;
         </Action>
         <strong className="wb-grow">{t('Agent 命令历史', 'Agent commands')}</strong>
         <Action label={t('刷新', 'Refresh')} onClick={() => reload(retry + 1)}>
-          <RefreshCw />
+          <RefreshCw style={{ rotate: retry * 360 + 'deg' }} />
         </Action>
         <Action label={t('上一页', 'Previous page')} disabled={!page} onClick={() => flip(-1)}>
           <ChevronLeft />

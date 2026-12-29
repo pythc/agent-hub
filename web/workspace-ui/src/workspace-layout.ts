@@ -26,7 +26,8 @@ export function workspaceLayout({ viewportWidth, desktopLeft, desktopRight, righ
     };
   }
   const chatHidden = desktopRight && rightMaximized;
-  const rightReserved = desktopRight && !chatHidden ? RIGHT_PANEL_MIN_WIDTH : 0;
+  // Maximizing covers the chat without changing the user's split widths.
+  const rightReserved = desktopRight ? RIGHT_PANEL_MIN_WIDTH : 0;
   const effectiveLeftWidth = Math.min(leftWidth, viewportWidth - CHAT_MIN_WIDTH - rightReserved);
   const chatAreaWidth = viewportWidth - (desktopLeft ? effectiveLeftWidth : 0);
   return {

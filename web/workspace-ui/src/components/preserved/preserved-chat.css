@@ -400,12 +400,15 @@
   height: 22px;
   border-radius: 6px;
   color: var(--lum-ink-tertiary);
-  transition: background-color 140ms ease, color 140ms ease;
 }
 
-.copy-button:hover {
+.copy-button:active, .message-quote:active {
   background: var(--c-hover);
-  color: var(--lum-ink);
+}
+
+@media (hover: hover) {
+  .message-quote:hover, .copy-button:hover { background: var(--c-hover); }
+  .copy-button:hover { color: var(--lum-ink); }
 }
 
 .copy-button[data-state='copied'] {
@@ -416,7 +419,7 @@
   color: var(--lum-rose);
 }
 
-.copy-button:focus-visible {
+.copy-button:focus-visible, .message-quote:focus-visible {
   outline: 2px solid var(--accent-blue);
   outline-offset: 1px;
 }
@@ -534,15 +537,16 @@
   margin-bottom: 12px;
 }
 
-/* Reserve the footer so completing an answer doesn't push the last line up. */
-.assistant-message[data-streaming='true'] .assistant-body {
-  padding-block-end: var(--reply-action-size);
+/* Keep the same slot through the final snapshot. History mounts already visible. */
+.reply-actions-slot {
+  min-block-size: var(--reply-action-size);
 }
 
 /* A final snapshot can include text that's still fading in. */
-.assistant-message:has(.roppo-markdown[data-revealing]) .message-actions,
+.assistant-message:is([data-streaming='true'], :has(.roppo-markdown[data-revealing])) .reply-actions-slot,
 .roppo-markdown[data-revealing] .roppo-markdown__code-header .copy-button {
   visibility: hidden;
+  opacity: 0;
 }
 
 .assistant-body {
@@ -593,8 +597,4 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-
-.message-actions .icon-button:hover {
-  background: var(--c-hover);
 }

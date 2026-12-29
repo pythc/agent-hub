@@ -1,0 +1,97 @@
+/* Let the browser interpolate translucent backgrounds with premultiplied alpha.
+   Animating RGB and alpha separately can flash black or white between the two states. */
+.roppo-control {
+  --action-bg: transparent;
+  --action-hover: var(--workspace-control-hover, #F3F3F5);
+  background-color: var(--action-bg);
+}
+.roppo-control:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
+.roppo-control:enabled:is(:active, [data-open]) { background-color: var(--action-hover); }
+.roppo-close, .roppo-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.roppo-close { color: var(--text-secondary); }
+.roppo-step { --action-hover: var(--roppo-surface, #fff); }
+.roppo-step:disabled { cursor: default; }
+.roppo-control.composer-plus { color: var(--workspace-subtle, #52525B); }
+.roppo-control.composer-policy[data-danger] { --action-hover: var(--workspace-danger-bg, #FEE2E2); }
+.roppo-control:is(.roppo-close, .composer-plus):is(:active, [data-open]) { color: var(--text-primary); }
+.roppo-control.roppo-tile { --action-bg: var(--workspace-control, #fff); }
+.roppo-control.roppo-copy-pill {
+  --action-bg: var(--workspace-control-hover, #F3F3F5);
+  --action-hover: var(--workspace-border, #E9E9EE);
+}
+.roppo-control.roppo-input-clear {
+  --action-bg: var(--workspace-border, #EFEFF2);
+  --action-hover: var(--workspace-border-strong, #E5E5EA);
+}
+.roppo-accordion-toggle:active { background-color: var(--workspace-control-hover, #F7F7FA); }
+@media (hover: hover) {
+  .roppo-control:enabled:hover { background-color: var(--action-hover); }
+  .roppo-control:is(.roppo-close, .composer-plus):hover { color: var(--text-primary); }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  :root:not([data-appearance-motion="on"], [data-settings-reduced-motion]) {
+    --action-ease: cubic-bezier(.2, .75, .2, 1);
+    --action-return: cubic-bezier(.2, 1.55, .4, 1);
+
+    :is(.message-quote, .copy-button, .roppo-control, .roppo-accordion-toggle, .sidebar-edge-toggle, .sidebar-search__toggle),
+    .wb :is(button, .wb-menu a, summary) {
+      transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+    }
+
+    /* Keep the hit area fixed while the icon responds to hover and press. */
+    :is(.wb-icon, .inspector-toolbar > button, .inspector-tab-close, .message-quote, .copy-button,
+        .roppo-close, .roppo-step, .harness-toolbar .roppo-control, .sidebar-edge-toggle, .sidebar-search__toggle) {
+      & > svg, &.composer-plus > span > svg {
+        transition: scale 220ms var(--action-return), rotate 460ms var(--action-ease);
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        &:not(:disabled):hover > svg, &.composer-plus:hover > span > svg { scale: 1.1; }
+      }
+
+      &:not(:disabled):active > svg, &.composer-plus:active > span > svg {
+        scale: .82;
+        transition: scale 65ms ease-out, rotate 460ms var(--action-ease);
+      }
+    }
+
+    .copy-button:is([data-state='copied'], [data-state='failed']) > svg {
+      animation: action-confirm 250ms var(--action-return);
+    }
+
+    .reply-actions-slot {
+      transition: opacity 160ms ease-out, translate 200ms var(--action-ease);
+    }
+    .assistant-message:is([data-streaming='true'], :has(.roppo-markdown[data-revealing])) .reply-actions-slot {
+      translate: 0 3px;
+      transition: none;
+    }
+
+    .wb-node[aria-expanded] > svg:first-child { transition: rotate 170ms var(--action-ease); }
+    .wb-doc-tabs > div { transition: background-color 150ms ease, color 150ms ease, box-shadow 180ms ease; }
+    .wb :is(.wb-menu, .wb-quick, .wb-operation, .wb-alert) {
+      animation: action-open 170ms var(--action-ease);
+    }
+    .wb-menu { transform-origin: top right; }
+    .wb-quick { transform-origin: top; }
+  }
+}
+
+@keyframes action-confirm {
+  from { opacity: 0; transform: scale(.65); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes action-open {
+  from { opacity: 0; transform: translateY(-4px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}

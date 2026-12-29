@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import './styles.css';
 import './components/preserved/preserved-chat.css';
+import './components/action-motion.css';
 import type { WorkflowCanvasFrame } from '../../chat/workflows/canvas-frame';
 
 const root = ReactDOM.createRoot(document.getElementById('root')!);

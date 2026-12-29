@@ -32,6 +32,16 @@ it('reserves enough space for chat at the three-column breakpoint, including sav
   }
 })
 
+it('keeps the split geometry stable underneath the expanded workbench', () => {
+  for (const viewportWidth of [956, 998, 1180, 1700]) {
+    for (const desktopLeft of [true, false]) {
+      const input = { ...defaults, viewportWidth, desktopLeft, leftWidth: 490, rightWidth: 640 }
+      const split = workspaceLayout(input)
+      expect(workspaceLayout({ ...input, rightMaximized: true })).toEqual({ ...split, chatHidden: true })
+    }
+  }
+})
+
 it('restores desktop panel preferences independently of any open drawer', () => {
   expect(workspaceLayout({ ...defaults, drawer: 'left', viewportWidth: 1440 })).toMatchObject({
     effectiveLeftWidth: 272, effectiveRightWidth: 584, chatHidden: false, inspectorOpen: true,

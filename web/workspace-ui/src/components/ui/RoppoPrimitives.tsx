@@ -88,8 +88,8 @@ export const RoppoButton: React.FC<RoppoButtonProps> = ({
       border: '1px solid var(--workspace-border, #E5E5EA)',
     },
     ghost: {
-      bg: 'rgba(243, 243, 245, 0)',
-      hoverBg: 'var(--workspace-control-hover, rgba(243, 243, 245, 1))',
+      bg: 'transparent',
+      hoverBg: 'var(--workspace-control-hover, #F3F3F5)',
       color: 'var(--workspace-control-ink, #3A3A40)',
       border: '1px solid transparent',
     },
@@ -121,14 +121,7 @@ export const RoppoButton: React.FC<RoppoButtonProps> = ({
       aria-expanded={expanded}
       title={title}
       onClick={onClick}
-      whileHover={
-        disabled
-          ? undefined
-          : {
-              backgroundColor: p.hoverBg,
-              y: -0.5,
-            }
-      }
+      className="roppo-control"
       whileTap={
         disabled
           ? undefined
@@ -143,7 +136,8 @@ export const RoppoButton: React.FC<RoppoButtonProps> = ({
         width: sz.width,
         padding: sz.padding,
         borderRadius: 999,
-        backgroundColor: p.bg,
+        '--action-bg': p.bg,
+        '--action-hover': p.hoverBg,
         color: p.color,
         border: p.border,
         fontSize: sz.fontSize,
@@ -157,7 +151,7 @@ export const RoppoButton: React.FC<RoppoButtonProps> = ({
         whiteSpace: 'nowrap',
         flexShrink: 0,
         ...style,
-      }}
+      } as MotionStyle}
     >
       {icon && (
         <span style={{ display: 'inline-flex', alignItems: 'center' }}>
@@ -301,14 +295,13 @@ export const CopyPillButton: React.FC<{ textToCopy?: string; label?: string }> =
     <motion.button
       layout
       onClick={handleCopy}
-      whileHover={{ backgroundColor: 'var(--workspace-border, #E9E9EE)' }}
+      className="roppo-control roppo-copy-pill"
       whileTap={{ scale: 0.94 }}
       transition={ROPPO_SPRING_SNAPPY}
       style={{
         height: 34,
         padding: '0 14px',
         borderRadius: 999,
-        background: 'var(--workspace-control-hover, #F3F3F5)',
         fontSize: 12.8,
         fontWeight: 500,
         color: copied ? 'var(--workspace-success, #16A34A)' : 'var(--workspace-control-ink, #1E1E22)',
@@ -563,7 +556,7 @@ export const RoppoInput: React.FC<RoppoInputProps> = ({
             initial={{ opacity: 0, scale: 0.6 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.6 }}
-            whileHover={{ backgroundColor: 'var(--workspace-border, #E5E5EA)' }}
+            className="roppo-control roppo-input-clear"
             whileTap={{ scale: 0.86 }}
             transition={ROPPO_SPRING_SNAPPY}
             aria-label={clearLabel}
@@ -572,7 +565,6 @@ export const RoppoInput: React.FC<RoppoInputProps> = ({
               width: 18,
               height: 18,
               borderRadius: 999,
-              background: 'var(--workspace-border, #EFEFF2)',
               color: 'var(--workspace-subtle, #6E6E77)',
               display: 'flex',
               alignItems: 'center',
@@ -759,25 +751,17 @@ export const RollingStepper: React.FC<{
         gap: 4,
       }}
     >
-      <motion.button
+      <button
         type="button"
         aria-label="减少" disabled={value <= min}
-        whileHover={value > min ? { backgroundColor: 'var(--roppo-surface, #FFFFFF)' } : undefined}
-        whileTap={value > min ? { scale: 0.88 } : undefined}
-        transition={ROPPO_SPRING_SNAPPY}
+        className="roppo-control roppo-step"
         onClick={() => adjust(-step)}
         style={{
-          width: 28,
-          height: 28,
-          borderRadius: 999,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
           color: value <= min ? 'var(--workspace-border-strong, #C0C0C8)' : 'var(--roppo-ink, #18181B)',
         }}
       >
         <Minus size={13.5} strokeWidth={2.2} />
-      </motion.button>
+      </button>
 
       <div
         style={{
@@ -808,25 +792,17 @@ export const RollingStepper: React.FC<{
         </AnimatePresence>
       </div>
 
-      <motion.button
+      <button
         type="button"
         aria-label="增加" disabled={value >= max}
-        whileHover={value < max ? { backgroundColor: 'var(--roppo-surface, #FFFFFF)' } : undefined}
-        whileTap={value < max ? { scale: 0.88 } : undefined}
-        transition={ROPPO_SPRING_SNAPPY}
+        className="roppo-control roppo-step"
         onClick={() => adjust(step)}
         style={{
-          width: 28,
-          height: 28,
-          borderRadius: 999,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
           color: value >= max ? 'var(--workspace-border-strong, #C0C0C8)' : 'var(--roppo-ink, #18181B)',
         }}
       >
         <Plus size={13.5} strokeWidth={2.2} />
-      </motion.button>
+      </button>
     </div>
   );
 };
@@ -1690,7 +1666,7 @@ export const RoppoAccordion: React.FC<{
             }}
           >
             <div className={inset ? 'roppo-accordion-row' : undefined}>
-              <motion.button
+              <button
                 type="button"
                 aria-label={item.actionLabel ? item.actionLabel + ' ' + item.title : undefined}
                 aria-expanded={isOpen}
@@ -1699,7 +1675,7 @@ export const RoppoAccordion: React.FC<{
                   if (revealOnOpen) reveal.current = isOpen ? null : event.currentTarget;
                   setOpenId(isOpen ? null : item.id);
                 }}
-                whileTap={{ backgroundColor: 'var(--workspace-control-hover, #F7F7FA)' }}
+                className="roppo-accordion-toggle"
                 style={{
                   width: '100%',
                   minWidth: 0,
@@ -1748,7 +1724,7 @@ export const RoppoAccordion: React.FC<{
                   <ChevronDown size={15} />
                 </motion.span>
                 </span>
-              </motion.button>
+              </button>
               {item.additionalAction && <div className="roppo-accordion-extra">{item.additionalAction}</div>}
             </div>
 

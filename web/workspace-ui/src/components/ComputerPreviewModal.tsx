@@ -1,6 +1,7 @@
+import { CloseButton } from './ui/CloseButton';
 import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Power, Terminal, Wifi, X } from 'lucide-react';
+import { Power, Terminal, Wifi } from 'lucide-react';
 import { BotProfile } from '../data/bots';
 import { BlobMascot } from './BlobMascot';
 
@@ -142,22 +143,7 @@ export const ComputerPreviewModal: React.FC<ComputerPreviewModalProps> = ({
                   </span>
                 </motion.button>
 
-                <motion.button
-                  whileHover={{ scale: 1.08, backgroundColor: 'var(--workspace-control-hover, #F3F3F5)' }}
-                  whileTap={{ scale: 0.92 }}
-                  onClick={onClose}
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: 999,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: 'var(--workspace-subtle, #5E5E66)',
-                  }}
-                >
-                  <X size={16} />
-                </motion.button>
+                <CloseButton onClose={onClose} />
               </div>
             </div>
 

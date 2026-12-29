@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ChevronDown,
   ChevronRight,
   File,
   FileCode2,
@@ -77,7 +76,7 @@ export function Tree({ session, base, directory, entries, open }: TreeProps & { 
             >
               {dir ? (
                 <>
-                  {shown ? <ChevronDown /> : <ChevronRight />}
+                  <ChevronRight />
                   {shown ? <FolderOpen /> : <Folder />}
                 </>
               ) : (

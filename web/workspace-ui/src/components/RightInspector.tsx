@@ -70,7 +70,7 @@ interface RightInspectorProps {
   onResetWidth: () => void;
   maximized: boolean;
   onToggleMaximize?: () => void;
-  reserveLeftToggle?: boolean;
+  leftInset: number;
   tabs: InspectorTabId[];
   activeTab: InspectorTabId;
   onSelectTab: (tab: InspectorTabId) => void;
@@ -142,7 +142,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onResetWidth,
   maximized,
   onToggleMaximize,
-  reserveLeftToggle,
+  leftInset,
   tabs,
   activeTab,
   onSelectTab,
@@ -179,7 +179,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const [handleHover, setHandleHover] = useState(false);
   const dragStartRef = useRef<{ x: number; startW: number } | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
-  const panel = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (panel.current) panel.current.inert = !open; }, [open]);
   const tabGroup = useId();
   const reduced = useReducedMotionConfig();
@@ -259,36 +259,20 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       <SidebarToggle side="right" open={open} onToggle={() => { onInteract(); onToggleOpen(); }} />
       <AnimatePresence initial={false}>
       {open && (
-        <motion.aside
+        <motion.div
           key="roppo-right-workbench"
           ref={panel}
-          id="workspace-right-inspector"
+          className="workspace-right-slot"
           onPointerDownCapture={onInteract}
           onFocusCapture={onInteract}
           initial={maximized || reduced ? { opacity: 0 } : { width: 0, opacity: 0 }}
-          animate={
-            maximized
-              ? { width: '100%', opacity: 1 }
-              : { width, opacity: 1 }
-          }
+          animate={{ width, opacity: 1 }}
           exit={maximized || reduced ? { opacity: 0 } : { width: 0, opacity: 0 }}
           transition={
             resizing || reduced
               ? { duration: 0 }
               : { type: 'spring', stiffness: 420, damping: 36, mass: 0.85 }
           }
-          style={{
-            flex: maximized ? 1 : '0 0 auto',
-            minWidth: 0,
-            height: '100%',
-            background: 'var(--bg-canvas)',
-            borderLeft: maximized ? 'none' : '1px solid var(--border-hairline)',
-            position: 'relative',
-            zIndex: 25,
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'visible',
-          }}
         >
           {/* Left-Edge Draggable Resize Handle (disabled when maximized) */}
           {!maximized && onToggleMaximize && (
@@ -339,19 +323,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
           {/* Isolate the tab highlight's shared layout from the sidebar exit. */}
           <AnimatePresence initial={false}>
-          <div key="workbench-content"
-            style={{
-              width: '100%',
-              height: '100%',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-            }}
+          <aside key="workbench-content" id="workspace-right-inspector"
+            style={{ width: maximized ? `calc(100vw - ${leftInset}px)` : '100%' }}
           >
             <InspectorTabs prefix={tabGroup} labels={TAB_META} tabs={tabs} selected={activeTab}
               onActivate={onSelectTab} onClose={onCloseTab} onNew={() => onOpenTab('home')}
               onLaunch={activeTab !== 'home' && (maximized || width >= 440) ? onOpenTab : undefined}
-              maximized={maximized} reserveLeft={reserveLeftToggle} onMaximize={onToggleMaximize} />
+              maximized={maximized} reserveLeft={maximized && !leftInset} onMaximize={onToggleMaximize} />
 
             <div role="tabpanel" id={tabGroup + '-panel'} aria-labelledby={tabGroup + '-' + activeTab} tabIndex={0}
               className="clean-scroll"
@@ -621,9 +599,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 />}
               </AsyncPanel>
             </div>
-          </div>
+          </aside>
           </AnimatePresence>
-        </motion.aside>
+        </motion.div>
       )}
       </AnimatePresence>
     </>

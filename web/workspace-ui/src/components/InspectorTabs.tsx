@@ -64,7 +64,7 @@ export function InspectorTabs({ prefix, labels, tabs, selected, onActivate, onCl
     return () => observer.disconnect();
   }, []);
 
-  const zoomLabel = maximized ? t('退出全屏并恢复对话') : t('放大占据整个 Chat 页');
+  const zoomLabel = t(maximized ? '还原工作台' : '放大工作台');
   return <div className="inspector-toolbar" data-reserved={reserveLeft} data-reduced={!!reduced}>
     <LayoutGroup id={prefix}>
       <motion.div layoutScroll role="tablist" aria-label={t('工作台工具')} className="inspector-tabs clean-scroll" ref={strip}>
@@ -96,7 +96,7 @@ export function InspectorTabs({ prefix, labels, tabs, selected, onActivate, onCl
       return <button key={id} className="wb-launch" type="button" title={t(label)} aria-label={t(label)}
         onClick={() => onLaunch(id)}><Icon size={15} strokeWidth={1.7} aria-hidden /></button>;
     })}
-    {onMaximize && <button type="button" title={zoomLabel} aria-pressed={maximized} onClick={onMaximize}>
+    {onMaximize && <button type="button" className="wb-maximize" title={zoomLabel} aria-label={zoomLabel} onClick={onMaximize}>
       {maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
     </button>}
   </div>;

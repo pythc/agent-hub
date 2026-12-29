@@ -46,7 +46,7 @@
 .inspector-toolbar > button { width: 28px; height: 28px; }
 .inspector-toolbar > button:last-child:not(:only-of-type) { margin-inline-start: auto; }
 .inspector-toolbar button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
-.inspector-toolbar > button[aria-pressed=true] { color: var(--text-primary); background: var(--workspace-control-hover, #EFEFF1); }
+.inspector-toolbar > button:active { color: var(--text-primary); background: var(--bg-sidebar-active); }
 @media (hover:hover) {
   .inspector-toolbar button:hover { color: var(--text-primary); }
   .inspector-toolbar > button:hover,
@@ -60,7 +60,7 @@
 .inspector-toolbar[data-reduced=false] button {
   transition: color .14s ease, background-color .14s ease, transform .14s ease;
 }
-.inspector-toolbar[data-reduced=false] button:active { transform: scale(.95); }
+.inspector-toolbar[data-reduced=false] [role=tab]:active { transform: scale(.95); }
 
 .inspector-match {
   display: flex;

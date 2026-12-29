@@ -1,7 +1,8 @@
+import { CloseButton } from './ui/CloseButton';
 import { useUiText } from '../live/interfaceText';
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Clock, FileText, X } from 'lucide-react';
+import { Clock, FileText } from 'lucide-react';
 import { BotProfile } from '../data/bots';
 import { RoppoBotState } from '../engine/roppo-player.js';
 import { BlobMascot, type MascotVariant } from './BlobMascot';
@@ -92,24 +93,7 @@ export const CompanionPopover: React.FC<CompanionPopoverProps> = ({
         >
           {/* Close button */}
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <motion.button
-              type="button"
-              whileHover={{ backgroundColor: 'var(--workspace-control-hover, #F3F3F5)', color: 'var(--workspace-control-ink, #18181B)' }}
-              whileTap={{ scale: 0.92 }}
-              aria-label={ui('关闭')}
-              onClick={onClose}
-              style={{
-                width: 26,
-                height: 26,
-                borderRadius: 999,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <X size={15} />
-            </motion.button>
+            <CloseButton onClose={onClose} />
           </div>
 
           {/* Living 3D Roppo Hero */}

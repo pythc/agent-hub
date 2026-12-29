@@ -345,10 +345,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
             <motion.button
               key={label}
               type="button"
-              whileHover={{
-                y: -1,
-                backgroundColor: 'var(--workspace-control-hover, #F4F4F6)',
-              }}
+              className="roppo-control roppo-tile"
               whileTap={{ scale: 0.97 }}
               onClick={() =>
                 onSendMessage({
@@ -363,7 +360,6 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                 height: 33,
                 padding: '0 14px',
                 borderRadius: 999,
-                background: 'var(--workspace-control, #FFFFFF)',
                 border: '1px solid var(--workspace-border, #EAEAEF)',
                 display: 'inline-flex',
                 alignItems: 'center',

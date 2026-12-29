@@ -1,4 +1,3 @@
-import { motion, useReducedMotionConfig } from 'framer-motion';
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import './sidebar-controls.css';
 
@@ -18,12 +17,11 @@ export function SidebarToggle({ side, open, onToggle }: {
   open: boolean;
   onToggle: () => void;
 }) {
-  const reduced = useReducedMotionConfig();
   const control = controls[side];
   const Icon = open ? control.CloseIcon : control.OpenIcon;
   const label = open ? control.close : control.open;
   return (
-    <motion.button
+    <button
       type="button"
       className="sidebar-edge-toggle"
       data-side={side}
@@ -31,10 +29,9 @@ export function SidebarToggle({ side, open, onToggle }: {
       aria-label={label}
       aria-expanded={open}
       aria-controls={control.id}
-      whileTap={reduced ? undefined : { scale: 0.94 }}
       onClick={onToggle}
     >
       <Icon size={14.5} strokeWidth={1.9} aria-hidden="true" />
-    </motion.button>
+    </button>
   );
 }

@@ -278,7 +278,7 @@ export default function Files({
           report('');
           session.reload();
         }}>
-          <RefreshCw />
+          <RefreshCw style={{ rotate: refresh * 360 + 'deg' }} />
         </Action>
       </div>
       {operation && (

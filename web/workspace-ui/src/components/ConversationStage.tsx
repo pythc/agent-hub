@@ -125,7 +125,7 @@ export function ConversationStage({
       : <blockquote className="conversation-quote">{content}</blockquote>;
   };
   const quoteButton = (message: ChatMessageItem) => (
-    <button type="button" className="icon-button" title={t('引用此消息到输入框')}
+    <button type="button" className="icon-button message-quote" title={t('引用此消息到输入框')}
       aria-label={t('引用此消息到输入框')} onClick={event => {
         actions?.onQuote(messageReference(message, title));
         event.currentTarget.closest('.conversation-stage')
@@ -331,22 +331,24 @@ export function ConversationStage({
                             </div>
                           </div>
 
-                          {!streaming && (
-                            <div className="message-actions">
-                              {text && <CopyButton className="icon-button copy-button" value={text} label={t('复制内容')} />}
-                              {actions && quoteButton(msg)}
-                              {result && <button type="button" className="message-result"
-                                title={t(result.note ?? '查看本轮结果')}
-                                onClick={() => openTasks({ conversationId: id, runId: result.runId })}>
-                                {t('本轮结果')}{result.delivered && result.changed ? ' · ' + t('文件与变更')
-                                  : result.delivered ? ' · ' + t('已交付文件') : result.changed ? ' · ' + t('文件变更')
-                                  : result.note ? ' · ' + t(result.note) : ''}
-                                {result.note && (result.delivered || result.changed) &&
-                                  <CircleAlert aria-label={t(result.note)} role="img" size={12} />}
-                                <ChevronRight size={12} aria-hidden />
-                              </button>}
-                            </div>
-                          )}
+                          <div className="reply-actions-slot">
+                            {!streaming && (
+                              <div className="message-actions">
+                                {text && <CopyButton className="icon-button copy-button" value={text} label={t('复制内容')} />}
+                                {actions && quoteButton(msg)}
+                                {result && <button type="button" className="message-result"
+                                  title={t(result.note ?? '查看本轮结果')}
+                                  onClick={() => openTasks({ conversationId: id, runId: result.runId })}>
+                                  {t('本轮结果')}{result.delivered && result.changed ? ' · ' + t('文件与变更')
+                                    : result.delivered ? ' · ' + t('已交付文件') : result.changed ? ' · ' + t('文件变更')
+                                    : result.note ? ' · ' + t(result.note) : ''}
+                                  {result.note && (result.delivered || result.changed) &&
+                                    <CircleAlert aria-label={t(result.note)} role="img" size={12} />}
+                                  <ChevronRight size={12} aria-hidden />
+                                </button>}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
                     )}

@@ -142,8 +142,10 @@
   color: var(--markdown-muted);
 }
 
-.user-bubble .roppo-markdown__code-header .copy-button:hover {
-  background: var(--markdown-surface);
+@media (hover: hover) {
+  .user-bubble .roppo-markdown__code-header .copy-button:hover {
+    background: var(--markdown-surface);
+  }
 }
 
 .roppo-markdown pre {

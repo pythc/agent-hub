@@ -1,7 +1,7 @@
+import { CloseButton } from './ui/CloseButton';
 import { useUiText } from '../live/interfaceText';
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X } from 'lucide-react';
 import { agentDisplayName } from '../data/bots';
 import { DirectProject } from '../data/harness';
 import { BlobMascot, type MascotVariant } from './BlobMascot';
@@ -98,24 +98,7 @@ export const NewAssistantModal: React.FC<NewAssistantModalProps> = ({
               <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
                 {ui('新建助理')}
               </div>
-              <motion.button
-                type="button"
-                whileHover={{ backgroundColor: 'var(--workspace-control-hover, #F3F3F5)', color: 'var(--workspace-control-ink, #18181B)' }}
-                whileTap={{ scale: 0.92 }}
-                aria-label={ui('关闭')}
-                onClick={onClose}
-                style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: 999,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                <X size={15} />
-              </motion.button>
+              <CloseButton onClose={onClose} />
             </div>
 
             <div
