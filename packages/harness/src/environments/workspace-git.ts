@@ -18,6 +18,13 @@ async function git(cwd:string, args:string[], signal?:AbortSignal, extra:NodeJS.
     {cwd,signal,env:{...env,...extra},encoding:'utf8',maxBuffer:16*1024*1024})).stdout
 }
 export const workspaceKey=(value:string)=>createHash('sha256').update(value).digest('hex')
+export interface WorkspaceSelection {
+  path:string
+  to:string
+  sourceRevision:string
+  targetRevision:string
+  submitted:string
+}
 export interface WorkspaceVersion { id:string; head:string|null; index:string; tree:string; commit:string; intent?:string; git:boolean; emptyDirs:string[] }
 export type WorkspaceCopy=(source:string, emptyDestination:string, signal:AbortSignal)=>Promise<void>
 const versionRef='refs/harness/visible'
@@ -172,11 +179,38 @@ export class WorkspaceGit {
       await git(cwd,['read-tree','--reset','-u',tree],signal,{GIT_DIR:repo,GIT_WORK_TREE:cwd,GIT_INDEX_FILE:index})
     } finally {await rm(temp,{recursive:true,force:true})}
   }
-  async merge(base:WorkspaceVersion,target:WorkspaceVersion,change:WorkspaceVersion,area:string,signal:AbortSignal){
+  async merge(base:WorkspaceVersion,target:WorkspaceVersion,change:WorkspaceVersion,area:string,signal:AbortSignal,selection?:WorkspaceSelection){
     const repo=join(area,'repo')
     await clone(this.repo(target),repo)
     const run=(args:string[])=>git(area,['--git-dir='+repo,...args],signal)
     for(const version of [base,change])await run(['-c','protocol.file.allow=always','fetch','-q','--no-tags',this.repo(version),versionRef])
+    if(selection){
+      // Construct the proposed tree from the parent's tree plus exactly one pinned blob.
+      // This private index is never the project's staging area.
+      const {path,to,sourceRevision,targetRevision,submitted}=selection
+      if(change.id!==submitted)throw Error('Submitted version changed')
+      const blob=async(tree:string,name:string,expected:string)=>{
+        if(!name || /[\\\0]/.test(name) || name.split('/').some(part=>!part || ['.','..','.git'].includes(part.toLowerCase())))
+          throw Error('Invalid selection path')
+        const entry=await run(['--literal-pathspecs','ls-tree','-z',tree,'--',name])
+        if(!entry && expected==='new')return
+        const match=/^(100644|100755) blob ([a-f0-9]+)\t/.exec(entry)
+        if(!match || entry.slice(match[0].length)!==name+'\0')throw Error('Expected a regular file at the selected revision')
+        const data=await execute('git',['--git-dir='+repo,'cat-file','blob',match[2]!],
+          {cwd:area,env,signal,encoding:'buffer',maxBuffer:16*1024*1024})
+        if(createHash('sha256').update(data.stdout).digest('hex')!==expected)throw Error('Selected file revision changed')
+        return {mode:match[1]!,oid:match[2]!}
+      }
+      const source=await blob(change.tree,path,sourceRevision)
+      if(!source)throw Error('Missing selected source')
+      const prior=await blob(target.tree,to,targetRevision)
+      await run(['read-tree',target.tree])
+      await run(['update-index','--add','--cacheinfo',prior?.mode??source.mode,source.oid,to])
+      const tree=(await run(['write-tree'])).trim()
+      const diff=await run(['diff','--no-renames','--name-only','-z',target.tree,tree,'--'])
+      if(diff && diff!==to+'\0')throw Error('Selection would change additional paths')
+      return {repo,tree,conflicted:false,conflicts:[] as string[]}
+    }
     const anchored=async(version:WorkspaceVersion)=>(await run(['commit-tree',version.tree,'-p',base.commit,'-m','Workspace delta'])).trim()
     const ours=await anchored(target),theirs=await anchored(change)
     try {

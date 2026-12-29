@@ -16,6 +16,8 @@ export interface HostedSurfaceOptions<R> {
   inlineSchemaBytes?: Readonly<Record<string, number>>
   /** Advertise a simpler contract while keeping discovery and execution on the canonical definition. */
   modelSchemas?: ReadonlyMap<string, JsonObject>
+  /** Accept client compatibility aliases without listing them in discovery or inline schemas. */
+  validationSchemas?: ReadonlyMap<string, JsonObject>
   /** Load the matched schemas on search, without modifying the provider's fixed tool list. */
   toolDiscovery?: 'codex' | 'off'
   searchCache?: ToolSearchCache
@@ -106,7 +108,7 @@ export function createHostedToolSurface<R>(options: HostedSurfaceOptions<R>) {
   const invalid = (message: string) => text(message, false)
   let calls = 0
   function validate(spec: ToolDefinition, args: unknown) {
-    const valid = compile(spec.inputSchema)
+    const valid = compile(options.validationSchemas?.get(spec.name) ?? spec.inputSchema)
     return valid(args) ? undefined : schemaError(valid).message
   }
   function describeResult(name: string, offset?: number) {

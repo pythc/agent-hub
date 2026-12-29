@@ -1,0 +1,20 @@
+{
+  "execution": {
+    "direct": {
+      "toolConnections": ["research"]
+    }
+  },
+  "toolConnections": {
+    "research": {
+      "label": "Research project",
+      "transport": {
+        "kind": "stdio",
+        "command": "/absolute/path/to/node",
+        "args": ["/absolute/path/to/cli.ts", "serve", "/absolute/path/to/project.sqlite"]
+      },
+      "allowedTools": ["research_read", "research_compare", "research_candidate", "research_protocol", "research_run", "research_idea", "research_note"],
+      "readOnlyTools": ["research_read", "research_compare"],
+      "assistantReadTools": []
+    }
+  }
+}

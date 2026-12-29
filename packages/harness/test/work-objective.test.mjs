@@ -55,3 +55,25 @@ test('a delivery acknowledgement keeps distinct checkpoint evidence and deduplic
   assert.equal(checkpointReport([...stages,...stages],complete),complete)
   assert.equal(checkpointReport([],complete),complete)
 })
+
+test('optional artifact metadata survives partial and final reports and is bound to checkpoint identity',async()=>{
+  const {artifactCheckpointInput,reportCheckpointInput}=await import('../dist/index.js')
+  const artifact={version_ref:'rev-2',baseline_ref:'rev-1',conditions:'seed 7'}
+  const data={report:'Result',artifact,sources:['log'],unresolved:'One trial'}
+  const entry={id:'a',...artifactCheckpointInput.parse(data)}
+  const line=JSON.stringify({reportedArtifact:artifact,report:data.report,sources:data.sources,unresolved:data.unresolved})
+  assert.equal(checkpointReport([entry]),line)
+  const other={...entry,id:'b',artifact:{version_ref:'rev-3'}}
+  const final=checkpointReport([entry,other],'Result')
+  const parts=final.split('\n').filter(x=>x.startsWith('{')).map(x=>JSON.parse(x))
+  assert.deepEqual(parts.map(x=>[x.report,x.reportedArtifact.version_ref,x.sources]),[['Result','rev-2',['log']],['Result','rev-3',['log']]])
+  assert.equal(checkpointReport([entry,other],final),final)
+  assert.equal(checkpointReport([entry],'Done').split(line).length,2)
+  const notes=[entry]
+  assert.equal(appendReportCheckpoint(notes,{...entry,artifact:{conditions:'seed 7',baseline_ref:'rev-1',version_ref:'rev-2'}}),notes)
+  assert.throws(()=>appendReportCheckpoint(notes,{...entry,artifact:{version_ref:'other'}}),/reused/)
+  assert.throws(()=>appendReportCheckpoint(notes,{id:'a',report:data.report,sources:data.sources,unresolved:data.unresolved}),/reused/)
+  assert.equal(reportCheckpointInput.safeParse(data).success,false)
+  for(const bad of [{version_ref:'  '},{...artifact,verified:true},{...artifact,conditions:'a'.repeat(321)}])
+    assert.equal(artifactCheckpointInput.safeParse({...data,artifact:bad}).success,false)
+})

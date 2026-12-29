@@ -34,7 +34,7 @@ export type TeamMark = 'pending' | 'accept' | 'revise' | 'superseded' | 'stopped
 export function readCursor(spans: readonly ReadSpan[]) {
   return spans[0]?.[0] === 0 ? spans[0][1] : 0
 }
-function include(spans: ReadSpan[], offset:number, size:number, length:number) {
+export function includeReadSpan(spans: readonly ReadSpan[], offset:number, size:number, length:number) {
   if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(size) || offset<0 || size<1 || offset+size>length)
     throw Error('Page is outside the reported version')
   const out: ReadSpan[] = []
@@ -117,7 +117,7 @@ export function decideTeam<R extends TeamReview,S>(
     const stage=roles.find(s=>s.role===role)
     if(!stage)throw Error('Unknown team role')
     if(command.type==='read'){
-      const add=(read:ReadSpan[])=>include(read,command.offset,command.size,version.length)
+      const add=(read:ReadSpan[])=>includeReadSpan(read,command.offset,command.size,version.length)
       if(command.reader){
         const [reader,recipient]=find(command.reader)
         if(entry.review?.decision!=='accept' || !roles.find(s=>s.role===reader)?.after?.includes(role))

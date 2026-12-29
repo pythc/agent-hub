@@ -60,12 +60,16 @@ export {
 } from './contracts/protocol.js'
 
 export { subscribeRun } from './runtime/subscribe.js'
+export {
+  createChangeInbox, appendChanges, takeChanges, ackChanges, revokeChangeInbox,
+  type ChangeInbox, type ChangeWatch, type ChangeEvent, type ChangePage,
+} from './runtime/change-inbox.js'
 export { createFileSystemWorkspace, type FileSystemDriver, type FilePage } from './environments/filesystem.js'
 export { createMemoryWorkspace } from './environments/memory-files.js'
 export { createGitWorkspace } from './environments/git-files.js'
 export { runMetrics } from './runtime/metrics.js'
 export { admitObjectiveStep, appendReportCheckpoint, checkpointReport, ObjectiveBudgetExhausted, reportInstruction,
-  createReportCheckpointTool, checkpointDescription, reportCheckpointInput,
+  createReportCheckpointTool, checkpointDescription, reportCheckpointInput, artifactCheckpointInput,
   type ObjectiveAdmission, type ObjectiveBudget, type ReportCheckpoint } from './runtime/work-objective.js'
 
 export { createPublicTestCommand } from './executors/public-test-command.js'

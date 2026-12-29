@@ -65,6 +65,24 @@ test('fixed provider catalogs discover allowed actions and page exact Unicode sc
   assert.deepEqual(invoked, [{ name: 'service_38', args: { id: 42 }, id: 'valid' }])
 })
 
+test('compatibility aliases stay local to validation and out of tool descriptions', async () => {
+  const schema = { type: 'object', properties: { count: { type: 'integer' } }, additionalProperties: false }
+  const tool = { name: 'take', description: 'Take records', inputSchema: schema }
+  const surface = createHostedToolSurface({
+    tools: [tool], inline: ['take'], threshold: 20, maxCalls: 5, pageBytes: 2048, codeMode: false,
+    modelSchemas: new Map([['take', schema]]),
+    validationSchemas: new Map([['take', { ...schema, properties: { ...schema.properties, legacy: { type: 'integer' } } }]]),
+    read: () => true,
+    invoke: async (_name, value) => ({ ok: true, value }),
+    text: (value, ok) => ({ ok, value }),
+    programInput: (result) => result,
+  })
+  assert.deepEqual(surface.tools[0], tool)
+  assert.deepEqual(JSON.parse((await surface.call('tool_describe', { name: 'take' }, 'describe')).value), tool)
+  assert.deepEqual(await surface.call('take', { legacy: 12 }, 'old'), { ok: true, value: { legacy: 12 } })
+  assert.equal((await surface.call('take', { legacy: true }, 'invalid')).ok, false)
+})
+
 test('a program and each nested business call consume the same activation budget', async () => {
   const names = []
   const surface = createHostedToolSurface({

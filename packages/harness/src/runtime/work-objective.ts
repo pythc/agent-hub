@@ -41,6 +41,7 @@ export interface ReportCheckpoint {
   report: string
   sources?: string[]
   unresolved?: string
+  artifact?: z.infer<typeof reportedArtifact>
 }
 
 export const reportCheckpointInput = z.strictObject({
@@ -48,6 +49,14 @@ export const reportCheckpointInput = z.strictObject({
   sources: z.array(z.string().trim().min(1).max(500)).max(6).optional(),
   unresolved: z.string().trim().min(1).max(700).optional(),
 })
+// Optional, author-supplied metadata. These references never confer access or verify a file.
+const reportedArtifact = z.strictObject({
+  version_ref: z.string().trim().min(1).max(160),
+  baseline_ref: z.string().trim().min(1).max(160).optional(),
+  conditions: z.string().trim().min(1).max(320).optional(),
+})
+export const artifactCheckpointInput = reportCheckpointInput.extend({artifact: reportedArtifact.optional()})
+
 export const checkpointDescription = 'Save a substantive partial report for handoff: finding, source locations and unresolved question. Return the final report as normal text.'
 
 /** The host binds the destination and authorization. The model cannot select another assignment to write to. */
@@ -57,11 +66,21 @@ export function createReportCheckpointTool(publish: (checkpoint: ReportCheckpoin
     execute(args,context) { return publish({id:context.operationId,...reportCheckpointInput.parse(args)},context) }}
 }
 
+// Keep each observation intact when equal results or sources refer to different versions.
+function checkpointParts({artifact, report, sources, unresolved}: ReportCheckpoint) {
+  if (!artifact) return [report, ...(sources ?? []), unresolved]
+  const {version_ref, baseline_ref, conditions} = artifact
+  return [JSON.stringify({reportedArtifact:{version_ref, baseline_ref, conditions}, report, sources, unresolved})]
+}
+
 /** A checkpoint is evidence supplied by its author. Source access is checked by the host before delivery. */
 export function appendReportCheckpoint(saved: readonly ReportCheckpoint[], checkpoint: ReportCheckpoint) {
   const prior = saved.find(entry => entry.id === checkpoint.id)
   if (prior) {
     if (prior.report !== checkpoint.report || prior.unresolved !== checkpoint.unresolved ||
+        prior.artifact?.version_ref !== checkpoint.artifact?.version_ref ||
+        prior.artifact?.baseline_ref !== checkpoint.artifact?.baseline_ref ||
+        prior.artifact?.conditions !== checkpoint.artifact?.conditions ||
         JSON.stringify(prior.sources ?? []) !== JSON.stringify(checkpoint.sources ?? [])) {
       throw Error('Checkpoint key reused with different content')
     }
@@ -72,15 +91,15 @@ export function appendReportCheckpoint(saved: readonly ReportCheckpoint[], check
 }
 
 export function checkpointReport(checkpoints: readonly ReportCheckpoint[], finalReport?: string): string {
-  if (!finalReport?.trim()) return checkpoints.map(({report, sources, unresolved}) =>
-    [report, ...(sources ?? []), unresolved].filter(Boolean).join('\n')).join('\n\n')
+  if (!finalReport?.trim()) return checkpoints.map(entry =>
+    checkpointParts(entry).filter(Boolean).join('\n')).join('\n\n')
 
   // A final message may only acknowledge the handoff. Keep its conclusion first and
   // retain any distinct evidence behind the same paged resource after completion.
   let text = finalReport
   for (const [index, entry] of checkpoints.entries()) {
     const additional: string[] = []
-    for (const part of [entry.report, ...(entry.sources ?? []), entry.unresolved]) {
+    for (const part of checkpointParts(entry)) {
       if (part && !text.includes(part) && !additional.some(line => line.includes(part))) additional.push(part)
     }
     if (additional.length) text += `\n\n[Saved checkpoint ${index + 1}]\n${additional.join('\n')}`

@@ -2,17 +2,17 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSyn
 import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { WorkspaceGit, workspaceKey, workspaceGitPath, type WorkspaceVersion, type WorkspaceCopy } from './workspace-git.js'
+import { WorkspaceGit, workspaceKey, workspaceGitPath, type WorkspaceVersion, type WorkspaceSelection, type WorkspaceCopy } from './workspace-git.js'
 
 type State='preparing'|'active'|'retained'|'submitted'|'integrating'|'conflict'|'integrated'|'recovery_required'|'released'
 export interface WorkspaceRecord {
   id:string; session:string; parent?:string; source:string; cwd:string; base:string; checkpoint:string; seed?:string
   generation:number; status:State; submitted?:string
   changes?:{count:number;files:{path:string;status:string}[]}
-  publication?:{target:string; before:string; afterTree:string; area:string}
+  publication?:{target:string; before:string; afterTree:string; area:string; selection?:WorkspaceSelection}
   dependencies?:string[]; conflicts?:string[]; checkpointError?:string
 }
-export interface WorkspaceIntegration {status:'integrated'|'conflict'|'stale'|'verification_failed'|'recovery_required'; files?:string[];verificationFailure?:'command_failed'|'candidate_changed'}
+export interface WorkspaceIntegration {selection?:WorkspaceSelection; status:'integrated'|'conflict'|'stale'|'verification_failed'|'recovery_required'; files?:string[];verificationFailure?:'command_failed'|'candidate_changed'}
 type WorkspaceSetup=(cwd:string,signal:AbortSignal)=>Promise<void>
 export type WorkspaceVerification=(cwd:string,signal:AbortSignal)=>Promise<boolean>
 export function workspaceHistoryPaths(state:string,id:string,child:boolean){
@@ -203,12 +203,16 @@ export class WorkspaceManager {
     }
     return target.id
   }
-  async integrate(session:string,id:string,verify:WorkspaceVerification,guard:()=>void|Promise<void>,signal:AbortSignal,expectedTarget?:string,targetId=session):Promise<WorkspaceIntegration>{
+  async integrate(session:string,id:string,verify:WorkspaceVerification,guard:()=>void|Promise<void>,signal:AbortSignal,expectedTarget?:string,targetId=session,selection?:WorkspaceSelection):Promise<WorkspaceIntegration>{
     return this.locked(targetId,async()=>{
       const git=this.gitFor(session)
       const child=this.child(session,id)
       if(child.parent!==targetId)throw Error('Workspace belongs to a different parent')
-      if(child.publication)return this.reconcile(child,signal)
+      if(child.publication){
+        if(selection || child.publication.selection)throw Error('Recover the pending publication first')
+        return this.reconcile(child,signal)
+      }
+      if(selection && child.status==='integrated')throw Error('The entire changeset was already integrated')
       if(child.status==='integrated')return {status:'integrated'}
       if(!child.submitted)throw Error('Assistant work must be submitted first')
       for(const upstreamId of child.dependencies??[]){
@@ -228,7 +232,7 @@ export class WorkspaceManager {
       await mkdir(areas,{recursive:true,mode:0o700})
       const area=await mkdtemp(join(areas,'attempt-'))
       try{
-        const merged=await git.merge(base,before,change,area,signal)
+        const merged=await git.merge(base,before,change,area,signal,selection)
         if(merged.conflicted){
           this.save({...child,status:'conflict',conflicts:merged.conflicts})
           return {status:'conflict',files:merged.conflicts}
@@ -242,7 +246,7 @@ export class WorkspaceManager {
         const current=await git.capture(cwd,signal)
         await guard()
         if(current.id!==before.id)return {status:'stale'}
-        const publication={target:id,before:before.id,afterTree:merged.tree,area}
+        const publication={target:id,before:before.id,afterTree:merged.tree,area,...(selection && {selection})}
         this.save({...parent,publication})
         this.save({...child,status:'integrating',publication})
         try{
@@ -278,10 +282,10 @@ export class WorkspaceManager {
       return {status:'recovery_required'}
     }
     // Clear the parent last. A repeat can finish either interrupted metadata write.
-    this.save({...child,publication:undefined,status:complete?'integrated':'submitted',conflicts:undefined})
+    this.save({...child,publication:undefined,status:complete && !intent.selection?'integrated':'submitted',conflicts:undefined})
     this.save({...parent,checkpoint:current.id,publication:undefined,generation:parent.generation+(complete?1:0)})
     await rm(intent.area,{recursive:true,force:true})
-    return {status:complete?'integrated':'stale'}
+    return {status:complete?'integrated':'stale',...(intent.selection && {selection:intent.selection})}
   }
   async release(session:string,id:string,signal:AbortSignal){
     return this.locked(id,async()=>{

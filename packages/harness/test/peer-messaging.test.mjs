@@ -37,7 +37,7 @@ test('uncertain native admission stays held; an explicit closed turn falls back 
   const inbox = new PeerInbox(room, 'b', async () => {})
   room.send({id:'held', from:'a', to:'b', text:'not for the board', question:true})
   const attempt = Promise.withResolvers()
-  inbox.live({async steer(){attempt.resolve(); throw Error('lost acknowledgement')}})
+  inbox.live({async peerNote(){attempt.resolve(); throw Error('lost acknowledgement')}})
   await attempt.promise
   await inbox.finish()
   assert.equal(room.needsAttention('a'), true)
@@ -47,7 +47,7 @@ test('uncertain native admission stays held; an explicit closed turn falls back 
   const previous = room.revision
   room.send({id:'fallback', from:'a', to:'b', text:'next step'})
   const closed = Promise.withResolvers()
-  inbox.live({async steer(){closed.resolve();throw Error('This API turn no longer accepts input')}})
+  inbox.live({async peerNote(){closed.resolve();throw Error('This API turn no longer accepts input')}})
   await closed.promise
   await inbox.finish()
   assert.deepEqual((await inbox.prepare()).map(l=>l.id), ['fallback'])
@@ -78,4 +78,59 @@ test('rechecks permission at consumption and refuses a saturated mailbox', async
   assert.deepEqual(await inbox.prepare(),[])
   assert.equal(room.pending('b').length,0)
   assert.equal(room.needsAttention('b'),true)
+})
+
+test('steer-only transports retain peer input for a boundary and never preempt the recipient',async()=>{
+  const room=team(),inbox=new PeerInbox(room,'b',async()=>{})
+  let steers=0
+  inbox.live({async steer(){steers++}})
+  for(const id of ['x','y'])room.send({id,from:'a',to:'b',text:id})
+  inbox.notify()
+  await inbox.finish()
+  assert.equal(steers,0)
+  const restored=new PeerInbox(room,'b',async()=>{})
+  const pulls=await Promise.all([restored.take(),restored.take()])
+  assert.equal(pulls.filter(Boolean).length,1)
+  const entry=pulls.find(Boolean)
+  assert.deepEqual(JSON.parse(entry.text).messages.map(m=>m.text),['x','y'])
+  assert.equal(room.entering('b').length,2)
+  entry.ack();entry.ack()
+  assert.equal(room.entering('b').length,0)
+  assert.equal(await restored.take(),undefined)
+})
+
+test('a cancelled or revoked peer letter is never admitted after async authorization',async()=>{
+  for(const mode of ['cancel','revoke']){
+    const room=team()
+    const inbox=new PeerInbox(room,'b',async()=>{
+      if(mode==='cancel')room.cancel('b')
+      else throw Error('revoked')
+    })
+    room.send({id:'m',from:'a',to:'b',text:'private'})
+    assert.equal(await inbox.take(),undefined)
+    assert.deepEqual(room.entering('b'),[])
+    assert.equal(room.needsAttention('a'),mode==='revoke')
+  }
+})
+
+test('ordinary mail remains queued without waking a completed recipient',()=>{
+  const room=team()
+  room.record({id:'b',parent:'lead',activation:'b0',state:'completed'})
+  const note={id:'n',from:'a',to:'b',text:'FYI'}
+  assert.equal(room.send(note).state,'queued')
+  assert.equal(room.pending('b').length,1)
+  assert.equal(room.member('b').state,'completed')
+  assert.equal(room.send({...note,id:'q',question:true}).state,'queued')
+})
+
+test('a replaced recipient cannot admit the new activation’s pending mail',async()=>{
+  const room=team()
+  room.send({id:'m',from:'a',to:'b',text:'older evidence'})
+  const old=new PeerInbox(room,'b',async()=>{room.record({id:'b',parent:'lead',activation:'b1',state:'running'})})
+  assert.equal(await old.take(),undefined)
+  assert.equal(room.pending('b').length,1)
+  const next=new PeerInbox(room,'b',async()=>{})
+  const batch=await next.take()
+  assert.equal(room.entering('b')[0].targetActivation,'b1')
+  batch.ack()
 })

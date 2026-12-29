@@ -289,3 +289,9 @@ The projection keeps task instructions, the current request, user control messag
 On writer takeover, explicit reconciliation and selective retry, the SQLite store checks tool, join and observation receipts and event sequence continuity. One missing or malformed final event can be restored from its committed copy (up to 64 KiB encoded). Conflicting events, internal gaps or missing receipts block recovery. The copy is never a source of tool results. An unacknowledged write still requires the existing reconciliation path. These checks cover logical damage in this store, not loss of the database or an entire committed transaction.
 
 A child can cite a local passage such as `m3.0` or a tool receipt that produced a visible passage in its final report. Its direct parent receives up to four cited originals with the child task ID, inline when they fit or through `task_result` with `section: "evidence"`. A dependent sibling receives the declared upstream report. Read the [paired local evaluations](https://github.com/pythc/agent-hub/blob/399762573e388f42f9a2b9dbb4d0e9df8e597fa8/packages/harness/experiments/2026-12-03-context-memory/README.md) for the measured scope and failure cases.
+
+### 版本变更订阅
+
+每个接收者在一个授权范围和一条连接下用 `createChangeInbox({source, cursor, ids})` 关注 1 至 64 个对象。宿主负责授权和保存 JSON 状态。拉取后在同一事务内复核授权和订阅身份，重读状态，再用 `appendChanges(state, expectedCursor, page)` 一起保存新游标和待投递事件。旧请求晚到时进度保持不变。每页最多 50 条，积压超过 128 条会拒绝整页，先处理积压后可按原游标重试。源端用 `reset` 标识权威快照第一页，宿主继续按 `more` 读取，直到覆盖完成。
+
+`takeChanges(state, limit)` 默认返回最多 10 条，不会清空队列。存在 `state.resetCursor` 时，即使事件为空也要提示旧游标失效。宿主在已持久化本批输入后，用 `ackChanges(latestState, batch, resetCursor)` 确认实际投递的事件和缺口提醒。系统保留最近 256 条已确认事件用于去重。确认只代表投递，接收者可以自行决定是否复核和使用。`revokeChangeInbox(state)` 会清空队列并停止接收。重新授权时应使用独立的新订阅身份。
