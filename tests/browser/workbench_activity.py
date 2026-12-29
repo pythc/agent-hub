@@ -66,13 +66,58 @@ def timeline(app: Workbench):
                 expect(page.locator('dialog.review-window')).to_have_count(0)
             else:
                 dismiss(page, group)
-                toggle = page.locator('button.process-heading').first
-                if toggle.get_attribute('aria-expanded') != 'true':
-                    press(toggle)
-                opener = page.get_by_role('button', name=re.compile('查看调用详情.*missing.md'))
-                press(opener)
-                expect(review(page, 'calls').locator('.rp-call-detail')).to_contain_text('missing.md')
+
+        # On touch devices the workbench occupies the entire screen.
+        with app.workspace(width=width) as page:
+            def activate(control):
+                if width < 600:
+                    control.tap()
+                else:
+                    press(control)
+
+            card = page.locator('.turn-process.ah-thinking-compact').first
+            toggle = button(card, '执行过程')
+            expect(toggle).to_have_attribute('aria-expanded', 'false')
+            expect(card).to_have_text('执行过程')
+            activate(toggle)
+            details = button(card, '调用详情')
+            expect(details).to_have_attribute('aria-expanded', 'false')
+            expect(card.locator('.process-line')).to_have_count(7)
+            expect(card).not_to_contain_text(re.compile(r'用时|跨度|次调用|失败|\d+ ms'))
+            expect(card.locator('.rp-call-jump, .rp-call-summary')).to_have_count(0)
+            activate(details)
+            metrics = card.locator('.process-metrics')
+            expect(metrics).to_contain_text('本轮用时')
+            expect(metrics).to_contain_text('7 次调用')
+            expect(metrics).to_contain_text('6 成功')
+            expect(metrics).to_contain_text('1 失败')
+            expect(card.locator('.rp-call-jump')).to_have_count(7)
+            expect(card.locator('.rp-call-jump[data-state="failed"]')).to_contain_text('失败')
+            settled(page)
+            assert card.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+            count = metrics.locator('.rp-call-count')
+            activate(count)
+            expect(review(page, 'calls').locator('.rp-call-list .work-entry')).to_have_count(7)
+            if width < 600:
+                page.locator('.review-header').get_by_title('关闭').tap()
+            else:
+                dismiss(page, count)
+            activate(details)
+            expect(card.locator('.rp-call-jump, .rp-call-summary')).to_have_count(0)
+            activate(card.locator('button.process-line').filter(has_text='missing.md'))
+            expect(card.locator('.rp-call-jump')).to_have_count(1)
+            expect(card.locator('.process-detail .rp-call-jump')).to_contain_text('失败')
+            opener = card.get_by_role('button', name=re.compile('查看调用详情.*missing.md'))
+            activate(opener)
+            expect(review(page, 'calls').locator('.rp-call-detail')).to_contain_text('missing.md')
+            if width < 600:
+                page.locator('.review-header').get_by_title('关闭').tap()
+            else:
                 dismiss(page, opener)
+            activate(toggle)
+            activate(toggle)
+            expect(details).to_have_attribute('aria-expanded', 'false')
+            expect(card.locator('.rp-call-jump, .rp-call-summary')).to_have_count(0)
 
 
 def evidence(app: Workbench):

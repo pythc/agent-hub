@@ -1,7 +1,7 @@
 import { toolActionTitle } from '../../live/call-labels';
 import { CallLink, CallSummary } from './CallLink';
 import { useUiText } from '../../live/interfaceText';
-import { durationText, type ProcessDuration } from '../../live/call-summary';
+import { durationText, visibleCall, type ProcessDuration } from '../../live/call-summary';
 import { useInterfacePreferences } from '../../live/interfacePreferences';
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -175,6 +175,7 @@ export function WebActivityStep({
   open,
   toggle,
   group,
+  showDetails,
   callLink,
 }: {
   activity: WebActivity;
@@ -182,6 +183,7 @@ export function WebActivityStep({
   open: boolean;
   toggle: () => void;
   group?: GroupDisclosure;
+  showDetails?: boolean;
   callLink?: React.ReactNode;
 }) {
   const id = useId();
@@ -193,7 +195,7 @@ export function WebActivityStep({
   const Icon = searching ? Search : BookOpen;
   const detail = [
     actor,
-    searching && activity.queryCount
+    searching && showDetails && activity.queryCount
       ? t('搜索了 {n} 次').replace('{n}', String(activity.queryCount))
       : null,
   ]
@@ -304,12 +306,14 @@ function ToolStep({
   open,
   toggle,
   group,
+  showDetails,
   callLink,
 }: {
   call: PreservedToolCall;
   open: boolean;
   toggle: () => void;
   group?: GroupDisclosure;
+  showDetails: boolean;
   callLink?: React.ReactNode;
 }) {
   const id = useId();
@@ -362,7 +366,7 @@ function ToolStep({
             {label}
           </span>
         </button>
-        {callLink}
+        {showDetails && callLink}
       </div>
       <ProcessFold id={id} open={open}>
         {(visited || open) && (
@@ -376,6 +380,7 @@ function ToolStep({
                 </div>
               ))}
             </dl>
+            {!showDetails && callLink}
           </div>
         )}
       </ProcessFold>
@@ -385,12 +390,14 @@ function ToolStep({
 
 function ToolGroupRow({
   conversationId,
+  showDetails,
   item,
   openStepKey,
   selectStep,
   openImage,
 }: {
   conversationId?: string;
+  showDetails: boolean;
   item: ProcessToolGroup;
   openStepKey?: string;
   selectStep: (key: string | undefined) => void;
@@ -417,14 +424,17 @@ function ToolGroupRow({
   }, [open]);
 
   const step = (entry: ProcessToolEntry, disclosure?: GroupDisclosure) => {
+    const selected = open && openStepKey === entry.key;
+    const web = entry.call.trace?.webActivity;
     const props = {
-      open: open && openStepKey === entry.key,
+      open: selected,
       toggle: () => selectStep(openStepKey === entry.key ? undefined : entry.key),
       group: disclosure,
-      callLink: <CallLink conversationId={conversationId} calls={disclosure && !disclosure.open
-        ? [entry.call, ...item.secondary.map(value => value.call)] : [entry.call]} />,
+      showDetails,
+      // Expanding website sources alone isn't a request for call metrics.
+      callLink: (showDetails || (selected && !web)) && <CallLink conversationId={conversationId}
+        calls={disclosure && !disclosure.open ? [entry.call, ...item.secondary.map(value => value.call)] : [entry.call]} />,
     };
-    const web = entry.call.trace?.webActivity;
     return (
       <>
         {web ? <WebActivityStep activity={web} actor={entry.actorLabel} {...props} />
@@ -476,9 +486,11 @@ export function ThinkingActivityCard({
   // Roppo behavior: expanded while the run is live, collapsed once it ends,
   // unless the reader has made an explicit choice for the current state.
   const [choice, setChoice] = useState<{ running: boolean; open: boolean }>();
+  const [details, setDetails] = useState(false);
   const [openStepKey, setOpenStepKey] = useState<string | undefined>(undefined);
   const [visited, setVisited] = useState(false);
   const id = useId();
+  const detailsId = useId();
   const items = useMemo(() => groupProcessEntries(entries), [entries]);
 
   const t = useUiText();
@@ -487,6 +499,10 @@ export function ThinkingActivityCard({
 
   useEffect(() => {
     if (expanded) setVisited(true);
+    else {
+      setDetails(false);
+      setOpenStepKey(undefined);
+    }
   }, [expanded]);
 
   if (!entries.length) {
@@ -497,10 +513,11 @@ export function ThinkingActivityCard({
     ) : null;
   }
 
-  const calls = entries.flatMap(entry => entry.kind === 'tool' ? [entry.call] : []);
   const ms = duration?.ms ?? (elapsedSeconds === undefined ? undefined : elapsedSeconds * 1000);
   const scope = duration?.scope === 'tools' ? '工具跨度' : duration?.scope === 'foreground' ? '前台用时' : '本轮用时';
-  const title = running || ms === undefined ? t('执行过程') : t(scope) + ' ' + durationText(ms, t);
+  const hasCalls = conversationId && entries.some(entry =>
+    entry.kind === 'tool' && entry.call.runId && visibleCall(entry.call));
+  const hasTime = !running && ms !== undefined;
 
   return (
     <section className="turn-process ah-thinking-compact">
@@ -512,22 +529,40 @@ export function ThinkingActivityCard({
           aria-controls={id}
           onClick={() => setChoice({ running, open: !expanded })}
         >
-          <span className={running ? 'process-sheen' : undefined}>{title}</span>
+          <span className={running ? 'process-sheen' : undefined}>{t('执行过程')}</span>
           <ChevronRight
             size={13}
             className="process-chevron"
             aria-hidden="true"
           />
         </button>
-        <CallSummary conversationId={conversationId} calls={calls} />
+        {expanded && (hasCalls || hasTime) && (
+          <button type="button" className="process-details-toggle" aria-expanded={details}
+            aria-controls={detailsId} onClick={() => setDetails(value => !value)}>
+            {t(hasCalls ? '调用详情' : '执行详情')}
+            <ChevronRight size={13} className="process-chevron" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       <ProcessFold id={id} overview open={expanded}>
         {(expanded || visited) && (
+          <ProcessFold id={detailsId} open={details}>
+            <div className="process-metrics">
+              {details && hasTime && <span>{t(scope)} {durationText(ms, t)}</span>}
+              {details && hasCalls && (
+                <CallSummary conversationId={conversationId} breakdown
+                  calls={entries.flatMap(entry => entry.kind === 'tool' && entry.call.runId ? [entry.call] : [])} />
+              )}
+            </div>
+          </ProcessFold>
+        )}
+        {(expanded || visited) && (
           <ol className="process-list">
             {items.map((entry) => {
               if (entry.kind === 'tools') {
-                return <ToolGroupRow key={entry.key} conversationId={conversationId} item={entry} openStepKey={openStepKey} selectStep={setOpenStepKey} openImage={openImage} />;
+                return <ToolGroupRow key={entry.key} conversationId={conversationId} showDetails={details}
+                  item={entry} openStepKey={openStepKey} selectStep={setOpenStepKey} openImage={openImage} />;
               }
 
               if (entry.kind === 'agents') {

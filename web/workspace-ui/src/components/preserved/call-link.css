@@ -1,26 +1,33 @@
-.process-headline, .process-call, .rp-call-summary,
+.process-headline, .process-metrics, .process-details-toggle, .process-call, .rp-call-summary,
 .rp-call-summary button, .rp-call-jump {
   display: flex;
   align-items: center;
   min-width: 0;
   gap: 6px;
 }
-.process-headline, .rp-call-summary { flex-wrap: wrap; row-gap: 0; }
-.process-headline { column-gap: 12px; }
-.process-headline > .rp-call-summary { margin-inline-start: auto; }
+.process-headline, .process-metrics, .rp-call-summary { flex-wrap: wrap; row-gap: 0; }
+.process-headline, .process-metrics { column-gap: 12px; }
+.process-headline .process-details-toggle, .process-metrics .rp-call-summary { margin-inline-start: auto; }
+.process-details-toggle { cursor: pointer; }
+.process-details-toggle[aria-expanded="true"] .process-chevron { transform: rotate(90deg); }
+.turn-process .process-details-toggle:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--process-glint);
+}
+.process-details-toggle:active { opacity: .65; }
 .process-call .process-line { flex: 1; }
-.rp-call-summary button, .rp-call-jump {
+.process-details-toggle, .process-metrics, .rp-call-summary button, .rp-call-jump {
   min-height: 30px;
   color: var(--workspace-subtle, var(--lum-ink-tertiary));
   font-size: calc(11.5px + var(--workspace-font-delta, 0px));
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
-  gap: 4px;
   text-align: start;
 }
+.process-details-toggle, .rp-call-summary button, .rp-call-jump { gap: 4px; }
 .rp-call-summary button { flex-wrap: wrap; }
 .rp-call-summary .rp-call-count { column-gap: 8px; }
 .rp-call-jump { flex: none; max-width: 58%; }
+.process-detail .rp-call-jump { max-width: 100%; }
 .rp-call-jump > span { min-width: 0; overflow-wrap: anywhere; }
 .rp-call-jump > svg, .rp-call-summary svg { flex: none; }
 .rp-call-jump[data-state="completed"] > svg:first-child {
@@ -36,11 +43,14 @@
   opacity: 1;
   transform: translateX(2px);
 }
-:is(.rp-call-summary button, .rp-call-jump):focus-visible {
+:is(.process-details-toggle, .rp-call-summary button, .rp-call-jump):focus-visible {
   outline: 2px solid currentColor;
   outline-offset: -2px;
 }
 @media (prefers-reduced-motion: no-preference) {
+  :root:not([data-appearance-motion="on"], [data-settings-reduced-motion]) .process-details-toggle {
+    transition: color 160ms ease, opacity 120ms ease;
+  }
   :root:not([data-appearance-motion="on"], [data-settings-reduced-motion]) .rp-call-next {
     transition: transform 160ms var(--process-ease, ease-out), opacity 160ms ease;
   }
@@ -52,9 +62,9 @@
 :root:is([data-appearance-motion="on"], [data-settings-reduced-motion]) .turn-process .process-sheen { color: inherit; background: none; }
 
 @media (max-width: 640px), (pointer: coarse) {
+  .process-metrics { min-height: 44px; }
   .turn-process .process-headline .process-heading, .turn-process .process-call .process-line,
-  .rp-call-jump, .rp-call-summary button { min-height: 44px; }
-  .rp-call-jump, .rp-call-summary button { -webkit-tap-highlight-color: transparent; }
+  .process-details-toggle, .rp-call-jump, .rp-call-summary button { min-height: 44px; -webkit-tap-highlight-color: transparent; }
   .rp-call-jump:active, .rp-call-summary button:active { opacity: .62; }
   .rp-call-jump { min-width: 44px; }
 }
