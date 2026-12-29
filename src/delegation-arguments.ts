@@ -57,15 +57,24 @@ export function delegationReceipt(call:{name:string;arguments:string},text:strin
   catch { return text }
 }
 
-// Older templates may still use startingPaths/files. Accept the aliases at
-// admission only when the advertised tool already grants project inputs.
-// Direct still validates the full grant, including mutual exclusion.
+// Accept earlier wait fields during validation without advertising them.
+// Derive legacy wake and workspace aliases from the current grant.
 export function delegationValidationSchema<T>(schema:T):T {
-  const props=(schema as any)?.properties?.tasks?.items?.properties
-  if(!props?.inputs || !props.snapshotOnly)return schema
+  const props=(schema as any)?.properties
+  const task=props?.tasks?.items?.properties
+  if(!task || !props.wait && !(task.inputs && task.snapshotOnly))return schema
   const copy=structuredClone(schema)
-  const fields=(copy as any).properties.tasks.items.properties
-  fields.startingPaths??=fields.inputs
-  fields.files??=fields.inputs
+  const root=(copy as any).properties
+  const fields=root.tasks.items.properties
+  if(fields.inputs && fields.snapshotOnly){
+    fields.startingPaths??=fields.inputs
+    fields.files??=fields.inputs
+  }
+  if(root.wait){
+    root.background={type:'boolean'}
+    root.yieldMs={type:'integer',minimum:1,maximum:300000}
+    if(root.wait.anyOf?.some((branch:{enum?:string[]})=>branch.enum?.includes('wake')))
+      root.wakeOnCompletion={type:'boolean',const:true}
+  }
   return copy
 }

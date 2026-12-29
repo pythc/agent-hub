@@ -236,6 +236,7 @@ export class ApiModel implements Model {
     const content = formatSubagents(checkpoint.subagents)
     if (content) context.messages=[{role:'user',content},...context.messages]
   }
+  // Project exactly one observation. Do not store it, replay it or inflate the compacted history.
   if(r.runObservation)context.messages=[...context.messages,{role:'user',content:r.runObservation}]
   const body = this.wireBody({...t,messages:context.messages},instructions,r,context.notice)
   if (checkpoint) this.checkpoints.set(body,checkpoint)
@@ -547,6 +548,9 @@ export class ApiModel implements Model {
     if (r.workerMcp)
       throw Error('API backends require explicit host tool definitions, not a native MCP bridge')
     if (r.ephemeral && r.threadId) throw Error('Ephemeral backend calls cannot resume retained threads')
+    // Only the host can select the compact input. Never rewrite user JSON.
+    const projectStart=r.projectStart
+    if(projectStart)r={...r,input:projectStart.compactInput}
     const canRecall =
       !r.ephemeral &&
       (r.role === 'router' || r.directTurn) &&
@@ -629,7 +633,7 @@ export class ApiModel implements Model {
         wireStart: 0,
         responseStarts: [] as number[],
       },
-      queue: { text: string; onRead?: () => void }[] = []
+      queue: { text: string; onRead?: () => void; note?: boolean }[] = []
     let repairs = 0,
       toolCalls = 0,
       acceptingInput = true
@@ -706,6 +710,10 @@ export class ApiModel implements Model {
       r.onActive?.({
         interrupt: async () => {
           controller.abort(Error('Backend turn interrupted'))
+        },
+        note: async (text) => {
+          requireOpenInput()
+          queue.push({ text, note: true })
         },
         steer: async (text, onRead) => {
           requireOpenInput()
@@ -798,13 +806,15 @@ export class ApiModel implements Model {
             }
           context.signal.throwIfAborted()
           const attempt = r.workerInputState?.()
-          const intent = !queue.length && (!attempt || attempt.current) && !budgetError &&
+          // A note is context, not a change of mandate. A concurrent correction still wins.
+          const superseded = queue.some(item => !item.note)
+          const intent = !superseded && (!attempt || attempt.current) && !budgetError &&
             r.onTool && call.name === spec.name && !(canRecall && call.name === recallSpec.name)
             ? toolIntent(r,spec,args) : undefined
           t.effects[call.id] = {call,digest:hash(call.name + '\n' + call.arguments),state:'started',...(intent && {intent})}
           persist()
           let result: ToolResult
-          if (queue.length) {
+          if (superseded) {
             result = undispatchedToolResult()
           } else if (attempt && !attempt.current) {
             result = undispatchedToolResult()
@@ -937,9 +947,15 @@ export class ApiModel implements Model {
             // Steering received during a wait still goes into this foreground request.
             const last = messages.at(-1)
             if ((step > 0 || reportOnly) && last?.role === 'user') appendUser(last.content)
-            const observation=await r.runUpdates?.()
+            // Pull ordinary peer data only after the previous tool batch has settled.
+            // Steering and revocation retain their independent, immediate semantics.
+            const observation = await r.runUpdates?.()
+            const project = step>0 && !reportOnly ? await r.projectUpdates?.() : undefined
+            const peers = r.peerUpdates && !reportOnly ? await r.peerUpdates() : undefined
             activeSignal.throwIfAborted()
             const incoming = queue.splice(0)
+            if (project) appendUser('Source input within the existing mandate: '+(project.compact??project.text))
+            if (peers) incoming.unshift({text:peers.text,onRead:peers.ack})
             const updates=step>0 && !reportOnly && r.directTurn ? r.commandUpdates?.() : undefined
             if(updates)incoming.push({
               text:'Workspace commands finished with exit code 0. Use job_control for output if needed. Job IDs: '+JSON.stringify(updates.completed),
@@ -947,7 +963,7 @@ export class ApiModel implements Model {
             })
             for (const item of incoming)
               appendUser(
-                (item.onRead
+                (item.note ? 'Parent note within the existing mandate: ' : item.onRead
                   ? 'Source input within the existing mandate: '
                   : 'Operator steering within the existing mandate: ') + item.text,
               )
@@ -957,7 +973,13 @@ export class ApiModel implements Model {
               if(evidence)appendUser(evidence)
             }
             const baseRequest = closing ? {...r, reportOnly:true as const} : withQuestionTool(r, offered)
-            const request = observation ? {...baseRequest,runObservation:observation.text} : baseRequest
+            // One-shot data goes last to preserve the stable prefix. Retries
+            // in the same inference step reuse the complete projection.
+            const fresh=step===0 ? projectStart?.text : project?.compact ? project.text : undefined
+            const projectedObservation=fresh
+              ? [observation?.text,'Source input within the existing mandate: '+fresh].filter(Boolean).join('\n')
+              : observation?.text
+            const request = projectedObservation ? {...baseRequest,runObservation:projectedObservation} : baseRequest
             wireRequest = request
             const guidance = closing ? instructions + '\n' + reportInstruction : instructions
             // Project at the wire boundary, including on recovery or fork. Tool
@@ -1077,6 +1099,9 @@ export class ApiModel implements Model {
               wakeAccepted=true
               r.onWakeInput?.(usageId,true)
             }
+            // Failed wire attempts must not consume a pending change.
+            if(step===1)projectStart?.ack()
+            project?.ack()
             const usage = accepted.usage
             if (r.directTurn && !r.ephemeral) {
               // Like Codex TokenUsage::non_cached_input. Unknown cache usage is
@@ -1239,12 +1264,14 @@ export class ApiModel implements Model {
         maxOutputRepairs: 10,
         acceptOutput: async (text) => {
           if (queue.length)
-            return { accepted: false, feedback: 'Consider the latest steering before finishing.' }
+            return { accepted: false, feedback: queue.some(item=>!item.note)
+              ? 'Consider the latest steering before finishing.' : 'Additional context is available.' }
           if (checkStop) {
             const {feedback,...event} = await checkStop(text,signal,stopHookActive)
             signal.throwIfAborted()
             // A steering message accepted while a checker ran supersedes its verdict.
-            if (queue.length) return {accepted:false,feedback:'Consider the latest steering before finishing.'}
+            if (queue.length) return {accepted:false,feedback:queue.some(item=>!item.note)
+              ? 'Consider the latest steering before finishing.' : 'Additional context is available.'}
             const capped = !!feedback && consecutiveBlocks >= STOP_HOOK_BLOCK_CAP
             turn.items.push({type:'stopHook',...event,...(capped && {overridden:true})})
             if (feedback && !capped) {

@@ -1,3 +1,4 @@
+import type { RunFacts } from '../live/contracts';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -528,6 +529,7 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
 
   return (
     <div ref={containerRef} className="chat-composer">
+      {live?.current?.run?.runFacts && <RunFactsLine facts={live.current.run.runFacts} />}
       {/* Hidden real file picker for /attach */}
       <input
         ref={fileInputRef}
@@ -1543,3 +1545,31 @@ export const HarnessComposer: React.FC<HarnessComposerProps> = ({
     </div>
   );
 };
+
+function RunFactsLine({ facts }: { facts: RunFacts }) {
+  const { teamTokens: meter, delivery } = facts;
+  const parts: string[] = [];
+  if (meter) {
+    if (meter.spent !== undefined) parts.push('全队已用 ' + meter.spent.toLocaleString() + ' Token');
+    if (meter.heldEstimate) parts.push('在途约 ' + meter.heldEstimate.toLocaleString());
+    if (meter.incomplete) parts.push('用量缺报');
+    else if (meter.remainingEstimate !== undefined) parts.push('预计余量 ' + meter.remainingEstimate.toLocaleString());
+    if (meter.remainingSeconds !== undefined) parts.push('剩余 ' + meter.remainingSeconds + ' 秒');
+    if (meter.low) parts.push('预算紧张');
+  }
+  if (delivery) {
+    if (delivery.unknown) parts.push('当前版本未知');
+    else {
+      parts.push(delivery.working ? '当前 ' + delivery.working.slice(0, 10) +
+        (delivery.verified ? ' 已通过验证' : ' 未验证') : '暂无工作文件');
+      parts.push(delivery.submitted ? '已指定 ' + delivery.submitted.slice(0, 10) : '未指定提交版');
+    }
+    const last = delivery.lastVerified;
+    if (last && !delivery.verified) parts.push('上次通过 ' + last.revision.slice(0, 10) +
+      (last.protocol !== delivery.protocol ? '（原协议）' : ''));
+  }
+  if (!parts.length) return null;
+  return <div className="chat-run-facts" title={delivery && [
+    delivery.protocol, delivery.working, delivery.lastVerified?.revision, delivery.submitted
+  ].filter(Boolean).join(' · ')}>{parts.join(' · ')}</div>;
+}

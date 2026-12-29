@@ -1220,12 +1220,15 @@ it('keeps the typed delegation envelope and repairs double-encoded values before
  }))
  const props=(prepared.tools!.find(t=>t.name==='direct_delegate')!.inputSchema as any).properties
  expect(props.tasks).toMatchObject({type:'array',maxItems:8,items:{type:'object',required:expect.arrayContaining(['task'])}})
- expect(props.background.type).toBe('boolean')
+ expect(props.wait.anyOf).toEqual([{type:'integer',minimum:1,maximum:300},{type:'string',enum:['background','wake']}])
+ for(const key of ['background','yieldMs','wakeOnCompletion'])expect(props).not.toHaveProperty(key)
  const fixture=await server(body=>body.input.some((i:any)=>i.type==='function_call_output')
    ?output('openai-responses','Done'):output('openai-responses','',[{id:'assignment',name:'direct_delegate',args}]))
  const model=new ApiModel('test',definition('openai-responses',fixture.url),memory(),5000)
  expect((await model.run(prepared)).text).toBe('Done')
  expect(seen).toEqual([{tasks,background:true,wakeOnCompletion:true}])
+ const wire=fixture.requests[0].body.tools.find((tool:any)=>tool.name==='direct_delegate')
+ expect(wire.parameters.properties).toEqual(props)
  const sent=fixture.requests[1].body.input.find((i:any)=>i.call_id==='assignment'&&i.type==='function_call')
  expect(JSON.parse(sent.arguments)).toEqual(args)
  for(const bad of [{tasks:'[]'},{tasks:'broken'},{tasks:JSON.stringify(Array(9).fill(tasks[0]))},
@@ -1234,6 +1237,67 @@ it('keeps the typed delegation envelope and repairs double-encoded values before
    expect((await prepared.onTool!('direct_delegate',bad,'invalid')).success).toBe(false)
  }
  expect(seen).toHaveLength(1)
+})
+
+it.each([...kinds,'gemini'] as const)('%s sends a single wait choice and accepts old millisecond waits off-wire',async kind=>{
+ const tool=delegateTool([],false)
+ const tasks=[{task:'Read',inputs:[]}]
+ const seen:unknown[]=[]
+ const prepared=withDirectToolSurface(request({directTurn:true,schema:{},tools:[tool],onTool:async(_name,args)=>{
+   seen.push(args)
+   return {success:true,contentItems:[{type:'inputText',text:'accepted'}]}
+ }}))
+ const waits=[{wait:1},{wait:300},{wait:'background'},{wait:'wake'},{yieldMs:1,background:false}]
+ let n=0
+ const calls=waits.map((fields,i)=>({id:'assignment-'+i,name:'direct_delegate',args:{tasks,...fields}}))
+ const fixture=await server(()=>{
+   const done=n++>0
+   if(kind==='gemini')return {candidates:[{finishReason:'STOP',content:{role:'model',
+     parts:done ? [{text:'Done'}] : calls.map(functionCall=>({functionCall}))}}]}
+   return done ? output(kind,'Done') : output(kind,'',calls)
+ })
+ const def=backendDefinition.parse({kind,baseUrl:fixture.url+'/v1',model:'fixture-model'}) as ApiDefinition
+ const model=new ApiModel('test',def,memory(),5000)
+ expect((await model.run(prepared)).text).toBe('Done')
+ expect(seen).toEqual(waits.map(fields=>({tasks,...fields})))
+ const items=fixture.requests[0].body.tools.flatMap((t:any)=>t.functionDeclarations??t.function??t)
+ const spec=items.find((tool:any)=>tool.name==='direct_delegate')
+ const schema=spec.parameters??spec.input_schema??spec.parametersJsonSchema
+ expect(schema.additionalProperties).toBe(false)
+ expect(Object.keys(schema.properties).sort()).toEqual(['tasks','wait'])
+ expect(schema.properties.wait.anyOf[0]).toMatchObject({type:'integer',minimum:1,maximum:300})
+ let offset=0,definitionText=''
+ do{
+   const page=await prepared.onTool!('tool_describe',{name:'direct_delegate',offset},'describe-'+offset)
+   expect(page.success).toBe(true)
+   const part=JSON.parse(page.contentItems[0]!.text!)
+   definitionText+=part.text
+   offset=part.nextOffset
+ }while(offset!=null)
+ expect(Object.keys(JSON.parse(definitionText).inputSchema.properties).sort()).toEqual(['tasks','wait'])
+ for(const wait of [0,1.5,301,'30',true,null]){
+   expect((await prepared.onTool!('direct_delegate',{tasks,wait},'invalid')).success).toBe(false)
+ }
+ expect(seen).toHaveLength(waits.length)
+})
+
+it.each(['nested','planning'] as const)('keeps %s delegation unable to request a background wake',async mode=>{
+ const tool=delegateTool([],false,{nested:mode==='nested',project:true,commands:false,proposals:false,
+   localFileAccess:false,writable:false,web:[]},mode==='planning')
+ const seen:unknown[]=[]
+ const prepared=withDirectToolSurface(request({directTurn:true,schema:{},tools:[tool],onTool:async(_name,args)=>{
+   seen.push(args)
+   return {success:true,contentItems:[{type:'inputText',text:'ok'}]}
+ }}))
+ const spec=prepared.tools!.find(t=>t.name==='direct_delegate')!
+ expect(JSON.stringify(spec)).not.toContain('wake')
+ const tasks=[{task:'Read',inputs:[]}]
+ for(const extra of [{wait:'wake'},{background:true,wakeOnCompletion:true}]){
+   expect((await prepared.onTool!('direct_delegate',{tasks,...extra},'no')).success).toBe(false)
+ }
+ for(const wait of [3,'background'])
+   expect((await prepared.onTool!('direct_delegate',{tasks,wait},'ok')).success).toBe(true)
+ expect(seen).toHaveLength(2)
 })
 
 it('returns scoped, terminal feedback through SDK receipts and describes only enabled controls',async()=>{
@@ -1707,6 +1771,156 @@ it.each(['auto','warm','full'] as const)('replays a child report without suppres
   if(mode==='auto') expect(JSON.parse(at(2,'page0'))).toMatchObject({sameResultAs:'page1',historical:{callId:'page0'}})
   else expect(at(2,'page0')).toBe(raw)
   expect(JSON.parse(JSON.parse(at(3,'retrieve')).text).contentItems[0].text).toBe(raw)
+})
+
+it.each(['note','steer','both'] as const)('preserves tool dispatch for advisory messages only (%s)',async mode=>{
+ let control!:Parameters<NonNullable<ModelRequest['onActive']>>[0],steps=0,calls=0
+ const f=await server(async body=>{
+  if(++steps===1){
+   if(mode!=='steer')await control.note!('status-note')
+   if(mode!=='note')await control.steer('urgent-correction')
+   return output('openai-responses','',[{id:'edit',name:'read_marker',args:{path:'a'}}])
+  }
+  const wire=JSON.stringify(body)
+  expect(wire.includes('not dispatched')).toBe(mode!=='note')
+  expect(wire.includes('status-note')).toBe(mode!=='steer')
+  expect(wire.includes('urgent-correction')).toBe(mode!=='note')
+  return output('openai-responses','final')
+ })
+ const model=new ApiModel('test',definition('openai-responses',f.url),memory(),10000)
+ const result=await model.run(request({role:'subagent',directTurn:true,schema:{},onActive:c=>{control=c},
+  onTool:async()=>{calls++;return {success:true,contentItems:[{type:'inputText',text:'receipt'}]}}
+ }))
+ expect(result.text).toBe('final')
+ expect(steps).toBe(2)
+ expect(calls).toBe(mode==='note'?1:0)
+ await expect(control.note!('late')).rejects.toThrow(/no longer accepts/)
+})
+
+it.each(['peer','peerAndSteer','revoked'] as const)('admits peer data after the tool batch and preserves corrections (%s)',async mode=>{
+ let control!:Parameters<NonNullable<ModelRequest['onActive']>>[0],steps=0,acks=0,queued=false
+ const calls:string[]=[]
+ const f=await server(async body=>{
+   if(++steps===1){
+     queued=true
+     if(mode==='peerAndSteer')await control.steer('correct-now')
+     return output('openai-responses','',['a','b'].map(id=>({id,name:'read_marker',args:{path:id}})))
+   }
+   expect(JSON.stringify(body).includes('source-peer-marker')).toBe(mode!=='revoked')
+   expect(JSON.stringify(body).includes('correct-now')).toBe(mode==='peerAndSteer')
+   return output('openai-responses','done')
+ })
+ const model=new ApiModel('test',definition('openai-responses',f.url),memory(),10000)
+ await model.run(request({role:'subagent',directTurn:true,schema:{},onActive:c=>{control=c},
+   peerUpdates:async()=>queued && mode!=='revoked'?{text:'source-peer-marker',ack(){acks++;queued=false}}:undefined,
+   onTool:async(_name,args)=>{calls.push((args as any).path);return {success:true,contentItems:[{type:'inputText',text:'ok'}]}}
+ }))
+ expect(calls.sort()).toEqual(mode==='peerAndSteer'?[]:['a','b'])
+ expect([steps,acks]).toEqual([2,mode==='revoked'?0:1])
+})
+
+it('checks project updates between tool steps and acknowledges only after inference succeeds',async()=>{
+ let steps=0,acks=0,checks=0
+ const api=await server(body=>{
+   const wire=JSON.stringify(body)
+   expect(acks).toBe(0)
+   if(++steps===1){
+     expect(wire).not.toContain('project-change-marker')
+     return output('openai-responses','',[{id:'a',name:'read_marker',args:{path:'x'}}])
+   }
+   expect(wire).toContain('Source input within the existing mandate: project-change-marker')
+   expect(wire).toContain('useful-tool-receipt')
+   return output('openai-responses','complete')
+ })
+ const model=new ApiModel('test',definition('openai-responses',api.url),memory(),10000)
+ const result=await model.run(request({directTurn:true,schema:{},
+  projectUpdates:async()=>{checks++;return {text:'project-change-marker',ack(){acks++}}},
+  onTool:async()=>({success:true,contentItems:[{type:'inputText',text:'useful-tool-receipt'}]})
+ }))
+ expect(result.text).toBe('complete')
+ expect([steps,checks,acks]).toEqual([2,1,1])
+})
+
+it.each(kinds)('%s projects each project change once alongside live observations and retains compact references',async kind=>{
+ const acks:string[]=[],seen:string[][]=[]
+ const api=await server(()=>{
+  const step=seen.push([...acks])
+  return step<3 ? output(kind,'',[{id:'read-'+step,name:'read_marker',args:{path:String(step)}}]) : output(kind,'done')
+ })
+ const store=memory(),model=new ApiModel('test',definition(kind,api.url),store,10000)
+ const first={projectChanges:[{id:'initial-full-event'}]}
+ const next={projectChanges:[{id:'later-full-event'}]}
+ const result=await model.run(request({schema:{},directTurn:true,
+  input:JSON.stringify({message:'original-task',...first}),
+  projectStart:{compactInput:JSON.stringify({message:'original-task',ref:'initial-short-ref'}),
+   text:JSON.stringify(first),ack(){acks.push('first')}},
+  projectUpdates:async()=>seen.length===1
+    ? {text:JSON.stringify(next),compact:'later-short-ref',ack(){acks.push('second')}} : undefined,
+  runUpdates:async()=>({text:'fresh-sample-'+seen.length,ack(){}}),
+  onTool:async(_name,args)=>({success:true,contentItems:[{type:'inputText',text:'useful-receipt-'+(args as {path:string}).path}]})
+ }))
+ expect(result.text).toBe('done')
+ expect(seen).toEqual([[],['first'],['first','second']])
+ expect(acks).toEqual(['first','second'])
+ // Reopen the persisted thread with an ordinary user message that resembles a host notification.
+ const ordinary=JSON.stringify({projectChanges:[{id:'user-authored-event'}]})
+ await model.run(request({schema:{},directTurn:true,threadId:result.threadId,input:ordinary}))
+ const wire=api.requests.map(r=>JSON.stringify(r.body))
+ expect(wire).toHaveLength(4)
+ for(const [i,body] of wire.entries()){
+  expect(body).toContain('original-task')
+  expect(body.match(/initial-full-event/g)?.length??0).toBe(i===0?1:0)
+  expect(body.match(/later-full-event/g)?.length??0).toBe(i===1?1:0)
+  expect(body.match(/fresh-sample-\d/g)??[]).toEqual(i<3?['fresh-sample-'+i]:[])
+  if(i>=1)expect(body).toContain('useful-receipt-1')
+  if(i>=2){
+   expect(body).toContain('useful-receipt-2')
+   expect(body).toContain('initial-short-ref')
+   expect(body).toContain('later-short-ref')
+  }
+ }
+ expect(wire[3]).toContain('user-authored-event')
+ const history=JSON.stringify(store.get('backend-thread',result.threadId))
+ expect(history).toContain('user-authored-event')
+ expect(history).not.toMatch(/initial-full-event|later-full-event|fresh-sample-/)
+})
+
+it('preserves image attachments and wake receipts alongside an initial project change',async()=>{
+ const api=await server(()=>output('openai-responses','done'))
+ const model=new ApiModel('test',{...definition('openai-responses',api.url),images:true},memory(),10000)
+ const received:boolean[]=[],acks:string[]=[]
+ const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+yR5cAAAAASUVORK5CYII='
+ const completed=[{id:'job',result:{report:'completed-report'}}]
+ const compactInput=JSON.stringify({completed,ref:'event-ref'})
+ await model.run(request({schema:{},directTurn:true,inputImageUrls:[png],
+  input:JSON.stringify({completed,projectChanges:['full-event']}),
+  projectStart:{compactInput,text:'full-event',ack(){acks.push('project')}},
+  onWakeInput:(_step,accepted)=>received.push(accepted)
+ }))
+ expect(received).toEqual([false,true])
+ expect(acks).toEqual(['project'])
+ const wire=JSON.stringify(api.requests[0].body.input)
+ expect(wire).toContain(png)
+ expect(wire).toContain('completed-report')
+ expect(wire.match(/full-event/g)).toHaveLength(1)
+})
+
+it.each(['first','mid'] as const)('does not acknowledge a rejected project change request (%s)',async failure=>{
+ const acks:string[]=[]
+ let step=0
+ const api=await server(()=>{
+  if(failure==='mid' && ++step===1)
+   return output('openai-responses','',[{id:'call',name:'read_marker',args:{path:'x'}}])
+  throw Error('Fixture rejects the inference')
+ })
+ const model=new ApiModel('test',definition('openai-responses',api.url),memory(),10000)
+ await expect(model.run(request({schema:{},directTurn:true,input:JSON.stringify({projectChanges:['first-event']}),
+  projectStart:{compactInput:'first-ref',text:'first-event',ack(){acks.push('first')}},
+  projectUpdates:async()=>({compact:'mid-ref',text:'mid-event',ack(){acks.push('mid')}}),
+  onTool:async()=>({success:true,contentItems:[{type:'inputText',text:'receipt'}]})
+ }))).rejects.toMatchObject({status:400})
+ expect(acks).toEqual(failure==='mid'?['first']:[])
+ expect(JSON.stringify(api.requests.at(-1)!.body)).toContain(failure+'-event')
 })
 
 it.each(kinds)('%s projects one current observation without replaying it or dropping tool receipts',async kind=>{

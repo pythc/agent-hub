@@ -3236,7 +3236,10 @@ export class ChatSessions {
     const sessionRouterPlans=workerView?visiblePlans.filter(plan=>!plan.workerId&&!plan.ticketId):undefined
     const pendingCards=withPending?this.pendingCards(c,closedRuns,requests,managedRequests):[]
     const handoffs=withPending?this.handoffs(id):[]
+    const runFacts=last?.executionMode==='direct' && !workerView && !c.roppoDelivery && !closedRuns.has(last.id)
+      ? this.host.direct.runFacts(last.id) : undefined
     const directRun = last?.executionMode === 'direct' && {
+      ...(runFacts && {runFacts}),
       sessionId: c.id, runId: last.id, taskId: last.id,
       ...(directContextCall?.runId === last.id && {startedAt: directContextCall.startedAt, endedAt: directContextCall.endedAt}),
       ...(last.harnessTurns && {harnessTurns: last.harnessTurns}),

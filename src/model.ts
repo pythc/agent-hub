@@ -6,6 +6,8 @@ export interface NativeControl {
   supportsSteering?:boolean
   /** onRead acknowledges a durable source input only once it enters model history. */
   steer(text:string,onRead?:()=>void):Promise<void>
+  /** Queue context for the next step without invalidating pending tool calls. */
+  note?(text:string):Promise<void>
   interrupt():Promise<void>
   refresh?(instructions:string):Promise<void>
 }
@@ -50,9 +52,14 @@ export interface ModelRequest {
   compactionSubagents?:()=>import('./backends/subagent-checkpoint.ts').Entry[]
   stopHooks?:import('./backends/stop-hooks.ts').StopHooks
   stopAgent?:{id:string;type:string}
-  /** One-shot, host-projected team data. Never persist it in thread history. */
+  /** Ephemeral observations, separate from instructions and durable conversation history. */
   runUpdates?:()=>Promise<{text:string;ack:()=>void}|undefined>
   runObservation?:string
+  /** Trusted host projections. Model and user text cannot initiate eviction. */
+  projectStart?:{compactInput:string;text:string;ack:()=>void}
+  projectUpdates?:()=>Promise<{text:string;compact?:string;ack:()=>void}|undefined>
+  /** Authorized peer context, admitted at a request boundary without operator steering. */
+  peerUpdates?:()=>Promise<{text:string;ack:()=>void}|undefined>
   commandUpdates?:()=>{completed:string[]; ack:()=>void}|undefined
   /** Host-built instruction segments. Never persist these in a provider thread. */
   directLayout?: { source: string; stable: string; live: string }

@@ -143,7 +143,18 @@ export interface Message extends PlanMessage {
   fileChanges?: Array<{ id?: string; path: string; added?: number; removed?: number; binary?: boolean;
     hunks: Array<{ oldStart: number; newStart: number; lines: string[] }> }>;
 }
+export interface RunFacts {
+  teamTokens?: {
+    spent?: number; heldEstimate?: number; limit?: number; remainingEstimate?: number;
+    remainingSeconds?: number; incomplete: boolean; low?: boolean;
+  };
+  delivery?: {
+    working?: string | null; submitted?: string | null; protocol?: string;
+    lastVerified?: { revision: string; protocol: string }; verified?: boolean; unknown?: boolean;
+  };
+}
 export interface Run {
+  runFacts?: RunFacts;
   id: string;
   state: string;
   createdAt: number;

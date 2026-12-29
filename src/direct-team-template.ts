@@ -41,6 +41,12 @@ const node: z.ZodType<TeamNode> = role.extend({
 const template = z.strictObject({
   id: workerTemplateSchema.shape.id, name: workerTemplateSchema.shape.label,
   root: node.refine(root=>!root.validator,'Report validators apply to child roles only'),
+  projectConnections: z.array(z.strictObject({
+    capability: workerTemplateSchema.shape.id,
+    descriptions: z.record(z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/),text.min(1).max(180)),
+  })).min(1).max(12).refine(items=>new Set(items.map(x=>x.capability)).size===items.length,
+    'Duplicate project capability').optional(),
+  artifactReports: z.boolean().optional(),
   commandLogs: z.enum(['explicit','task-plan']).optional(),
 }).superRefine(({root,commandLogs},ctx)=>{
   if (commandLogs==='task-plan' && root.stages?.filter(s=>

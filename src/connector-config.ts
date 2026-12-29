@@ -1,3 +1,4 @@
+import {isAbsolute} from 'node:path'
 import type {Config} from './config.ts'
 import {cliProfileSchema} from './cli-mcp-profile.ts'
 import {z} from 'zod'
@@ -13,6 +14,12 @@ export const sourcePluginsSchema=z.array(z.union([
 export const sourceCapabilitiesSchema=z.object({events:z.boolean().default(true),replies:z.boolean().default(true),resources:z.boolean().default(true)}).strict().prefault({})
 export const toolConnectionsSchema=z.record(id,z.object({
   enabled:z.boolean().default(true),label:z.string().min(1).optional(),
+  // An additional restriction on an existing Direct grant. No endpoint comes from the template.
+  directProject:z.strictObject({
+    sourceId:id, cwd:z.string().refine(isAbsolute,'Use the absolute canonical project root'),
+    owner:z.string().min(1), template:id, capability:id,
+    changeFeed:z.string().min(1).max(200).optional(),
+  }).optional(),
   transport:z.discriminatedUnion('kind',[
     cliProfileSchema,
     z.object({kind:z.literal('plugin'),sourceId:id}).strict(),
@@ -33,6 +40,10 @@ export const toolConnectionsSchema=z.record(id,z.object({
   assistantReadTools:z.array(z.string().min(1)).optional(),
   timeoutMs:z.number().int().min(100).max(600_000).default(120_000),
 }).strict()
+  .refine(c=>!c.directProject||c.transport.kind==='stdio'||c.transport.kind==='http',
+    'Project connections require a Direct MCP transport')
+  .refine(c=>!c.directProject?.changeFeed || c.readOnlyTools?.includes(c.directProject.changeFeed)===true,
+    'The project change feed must be an allowed read-only tool')
   .refine(c=>c.readOnlyTools?.every(name=>c.allowedTools.includes(name))??true,'readOnlyTools must be allowed on the connection')
   .refine(c=>!c.writePartitions || (new Set(c.writePartitions.map(p=>p.tool)).size===c.writePartitions.length &&
     c.writePartitions.every(p=>c.allowedTools.includes(p.tool) && !c.readOnlyTools?.includes(p.tool))),

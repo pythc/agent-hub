@@ -7,6 +7,9 @@ import {
   type ToolContext,
 } from '#roppo-harness'
 import { z } from 'zod'
+import { randomUUID } from 'node:crypto'
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { maxMcpResultBytes } from './execution-limits.ts'
 import type { Runtime } from './runtime.ts'
 import { isPersonalMcp } from './connected-apps/visibility.ts'
 import type { WorkOwner } from './work.ts'
@@ -197,6 +200,30 @@ export class DirectConnectors {
     observeDirectAccess(proof)
     return { success: true, contentItems: [{ type: 'inputText', text: JSON.stringify(data) }] }
   }
+  // A repeatable host read. The change inbox atomically journals the page and
+  // cursor, so an idle poll needs no new model tool receipt or history entry.
+  async projectChangePage(connection:string, tool:string, revision:string, args:JsonObject, signal:AbortSignal) {
+    this.current()
+    const access=await this.mcp.prepare(connection,tool,signal)
+    const {session,config}=access
+    if(!access.readOnly || !('directProject' in config) || config.directProject?.changeFeed!==tool ||
+       revision!==access.revision || !session.isCurrent() || !session.actions.get(tool)?.accepts(args))
+      throw Error('Project feed changed')
+    const scope=session.bind(tool,args)
+    const action=scope.tools[0]!
+    const ctx=this.context(this.parent,randomUUID(),signal)
+    await scope.check(action.name,args,ctx)
+    const data=await action.execute(args,ctx) as CallToolResult
+    signal.throwIfAborted()
+    this.current()
+    await scope.check(action.name,args,ctx)
+    const block=data.content?.[0]
+    if(!session.isCurrent() || data.isError || data.withheld || data.content?.length!==1 ||
+       block?.type!=='text' || Buffer.byteLength(block.text)>maxMcpResultBytes)
+      throw Error('Invalid project feed response')
+    return JSON.parse(block.text)?.changes as unknown
+  }
+
   async callMcp(owner: WorkOwner, input: ConnectorCall, revision: string, signal: AbortSignal, exactRead?: JsonObject, client=this.mcp) {
     const binding = this.host.direct.teamReadBinding(owner,input.connection,input.tool,client === this.mcp)
     const result = await client.call(owner, input, this.context(owner, input.requestId, signal), revision, exactRead)

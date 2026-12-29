@@ -61,7 +61,7 @@ it('waits for a shell marker and a failed row without replaying the log or wakin
     const tool=r.tools!.find(t=>t.name==='job_control')!
     expect(Buffer.byteLength(JSON.stringify(tool))).toBeLessThanOrEqual(2048)
     const schema=JSON.stringify(tool.inputSchema)
-    for(const name of ['until','after','report'])
+    for(const name of ['targetRevision','sourceRevision','until','after','report'])
       expect(schema).toContain('"'+name+'"')
     // Explicit input gates make the early delivery test independent of CPU speed.
     const {id}=await call(r,'workspace_shell',{

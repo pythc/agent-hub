@@ -108,6 +108,16 @@ export class DirectPeers {
   changed(item:WorkItem) {
     const team=this.room(item.assignmentId)
     const id=assistantIdentity(item),previous=team.member(id)
+    // Collection, retry receipts and late timeline writes can touch a previous job.
+    // Work records retain their insertion order on UPDATE, even with tied timestamps.
+    if (previous && previous.activation!==item.id) {
+      const newer=this.store.db.prepare(`
+        SELECT 1 FROM records current JOIN records incoming
+          ON current.rowid > incoming.rowid
+        WHERE current.kind='work' AND current.id=? AND incoming.kind='work' AND incoming.id=?
+      `).get(previous.activation,item.id)
+      if (newer) return false
+    }
     const stage=item.timelineStages?.at(-1), parent=item.agentId && this.store.get<WorkItem>('work',item.agentId)
     const safePhase=!item.appEvidence?.length && !item.connectorReads?.length
     const result=item.result as {workspace?:{changeSetId?:string};artifacts?:{id:string}[];attention?:string;report?:string}|undefined
@@ -122,5 +132,6 @@ export class DirectPeers {
     team.record(member)
     if(item.state==='interrupted')team.transition(team.entering(id).map(l=>l.id),'entering','held')
     if(item.userStopped||item.state==='cancelled')team.cancel(id)
+    return true
   }
 }

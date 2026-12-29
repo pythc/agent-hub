@@ -1052,7 +1052,8 @@ it('restores an unread informational message from disk only for the explicitly r
   const f=fixture(async req=>{
     const body=JSON.parse(req.input)
     if(req.role==='subagent'){
-      if(body.task==='inform')await use(req,'assistant_message',{id:target,message:'handoff K92'})
+      if(body.task==='inform')expect(await use(req,'assistant_message',{id:target,message:'handoff K92'}))
+        .toMatchObject({state:'queued',recipientState:'completed',delivered:false})
       return 'ok'
     }
     target=(await use(req,'direct_delegate',{tasks:[{task:'ready',files:[],title:'Reader'}]}))[0].id
@@ -2307,6 +2308,9 @@ it('consumes a completed background report without an extra parent turn', async 
     const [job] = await use(r, 'direct_delegate', { background: true, tasks: [{ task: 'check', files: [] }] })
     await f.wait(() => f.h.work.list().some(item => item.id === job.id && item.state === 'completed'))
     const read = await use(r, 'job_control', { action: 'report', id: job.id, offset: -2 })
+    // A tail read alone is not a full receipt. The prefix completes it.
+    expect(f.h.store.get<any>('work',job.id).collectedAt).toBeUndefined()
+    await use(r,'resource_read',{resource:'job/'+job.id+'/report',offset:0,limit:3})
     return read.result.text
   })
   await f.settle(f.send('check in background', true))
@@ -2508,7 +2512,8 @@ it.each([false,true])('frees the conversation during background delegation and r
     }
     if(switchModel)expect(request.model).toBe('original-model')
     calls.push('dispatch')
-    await use(request,'direct_delegate',{tasks:[{task:'check project',files:[]}],background:true,wakeOnCompletion:true})
+    await use(request,'direct_delegate',{tasks:[{task:'check project',files:[]}],
+      ...(switchModel ? {wait:'wake'} : {background:true,wakeOnCompletion:true})})
     return '| Target | Status |\n|---|---|\n| Project | Started |'
   })
   if(switchModel)f.h.chat.chooseDirectModel(f.c.id,'owner',{backendId:'codex',model:'original-model'})
@@ -6087,6 +6092,11 @@ it('seeds a private file grant from only the selected snapshots',async()=>{
     }
     const [job]=await use(request,'direct_delegate',{tasks:[{task:'edit granted files',files:['only.txt']}]})
     expect(job.state,JSON.stringify(job)).toBe('completed')
+    const wrong=await request.onTool!('job_control',{action:'read',id:job.id,path:'only.txt'},randomUUID())
+    expect(wrong.success).toBe(false)
+    expect(wrong.contentItems[0]!.text).toContain('action=workspace')
+    const board=await use(request,'team_status',{})
+    expect(board.members[0].workspace).toMatchObject({action:'workspace',id:job.id})
     expect((await use(request,'job_control',{action:'workspace',id:job.id,path:'only.txt'})).text).toBe('private copy')
     return 'done'
   })
@@ -9162,7 +9172,7 @@ it('wake context retains the authorized preview, evidence, and a path to verify 
     if (r.role === 'subagent')
       return JSON.stringify({ report, evidence: [{ path: 'facts.txt', quote: 'verified' }] })
     if (!i.completed) {
-      await use(r, 'direct_delegate', { background: true, tasks: [
+      await use(r, 'direct_delegate', { wait: 'background', tasks: [
         { task: '核实条款。' + 'avoid-echo'.repeat(60), files: ['facts.txt'] },
       ] })
       return 'waiting'
@@ -9419,6 +9429,381 @@ it('keeps the change verification reminder for workspace, proposed and paged edi
   }
 })
 
+it.each(['full','partial','conflict','pages','status'] as const)('tracks presented pages and preserves the latest activation (%s)',async mode=>{
+  let original='',latest='',joins=0
+  const f=fixture(async r=>{
+    const input=JSON.parse(r.input)
+    if(r.role==='subagent'){
+      if(input.followup)return 'new version'
+      return mode==='conflict'? JSON.stringify({report:'old issue',attention:'conflict'}):'old🚀text'
+    }
+    if(input.completed){
+      joins++
+      if(mode==='conflict')expect(input.completed).toMatchObject([{id:original,result:{attention:'conflict'}}])
+      else expect(input.completed).toMatchObject([{id:original,historical:true,latestJobId:latest}])
+      return 'reviewed history'
+    }
+    const [job]=await use(r,'direct_delegate',{background:true,tasks:[{task:'old',files:[]}]})
+    original=job.id
+    await f.wait(()=>f.h.work.list().some(j=>j.id===original&&j.state==='completed'))
+    const member=(await use(r,'team_status',{})).members[0]
+    expect(member).toMatchObject({id:original,jobId:original,report:'job/'+original+'/report'})
+    const resource=member.report
+    if(mode==='pages'){
+      await use(r,'resource_read',{resource,offset:5,limit:4})
+      await use(r,'resource_read',{resource,offset:5,limit:4})
+      expect(f.h.store.get<any>('work',original).collectedAt).toBeUndefined()
+      await use(r,'job_control',{action:'report',id:original,limit:4})
+    }else if(mode!=='status')await use(r,'resource_read',{resource,limit:mode==='partial'?3:4000})
+    if(mode==='conflict'){latest=original;return 'wait for conflict'}
+    const [reply]=await use(r,'assistant_message',{id:original,message:'continue'})
+    latest=reply.id
+    expect(latest).not.toBe(original)
+    const current=(await use(r,'team_status',{})).members[0]
+    expect(current).toMatchObject({id:original,jobId:latest,report:'job/'+latest+'/report'})
+    const late=await use(r,'assistant_message',{id:original,message:'checking',delivery:'note'})
+    expect(late.delivered).toBe(false)
+    return 'done'
+  },mode==='conflict'?adaptive:{})
+  const run=f.send('check',true)
+  await f.settle(run)
+  expect(joins).toBe(mode==='full'||mode==='pages'?0:1)
+  expect(f.h.work.countAgents('direct:'+run)).toBe(mode==='conflict'?1:2)
+  expect(f.h.store.get<any>('direct-team',run).team.members[original].activation).toBe(latest)
+  if(mode==='status'){
+    // Reopen the persisted board with no live team. Equal timestamps cannot resolve a late update.
+    const old=f.h.store.get<any>('work',original)
+    const current=f.h.store.get<any>('work',latest)
+    old.createdAt=current.createdAt
+    f.h.store.put('work',original,old)
+    for(const state of ['failed','cancelled','interrupted']){
+      f.h.direct.assistantChanged({...old,state})
+      expect(f.h.store.get<any>('direct-team',run).team.members[original]).toMatchObject({activation:latest,state:'completed'})
+    }
+  }
+})
+
+it('does not steer, resume, or duplicate a live-only note, including after completion',async()=>{
+  const ready=gateForSibling(),finish=gateForSibling(),events:string[]=[]
+  const f=fixture(async req=>{
+    if(req.role==='subagent'){
+      req.onActive?.({async interrupt(){},async note(text){events.push('note '+text)},async steer(text){events.push('steer '+text)}})
+      ready.resolve()
+      await finish.promise
+      return 'result'
+    }
+    if(JSON.parse(req.input).completed)return 'joined'
+    const [job]=await use(req,'direct_delegate',{background:true,tasks:[{task:'work',files:[]}]})
+    await ready.promise
+    const message={id:job.id,message:'context',delivery:'note'}
+    try {
+      for(let i=0;i<2;i++){
+        const reply=await req.onTool!('assistant_message',message,'same')
+        expect(JSON.parse(reply.contentItems[0]!.text!)).toMatchObject({queued:true})
+      }
+      expect((await req.onTool!('assistant_message',{...message,delivery:'steer'},'same')).success).toBe(false)
+      await use(req,'assistant_message',{...message,delivery:'steer',message:'correct'})
+    }finally{finish.resolve()}
+    await f.wait(()=>f.h.work.list().some(j=>j.id===job.id&&j.state==='completed'))
+    for(const delivery of ['note','steer']){
+      const late=await use(req,'assistant_message',{...message,delivery})
+      expect(late.delivered).toBe(false)
+    }
+    return 'checked'
+  })
+  const run=f.send('check notes',true)
+  await f.settle(run)
+  expect(events).toEqual(['note context','steer correct'])
+  expect(f.h.work.countAgents('direct:'+run)).toBe(1)
+})
+
+it('never downgrades an unsupported note to steering or starts a role for it',async()=>{
+  const ready=gateForSibling(),finish=gateForSibling()
+  let steering=0
+  const f=fixture(async r=>{
+    if(r.role==='subagent'){
+      r.onActive?.({async interrupt(){},async steer(){steering++}})
+      ready.resolve()
+      await finish.promise
+      return 'finished'
+    }
+    if(JSON.parse(r.input).completed)return 'done'
+    const [job]=await use(r,'direct_delegate',{background:true,tasks:[{task:'work',files:[]}]})
+    await ready.promise
+    try{
+      for(const args of [{id:job.id},{id:'role'},{id:job.id,history:'full'},{id:job.id,workspaceBase:'parent'}]){
+        const out=await r.onTool!('assistant_message',{...args,message:'info',delivery:'note'},randomUUID())
+        expect(out.success).toBe(false)
+      }
+    }finally{finish.resolve()}
+    return 'sent'
+  })
+  const run=f.send('check capabilities',true)
+  await f.settle(run)
+  expect(f.h.work.countAgents('direct:'+run)).toBe(1)
+  expect(steering).toBe(0)
+})
+
+it.each([true,false])('resumes the exact finished activation once (background=%s)',async background=>{
+  const ready=gateForSibling(),finish=gateForSibling()
+  let count=0,checked=false
+  const f=fixture(async r=>{
+    if(r.role==='subagent'){
+      if(++count===1)return 'initial'
+      if(background){ready.resolve();await finish.promise}
+      return 'new evidence'
+    }
+    if(JSON.parse(r.input).completed)return 'collected'
+    const [first]=await use(r,'direct_delegate',{tasks:[{task:'work',files:[]}]})
+    const late=await use(r,'assistant_message',{id:first.id,message:'update',delivery:'note'})
+    expect(late).toMatchObject({jobId:first.id,state:'completed',delivered:false,report:'job/'+first.id+'/report'})
+    const args={id:first.id,delivery:'resume',message:'continue',background}
+    const resume=async()=>{const v=await r.onTool!('assistant_message',args,'retry')
+      expect(v.success,v.contentItems[0]?.text).toBe(true)
+      return JSON.parse(v.contentItems[0]!.text!)[0]}
+    try{
+      const next=await resume()
+      expect(next.id).not.toBe(first.id)
+      if(background)await ready.promise
+      else expect(next.result.report).toBe('new evidence')
+      expect((await resume()).id).toBe(next.id)
+      expect((await r.onTool!('assistant_message',{...args,background:!background},'retry')).success).toBe(false)
+      expect((await use(r,'assistant_message',args)).delivered).toBe(false)
+      if(background){
+        const busy=await use(r,'assistant_message',{...args,id:next.id})
+        expect(busy).toMatchObject({state:'running',delivered:false})
+      }
+      checked=true
+    }finally{finish.resolve()}
+    return 'finished'
+  })
+  const run=f.send('continue',true)
+  await f.settle(run)
+  expect(checked).toBe(true)
+  expect(count).toBe(2)
+  expect(f.h.work.countAgents('direct:'+run)).toBe(2)
+})
+
+it('pulls peer input once at the tool boundary without using native steering',async()=>{
+  const ready=gateForSibling(),sent=gateForSibling()
+  let steers=0,pulls=0
+  const f=fixture(async r=>{
+    if(r.role!=='subagent'){
+      await use(r,'direct_delegate',{tasks:[{task:'sender',files:[]},{task:'reader',files:[]}]})
+      return 'done'
+    }
+    const input=JSON.parse(r.input)
+    if(input.task==='sender'){
+      await ready.promise
+      try{await use(r,'assistant_message',{id:input.peers[0].id,scope:'peer',message:'independent evidence'})}
+      finally{sent.resolve()}
+    }else{
+      r.onActive?.({async steer(){steers++},async interrupt(){}})
+      ready.resolve()
+      await sent.promise
+      const batch=await r.peerUpdates!()
+      expect(JSON.parse(batch!.text).messages[0].text).toBe('independent evidence')
+      batch!.ack()
+      expect(await r.peerUpdates!()).toBeUndefined()
+      pulls++
+    }
+    return 'ok'
+  })
+  const run=f.send('cooperate',true)
+  await f.settle(run)
+  expect([steers,pulls]).toEqual([0,1])
+  expect(f.h.store.get<any>('direct-team',run).team.letters[0].state).toBe('entered')
+})
+
+it('prevents competing explicit resumes from creating two new tasks',async()=>{
+  let activations=0,checked=false
+  const f=fixture(async r=>{
+    if(r.role==='subagent'){activations++;return 'done'}
+    if(JSON.parse(r.input).completed)return 'collected'
+    const [first]=await use(r,'direct_delegate',{tasks:[{task:'work',files:[]}]})
+    const args={id:first.id,delivery:'resume',background:true,message:'continue'}
+    const attempts=await Promise.all(['a','b'].map(key=>r.onTool!('assistant_message',args,key)))
+    expect(attempts.filter(x=>x.success && Array.isArray(JSON.parse(x.contentItems[0]!.text!)))).toHaveLength(1)
+    checked=true
+    return 'review'
+  })
+  const run=f.send('resume once',true)
+  await f.settle(run)
+  expect(checked).toBe(true)
+  expect(activations).toBe(2)
+  expect(f.h.work.countAgents('direct:'+run)).toBe(2)
+})
+
+it('imports one selected assistant file by revision through the existing verification command',async()=>{
+  let checked=false
+  const f=projectFixture(async r=>{
+    if(r.role==='subagent'){
+      await use(r,'workspace_shell',{command:'echo selected > candidate.txt && echo unwanted > other.txt'})
+      return 'ready'
+    }
+    const [job]=await use(r,'direct_delegate',{tasks:[{task:'write',commands:true}]})
+    const file=await use(r,'job_control',{action:'workspace',id:job.id,path:'candidate.txt'})
+    const args={id:job.id,action:'integrate',path:'candidate.txt',to:'accepted.txt',sourceRevision:file.revision,targetRevision:'new',testCommand:'grep -q selected accepted.txt && test ! -e other.txt'}
+    for(const extra of [{targetRevision:undefined},{sourceRevision:fileDigest('wrong')},{to:'../outside'},{testCommand:'exit 7'}]){
+      const denied=await r.onTool!('job_control',{...args,...extra},randomUUID())
+      expect(denied.success).toBe(false)
+      expect(existsSync(join(f.cwd,'accepted.txt'))).toBe(false)
+    }
+    const saved=await use(r,'job_control',args)
+    expect(saved).toMatchObject({scope:'file',status:'integrated',selection:{sourceRevision:file.revision,to:'accepted.txt'}})
+    expect(readFileSync(join(f.cwd,'accepted.txt'),'utf8')).toBe('selected\n')
+    expect(existsSync(join(f.cwd,'other.txt'))).toBe(false)
+    expect((await r.onTool!('job_control',args,randomUUID())).success).toBe(false)
+    checked=true
+    return 'done'
+  })
+  f.h.chat.setApprovalMode('owner','full')
+  await f.settle(f.send('select one',true),30000)
+  expect(checked).toBe(true)
+},35000)
+
+it('returns the first finished delegation within a finite wait and joins only the pending sibling later',async()=>{
+  const gate=gateForSibling(),seen:string[]=[]
+  const f=fixture(async r=>{
+    const {task,completed}=JSON.parse(r.input)
+    if(r.role==='subagent'){
+      if(task==='slow')await gate.promise
+      return task
+    }
+    if(completed){
+      expect(completed).toHaveLength(1)
+      seen.push(completed[0].result.report)
+      return 'joined'
+    }
+    try{
+      const [fast,slow]=await use(r,'direct_delegate',{wait:10,tasks:[{task:'fast',files:[]},{task:'slow',files:[]}]})
+      expect(slow).toMatchObject({pending:true,yielded:'completion'})
+      seen.push(fast.result.report)
+    }finally{gate.resolve()}
+    return 'waiting'
+  })
+  await f.settle(f.send('Investigate',true),15000)
+  expect(seen).toEqual(['fast','slow'])
+},20000)
+
+it.each(['checkpoint','budget','timeout'] as const)('yields on %s without ending a child or acknowledging its final report',async mode=>{
+  let release!:()=>void, observed=0, finished=0, turns=0
+  const ready=new Promise<void>(resolve=>{release=resolve})
+  const f=fixture(async r=>{
+    if(r.role==='subagent'){
+      const sampled=await r.runUpdates!()
+      expect(sampled?.text).toContain('teamTokens')
+      expect(sampled?.text).not.toContain('privateVersion')
+      sampled?.ack()
+      if(mode==='checkpoint'){
+        const tool=r.tools?.find(t=>t.name==='report_checkpoint')
+        expect(tool?.inputSchema.properties).not.toHaveProperty('artifact')
+        const unsupported=await r.onTool!('report_checkpoint',{report:'private',artifact:{version_ref:'v1'}},randomUUID())
+        expect(unsupported.success).toBe(false)
+        await use(r,'report_checkpoint',{report:'private-partial'})
+      }
+      await ready
+      finished++
+      return 'terminal-marker'
+    }
+    if(turns++){
+      expect(r.input).toContain('terminal-marker')
+      return 'collected'
+    }
+    try {
+      const first=await r.runUpdates!()
+      expect(first?.text).toContain('privateVersion')
+      first?.ack()
+      const input={tasks:[{task:'investigate',inputs:[]}],wait:mode==='timeout'?1:4}
+      for(const incompatible of [{background:true},{background:false},{yieldMs:1},{wakeOnCompletion:true},
+        {wait:undefined,background:true,yieldMs:1}])
+        expect((await r.onTool!('direct_delegate',{...input,...incompatible},randomUUID())).success).toBe(false)
+      const started=Date.now()
+      const [job]=await use(r,'direct_delegate',input)
+      if(mode==='timeout')expect(Date.now()-started).toBeGreaterThanOrEqual(950)
+      expect(job).toMatchObject({pending:true,yielded:mode})
+      expect(finished).toBe(0)
+      if(mode==='checkpoint'){
+        const hint=await r.runUpdates!()
+        const resource='job/'+job.id+'/report'
+        expect(JSON.parse(hint!.text)).toEqual({runtimeStatus:{
+          origin:'host',taskChanged:false,permissionsChanged:false,
+          partial:{verified:false,reports:[{resource,revision:1}]},
+        }})
+        expect(hint?.text).toContain(resource)
+        expect(hint?.text).not.toContain('private-partial')
+        // Previewing a request does not consume the notification.
+        expect((await r.runUpdates!())?.text).toEqual(hint?.text)
+        hint!.ack()
+        expect(await r.runUpdates!()).toBeUndefined()
+        expect(JSON.stringify(await use(r,'resource_read',{resource}))).toContain('private-partial')
+        observed++
+      }
+    }finally{release()}
+    return 'join'
+  })
+  f.h.chat.setApprovalMode('owner','full')
+  const id=f.send('Investigate',true)
+  const registered=f.h.direct.observeRun(id,{
+    delivery:()=>({revision:'privateVersion',protocol:'check1'}),
+    meter:()=>({spent:20,heldEstimate:500,limit:1000,incomplete:false,low:mode==='budget'}),
+  })
+  expect(f.h.direct.runFacts(id)).toEqual(registered.facts.snapshot())
+  expect(()=>f.h.direct.observeRun(id,{})).toThrow()
+  await f.settle(id,15000)
+  expect([finished,observed,turns]).toEqual([1,mode==='checkpoint'?1:0,2])
+  expect(f.h.direct.runFacts(id)).toBeUndefined()
+},20000)
+
+
+it('allows a live operator message to yield without stopping the delegated job',async()=>{
+  let release!:()=>void,started=false,after=false,turns=0
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  const sent:string[]=[]
+  const f=fixture(async r=>{
+    if(r.role==='subagent'){started=true;await gate;after=true;return 'child finished'}
+    if(turns++)return 'joined'
+    r.onTurn?.('yield-on-steering')
+    r.onActive?.({interrupt:async()=>{},steer:async text=>{sent.push(text)}})
+    try{
+      const [job]=await use(r,'direct_delegate',{tasks:[{task:'read',inputs:[]}],yieldMs:7000})
+      expect(job).toMatchObject({yielded:'steering',pending:true})
+      expect(after).toBe(false)
+    }finally{release()}
+    return 'wait'
+  })
+  f.h.chat.setApprovalMode('owner','full')
+  const runId=f.send('begin',true)
+  await f.wait(()=>started)
+  await f.h.chat.steer(f.c.id,'owner',{runId,expectedTurnId:'yield-on-steering',
+    clientMessageId:randomUUID(),text:'use the smaller sample'})
+  await f.settle(runId)
+  expect(sent).toEqual(['use the smaller sample'])
+  expect(after).toBe(true)
+},15000)
+
+it('shows the same optional host observations to the owner and the authorized team board',async()=>{
+  let checked=false
+  const f=fixture(async r=>{
+    const control=r.tools?.find(tool=>tool.name==='job_control')
+    expect(control?.description).toContain('Supply testCommand')
+    expect(JSON.stringify(control?.inputSchema)).toContain('"targetRevision"')
+    const board=await use(r,'team_status',{})
+    const view=f.h.chat.view(f.c.id,'owner').run
+    expect(board.runFacts).toMatchObject({teamTokens:{remainingEstimate:30},delivery:{verified:true,submitted:null}})
+    expect(view && 'runFacts' in view && view.runFacts).toEqual(board.runFacts)
+    checked=true
+    return 'done'
+  })
+  const id=f.send('review',true)
+  const current={revision:'r1',protocol:'public'}
+  const {facts}=f.h.direct.observeRun(id,{delivery:()=>current,meter:()=>({limit:50,spent:11,heldEstimate:9,incomplete:false})})
+  facts.verified(current)
+  await f.settle(id)
+  expect(checked).toBe(true)
+  expect(f.h.direct.runFacts(id)).toBeUndefined()
+})
+
 function modelChoiceFixture() {
   const f=fixture(async()=> 'ok',{
     execution:{backend:'codex',direct:{backend:'codex',model:'base'},workers:[]},
@@ -9654,7 +10039,7 @@ it('previews completed child reports by revision without consuming a durable wak
       joins++
       return 'finished'
     }
-    const [job]=await use(r,'direct_delegate',{tasks:[{task:'independent measurement',files:[]}],background:true,wakeOnCompletion:true})
+    const [job]=await use(r,'direct_delegate',{tasks:[{task:'independent measurement',files:[]}],wait:'wake'})
     ready.resolve()
     await vi.waitFor(()=>expect(f.h.store.get<any>('work',job.id)?.state).toBe('completed'),{timeout:5000})
     const update=await r.runUpdates!()
@@ -9694,7 +10079,7 @@ it('shares only successful MCP reads under a live common binding and forgets the
     const install=()=>use(r,'mcp_manage',{server:'archive',action:'install'})
     expect((await install()).sharedReadTools).toEqual(['web_read'])
     try {
-      await use(r,'direct_delegate',{tasks:[{task:'writer',files:[]}],background:true,wakeOnCompletion:true})
+      await use(r,'direct_delegate',{tasks:[{task:'writer',files:[]}],wait:'background'})
       await ready.promise
       const update=await r.runUpdates!()
       expect(JSON.parse(update!.text).runtimeStatus.untrustedReads[0].text).toBe('original')

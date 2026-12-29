@@ -32,9 +32,12 @@ export function directInstructions(tools: ToolSpec[], planning: boolean, skill?:
       ? 'The user selected planning. Inspect the relevant files, identify dependencies and propose concrete steps and checks. Stop after presenting the plan.'
       : 'Carry the task through to a usable result. Start with the smallest change that addresses the cause. Run relevant checks and inspect the result. If a check fails, diagnose it before reporting completion.',
     offered('direct_edit') ? 'Read a file before editing it and use its current revision. If it changed, re-read it before retrying.' : undefined,
-    offered('direct_delegate') ? 'On the initial input of each turn, message contains the current user request. When it asks for an assistant or explicitly names direct_delegate, use that Roppo tool. For a follow-up use assistant_message. Send only the context needed, or fork for shared history. Check the result.' : undefined,
+    offered('direct_delegate') ? 'On the initial input of each turn, message contains the current user request. When it asks for an assistant or explicitly names direct_delegate, use that Roppo tool. For follow-ups, assistant_message without delivery can restart finished work. For an exact active job, delivery=note queues context without interrupting tools and delivery=steer redirects immediately. Neither restarts a job. For an exact finished job use delivery=resume, optionally with background=true. Send only the context needed, or fork for shared history. Check the result.' : undefined,
     !planning && (offered('direct_delegate') || offered('workspace_shell'))
-      ? 'If the user wants work to finish later and report back, use background=true with wakeOnCompletion=true. Return after launching. The host delivers completion.' : undefined,
+      ? 'For later completion reports use ' + [
+          offered('direct_delegate') && 'direct_delegate with wait="wake"',
+          offered('workspace_shell') && 'workspace_shell with background=true and wakeOnCompletion=true',
+        ].filter(Boolean).join(' or ') + '. Return after launching. The host delivers completion.' : undefined,
     'Report the result concisely, including what you verified and any remaining limitation. Only claim changes, command results, or delivered files that you actually observed.',
     skill
   ].filter(Boolean).join('\n\n')

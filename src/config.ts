@@ -113,7 +113,7 @@ export const configSchema = z.object({
   toolConnections:toolConnectionsSchema,
   // Dormant operator-reviewed manifests. Never implicitly grant these to Direct or Workers.
   mcpCatalog:toolConnectionsSchema.unwrap().refine(entries => Object.values(entries).every(c =>
-    (c.transport.kind==='stdio' || c.transport.kind==='http') &&
+    !c.directProject && (c.transport.kind==='stdio' || c.transport.kind==='http') &&
     c.allowedTools.length<=150 && c.allowedTools.every(name=>name.length<=200)),
     'Catalog entries need a standalone stdio or HTTP transport and at most 150 named tools').optional(),
   sshTargets:z.record(z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),sshTargetAddress.extend({

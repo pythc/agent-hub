@@ -86,7 +86,7 @@ function preview(host:Runtime,workerId:string,c:RouterContext,value:unknown,exis
   workspaceWrite:(spec.workspace?.mode??source.sandbox)==='workspace-write'
  }).map(t=>t.name)
  const tools=unique(options.tools?available.filter(n=>options.tools!.includes(n)):available)
- const connections=unique((options.toolConnections??[]).filter(id=>host.config.toolConnections[id]?.enabled))
+ const connections=unique((options.toolConnections??[]).filter(id=>host.config.toolConnections[id]?.enabled&&!host.config.toolConnections[id]?.directProject))
  const subset=(requested:string[]|undefined,allowed:string[],reason:string)=>{if(requested?.some(n=>!allowed.includes(n)))fail(reason);return unique(requested??allowed)}
  const selectedTools=subset(spec.allowedTools,tools,'tool_escalation'),selectedConnections=subset(spec.allowedConnections,connections,'connection_escalation')
  subset(spec.requiredTools,selectedTools,'required_tool_unavailable');subset(spec.requiredConnections,selectedConnections,'required_connection_unavailable')

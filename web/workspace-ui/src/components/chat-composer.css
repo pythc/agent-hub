@@ -112,3 +112,11 @@
   padding: 4px 10px;
 }
 .chat-live-actions button:hover { background: var(--workspace-control-hover); }
+
+.chat-run-facts {
+  padding: 4px 12px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}

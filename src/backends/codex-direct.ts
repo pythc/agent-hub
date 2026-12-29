@@ -1,4 +1,4 @@
-import { delegationReceipt } from '../delegation-arguments.ts'
+import { delegationReceipt, delegationValidationSchema } from '../delegation-arguments.ts'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
 import { runHarness, type HarnessTool, type JsonObject, type ModelProvider } from '#roppo-harness'
@@ -44,7 +44,11 @@ export async function runCodexDirect(model: Model, request: ModelRequest, backen
   }, request.harnessTask, {mode:'native-codex', save:request.onHarnessActivation, cardsChanged:request.onHarnessCardsChanged})
   const aliases = hostArtifactBindings(request.tools)
   const tools: HarnessTool[] = (request.tools ?? []).map(spec => ({
-    name: aliases.get(spec.name) ?? spec.name, description: spec.description, inputSchema: spec.inputSchema as JsonObject,
+    name: aliases.get(spec.name) ?? spec.name, description: spec.description,
+    // Native resumed threads can still submit the previous dynamic tool schema.
+    // The actual transport below gets request.tools with the current public fields.
+    inputSchema: (spec.name==='direct_delegate'
+      ? delegationValidationSchema(spec.inputSchema) : spec.inputSchema) as JsonObject,
     effect: isParallelRead(spec.name) ? 'read' : 'write',
     planParallelRead: connectorReadPlan(request, spec),
     async execute(args, context) {

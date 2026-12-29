@@ -4,7 +4,7 @@ import type { WorkItem } from './work.ts'
 import { shortAssistantTitle } from './assistant-timeline.ts'
 
 export const dispatchGuidance =
-  'Answer with the evidence you have, or read a single source yourself. Use assistants for independently verifiable parts or when the user requests them. Dispatch independent work in one batch with concrete outcomes and a workspace scope suited to each task. The host returns the batch together or wakes you early for a blocker, conflict or changed dependency. Use background only when you have other independent work.'
+  'Answer with the evidence you have, or read a single source yourself. Use assistants for independently verifiable parts or when the user requests them. Dispatch independent work in one batch with concrete outcomes and a workspace scope suited to each task. The host returns the batch together or wakes you early for a blocker, conflict or changed dependency. Use wait="background" only when you have other independent work.'
 
 export const reportGuidance =
   'For a key fact, return JSON {"report":"brief answer","evidence":[{"path":"assigned file","quote":"exact short passage"}]}. If the parent needs to act before siblings finish, add "attention":"blocked", "conflict", or "dependency". Otherwise omit attention. For a long report you may include highlight, one exact quote from report (up to 180 characters). Plain text is also accepted.'

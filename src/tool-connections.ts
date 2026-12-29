@@ -32,7 +32,7 @@ export class ToolConnections {
   configured(){return configuredConnections(this.host.config.toolConnections)}
   async workflowCatalog(){
     // Canvas runs call flowTool without a Worker, so only direct MCP transports apply.
-    const connections=this.configured().filter(c=>c.enabled&&(c.transport==='stdio'||c.transport==='http'))
+    const connections=this.configured().filter(c=>c.enabled&&!this.host.config.toolConnections[c.id]?.directProject&&(c.transport==='stdio'||c.transport==='http'))
     const readActions=new Map<string,Set<string>>()
     const catalogs=await Promise.allSettled(connections.map(async c=>{
       const advertised=await this.inspect(c.id)
@@ -56,7 +56,8 @@ export class ToolConnections {
   }
   private grants(owner:WorkOwner):string[]{
     if(isDirectWork(owner.ticketId))return []
-    const grants:string[]=this.host.store.get<any>('run',owner.ticketId)?.agentOptions?.toolConnections??[]
+    const assignedIds:string[]=this.host.store.get<any>('run',owner.ticketId)?.agentOptions?.toolConnections??[]
+    const grants=assignedIds.filter(id=>!this.host.config.toolConnections[id]?.directProject)
     if(!owner.agentId)return grants
     const assigned=this.assignedReads(owner)
     return grants.filter(id=>assigned.some(read=>read.connection===id))
@@ -85,7 +86,7 @@ export class ToolConnections {
     const connection=this.host.config.toolConnections[id]
     const environment=connection&&environmentRevision(connection)
     if(expected&&(expected.config!==connection||expected.environment!==environment))throw Error('Tool connection changed during the request')
-    if(!grant.includes(id)||!connection?.enabled)throw Error('Tool connection is not enabled for this Worker')
+    if(!grant.includes(id)||!connection?.enabled||connection.directProject)throw Error('Tool connection is not enabled for this Worker')
     if(connection.transport.kind==='cli-mcp'){
       const worker=this.host.store.get<{workerId?:string}>('run',owner.ticketId)?.workerId
       if(!worker||!connection.transport.workers.includes(worker))throw Error('CLI profile is not granted to this Worker')
@@ -127,7 +128,7 @@ export class ToolConnections {
       }}
     }
     const config=this.host.config.toolConnections[id]
-    if(!config||config.transport.kind!=='stdio'&&config.transport.kind!=='http')throw Error('Tool transport requires an assigned Worker')
+    if(!config||config.directProject||config.transport.kind!=='stdio'&&config.transport.kind!=='http')throw Error('Tool transport requires an assigned Worker')
     const current=()=>{
       assertBinding()
       if(this.closing||!config.enabled||this.host.config.toolConnections[id]!==config||!config.allowedTools.includes(name))throw Error('Flow connection unavailable')

@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { runHarness, type ToolContext } from '#roppo-harness'
 import { HarnessTurnStore } from '../src/backends/harness-turn-store.ts'
 import { CodexModel } from '../plugins/backend-codex/model.ts'
+import { delegateTool } from '../src/direct-assistant-tools.ts'
 import { withDirectToolSurface } from '../src/direct-tool-surface.ts'
 import { runCodexDirect } from '../src/backends/codex-direct.ts'
 import { connectionCallInput, connectorToolDefinitions } from '../src/connector-tool-contract.ts'
@@ -64,6 +65,24 @@ it('runs native Direct calls through SDK validation, preserves full tool results
     expect(receipt.harnessAudit).toMatchObject({...hosted,status:'completed',scope:'model-turn'})
     expect(receipt.harnessAudit!.events.every(event=>event.taskId===hosted.taskId)).toBe(true)
   } finally { transport.mockRestore(); store.close(); rmSync(cwd, {recursive:true, force:true}) }
+})
+
+it('accepts earlier native delegation arguments while advertising only the new wait choice', async () => {
+  const tasks = [{ task:'Read', inputs:[] }]
+  const seen: unknown[] = []
+  const prepared = withDirectToolSurface({
+    cwd:tmpdir(), instructions:'', input:'dispatch', schema:{}, directTurn:true, tools:[delegateTool([])],
+    onTool: async (_name,args) => {seen.push(args);return {success:true,contentItems:[]}},
+  })
+  await runCodexDirect({async run(request) {
+    const spec=request.tools!.find(t=>t.name==='direct_delegate')!
+    expect(Object.keys(spec.inputSchema.properties as object).sort()).toEqual(['tasks','wait'])
+    expect((await request.onTool!('direct_delegate',{tasks,wait:'wake'},'wake')).success).toBe(true)
+    expect((await request.onTool!('direct_delegate',{tasks,yieldMs:3},'legacy')).success).toBe(true)
+    expect((await request.onTool!('direct_delegate',{tasks,wait:0},'invalid')).success).toBe(false)
+    return {threadId:'thread',turnId:'turn',text:'done'}
+  }},prepared,'codex')
+  expect(seen).toEqual([{tasks,wait:'wake'},{tasks,yieldMs:3}])
 })
 
 it('overlaps bound native connector reads within a batch, fences writes and reports only observable timing', async () => {

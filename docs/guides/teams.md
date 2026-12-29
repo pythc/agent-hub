@@ -4,12 +4,23 @@
 
 在 Roppo 的空白普通会话里，点输入框旁的「+」再选「加载团队模板」，载入一份 YAML 后发送首条任务。会话保留当时的快照。换版本要新建会话。模型由会话选择，模板不绑定供应商、设备名、学科或评估脚本。
 
+「自主实验与复核」在已授权的 Direct 项目会话中默认展示 [研究项目库](../../packages/research-mcp/README.md) 的可用工具。使用新版模板前，请按[项目配置示例](../../packages/research-mcp/project.example.json)设置连接并安装两份角色技能。没有项目库也可以通过文件接续研究。选择模板不会自动赋予数据库访问权限，也不会要求模型调用工具。
+
 | 任务 | 选择 | 如何分工 |
 |---|---|---|
+| 从正反证据接续实验、修订旧结论 | [自主实验与复核](../../examples/teams/roppo-research-exploration.yaml) | 负责人可独自完成，按需选用执行者和复核者。需要加载对应的角色技能 |
 | 已有明确协议，验证能否跑通 | [科研实验助手](../../examples/teams/research-experiment.yaml) | 默认由一个主助手执行和复核，可增加临时协作者 |
 | 研究问题需要质疑、设计和实跑 | [科研三人组](../../examples/teams/research-experiment-team.yaml) | 构思与计划各一人，实验助手兼主控 |
 | 自主安排研究、接手实验结果、绘图、写作或审稿 | [科研六人组](../../examples/teams/research-publication-team.yaml) | 实验助手按需选用构思、计划、评审、绘图和写作成员，也可以独立处理 |
 | 需要系统查文献、拆解开题方案和独立终审 | [研究构思与计划团队](../../examples/teams/research-ideation-planning-team.yaml) | 走完整分层调研，终点是获审方案。之后可把指定版本的方案与任务清单交给实验助手 |
+
+## 从实验记录接手研究
+
+自主实验与复核模板的负责人使用 [roppo-research-explore](../../examples/skills/roppo-research-explore/SKILL.md)，复核者使用 [roppo-research-check](../../examples/skills/roppo-research-check/SKILL.md)。先按 [接入说明](../../packages/research-mcp/README.md) 配置两份技能。载入 YAML 不会注册技能或授予权限。没有研究连接时，可直接提供结果表、协议与日志。
+
+> 只用现有材料判断旧结论是否成立。请区分同一划分的反例、已更正的数据和中断的尝试。无需修改记录或补跑实验。
+
+模板沿用普通团队的可编辑待办，不设固定阶段、验收口令或必派角色。需要独立复核时，可以只交接目标和原始证据。新会话不会自动获得旧工作区权限。
 
 ## 六人组怎样接手已有工作
 
@@ -122,3 +133,38 @@
 | [MLflow Tracking](https://mlflow.org/docs/latest/ml/tracking/) 与 [DVC Experiments](https://dvc.org/doc/user-guide/experiment-management) | 以独立运行标识关联脚本版本、参数、数据、结果和产物。优先复用项目已有记录系统，小实验也可以只用文件 |
 | [MLAgentBench](https://arxiv.org/abs/2310.03302) 与 [AI Scientist-v2](https://arxiv.org/abs/2504.08066) | 把读写、运行、观察输出和修正纳入实测。需要搜索时另给候选上限和验证集，默认不启动无限搜索 |
 | [Slurm 作业提交](https://slurm.schedmd.com/sbatch.html) 与 [退出状态说明](https://slurm.schedmd.com/job_exit_code.html) | 提交回执只说明调度器收到作业。分别核对作业状态、步骤退出码和结果文件，批处理脚本须传递真实失败 |
+
+## Direct 的可选预算和交付状态
+
+宿主可以在 `chat.send` 返回后、调度前按本次 `runId` 绑定只读观测。普通对话不要求预算、交付文件或验证器。只有宿主知道团队账本、交付物和验证协议时才提供对应字段。子任务只收到共享用量和自己获准读取的直接下级报告索引。主任务可从 `team_status`、工作区会话和模型请求读取同一份状态。API 模型在下一次请求前获得变化的短提示，原生后端自行持有内部推理循环，不能保证逐步更新。
+
+```ts
+const { runId } = runtime.chat.send(conversationId, owner, message)
+const { facts, dispose } = runtime.direct.observeRun(runId, {
+  meter: () => host.teamUsage(runId),
+  delivery: () => host.readAuthorizedState(runId),
+})
+try {
+  await host.drive(runId, {
+    onVerified: receipt => facts.verified(receipt),
+    onExplicitPublication: receipt => facts.confirmSubmission(receipt),
+  })
+} finally {
+  dispose()
+}
+```
+
+上面 `host` 是接入方的示意接口。`meter` 同步返回 `spent`、`heldEstimate` 和 `incomplete`，可附加 `limit`、`remainingSeconds`、`low`。已结算输入含缓存，输出含推理，每条回执按唯一标识累计一次。宿主估算在途请求并决定何时预警。缺报时不推断剩余 Token，预警本身不会拒绝调用。对于有上限的任务，计费和准入仍由宿主负责。不要在回调内请求网络、运行验证器或向模型暴露私有材料。
+
+`delivery` 返回当前版本 `revision`、协议版本 `protocol` 和用户或 Agent 明确指定并已读取的 `submitted`。版本标识使用 1 至 128 个 ASCII 字母、数字、点、下划线或短横线。缺少文件时省略 `revision`，读取异常时显示未知。协议标识需绑定输入数据、验证条件和环境。宿主只在固定快照验证成功时调用 `verified({revision, protocol})`。版本变化、文件消失或验证协议变化会使当前验证标识失效。旧回执只作为历史参考。外部选版操作本身须检查目标旧版本并在授权范围内完成写入。`confirmSubmission` 回读核对已验证版本和提交位置，不选择文件、不执行写入。宿主重启后需从可信记录重新绑定状态。
+
+`direct_delegate` 可省略 `wait` 沿用默认批次等待，或设置 `wait: "background"` 后台处理，以便同时做其他工作。进入最终归集阶段后，宿主仍会等待这类工作。主会话在非规划模式下还可以用 `wait: "wake"` 立即返回并在完成后唤醒。需要有限等待时，传入 1 到 300 的整数秒数，例如 `wait: 30`，首个完成、部分报告、低预算、上级新指示或超时都会提前返回。已有调用仍可按原约定使用 `background`、`wakeOnCompletion` 或毫秒单位的 `yieldMs`，请勿与 `wait` 混用。
+
+有限等待返回时，尚未收齐结果的工作会标注 `pending`，需要时通过 `team_status`、`job_control` 或 `resource_read` 继续跟进。停止、授权和最终归集仍由已有机制处理。部分报告按任务和修订去重，通知只含引用，不代表已采纳。已配置项目验证命令时沿用该命令。否则整批合并和单文件导入都需要明确的 `testCommand`。
+
+科研模板使用 `inputs` 传递项目内的相对路径。单独挂载的外部材料由接入方声明访问方式，只有实际获得该能力的成员才能访问。不要把容器挂载点写进通用工具定义。
+
+
+### 可选的版本交接
+
+模板顶层设置 `artifactReports: true` 后，成员可用 `report_checkpoint` 的 `artifact` 记录版本 `version_ref`、可选基线 `baseline_ref` 与条件 `conditions`。它们与 `report`、`sources`、`unresolved` 成组保存在原任务报告内。成员自报的版本信息不改变宿主验证、文件访问或项目写入权限。未启用的模板沿用普通报告。研究项目可按需使用 [候选交接与对照摘要](../../packages/research-mcp/README.md#候选交接与对照摘要)。

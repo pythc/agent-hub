@@ -1,3 +1,4 @@
+import {DirectRunFacts, type RunContract} from './direct-run-facts.ts'
 import {executionProfile, type ExecutionProfile} from './execution-profile.ts'
 import { CommandFailures, interpreterHint, checkCommand, combineLimits, commandDiagnostic, confined, requestLimits, restrictedTool, type Restriction } from './direct-execution-policy.ts'
 import { DirectSkillResources } from './direct-skill-resources.ts'
@@ -18,14 +19,16 @@ import {readWorkflowAnnotations} from './workflow-annotations.ts'
 import {decisionTool} from './chat-workflow.ts'
 import { withTeamPrompt, type TeamNode, type TeamTemplate } from './direct-team-template.ts'
 import { activateTeamTodos, currentTodos, directTodoCall, directTodoTools, linkDirectTodos, memberTodoPlans, type DirectTodoPlan } from './direct-todos.ts'
-import { todoGuidance } from '#roppo-harness'
+import { includeReadSpan, readCursor, type ReadSpan, todoGuidance } from '#roppo-harness'
 import { DirectPeers, assertPeerGrants } from './direct-peers.ts'
 import { PeerInbox, peerInput, peerInstructions, type PeerTeam, type PeerLetter } from '#roppo-harness'
 import { spec, pathInput, delegateInput, delegateTool, noInputsHint, delegateFilesHint, messageTool, peerTool, teamMessageTool, teamPeerTool, boardTool, boardInput, messageInput, planReads } from './direct-assistant-tools.ts'
 import { currentToolName } from './tool-names.ts'
 import { mkdirSync, realpathSync, rmSync, lstatSync, existsSync } from 'node:fs'
-import { directConnectionEnabled, type ToolConnection } from './connector-config.ts'
+import type { ToolConnection } from './connector-config.ts'
 import { projectTeamForTurn, projectTeamGrant, projectTeamTool, useProjectTeam, type ProjectGrant } from './project-team.ts'
+import { DirectProjectChanges, projectChangesTool } from './direct-project-changes.ts'
+import { directGrants, projectConnectionGuide } from './direct-project-connections.ts'
 import { sshWorkspaceConnection, sshWorkspaceTarget } from './ssh-workspaces.ts'
 import { deviceFacts } from './device-settings.ts'
 import { environmentRevision } from './connector-transport.ts'
@@ -60,7 +63,7 @@ import { ownedCommandReceipt, commandOutputMode, type CommandOutputMode } from '
 import { DirectAssistantSessions, assistantIdentity, intersectTools, teamNode, type AssistantRole } from './direct-assistant-sessions.ts'
 import { DirectObjectives, savedWorkReport, runNativeObjective } from './direct-objectives.ts'
 import { reportCheckpointInput, reportCheckpointTool } from './direct-assistant-tools.ts'
-import { ObjectiveBudgetExhausted, checkpointReport, jobProgressPosition, verificationSummary, type VerificationAttempt, type WorkspaceRecord } from '#roppo-harness'
+import { ObjectiveBudgetExhausted, artifactCheckpointInput, checkpointReport, jobProgressPosition, verificationSummary, type VerificationAttempt, type WorkspaceRecord } from '#roppo-harness'
 import { isOpenRouter } from './agent-options.ts'
 import { isApiBackend } from './backend-config.ts'
 import { preferredTeamEffort } from './model-capabilities.ts'
@@ -127,7 +130,10 @@ const assistantJobInput = directJobInput.extend({
   cursor:listInput.shape.cursor,
   keepCurrent:z.boolean().optional(),
   testCommand:z.string().trim().min(1).max(16000).optional(),
-  path:pathInput.optional()
+  path:pathInput.optional(),
+  to:pathInput.optional(),
+  sourceRevision:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  targetRevision:z.string().regex(/^(new|[a-f0-9]{64})$/).optional()
 })
 const oneFile = z.object({ path: pathInput }).strict()
 const attachmentInput = z
@@ -167,6 +173,9 @@ async function readGrantedResource(
 }
 
 const assistantProgressInput = z.object({ title: z.string().trim().min(1).max(80), blocked:z.literal(true).optional() }).strict()
+const artifactCheckpointTool = spec(reportCheckpointTool.name,
+  'Save a partial report with sources and open questions. Optional artifact records versions and conditions, without saving files. Return the final report as normal text.',
+  artifactCheckpointInput)
 const assistantProgressTool = spec('assistant_progress', 'Mark the start of a distinct phase of your task with a short user-facing title. Use only when changing phases, and omit for a single-step task.', assistantProgressInput)
 const {
   list: { spec: listTool },
@@ -210,7 +219,7 @@ const jobTool = spec(
   directJobInput
 )
 const assistantJobTool = spec('job_control',
-  'Read, stop, input text/eof, wait. Optional wait until checkpoint, failure (JSONL status=failed) or text:literal. Resume via after. report pages child text (negative offset from end, after pins checkpoint). workspace lists/reads path. integrate a changeSetId using id and testCommand. recover interrupted change, keepCurrent preserves files.',
+  'Read, stop, input text/eof, wait. Optional wait until checkpoint, failure (JSONL status=failed) or text:literal. Resume via after. report pages child text (negative offset from end, after pins checkpoint). workspace lists/reads path. integrate verified changeSetId or path with workspace sourceRevision, direct_read targetRevision or new, optional to. recover interrupted change, keepCurrent preserves files.',
   assistantJobInput)
 const latexInput = z.object({entry:pathInput.refine(path=>/\.tex$/i.test(path),'Choose a workspace .tex entry file')}).strict()
 const latexTool = spec('latex_build',
@@ -319,6 +328,7 @@ type ChildInput = {
   forkThread?: string
   forkInstructions?: string
   resumeOf?: string
+  resumeFingerprint?: string
   handoffFrom?: string
   peerWake?: true
   history?: 'focused' | 'full'
@@ -374,6 +384,7 @@ function assistantResultPage(result: unknown, id: string, full: boolean, offset:
   }
 }
 type Active = {
+  steeringRevision?:number
   steering?: { turnId: string; send(text: string): Promise<void> }
   anchors: ReadAnchors
   restrictions?: Restriction[]
@@ -395,6 +406,7 @@ type Active = {
   runtimes: Map<string,NonNullable<ReturnType<typeof interpreterHint>>>
   searches: InFlight<ToolResult>
   connectors?: DirectConnectors
+  projectChanges?: DirectProjectChanges
   projectTeam?: ProjectGrant
   readDefaults?: DirectAssignedRead[]
   conversationId: string
@@ -405,6 +417,8 @@ type Active = {
   bindWorkspace?:(cwd:string)=>void
   owner?: WorkOwner
   peers: PeerTeam
+  reportReads: Map<string, ReadSpan[]>
+  progressReports?: Map<string, number>
   peerWakes: Set<string>
   team: TaskTeam
   evidence: TeamEvidence
@@ -458,9 +472,20 @@ export class DirectHarness {
   private active = new Map<string, Active>()
   private readonly catalog: DirectMcpCatalog
   private readonly childMcp = new Map<string,DirectMcp>()
+  private readonly observations=new Map<string,DirectRunFacts>()
+  /** Attach host-authorized, read-only observations to one queued run before dispatch. */
+  observeRun(id:string,contract:RunContract){
+    const run=this.host.store.get<ChatRun>('chat-run',id)
+    if(!run || run.cancelRequested || run.cancelled || this.active.has(id) || this.observations.has(id) ||
+      this.host.store.db.prepare("SELECT state FROM jobs WHERE id=?").get(ticket(id))?.state!=='pending')
+      throw Error('Expected a queued direct run without a monitor')
+    const facts=new DirectRunFacts(contract)
+    this.observations.set(id,facts)
+    return {facts,dispose:()=>{if(this.observations.get(id)===facts)this.observations.delete(id)}}
+  }
+  runFacts(id:string){return this.observations.get(id)?.snapshot()}
   private childMounts = new Map<string, {owner:WorkOwner; mount:{cwd:string}; sandbox:WorkOwner['sandbox']; commands:boolean;localFileAccess:boolean}>()
   readonly peers: DirectPeers
-  private readonly peerInboxes=new Map<string,PeerInbox>()
   private readonly wakingPeers=new Map<string,Promise<void>>()
   readonly workspaces: DirectWorkspaces
   private readonly sessions: DirectAssistantSessions
@@ -794,13 +819,14 @@ export class DirectHarness {
     const context=this.catalogContext(owner)
     const dynamic=context ? this.catalog.connections(context) : []
     if(owner.agentId)return dynamic
-    const { run } = this.context(owner.assignmentId)
+    const { run, conversation } = this.context(owner.assignmentId)
     const granted = run.router?.options?.toolConnections ?? []
-    const connectors = this.active.get(owner.assignmentId)?.connectors
+    const active = this.active.get(owner.assignmentId)
+    const connectors = active?.connectors
     const devices = connectors?.apps.remoteDevices() ?? []
     return [
       ...dynamic,
-      ...granted.filter(id => directConnectionEnabled(this.host.config, id)),
+      ...directGrants(this.host.config, granted, conversation, active?.template),
       ...(run.startPlan ? [] : connectors?.mcp.personalConnections() ?? []),
       ...(owner.network === false || run.startPlan ? [] : devices.flatMap(device => device.workspace ? [device.workspace] : [])),
     ]
@@ -1062,11 +1088,13 @@ export class DirectHarness {
     this.approvalGate.decide(id)
   }
   close() {
+    this.observations.clear()
     this.skillCatalog.close(this.host)
     for (const preparation of this.preparing.values()) preparation.controller.abort(Error('Host stopped during workspace setup'))
     for (const active of this.active.values()) active.controller.abort(Error('Host stopped during this turn'))
   }
   async cancel(id: string) {
+    this.observations.delete(id)
     const active = this.active.get(id)
     active?.controller.abort(Error('Stopped by user'))
     if (active) await active.finished
@@ -1626,14 +1654,39 @@ export class DirectHarness {
     const reports=await active.team.waitGroups(parent,[pending],signal,undefined,()=>active.decisions.pending(parent).length>0)
     active.team.observed(parent,reports.filter(report=>this.peerOnlyReceipt(active,String(report.taskId))))
   }
+  private partialVersion(owner:WorkOwner,id:string) {
+    const job=this.host.store.get<WorkItem>('work',id)
+    if(!job || job.kind!=='agent' || job.assignmentId!==owner.assignmentId || job.agentId!==owner.agentId ||
+      job.ticketId!==owner.ticketId || job.state!=='running' || job.userStopped ||
+      this.host.memory.cleanup.blocked('work',id,job))return 0
+    return job.reportCheckpoints?.length??0
+  }
   private runUpdates(owner:WorkOwner,signal:AbortSignal){
+    const shown=new Map<string,number>()
     const announced=new Set<string>()
     let evidenceCursor=0
     const runId=owner.assignmentId
     const parent=owner.agentId??runId
     const active=this.active.get(runId)!
+    let previous=''
     return async()=>{
+      const facts=this.observations.get(runId)?.snapshot(!owner.agentId)
+      const snapshot=facts && (facts.delivery || facts.teamTokens)?JSON.stringify(facts):''
+      const partial:{resource:string;revision:number}[]=[]
+      const revisions=new Map<string,number>()
       const pending=active.team.pending(parent)
+      if(pending.length && this.toolAllowed(owner,'resource_read')){
+        for(const id of pending){
+          const revision=this.partialVersion(owner,id)
+          if(!revision || revision===shown.get(id) || revision===active.progressReports?.get(id))continue
+          try{await this.authorizeAssistantOutput(owner,this.host.work.agentItem(owner,id))}
+          catch{signal.throwIfAborted();continue}
+          if(this.partialVersion(owner,id)!==revision || !this.toolAllowed(owner,'resource_read'))continue
+          partial.push({resource:'job/'+id+'/report',revision})
+          revisions.set(id,revision)
+          if(partial.length===6)break
+        }
+      }
       // A status update is a one-shot preview, not a receipt. Keep the durable
       // completion pending for recovery and the normal join/wake path.
       const reports:{id:string;report:string}[]=[]
@@ -1665,26 +1718,32 @@ export class DirectHarness {
       const evidence=active.evidence.preview(evidenceCursor,row=>
         !owner.agentId && pending.includes(row.source) && !announced.has(row.source) &&
         !reports.some(r=>r.id===row.source && r.report.includes(row.text)) && this.visibleRead(owner,row),remaining)
-      if(!reports.length && !evidence.items.length)return
+      if(!reports.length && !evidence.items.length && !partial.length && (!snapshot || snapshot===previous))return
       this.assert(owner,signal)
       return {
+        // Provider adapters may use a user-role envelope for data. Avoid imperative
+        // phrases that can be mistaken for an operator changing the task.
         text:JSON.stringify({runtimeStatus:{
           origin:'host',taskChanged:false,permissionsChanged:false,
+          ...(snapshot!==previous && facts),
+          ...(partial.length && {partial:{verified:false,reports:partial}}),
           ...(reports.length && {completed:{verified:false,reports}}),
           ...(evidence.items.length && {untrustedReads:evidence.items}),
         }}),
         ack:()=>{
+          previous=snapshot
           evidenceCursor=Math.max(evidenceCursor,evidence.cursor)
           for(const report of reports)announced.add(report.id)
+          for(const [id,revision] of revisions)shown.set(id,revision)
         },
       }
     }
   }
-  private async collectAssistants(owner: WorkOwner, batches: string[][], signal: AbortSignal, active: Active, wake = true) {
+  private async collectAssistants(owner: WorkOwner, batches: string[][], signal: AbortSignal, active: Active, wake = true, interrupt?:()=>boolean) {
     const parent=owner.agentId ?? owner.assignmentId
     const reports = await active.team.waitGroups(parent, batches, signal,
       active.adaptive ? report => report.urgent === true : undefined,
-      ()=>active.decisions.pending(parent).length>0)
+      ()=>active.decisions.pending(parent).length>0 || !!interrupt?.())
     this.assert(owner, signal)
     const delivered = reports.filter(report=>!this.peerOnlyReceipt(active,String(report.taskId)))
     const completed = await this.receiveAppEvidence(owner, signal, () => Promise.all(delivered.map(async report => {
@@ -1780,9 +1839,9 @@ export class DirectHarness {
   assistantChanged(item:WorkItem){
     if (item.reportCheckpoints?.length || retainedAssistantReport(item)) this.objectives.reportRevision++
     if(item.agentId)this.actors.get(item.agentId)?.progress()
-    this.peers.changed(item)
+    const current=this.peers.changed(item)
     this.host.chat.assistantTimelineChanged(item.assignmentId)
-    if(item.state!=='completed')return
+    if(!current || item.state!=='completed')return
     const room=this.active.get(item.assignmentId)?.peers, id=assistantIdentity(item)
     if(room?.pending(id).some(l=>l.question||l.replyTo))
       void this.wakePeer(item.assignmentId,id).catch(()=>{})
@@ -1824,7 +1883,26 @@ export class DirectHarness {
   private teamRequest(request: ModelRequest): ModelRequest {
     const { triggerId, agentId } = request.activity ?? {}
     const active=triggerId ? this.active.get(triggerId) : undefined
-    if (!triggerId || !active?.template) return request
+    if (!triggerId || !active) return request
+    // Account only authorized, actually presented pages, not a request, a tool preview,
+    // or a sibling reading the same evidence. Delivery does not approve a stage.
+    const onReportPage:NonNullable<ModelRequest['onReportPage']> = (id,offset,text,unit) => {
+      const parent=agentId ?? triggerId
+      if (!active.owner || !text || !active.team.owns(parent,id) || active.team.wasObserved(parent,id)) return
+      const job=this.host.store.get<WorkItem>('work',id)
+      if (!job || job.assignmentId!==triggerId || job.agentId!==agentId || needsParent(job) || job.userStopped) return
+      const report=savedWorkReport(job)
+      if (!report) return
+      const start=unit==='utf16' ? offset : Array.from(report).slice(0,offset).join('').length
+      if (report.slice(start,start+text.length)!==text) return
+      const spans=includeReadSpan(active.reportReads.get(id) ?? [],start,text.length,report.length)
+      if (readCursor(spans)===report.length) {
+        // Nested readers never inherit the lead's workspace write grant.
+        this.observeAssistant(agentId ? {...active.owner,agentId,sandbox:'read-only',network:false} : active.owner,id)
+        active.reportReads.delete(id)
+      } else active.reportReads.set(id,spans)
+    }
+    if (!active.template) return {...request,onReportPage}
     const path=agentId ? this.actors.get(agentId)?.input.teamPath : []
     const node=teamNode(active.template,path)
     const hasTodos=!!request.tools?.some(t=>t.name==='todo_write')
@@ -1839,7 +1917,8 @@ export class DirectHarness {
       scoped.teamAdmission=active.session.admission(!!active.resumeAdmission)
       active.resumeAdmission=false
     }
-    if (ledger || parentLedger) scoped.onReportPage = (id,offset,text,unit) => {
+    scoped.onReportPage = (id,offset,text,unit) => {
+      onReportPage(id,offset,text,unit)
       if(!text || !(ledger?.current(id) || (agentId && parentLedger?.sources(agentId).some(s=>s.id===id))))return
       this.teamChange(active,()=>{
         const job=this.host.store.get<WorkItem>('work',id)
@@ -1857,23 +1936,21 @@ export class DirectHarness {
   private async peerTurn(request:ModelRequest,inbox:PeerInbox,includeTask:true):Promise<ModelResult>
   private async peerTurn(request:ModelRequest,inbox:PeerInbox,includeTask:false):Promise<ModelResult|undefined>
   private async peerTurn(request:ModelRequest,inbox:PeerInbox,includeTask:boolean){
-    const messages=await inbox.prepare()
-    if(!includeTask && !messages.length)return
-    const ids=messages.map(l=>l.id), payload=peerInput(messages)
-    const acknowledge=()=>inbox.team.transition(ids,'entering','entered')
-    inbox.team.transition(ids,'queued','entering')
+    const batch=await inbox.take()
+    if(!includeTask && !batch)return
     try{
       const scoped={...this.teamRequest(request),
-        input:messages.length ? JSON.stringify(includeTask?{assignment:JSON.parse(request.input),...payload}:payload) : request.input,
-        onTurn:(id:string)=>{acknowledge();request.onTurn?.(id)},
+        // Native backends without step callbacks keep the durable next-turn fallback.
+        peerUpdates:()=>inbox.take(),
+        input:batch ? (includeTask ? JSON.stringify({assignment:JSON.parse(request.input),...batch.payload}) : batch.text) : request.input,
+        onTurn:(id:string)=>{batch?.ack();request.onTurn?.(id)},
       }
       const backend=scoped.backendId && this.host.config.backends[scoped.backendId]
       const result=await (scoped.objective && (!backend || !isApiBackend(backend))
         ? runNativeObjective(scoped,this.infer) : this.infer(scoped))
-      acknowledge()
+      batch?.ack()
       return result
     }finally{
-      await inbox.finish()
       // A backend that died before acknowledging admission must not silently replay work.
       inbox.team.transition(inbox.team.entering(inbox.recipient).map(l=>l.id),'entering','held')
     }
@@ -1904,6 +1981,16 @@ export class DirectHarness {
     const questions=await active.decisions.take(owner.agentId??owner.assignmentId,id=>this.checkDecision(owner,id,signal))
     return questions.map(q=>({...q,source:active.assignments.get(q.taskId)}))
   }
+
+  private assistantReferences(owner:WorkOwner,job:WorkItem) {
+    const workspace=(job.result as {workspace?:{changeSetId?:string}} | undefined)?.workspace
+    return {
+      ...(savedWorkReport(job) && this.toolAllowed(owner,'resource_read') && {report:'job/'+job.id+'/report'}),
+      ...(workspace && this.toolAllowed(owner,'job_control') && this.toolAllowed(owner,'direct_read') &&
+        {workspace:{action:'workspace',id:job.id},...(workspace.changeSetId && {changeSetId:workspace.changeSetId})})
+    }
+  }
+
   private async messageAssistant(owner:WorkOwner,args:unknown,signal:AbortSignal,callId:string,peerWake=false) {
     this.assert(owner,signal)
     const input=messageInput.parse(args)
@@ -1927,7 +2014,7 @@ export class DirectHarness {
     // Only infer a plain send to an exact sibling ID. Listing and child resumes stay explicit.
     const peers=this.active.get(run.id)!.peers
     const sender=parent ? peers.member(assistantIdentity(parent)) : undefined
-    const candidate=sender && !input.list && !input.workspaceBase && !input.history && !input.parentTodoId ? peers.member(input.id) : undefined
+    const candidate=sender && !input.list && !input.delivery && !input.workspaceBase && !input.history && !input.parentTodoId ? peers.member(input.id) : undefined
     if(input.scope==='peer' || (sender && candidate && candidate.id!==sender.id && candidate.parent===sender.parent)){
       if(!parent)throw Error('Select a teammate from inside a delegated task')
       const room=peers,from=assistantIdentity(parent)
@@ -1942,9 +2029,11 @@ export class DirectHarness {
       await this.authorizePeer(owner,room,letter,signal)
       this.assert(owner,signal)
       const receipt=room.send(letter)
-      this.peerInboxes.get(target.activation)?.notify()
-      if(receipt.state==='queued' && (letter.question || letter.replyTo) && room.member(target.id)?.state==='completed')
+      if(receipt.state==='queued' && room.member(target.id)?.state==='completed'){
+        if (!letter.question && !letter.replyTo)
+          return response({...receipt,recipientState:'completed',delivered:false})
         await this.wakePeer(owner.assignmentId,target.id)
+      }
       return response(receipt)
     }
     if (input.list) {
@@ -1959,7 +2048,7 @@ export class DirectHarness {
     const activeTemplate=this.active.get(run.id)?.template
     const role=teamNode(activeTemplate,owner.agentId ? this.actors.get(owner.agentId)?.input.teamPath : [])
       ?.children.find(child=>child.id===id)
-    if(role) {
+    if(role && !input.delivery) {
       const slot=this.sessions.standby(conversation.id,parent ? assistantIdentity(parent) : undefined,role.id)
       if(!slot.assistantId) {
         if(input.workspaceBase)throw new ToolNotExecutedError('workspaceBase is only for resuming an existing child.')
@@ -2001,16 +2090,35 @@ export class DirectHarness {
     if(priorBackend && run.router?.backendId && priorBackend!==run.router.backendId)throw Error('Assistant backend changed')
     await this.authorizeAssistantOutput(owner,item,true)
     const key=stableDigest(['resume',callId])
+    const explicitResume=input.delivery==='resume'
+    const fingerprint=explicitResume ? stableDigest(input)
+      : input.delivery ? stableDigest([input.delivery,input.id,message]) : stableDigest(message)
     const replay=this.host.work.findRequest(owner,key)
     if(replay){
       if(assistantIdentity(replay)!==identity)throw Error('Assistant message key was reused')
       const delivery=replay.messageReceipts?.[key]
       if(delivery){
-        if(delivery.fingerprint!==stableDigest(message))throw Error('Assistant message key was reused')
+        if(delivery.fingerprint!==fingerprint)throw Error('Assistant message key was reused')
+        if (input.delivery==='note') return response({id:identity,jobId:replay.id,state:replay.state,queued:delivery.state==='sent'})
         return response({id:identity,state:replay.state,delivered:delivery.state==='sent'})
       }
-      if((JSON.parse(replay.prompt!) as ChildInput).task!==message)throw Error('Assistant message key was reused')
+      const prior=JSON.parse(replay.prompt!) as ChildInput
+      if(explicitResume ? prior.resumeFingerprint!==fingerprint : input.delivery || prior.resumeFingerprint || prior.task!==message)
+        throw Error('Assistant message key was reused')
+      if(input.background)return response([{id:replay.id,state:replay.state}])
       return response([this.receipt(owner,this.host.work.read(owner,replay.id))])
+    }
+    if (input.delivery) {
+      // Do not silently redirect a message across activations or revive a completed job.
+      const target=this.sessions.latest(conversation.id,identity)
+      if (!target || target.id!==input.id || target.id!==item.id || target.userStopped ||
+          (!explicitResume && target.assignmentId!==owner.assignmentId)) {
+        return response({id:identity,delivered:false,state:'not_running_or_replaced',check:'team_status'})
+      }
+      if (explicitResume ? !['completed','failed','interrupted','cancelled'].includes(target.state) : target.state!=='running') {
+        return response({id:identity,jobId:target.id,delivered:false,state:target.state,check:'team_status',
+          ...this.assistantReferences(owner,target)})
+      }
     }
     const ledger = userSelected ? undefined : this.ledger(owner)
     const stageRole = previous.teamPath?.at(-1)
@@ -2020,18 +2128,22 @@ export class DirectHarness {
       parentTodoId = stage?.todo ?? parentTodoId
     }
     const active=this.actors.get(item.id)
-    if(active && item.state==='running'){
+    if(!explicitResume && active && item.state==='running'){
       if(input.workspaceBase)throw new ToolNotExecutedError('A running child keeps its workspace. Omit workspaceBase to steer it.')
       if(!active.control || active.control.supportsSteering===false)throw Error('Assistant cannot accept an in-flight message yet')
-      const fingerprint=stableDigest(message)
+      const note=input.delivery==='note'
+      if (note && !active.control.note) throw new ToolNotExecutedError('Non-interrupting notes are unavailable on this backend. Check team_status instead.')
       this.host.work.rememberAgentMessage(owner,key,item.id,fingerprint,'sending')
-      await active.control.steer(message)
+      if (note) await active.control.note!(message)
+      else await active.control.steer(message)
       this.host.work.rememberAgentMessage(owner,key,item.id,fingerprint,'sent')
       if(parentTodoId)linkDirectTodos(this.host.store,owner,[{todoId:parentTodoId,assistantId:item.id}])
+      if (note) return response({id:identity,jobId:item.id,state:'running',queued:true})
       return response({id:identity,state:'running',delivered:true})
     }
+    if (input.delivery && !explicitResume) return response({id:identity,delivered:false,state:'not_running_or_replaced',check:'team_status'})
     if(!item.threadId || !['completed','failed','interrupted','cancelled'].includes(item.state))throw Error('Assistant has no available conversation to resume')
-    const next:ChildInput={...previous,updatedWorkspace:undefined,task:message,resumeOf:item.id,peerWake:peerWake?true:undefined,history:input.history,binding:this.assistantBinding(owner),
+    const next:ChildInput={...previous,updatedWorkspace:undefined,task:message,resumeOf:item.id,resumeFingerprint:explicitResume?fingerprint:undefined,peerWake:peerWake?true:undefined,history:input.history,binding:this.assistantBinding(owner),
       toolLimit:intersectTools(actor && [...actor.tools, ...(actor.reads.length ? [readAssigned.name] : [])],previous.toolLimit)}
     next.restrictions=combineLimits(previous.restrictions,this.limits(owner))
     if(restrictedTool('connector_tool_call',next.restrictions) && next.connectorReads?.length)
@@ -2119,7 +2231,7 @@ export class DirectHarness {
       if (fresh) activeRun.assignments.set(child.id,assignmentSource(child,peerWake ? '' : message))
     }
     const plans=parseDelegation({tasks:[{prompt:message,files:[]}]})
-    return this.launch(owner,reserved,plans,[next],peerWake,signal,peerWake || undefined)
+    return this.launch(owner,reserved,plans,[next],peerWake || !!input.background,signal,peerWake || undefined)
   }
   // Reservations persist the owner's cwd. Even a connector-only job must
   // survive the lead's first file tool without relaxing WorkManager.valid.
@@ -2170,7 +2282,13 @@ export class DirectHarness {
     if (!run.allowSubagents || !this.canSpawn(owner) || owner.agentId && !actor)
       throw Error('Delegation is unavailable for this agent or turn')
     const input=delegateInput.parse(args)
-    const {background,readers,wakeOnCompletion}=input,active=this.active.get(owner.assignmentId)!
+    const {wait,readers}=input,active=this.active.get(owner.assignmentId)!
+    if(wait!==undefined && (input.background!==undefined || input.yieldMs!==undefined || input.wakeOnCompletion!==undefined)
+      || input.yieldMs && input.background)
+      throw new ToolNotExecutedError('Use wait alone. Omit it to join, set "background" to return now or give 1-300 seconds.')
+    const background=wait==='background' || wait==='wake' || input.background===true
+    const wakeOnCompletion=wait==='wake' ? true : input.wakeOnCompletion
+    const yieldMs=typeof wait==='number' ? wait*1000 : input.yieldMs
     const ledger = this.ledger(owner)
     if (actor && active.ledgers.size) {
       const current = this.host.store.get<WorkItem>('work',owner.agentId!)
@@ -2531,14 +2649,24 @@ export class DirectHarness {
       const task=tasks[index]!
       if (fresh) active.assignments.set(item.id,assignmentSource(item,task.task,task.key))
     })
-    return this.launch(owner,reserved,plans,captured,background,signal,wakeOnCompletion)
+    return this.launch(owner,reserved,plans,captured,background,signal,wakeOnCompletion,yieldMs)
   }
-  private async launch(owner:WorkOwner,reserved:ReturnType<Runtime['work']['reserveAgents']>,plans:ReturnType<typeof parseDelegation>,captured:ChildInput[],background:boolean,signal:AbortSignal,wakeOnCompletion?:true) {
+  private async launch(owner:WorkOwner,reserved:ReturnType<Runtime['work']['reserveAgents']>,plans:ReturnType<typeof parseDelegation>,captured:ChildInput[],background:boolean,signal:AbortSignal,wakeOnCompletion?:true,yieldMs?:number) {
     const active=this.active.get(owner.assignmentId)!
     const ids=reserved.map(({item})=>item.id)
     const parent = owner.agentId ?? owner.assignmentId
     const detached = background && (wakeOnCompletion || !!owner.agentId || !active.joining)
-    const executionSignal = detached ? active.controller.signal : signal
+    const executionSignal = detached || yieldMs ? active.controller.signal : signal
+    const steering=active.steeringRevision
+    const until=Date.now()+(yieldMs??0)
+    let reason:string|undefined
+    const interrupt=()=>{
+      reason??=active.steeringRevision!==steering ? 'steering'
+        : Date.now()>=until ? 'timeout'
+        : this.observations.get(owner.assignmentId)?.meter()?.low ? 'budget'
+        : this.toolAllowed(owner,'resource_read') && ids.some(id=>this.partialVersion(owner,id)) ? 'checkpoint' : undefined
+      return !!reason
+    }
     const execute = () =>
       scheduleDelegation(plans, this.host.config.work.maxAgents, executionSignal, async (_plan, index, upstream) => {
         const { item, fresh } = reserved[index]!
@@ -2558,21 +2686,26 @@ export class DirectHarness {
         }
         return active.team.result(parent, item.id)
       })
-    active.team.start(JSON.stringify(ids), parent, ids, detached ? () => runDetachedDirectWork(execute) : execute)
+    active.team.start(JSON.stringify(ids), parent, ids, detached || yieldMs ? () => runDetachedDirectWork(execute) : execute)
     const jobs = ids.map(id => ({id, state: this.host.work.agentItem(owner,id).state}))
     if (detached) return response(jobs)
-    const completed = await this.collectAssistants(owner, [ids], signal, active, false)
+    // Wait for a subset without cancelling the remaining group or consuming its receipts.
+    // Run all grant checks in waitGroups, where cancellation and errors are handled.
+    const timer=yieldMs ? setInterval(()=>active.team.changed(),Math.min(yieldMs,500)) : undefined
+    const completed = await this.collectAssistants(owner, yieldMs?ids.map(id=>[id]):[ids], signal, active,
+      false, yieldMs?interrupt:undefined).finally(()=>clearInterval(timer))
     const decisions=await this.takeDecisions(owner,signal)
     if(decisions.length){
       const done=new Set(completed.map(row=>row.id))
       return response([...completed,...jobs.filter(job=>!done.has(job.id)).map(job=>({...job,pending:true})),
         ...decisions.map(decision=>({parentDecision:decision,reply:'Use assistant_message with decisionId and message only. The child is waiting.'}))])
     }
-    if (!active.adaptive) return response(completed)
+    if (!active.adaptive && !yieldMs) return response(completed)
     const byId = new Map(completed.map(job => [job.id, job]))
     const requested = new Set(ids)
     return response([
-      ...jobs.map(job => byId.get(job.id) ?? { ...job, pending: true }),
+      ...jobs.map(job => byId.get(job.id) ?? { ...job, pending: true,
+        ...(yieldMs && {state:this.host.work.agentItem(owner,job.id).state,yielded:reason??'completion'}) }),
       ...completed.filter(job => !requested.has(job.id)).map(job => ({ ...job, fromBackground: true }))
     ])
   }
@@ -2751,7 +2884,7 @@ export class DirectHarness {
         ...(liveCatalog && !officeTools.length ? mcpSpecs.filter(t=>this.toolAllowed(owner,t.name)) : []),
         ...(member && this.active.get(run.id)?.mekoRevision && this.toolAllowed(owner,teamMemoryTool.name) ? [teamMemoryTool] : []),
         ...(stages && this.toolAllowed(owner,reviewTool.name) ? [reviewTool] : []),
-        ...(this.toolAllowed(owner,'report_checkpoint') ? [reportCheckpointTool] : []),
+        ...(this.toolAllowed(owner,'report_checkpoint') ? [template?.artifactReports ? artifactCheckpointTool : reportCheckpointTool] : []),
         ...directTodoTools.filter(tool=>this.toolAllowed(owner,tool.name)),...workspaceReads,...officeTools,receiptTool,...(mount ? processTools : []),
         ...(egoBrowser?[directBrowserTool]:[]),
         ...(input.inheritExecution && this.desktopAvailable(owner)?[directDesktopTool]:[]),
@@ -2778,7 +2911,6 @@ export class DirectHarness {
       if(template && (allowedTools.has('todo_write') || allowedTools.has('todo_read')))
         this.active.get(run.id)!.todoHeads!.set(item.id,activateTeamTodos(this.host.store,processOwner,conversation.id,identity))
       const inbox=new PeerInbox(room,identity,l=>this.authorizePeer(processOwner,room,l,signal))
-      this.peerInboxes.set(item.id,inbox)
       const roster=allowedTools.has('assistant_message') ? room.roster(identity).slice(0,8) : []
       const previous=input.resumeOf ? this.host.store.get<WorkItem>('work',input.resumeOf) : undefined
       const runtime=allowedTools.has(shellTool.name) && input.localFileAccess && input.profile
@@ -2828,8 +2960,8 @@ export class DirectHarness {
       for(const skill of input.template?.loadedSkills??[])
         this.host.chat.preparationActivity(run.id,'chat_skill_load',skill,item.id)
       const request:ModelRequest={
-        directTurn: true,
         runUpdates:this.runUpdates(processOwner,signal),
+        directTurn: true,
         directCodeMode: codeMode,
         readDirectPage: args => this.receiveAppEvidence(owner, directCallSignal(signal), () => this.readReceipt(owner, args)),
         role: 'subagent',
@@ -2852,7 +2984,7 @@ export class DirectHarness {
         directHistory:previous ? input.history : undefined,
         reuseDynamicTools:!!previous && nativeToolsMatch,
         forkFromThreadId:previous ? undefined : input.forkThread,
-        onActive:control=>{actor.control=control;inbox.live(control)},
+        onActive:control=>{actor.control=control},
         instructions: (input.forkInstructions ? input.forkInstructions : input.project
           ? 'You are a temporary assistant. Explore the granted project and follow relevant files beyond the optional starting paths. Report findings and file paths.'
           : writable ? 'You are a temporary assistant working from the assigned file snapshots.' : directAssistantInstructions) +
@@ -2923,8 +3055,10 @@ export class DirectHarness {
           try {
             if (!allowedTools.has(name)) throw Error('Tool is outside this assistant snapshot')
             if(name===reportCheckpointTool.name) {
-              const saved=this.objectives.checkpoint(item.id,{id,...reportCheckpointInput.parse(args)})
+              const schema=template?.artifactReports ? artifactCheckpointInput : reportCheckpointInput
+              const saved=this.objectives.checkpoint(item.id,{id,...schema.parse(args)})
               this.assistantChanged(saved)
+              this.active.get(item.assignmentId)?.team.changed()
               return response({resource:'job/'+item.id+'/report',checkpoints:saved.reportCheckpoints?.length})
             }
             if(name===reviewTool.name) return await this.reviewStage(processOwner,args,callSignal)
@@ -3135,8 +3269,6 @@ export class DirectHarness {
     } finally {
       if(this.desktopAgent===item.id){this.desktopAgent=undefined;this.desktopTurn=undefined}
       clearTimeout(idleTimer)
-      await this.peerInboxes.get(item.id)?.finish()
-      this.peerInboxes.delete(item.id)
       this.actors.delete(item.id)
       const childClient=this.childMcp.get(item.id)
       this.childMcp.delete(item.id)
@@ -3184,7 +3316,10 @@ export class DirectHarness {
     return item
   }
   private async workspaceAction(owner:WorkOwner,args:unknown,signal:AbortSignal,callId:string){
-    const {id,action,testCommand,keepCurrent}=assistantJobInput.parse(args)
+    const {id,action,testCommand,keepCurrent,path,to,sourceRevision,targetRevision}=assistantJobInput.parse(args)
+    const selective=[path,to,sourceRevision,targetRevision].some(v=>v!==undefined)
+    if(selective && (action!=='integrate' || !path || !sourceRevision || !targetRevision || owner.agentId))
+      throw Error('Single file integration requires path, sourceRevision and targetRevision in the parent workspace.')
     const {conversation,workspace,run}=this.context(owner.assignmentId)
     const m=this.workspaces.manager
     const item=await this.workspaceJob(owner,id)
@@ -3200,7 +3335,7 @@ export class DirectHarness {
         const result=await m.recover(conversation.id,id,signal,keepCurrent,this.workspaces.environment(workspace.settings,owner.cwd))
         const saved=m.child(conversation.id,id)
         const test=verification()
-        return response({id,status:result.status,checkpoint:saved.checkpoint,...(saved.checkpointError && {checkpointWarning:saved.checkpointError}),
+        return response({id,status:result.status,...('selection' in result && result.selection && {selection:result.selection,scope:'file'}),checkpoint:saved.checkpoint,...(saved.checkpointError && {checkpointWarning:saved.checkpointError}),
           ...(test && {verification:{...verificationSummary(attempts()),...textPage(test.output??'',offset,limit)}}),
           ...(saved.conflicts?.length && {conflictCount:saved.conflicts.length,conflicts:saved.conflicts.slice(offset,offset+Math.min(50,limit))})})
       }
@@ -3211,6 +3346,8 @@ export class DirectHarness {
     }
     if(!directHostCommandsAllowed(this.host.config.work,workspace.sandbox) || owner.sandbox!=='workspace-write' || !this.toolAllowed(owner,'file_patch') || !this.toolAllowed(owner,'workspace_shell'))
       throw Error('Integration requires workspace edit and command access')
+    if(selective && (item.state!=='completed' || record.status==='integrated' || !this.toolAllowed(owner,'direct_read')))
+      throw Error('Select a completed, unmerged workspace with file read access.')
     if(record.status==='integrated' && !m.get(record.parent!)?.publication)return response({id,status:'integrated',verification:verificationSummary(attempts())})
     const configuredTest=workspace.settings?.project?.testCommand
     const command=configuredTest??testCommand
@@ -3219,7 +3356,15 @@ export class DirectHarness {
     const pinned=record.submitted??(await m.submit(conversation.id,id,signal)).submitted!
     const targetId=owner.agentId ?? conversation.id
     const target=await m.checkpoint(targetId,signal)
-    const facts={action:'integrate',task:id,changeSet:pinned,target:target.id,testCommand:command,execution:'same command access as the primary agent'}
+    const selection=path && sourceRevision && targetRevision
+      ? {path,to:to??path,sourceRevision,targetRevision,submitted:pinned} : undefined
+    if(selection){
+      const source=await sourceText(await m.readSnapshot(conversation.id,pinned,signal),selection.path)
+      if(source.revision!==selection.sourceRevision)throw Error('Source revision changed. Read the submitted file again.')
+      const dest=selection.targetRevision==='new' ? await newFileSnapshot(owner.cwd,selection.to) : await sourceText(owner.cwd,selection.to)
+      if(dest.revision!==selection.targetRevision)throw Error('Destination revision changed. Read the current file again.')
+    }
+    const facts={action:'integrate',task:id,changeSet:pinned,target:target.id,...(selection && {selection:JSON.stringify(selection)}),testCommand:command,execution:'same command access as the primary agent'}
     return this.effect(owner,'job_control',{...facts,callId},facts,signal,async approvalId=>{
       if(this.publishing.has(conversation.id))throw Error('Another integration is in progress')
       const guard=async()=>{
@@ -3228,6 +3373,7 @@ export class DirectHarness {
         const current=this.context(owner.assignmentId).workspace
         if(!directHostCommandsAllowed(this.host.config.work,current.sandbox) ||
           !this.toolAllowed(owner,'file_patch') || !this.toolAllowed(owner,'workspace_shell') ||
+          (selection && !this.toolAllowed(owner,'direct_read')) ||
           current.settings?.project?.testCommand!==configuredTest)throw Error('Integration grant expired')
         if(this.host.work.workspaceBusy(owner.cwd) || this.host.terminals.list(this.host.chat.terminalScope(conversation.id,conversation.owner)).sessions.some(s=>!s.exited))
           throw Error('Close the session terminal or wait for workspace commands before integrating')
@@ -3250,7 +3396,7 @@ export class DirectHarness {
             const exit=receipt.exitCode??-1
             // Even exit 0 is provisional until the workspace driver checks the tested tree.
             currentJob=job.id
-            const attempt:VerificationAttempt={exit,output:receipt.output,jobId:job.id,command,target:target.id,change:pinned,
+            const attempt:VerificationAttempt={exit,output:receipt.output,jobId:job.id,command,target:target.id,change:selection?stableDigest(selection):pinned,
               passed:false,reason:receipt.state==='completed' && exit===0?'pending_integrity':'command_failed',
               profile:executionProfile(command,'observed')?.version}
             const history=attempts().filter(entry=>entry.jobId!==job.id)
@@ -3262,7 +3408,7 @@ export class DirectHarness {
             delete active.verificationCwd
             delete active.verificationAgent
           }
-        },guard,signal,target.id,targetId)
+        },guard,signal,target.id,targetId,selection)
         const test=verification()
         if(test && currentJob && test.jobId===currentJob){
           const passed=result.status==='integrated'
@@ -3270,7 +3416,7 @@ export class DirectHarness {
           this.host.store.put('workspace-verification',id,{...test,...outcome,
             attempts:attempts().map(v=>v.jobId===currentJob?{...v,...outcome}:v)})
         }
-        return response({id,status:result.status,verification:verificationSummary(attempts()),
+        return response({id,status:result.status,...(selection && {selection,scope:'file'}),verification:verificationSummary(attempts()),
           ...(result.status==='verification_failed' && test && {diagnostic:test.output?.slice(-640)}),...(result.files && {conflictCount:result.files.length,files:result.files.slice(0,12)})},result.status==='integrated')
       }finally{this.publishing.delete(conversation.id)}
     })
@@ -3535,6 +3681,11 @@ export class DirectHarness {
             throw new ToolNotExecutedError('Project team unavailable')
           return response(useProjectTeam(this.host.store,grant,args))
         }
+        case 'project_changes': {
+          const changes=this.active.get(owner.assignmentId)?.projectChanges
+          if(owner.agentId || !changes || !this.toolAllowed(owner,name))throw Error('Project changes unavailable')
+          return response(await changes.manage(args))
+        }
         case 'mcp_search':
         case 'mcp_manage': {
           const current=()=>{
@@ -3647,6 +3798,8 @@ export class DirectHarness {
               },undefined,undefined,info.config.writePartitions)
           if (!result.permission)
             await connectors.assertAccess({ connection: input.connection, tool: input.tool, revision: info.revision })
+          if(result.success && info.readOnly && input.arguments.watch===true && !owner.agentId)
+            await this.active.get(owner.assignmentId)?.projectChanges?.observe(input.connection,result)
           return result
         }
         case 'browser_control': {
@@ -3722,9 +3875,10 @@ export class DirectHarness {
               await this.authorizeAssistantOutput(owner, job)
               return readReportText(saved, offset, limit)
             })
-            this.observeAssistant(owner,id)
             return response({ id, state: job.state, result: page })
           }
+          if (args && typeof args==='object' && 'action' in args && args.action==='read' && 'path' in args)
+            throw new ToolNotExecutedError('For a file in a completed assistant workspace use job_control with action=workspace, id and path. Omit path to list files.')
           const input = directJobInput.parse(args)
           const jobOwner = this.commandOwner(owner, input.id)
           if (input.action === 'input') {
@@ -3755,6 +3909,7 @@ export class DirectHarness {
                   throw Error('Job progress access ended')
               }))
             const active=this.active.get(owner.assignmentId)!
+            if(notice.reason==='checkpoint')(active.progressReports??=new Map()).set(input.id,notice.revision)
             if(input.until!=='checkpoint' && !['starting','running'].includes(notice.state))active.commands.delete(input.id)
             return response(notice)
           }
@@ -3811,9 +3966,18 @@ export class DirectHarness {
         case 'team_status': {
           if(owner.agentId || !this.toolAllowed(owner,name))throw Error('Team board access ended')
           const {since}=boardInput.parse(args)
-          const board = this.active.get(owner.assignmentId)!.peers.board(since)
+          const room=this.active.get(owner.assignmentId)!.peers
+          const board=room.board(since)
+          for (const member of board.members) {
+            const jobId=room.member(member.id)?.activation
+            if (!jobId) continue
+            const job=this.host.store.get<WorkItem>('work',jobId)
+            if (!job || job.assignmentId!==owner.assignmentId || job.agentId!==owner.agentId) continue
+            Object.assign(member,{jobId},this.assistantReferences(owner,job))
+          }
           const stages = this.ledger(owner)?.status()
-          return response(stages ? {...board,stages} : board)
+          const runFacts=this.runFacts(owner.assignmentId)
+          return response({...board,...(stages && {stages}),...(runFacts && {runFacts})})
         }
         case 'assistant_message': return await this.messageAssistant(owner,args,signal,callId)
         case 'direct_delegate':
@@ -4231,7 +4395,7 @@ export class DirectHarness {
       }),
       anchors:new ReadAnchors(),
       commands: new Map(),
-      peers:this.peers.attach(id), peerWakes:new Set(),
+      reportReads:new Map(), peers:this.peers.attach(id), peerWakes:new Set(),
       wakeJobs: new Set(),
       attachments: new Set(),
       joining: false,
@@ -4400,6 +4564,11 @@ export class DirectHarness {
       if(this.toolAllowed(owner,chatSendImagesTool.name))tools.push(chatSendImagesTool)
       if (scoped && this.host.agentMemory.enabled(scoped)) tools.push(...memoryToolSpecs)
       const mcpConnections = roomTurn ? [] : this.connections(owner)
+      if(active.connectors && !run.startPlan && this.toolAllowed(owner,'connector_tool_call') &&
+        mcpConnections.some(connection=>this.host.config.toolConnections[connection]?.directProject?.changeFeed)){
+        active.projectChanges=new DirectProjectChanges(this.host,owner,conversationId,active.connectors,signal)
+        if(this.toolAllowed(owner,projectChangesTool.name))tools.push(projectChangesTool)
+      }
       const remoteDevices = !roomTurn && !run.startPlan && this.toolAllowed(owner, 'connector_tool_search') &&
         this.toolAllowed(owner, 'connector_tool_call') ? appSession?.remoteDevices() ?? [] : []
       const catalog=this.catalogSpecs(owner)
@@ -4452,6 +4621,9 @@ export class DirectHarness {
           ...(this.ledger(owner) && this.toolAllowed(owner,reviewTool.name)
             ? [this.toolAllowed(owner,'ask_user') ? userReviewTool : reviewTool] : []),
         )
+      if(run.allowSubagents)tools=tools.map(t=>t===assistantJobTool ? {...t,description:t.description+
+        (workspace.settings?.project?.testCommand ? ' Project verification is configured and overrides testCommand.' :
+          ' No project verification configured. Supply testCommand for every integrate, including one file.')} : t)
       if (run.startPlan)
         tools = tools.filter((tool) =>
           planReads.has(tool.name)
@@ -4609,8 +4781,8 @@ export class DirectHarness {
       const ledger = this.ledger(owner)
       const stages = ledger?.publishesReports ? ledger : undefined
       const request: ModelRequest = {
-        directTurn: true,
         runUpdates:this.runUpdates(owner,signal),
+        directTurn: true,
         ...this.taskBinding(conversationId, id),
         // Notifications are facts, not command stdout or instructions. Failed
         // and explicitly requested wakes retain their normal join semantics.
@@ -4678,6 +4850,10 @@ export class DirectHarness {
             appSession?.entries().some(([id]) => isOfficeConnection(id))),
           this.host.config.prompts.shared.trim() && 'Shared operator rules within the granted task permissions:\n'+this.host.config.prompts.shared.trim(),
           teamSkills?.map(skill=>skill.name+'\n'+resources.instructions(skill)).join('\n'),
+          active.template?.projectConnections && this.toolAllowed(owner,'connector_tool_search') &&
+            this.toolAllowed(owner,'connector_tool_call')
+            ? projectConnectionGuide(this.host.config, mcpConnections, active.template, tools)
+            : undefined,
           !active.template && todos.some(tool => tool.name==='todo_write')
             ? todoGuidance(canDelegate) + (canDelegate ? ' When assigning a listed item, pass todoId in direct_delegate and update its status yourself.' : '')
             : undefined,
@@ -4872,7 +5048,7 @@ export class DirectHarness {
       }
       // The root may make several backend turns within one chat run. Bind each
       // control only for the lifetime of its own turn, never across a join.
-      const inferLead = async (next: ModelRequest) => {
+      const inferWithinTurn = async (next: ModelRequest) => {
         if (roomTurn || detached || run.goalWake) return this.infer(next)
         let turnId: string | undefined
         try {
@@ -4888,6 +5064,8 @@ export class DirectHarness {
               if (!turnId || control.supportsSteering === false) return
               active.steering = { turnId, send: text => {
                 grant()
+                active.steeringRevision=(active.steeringRevision??0)+1
+                active.team.changed()
                 return control.steer(text)
               }}
               this.host.chat.changed(conversationId)
@@ -4897,6 +5075,33 @@ export class DirectHarness {
           active.steering = undefined
           this.host.chat.changed(conversationId)
         }
+      }
+      const inferLead = async (next: ModelRequest) => {
+        const changes=active.projectChanges
+        if(!changes)return inferWithinTurn(next)
+        let batch=await changes.take()
+        try {
+          grant()
+          const result=await inferWithinTurn({
+            ...next,
+            ...(batch && {input:JSON.stringify({...JSON.parse(next.input),projectChanges:batch.notices})}),
+            ...(batch?.reference && {projectStart:{
+              compactInput:JSON.stringify({...JSON.parse(next.input),projectChangeRef:batch.reference}),
+              text:JSON.stringify({projectChanges:batch.notices}),ack:batch.ack,
+            }}),
+            projectUpdates:async()=>{
+              // The Responses adapter requests updates after a successful
+              // inference and tool batch. This also unlocks the next page.
+              batch?.ack()
+              batch=undefined
+              const update=await changes.take()
+              return update && {text:JSON.stringify({projectChanges:update.notices}),ack:update.ack,
+                ...(update.reference && {compact:JSON.stringify({projectChangeRef:update.reference})})}
+            },
+          })
+          batch?.ack()
+          return result
+        }finally{batch?.release()}
       }
       let result = await runWake(store,owner,recovered,this.teamRequest(request),inferLead)
       let corrections = 0
@@ -4980,7 +5185,11 @@ export class DirectHarness {
             ? (completed.length ? consumeReports+' ' : '')+'Check command exit codes before completing the request.'
             : completionGuidance(completed),
           allowSubagents: run.allowSubagents === true,
-          completed,
+          completed:completed.map(receipt=>{
+            const job=this.host.store.get<WorkItem>('work',receipt.id)
+            const latest=job && active.peers.member(assistantIdentity(job))?.activation
+            return latest && latest!==receipt.id ? {...receipt,historical:true,latestJobId:latest} : receipt
+          }),
           ...(active.team.pending(id).length ? { pendingAssistants: active.team.pending(id) } : {}),
           ...(commands.length ? { commands, priorResponse:result.text.slice(-1000),
             continuation:'Check the completed jobs against the prior response. Reuse delivered work. Report new outcomes or corrections and avoid replaying unchanged work.' } : {})
@@ -5069,6 +5278,7 @@ export class DirectHarness {
         this.peers.detach(id)
         this.systemAccess.requests.close(id)
         this.active.delete(id)
+        this.observations.delete(id)
         this.host.chat.assistantTimelineChanged(id)
         finish()
       }
