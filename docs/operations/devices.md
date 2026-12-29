@@ -17,14 +17,17 @@
 
 在运行 Roppo 的机器上登录，打开 **设置 → 设备连接**。普通对话和研究团队使用同一套设备授权。
 
-1. 先用运行 Roppo 的系统账号在 OpenSSH 中核对并信任目标主机的指纹。测试和正式连接都会严格检查主机密钥。
-2. 选择「添加设备」，填写名称、用途、标签、SSH 主机地址或别名，以及远端 POSIX 绝对目录。用户名和端口留空时沿用 SSH 配置。标签可用中英文逗号分隔。
-3. 选择认证方式，点击「测试连接」。测试仅登录并在配置目录执行 `pwd`，不会保存草稿。新设备默认关闭 AI 使用权限。打开「允许 AI 使用」后，可选「仅允许 AI 检查连接」来限制该设备的连接器。执行远程命令沿用当前对话的审批模式。目录只决定命令的起始位置。
+1. 选择「添加设备」，在主机名中填写 `host`、`user@host`、IP 地址或 SSH 别名。显示名称默认使用主机名，用户名和端口留空时沿用 OpenSSH 配置。
+2. 选择认证方式。默认从登录用户的主目录开始，需要指定目录、用途或标签时展开「高级设置」。目录使用远端 POSIX 绝对路径，标签用中英文逗号分隔。
+3. 点击「保存」。开启任务联网后，新增个人连接或更改登录信息、工作目录会自动测试，测试只在目标目录运行 `pwd`。连接失败时配置仍保留，可编辑或重试。新设备默认关闭 AI 使用权限。打开「允许 AI 使用」后，可选「仅允许 AI 检查连接」。远程命令沿用对话审批模式，工作目录只决定起始位置。
 4. 保存后发起下一轮对话，例如「在带有 GPU 标签的实验机上检查可用显存」。主助手可以用 `connector_tool_search` 按名称、用途或标签查找授权设备。标签供选择设备时参考，权限由服务端按账号和设备配置检查。多台设备匹配时，请指定名称。
+
+个人设备采用 OpenSSH 的 [首次使用信任策略](https://man.openbsd.org/ssh_config.5#StrictHostKeyChecking)。首次连接时会自动把新主机密钥写入运行 Roppo 的系统账号的 `known_hosts`，通常为 `~/.ssh/known_hosts`。首次连接本身无法独立确认对端身份。密钥不匹配时会拒绝连接，请先向管理员核实。删除设备不会删除 OpenSSH 的主机记录。启动配置中的 `sshTargets` 继续要求预先信任。
 
 个人设备支持以下认证方式。
 
 - **SSH 密钥或代理**是默认选项。沿用宿主的 OpenSSH 配置和 SSH 代理，包括已经配置的 [1Password SSH Agent](https://www.1password.dev/ssh/agent)。
+- **身份文件**填写运行 Roppo 的电脑上的绝对路径或 `~/.ssh/id_ed25519` 等路径。Roppo 只保存路径，私钥由本机 OpenSSH 使用。加密密钥可先在本机 SSH 代理中解锁。
 - **密码 · 本机钥匙串**仅适用于运行 Roppo 的 Mac。保存后，密码由 [macOS 钥匙串](https://developer.apple.com/documentation/security/keychain-items) 加密保管，服务名为 `Roppo.SSH`。设备记录只保留查找凭据所需的标识。更换密码、换用其他认证方式或移除设备时，Roppo 会删除旧条目。若清理失败，设置页会提示手动核对。
 - **1Password** 保存形如 `op://Private/Server/password` 的字段引用。先在宿主安装 [1Password CLI 并开启桌面应用集成](https://www.1password.dev/cli/app-integration)，可执行文件应位于 `/opt/homebrew/bin/op`、`/usr/local/bin/op` 或 `/usr/bin/op`。每次连接都用 [op read](https://www.1password.dev/cli/reference/commands/read) 获取字段值。保险库锁定时可能需要本人授权。移除设备会清除引用，保险库条目会保留。
 

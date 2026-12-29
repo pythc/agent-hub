@@ -1,44 +1,44 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CheckCircle2, ChevronLeft, CircleAlert, Laptop, LoaderCircle, Monitor, MoveRight, Pencil, Plug, Plus, Search, Server, ShieldCheck, SquareTerminal, Trash2 } from 'lucide-react'
+import { CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, Globe, Laptop, LoaderCircle, MoveRight, Pencil, Plus, Search, Server, Trash2 } from 'lucide-react'
 import type { Device, DeviceAuth, DeviceCheck, DeviceInput, DeviceView } from '../../src/device-contract.ts'
+import { sshDestination } from './ssh-draft.ts'
 import './device-settings.css'
 
 type Labels = (en: string, zh: string) => string
 export type DeviceEditorHeader = { title: string; back: () => void; busy: boolean }
-type Draft = Omit<DeviceInput, 'port' | 'tags'> & {
-  port: string; tags: string; original?: Device; auth: DeviceAuth; credential: string
+type Draft = Omit<DeviceInput, 'port' | 'tags' | 'hostAlias' | 'username'> & {
+  host: string; port: string; tags: string; original?: Device; auth: DeviceAuth; credential: string
 }
 const endpoint = '/api/settings/devices'
-// Colons cannot occur in host-managed or generated device IDs.
-const draftKey = ':draft'
 function newDraft(item?: Device): Draft {
   return {
     original: item, label: item?.label ?? '', purpose: item?.purpose ?? '', tags: item?.tags.join(', ') ?? '',
-    hostAlias: item?.hostAlias ?? '', username: item?.username ?? '', port: item?.port?.toString() ?? '',
-    directory: item?.directory ?? '', enabled: item?.enabled ?? false, checkOnly: item?.checkOnly ?? false,
+    host: item ? (item.username ? item.username + '@' : '') + item.hostAlias : '', port: item?.port?.toString() ?? '',
+    directory: item && item.directory !== '~' ? item.directory : '', enabled: item?.enabled ?? false, checkOnly: item?.checkOnly ?? false,
     auth: item?.auth ?? 'key', credential: '',
   }
 }
 function authLabel(mode: DeviceAuth, L: Labels) {
+  if (mode === 'identity') return L('Identity file', '身份文件')
   if (mode === 'keychain') return L('Mac Keychain', '本机钥匙串')
   return mode === 'onepassword' ? '1Password' : L('SSH key / agent', 'SSH 密钥或代理')
 }
 function keepCredential(draft: Draft) {
   const old = draft.original
   const ssh = address(draft)
-  return old && draft.auth === old.auth && ssh.hostAlias === old.hostAlias && ssh.username === old.username && ssh.port === old.port
+  return old && ssh && draft.auth === old.auth && ssh.hostAlias === old.hostAlias && ssh.username === old.username && ssh.port === old.port
 }
 function authentication(draft: Draft) {
   const kind = draft.auth
+  if (kind === 'identity') return { kind, path: draft.credential.trim() || undefined }
   if (kind === 'keychain') return { kind, password: draft.credential || undefined }
   if (kind === 'onepassword') return { kind, reference: draft.credential.trim() || undefined }
   return { kind }
 }
 function address(draft: Draft) {
-  return {
-    hostAlias: draft.hostAlias.trim(), username: draft.username?.trim() || undefined,
-    port: draft.port ? Number(draft.port) : undefined, directory: draft.directory.trim(),
-  }
+  const host = sshDestination(draft.host)
+  if (!host) return
+  return { ...host, port: draft.port ? Number(draft.port) : undefined, directory: draft.directory.trim() || '~' }
 }
 function destination(item: Device) {
   const host = item.hostAlias.includes(':') ? '[' + item.hostAlias + ']' : item.hostAlias
@@ -60,12 +60,13 @@ async function request<T>(L: Labels, signal: AbortSignal, data?: object, check =
   if (response.ok) return result
   if (response.status === 403) throw Error(L('Manage devices in a signed-in browser on the Roppo host.', '请在运行 Roppo 的电脑上使用已登录的浏览器管理设备。'))
   if (response.status === 409) throw Error(L('Device settings changed in another window. Reload before saving.', '设备配置已在其他窗口更新，请重新读取后再保存。'))
-  if (result.code === 'device_credential_required') throw Error(L('Enter the password or 1Password reference for this login.', '请重新填写该主机和账号对应的密码或 1Password 引用。'))
+  if (result.code === 'device_credential_required') throw Error(L('Enter a credential for this login.', '请重新填写该主机和账号对应的认证信息。'))
   if (result.code === 'device_keychain') throw Error(L('Unlock the Mac login keychain and retry.', '无法保存密码，请检查这台 Mac 的登录钥匙串是否已解锁。'))
   if (result.code === 'validation_error') {
     const key = result.issues?.[0]?.path?.at(-1)
-    if (key === 'hostAlias') throw Error(L('Enter only an SSH alias, host name or IP address.', '主机只填写 SSH 别名、主机名或 IP 地址。'))
-    if (key === 'username') throw Error(L('Check the SSH username. Omit @ and the host.', '请检查 SSH 用户名，不要包含 @ 和主机地址。'))
+    if (key === 'hostAlias') throw Error(L('Enter a host, SSH alias or user@host. Use the port field for a port.', '请填写主机名、IP、SSH 别名或用户@主机，端口请单独填写。'))
+    if (key === 'username') throw Error(L('Check the username before @, or enter just the host.', '请检查 @ 前的用户名，或只填写主机名。'))
+    if (key === 'path') throw Error(L('Use a local absolute path or ~/.ssh/key.', '请填写本机身份文件的绝对路径，或使用 ~/.ssh/ 开头的路径。'))
     if (key === 'port') throw Error(L('Use a port from 1 to 65535.', '端口范围是 1 到 65535。'))
     if (key === 'password') throw Error(L('Use a single-line password of up to 768 bytes.', '请输入单行密码，最长 768 字节。'))
     if (key === 'reference') throw Error(L('Enter a field reference such as op://Private/Server/password.', '请填写字段引用，例如 op://Private/Server/password。'))
@@ -76,7 +77,8 @@ async function request<T>(L: Labels, signal: AbortSignal, data?: object, check =
 
 function ProbeResult({ result, L }: { result: DeviceCheck; L: Labels }) {
   const messages = {
-    'host-key': L('Verify the host fingerprint in OpenSSH on this computer first.', '请先在本机用 OpenSSH 核对远端主机指纹。'),
+    'host-key': L('Server identity could not be verified. Check the host key with its administrator.', '无法验证服务器身份，请联系管理员核对主机密钥。'),
+    identity: L('Cannot access the identity file. Check its location on this computer.', '无法读取身份文件，请检查本机文件路径。'),
     auth: L('Authentication failed. Check the username, password or SSH key.', '认证失败，请检查用户名、密码或 SSH 密钥。'),
     keychain: L('Cannot read the password. Unlock the Mac login keychain or save the password again.', '无法读取密码，请解锁这台 Mac 的登录钥匙串，或重新保存密码。'),
     onepassword: L('Check the op CLI, unlock 1Password and verify the field reference.', '无法获取密码，请检查 op 命令行、解锁 1Password 并核对字段引用。'),
@@ -103,23 +105,28 @@ function Authentication({ L, view, draft, onChange }: {
   L: Labels; view: DeviceView; draft: Draft; onChange: (mode: DeviceAuth) => void
 }) {
   const group = useId()
-  const options = [
-    { mode: 'key', text: L('SSH key', 'SSH 密钥') },
-    { mode: 'keychain', text: L('Password', '密码登录'), unavailable: !view.keychain && L('Requires macOS', '需要 macOS') },
-    { mode: 'onepassword', text: '1Password', unavailable: !view.onePassword && draft.original?.auth !== 'onepassword' && L('Install the CLI', '需安装 CLI') },
-  ] as const
-  return <div className="device-field device-auth">
-    <span id={group}>{L('Authentication', '认证方式')}</span>
-    <div role="radiogroup" aria-labelledby={group} className="device-methods">
-      {options.map(option => {
-        const reason = 'unavailable' in option && option.unavailable
-        return <label key={option.mode} title={reason || undefined}>
-          <input type="radio" name={group} disabled={!!reason} value={option.mode}
-            checked={draft.auth === option.mode} onChange={() => onChange(option.mode)}/>
-          <span>{option.text}{reason && <small>{reason}</small>}</span>
-        </label>
-      })}
+  const options: { mode: DeviceAuth; text: string }[] = [
+    { mode: 'key', text: L('SSH default', '默认 SSH') },
+    { mode: 'identity', text: L('Identity file', '身份文件') },
+  ]
+  const keychain = view.keychain || draft.original?.auth === 'keychain'
+  const vault = view.onePassword || draft.original?.auth === 'onepassword'
+  const useVault = draft.auth === 'onepassword'
+  if (keychain || vault) options.push({
+    mode: useVault || !keychain ? 'onepassword' : 'keychain',
+    text: keychain ? L('Password', '密码') : '1Password',
+  })
+  return <div className="device-auth">
+    <div role="radiogroup" aria-label={L('Authentication', '认证方式')} className="device-methods">
+      {options.map(option => <label key={option.mode}>
+        <input type="radio" name={group} value={option.mode} checked={draft.auth === option.mode} onChange={() => onChange(option.mode)}/>
+        <span>{option.text}</span>
+      </label>)}
     </div>
+    {keychain && vault && (useVault || draft.auth === 'keychain') && <button type="button"
+      onClick={() => onChange(useVault ? 'keychain' : 'onepassword')}>
+      {useVault ? L('Use password', '改用密码') : L('Use 1Password', '使用 1Password')}
+    </button>}
   </div>
 }
 
@@ -128,6 +135,7 @@ export function DeviceSettings({ L, embedded = false, onEditorHeader }: {
 }) {
   const [view, setView] = useState<DeviceView>()
   const [draft, setDraft] = useState<Draft>()
+  const [advanced, setAdvanced] = useState(false)
   const [removing, setRemoving] = useState('')
   const [checks, setChecks] = useState<Record<string, DeviceCheck | undefined>>({})
   const [filter, setFilter] = useState('')
@@ -141,7 +149,7 @@ export function DeviceSettings({ L, embedded = false, onEditorHeader }: {
   const alert = useRef<HTMLDivElement>(null)
   const editing = !!draft
   const showList = useCallback(() => { setDraft(undefined); setRemoving(''); setError('') }, [])
-  const editorTitle = draft && (draft.original ? L('Edit device', '编辑设备') : L('Add device', '添加设备'))
+  const editorTitle = draft && (draft.original ? L('Edit SSH connection', '编辑 SSH 连接') : L('Add SSH connection', '添加 SSH 连接'))
   useLayoutEffect(() => {
     if (!editorTitle || !onEditorHeader) return
     onEditorHeader({ title: editorTitle, back: showList, busy: locked })
@@ -158,16 +166,11 @@ export function DeviceSettings({ L, embedded = false, onEditorHeader }: {
     if (area) area.scrollTop = 0
     if (editing) editor.current?.focus({ preventScroll: true })
   }, [editing])
-  useLayoutEffect(() => {
-    // Keep newly revealed controls above the action bar without stealing keyboard focus.
-    const control = panel.current?.querySelector('.device-fields input:focus:is([type="radio"], [role="switch"])')
-    control?.closest('.device-section, .device-permissions')?.scrollIntoView({ block: 'nearest' })
-  }, [draft?.auth, draft?.enabled])
   useEffect(() => {
     if (error) alert.current?.scrollIntoView({ block: 'nearest' })
   }, [error])
 
-  async function submit(operation: string, data: object, test = false) {
+  async function submit(operation: string, data: object, test = false, checkSaved = false) {
     const signal = controller.current?.signal
     if (!view || !signal || locked) return
     setError('')
@@ -180,12 +183,18 @@ export function DeviceSettings({ L, embedded = false, onEditorHeader }: {
       } else {
         const saved = await request<DeviceView>(L, signal, input)
         setView(saved)
-        if (draft) {
-          const id = draft.original?.id ?? saved.devices.find(row => !view.devices.some(device => device.id === row.id))?.id
-          if (id) setChecks(previous => ({ ...previous, [id]: previous[draftKey] }))
-          setFilter('')
-        }
+        const id = draft?.original?.id ?? saved.devices.find(row => !view.devices.some(device => device.id === row.id))?.id
+        if (draft) setFilter('')
         showList()
+        // The saved binding is authoritative. Don't send the draft password twice.
+        if (id && checkSaved) {
+          setChecks(previous => ({ ...previous, [id]: undefined }))
+          if (saved.network) {
+            setBusy(id)
+            const result = await request<DeviceCheck>(L, signal, { version: saved.version, id }, true)
+            setChecks(previous => ({ ...previous, [id]: result }))
+          }
+        }
       }
     } catch (e) {
       if (!signal.aborted) setError((e as Error).message)
@@ -196,39 +205,50 @@ export function DeviceSettings({ L, embedded = false, onEditorHeader }: {
   function start(item?: Device) {
     setRemoving('')
     setError('')
-    setChecks(previous => ({ ...previous, [draftKey]: undefined }))
+    setAdvanced(false)
     setDraft(newDraft(item))
   }
   function change(fields: Partial<Draft>) {
     if (draft) {
-      const reset = ['hostAlias', 'port', 'username', 'auth'].some(key => key in fields)
+      const reset = ['host', 'port', 'auth'].some(key => key in fields)
       setDraft({ ...draft, ...fields, ...(reset && { credential: '' }) })
     }
-    if (['hostAlias', 'port', 'username', 'directory', 'auth', 'credential'].some(key => key in fields)) {
+    if (['host', 'port', 'directory', 'auth', 'credential'].some(key => key in fields)) {
       setError('')
-      setChecks(previous => ({ ...previous, [draftKey]: undefined }))
     }
   }
   function save() {
     if (!draft) return
     const tags = [...new Set(draft.tags.split(/[,，]/).map(s => s.trim()).filter(Boolean))]
     if (tags.length > 12 || tags.some(tag => tag.length > 32)) {
+      setAdvanced(true)
       setError(L('Use up to 12 tags, each up to 32 characters.', '最多添加 12 个标签，每个标签不超过 32 字。'))
       return
     }
+    const ssh = address(draft)
+    if (!ssh) {
+      setError(L('Enter host or user@host.', '请填写主机名或用户@主机。'))
+      return
+    }
+    if (ssh.directory !== '~' && !ssh.directory.startsWith('/')) {
+      setAdvanced(true)
+      setError(L('Use an absolute remote path.', '远程工作目录请使用绝对路径。'))
+      return
+    }
     const { label, purpose, enabled, checkOnly } = draft
-    const device: DeviceInput = { ...address(draft), label: label.trim(), purpose: purpose.trim(), tags, enabled, checkOnly }
-    void submit('save', { action: 'save', id: draft.original?.id, device, auth: authentication(draft) })
+    const device: DeviceInput = { ...ssh, label: label.trim() || ssh.hostAlias.slice(0, 100), purpose: purpose.trim(), tags, enabled, checkOnly }
+    const checkSaved = !draft.original?.managed && (!keepCredential(draft) || !!draft.credential || ssh.directory !== draft.original?.directory)
+    void submit('save', { action: 'save', id: draft.original?.id, device, auth: authentication(draft) }, false, checkSaved)
   }
 
   const devices = view?.devices ?? []
   const visible = devices.filter(item => [item.label, destination(item), item.purpose, ...item.tags].join(' ').toLowerCase().includes(filter.trim().toLowerCase()))
   const managed = draft?.original?.managed
   const missingCredential = draft && draft.auth !== 'key' && !keepCredential(draft) &&
-    !(draft.auth === 'onepassword' ? draft.credential.trim() : draft.credential)
+    !(draft.auth === 'keychain' ? draft.credential : draft.credential.trim())
   const testButton = (key: string, onClick: () => void) =>
     <button type="button" disabled={locked || !view?.network || !!missingCredential} onClick={onClick}>
-      {busy === key ? <LoaderCircle size={14} className="device-spin"/> : key === draftKey && <Plug size={15} aria-hidden="true"/>}
+      {busy === key ? <LoaderCircle size={14} className="device-spin"/> : null}
       {busy === key ? L('Testing…', '测试中…') : L('Test connection', '测试连接')}
     </button>
 
@@ -245,92 +265,81 @@ export function DeviceSettings({ L, embedded = false, onEditorHeader }: {
       {view?.cleanupFailed && <p className="device-warning" role="alert">{L('Device updated. The old password could not be deleted from the Mac Keychain. Check the Roppo.SSH entries there.', '设备已更新，但旧密码未能删除。请在本机钥匙串中检查 Roppo.SSH 条目。')}</p>}
       {view && draft && <form className="device-editor" onSubmit={e => { e.preventDefault(); save() }} autoComplete="off">
         <fieldset disabled={locked} className="device-fields">
-          <section className="device-section">
-            <h3><Monitor size={16} aria-hidden="true"/>{L('Device details', '设备信息')}</h3>
-            <div className="device-group">
-              <label className="device-field">{L('Device name', '设备名称')}
-                <input ref={editor} required maxLength={100} placeholder={L('Lab workstation', '实验室工作站')}
-                  value={draft.label} onChange={e => change({ label: e.target.value })}/>
-              </label>
-              <label className="device-field">{L('Purpose', '用途')}
-                <input maxLength={240} placeholder={L('Model evaluation', '运行模型推理和评测')}
-                  value={draft.purpose} onChange={e => change({ purpose: e.target.value })}/>
-              </label>
-              <label className="device-field">{L('Tags', '标签')}
-                <input maxLength={420} placeholder={L('GPU, A100, Linux', 'GPU，A100，Linux')} title={L('Separate tags with commas', '标签用逗号分隔')}
-                  value={draft.tags} onChange={e => change({ tags: e.target.value })}/>
-              </label>
-            </div>
-          </section>
-          <section className="device-section">
-            <h3><SquareTerminal size={16} aria-hidden="true"/>{L('SSH connection', 'SSH 连接')}</h3>
-            <div className="device-group">
-              <label className="device-field">{L('Host', '主机地址')}
-                <input required dir="ltr" disabled={managed} maxLength={253} aria-label={L('Host or SSH alias', '主机地址或 SSH 别名')}
-                  placeholder={L('IP, host or SSH alias', '主机名、IP 或 SSH 别名')}
-                  value={draft.hostAlias} onChange={e => change({ hostAlias: e.target.value })}/>
-              </label>
-              <div className="device-login">
-                <label className="device-field">{L('Username', '用户名')}
-                  <input disabled={managed} dir="ltr" maxLength={64} placeholder={L('SSH default', 'SSH 默认')}
-                    value={draft.username} onChange={e => change({ username: e.target.value })}/>
-                </label>
-                <label className="device-field">{L('Port', '端口')}
-                  <input disabled={managed} type="number" inputMode="numeric" min={1} max={65535} placeholder={L('Default', '默认')}
-                    value={draft.port} onChange={e => change({ port: e.target.value })}/>
-                </label>
-              </div>
-              <label className="device-field">{L('Directory', '远程工作目录')}
-                <input dir="ltr" required disabled={managed} maxLength={1024} pattern="/.*"
-                  title={L('Enter an absolute POSIX path.', '请填写以 / 开头的远程绝对路径。')} aria-label={L('Remote working directory', '远程工作目录')}
-                  placeholder="/home/alex/project" value={draft.directory} onChange={e => change({ directory: e.target.value })}/>
-              </label>
-              {!managed && <Authentication L={L} draft={draft} view={view} onChange={auth => change({ auth })}/>}
-              {draft.auth === 'keychain' && <label className="device-field">{L('SSH password', 'SSH 密码')}
-                <input key="password" type="password" dir="ltr" autoComplete="new-password" required={!keepCredential(draft)}
-                  placeholder={keepCredential(draft) ? L('Leave blank to keep', '留空沿用原密码') : L('Remote password', '输入远程账号密码')}
-                  value={draft.credential} onChange={e => change({ credential: e.target.value })}/>
-              </label>}
-              {draft.auth === 'onepassword' && <label className="device-field device-reference">{L('Field reference', '字段引用')}
-                <input key="reference" dir="ltr" spellCheck={false} maxLength={1024} required={!keepCredential(draft)}
-                  aria-label={L('1Password field reference', '1Password 字段引用')}
-                  placeholder={keepCredential(draft) ? L('Leave blank to keep', '留空沿用原引用') : 'op://Private/Server/password'}
-                  value={draft.credential} onChange={e => change({ credential: e.target.value })}/>
-              </label>}
-            </div>
-            <p className="device-note">{managed
-              ? L('The startup configuration controls this address and workspace.', '地址和工作区由宿主启动配置管理。')
-              : draft.auth === 'keychain'
-                ? L('The Mac Keychain encrypts this password. Roppo reads it when connecting.', '密码加密保存在本机钥匙串中，连接时自动读取。')
-                : draft.auth === 'onepassword'
-                  ? L('Only the reference is saved. The 1Password CLI may ask you to unlock the vault.', '仅保存引用。连接时，1Password CLI 可能需要你解锁保险库。')
-                  : L('Uses local SSH keys or agent. Verify the host fingerprint before connecting.', '使用本机 SSH 密钥或代理。首次连接前，请核对主机指纹。')}
-              {draft.original?.auth === 'keychain' && draft.auth !== 'keychain' && L(' Saving deletes the old Keychain password.', '保存后会删除原钥匙串密码。')}
-            </p>
-          </section>
-          <section className="device-permissions">
-            <div className="device-permission-title">
-              <ShieldCheck size={16} aria-hidden="true"/>
-              <Toggle label={L('Allow AI access', '允许 AI 使用')} checked={draft.enabled} disabled={locked} onChange={enabled => change({ enabled })}/>
-            </div>
-            <p className="device-note">{!draft.enabled
-              ? L('AI can find this device by name, purpose and tags once enabled.', '开启后，AI 可按名称、用途和标签查找这台设备。')
-              : draft.checkOnly ? L('AI can check login and directory access only.', 'AI 只能检查登录和目录是否可用。')
-              : draft.original?.workspace ? access({ ...draft.original, checkOnly: draft.checkOnly }, L)
-              : L('Commands use the remote account and chat approval mode. The directory only sets the starting path.', '命令按对话审批模式，以远端账号权限执行。工作目录只决定起始位置。')}</p>
-            {draft.enabled && <label className="device-check-limit">
+          <label className="device-field">
+            {L('Display name', '显示名称')}
+            <span className="device-name-input">
+              <Globe size={16} aria-hidden="true"/>
+              <input ref={editor} maxLength={100} placeholder={L('Use host name', '默认使用主机名')}
+                value={draft.label} onChange={e => change({ label: e.target.value })}/>
+            </span>
+          </label>
+          <label className="device-field">
+            {L('Host name', '主机名')}
+            <input required dir="ltr" disabled={managed} maxLength={318} spellCheck={false} autoCapitalize="none"
+              placeholder={L('host.com or user@host.com', 'host.com 或 user@host.com')}
+              value={draft.host} onChange={e => change({ host: e.target.value })}/>
+          </label>
+          <label className="device-field">
+            <span>{L('SSH port', 'SSH 端口')} <small>{L('(optional)', '（可选）')}</small></span>
+            <input disabled={managed} type="number" inputMode="numeric" min={1} max={65535}
+              value={draft.port} onChange={e => change({ port: e.target.value })}/>
+          </label>
+          {managed
+            ? <p className="device-note">{L('The host controls the SSH address and workspace.', '地址和工作区由宿主管理。')}</p>
+            : <Authentication L={L} draft={draft} view={view} onChange={auth => change({ auth })}/>}
+          {draft.auth === 'identity' && <label className="device-field">
+            {L('Local identity file', '本机身份文件')}
+            <input dir="ltr" spellCheck={false} autoCapitalize="none" maxLength={2048} required={!keepCredential(draft)}
+              placeholder={keepCredential(draft) ? L('Leave blank to keep', '留空沿用原文件') : '~/.ssh/id_ed25519'}
+              value={draft.credential} onChange={e => change({ credential: e.target.value })}/>
+          </label>}
+          {draft.auth === 'keychain' && <label className="device-field">
+            {L('SSH password', 'SSH 密码')}
+            <input type="password" dir="ltr" autoComplete="new-password" required={!keepCredential(draft)}
+              placeholder={keepCredential(draft) ? L('Leave blank to keep', '留空沿用原密码') : L('Save to Mac Keychain', '密码保存在本机钥匙串')}
+              value={draft.credential} onChange={e => change({ credential: e.target.value })}/>
+          </label>}
+          {draft.auth === 'onepassword' && <label className="device-field">
+            {L('1Password field reference', '1Password 字段引用')}
+            <input dir="ltr" spellCheck={false} maxLength={1024} required={!keepCredential(draft)}
+              placeholder={keepCredential(draft) ? L('Leave blank to keep', '留空沿用原引用') : 'op://Private/Server/password'}
+              value={draft.credential} onChange={e => change({ credential: e.target.value })}/>
+          </label>}
+          {draft.original?.auth === 'keychain' && draft.auth !== 'keychain' && <p className="device-note">
+            {L('Saving deletes the old Keychain password.', '保存后会删除原钥匙串密码。')}
+          </p>}
+          <div className="device-options">
+            <button type="button" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+              <ChevronRight size={14} aria-hidden="true"/>{L('Advanced', '高级设置')}
+            </button>
+            <Toggle label={L('Allow AI access', '允许 AI 使用')} checked={draft.enabled} disabled={locked} onChange={enabled => change({ enabled })}/>
+          </div>
+          {draft.enabled && <div className="device-permissions">
+            <label className="device-check-limit">
               <input type="checkbox" checked={draft.checkOnly} onChange={e => change({ checkOnly: e.target.checked })}/>
               {L('Limit AI to connection checks', '仅允许 AI 检查连接')}
-            </label>}
-          </section>
+            </label>
+            {!draft.checkOnly && <small>{draft.original?.workspace ? access(draft.original, L)
+              : L('Remote commands follow chat approvals.', '远程命令沿用对话审批设置。')}</small>}
+          </div>}
+          {advanced && <>
+            <label className="device-field">{L('Remote working directory', '远程工作目录')}
+              <input dir="ltr" disabled={managed} maxLength={1024} placeholder={L('Login home directory', '默认使用登录用户的主目录')}
+                value={draft.directory} onChange={e => change({ directory: e.target.value })}/>
+            </label>
+            <label className="device-field">{L('Purpose', '用途')}
+              <input maxLength={240} placeholder={L('Model evaluation', '运行模型推理和评测')}
+                value={draft.purpose} onChange={e => change({ purpose: e.target.value })}/>
+            </label>
+            <label className="device-field">{L('Tags', '标签')}
+              <input maxLength={420} placeholder={L('GPU, A100, Linux', 'GPU，A100，Linux')}
+                value={draft.tags} onChange={e => change({ tags: e.target.value })}/>
+            </label>
+          </>}
         </fieldset>
         <div className="device-actions">
-          <div className="device-probe">
-            {testButton(draftKey, () => void submit(draftKey, { id: draft.original?.id, address: address(draft), auth: authentication(draft) }, true))}
-            {checks[draftKey] && <ProbeResult result={checks[draftKey]} L={L}/>}
-          </div>
           <button type="button" disabled={locked} onClick={showList}>{L('Cancel', '取消')}</button>
-          <button className="device-primary" type="submit" disabled={locked || !draft.label.trim() || !!missingCredential}>
+          <button className="device-primary" type="submit" disabled={locked || !draft.host.trim() || !!missingCredential}>
             {busy === 'save' ? L('Saving…', '保存中…') : L('Save', '保存')}
           </button>
         </div>

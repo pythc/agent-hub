@@ -10,7 +10,7 @@ export interface DeviceInput {
   enabled: boolean
   checkOnly: boolean
 }
-export type DeviceAuth = 'key' | 'keychain' | 'onepassword'
+export type DeviceAuth = 'key' | 'identity' | 'keychain' | 'onepassword'
 export interface Device extends DeviceInput {
   id: string
   managed: boolean
@@ -27,5 +27,5 @@ export interface DeviceView {
 }
 export type DeviceCheck = { ready: true } | {
   ready: false
-  reason: 'host-key' | 'auth' | 'directory' | 'resolve' | 'connect' | 'keychain' | 'onepassword'
+  reason: 'host-key' | 'auth' | 'directory' | 'resolve' | 'connect' | 'keychain' | 'onepassword' | 'identity'
 }

@@ -1,5 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { deviceCredentials } from '../src/device-credentials.ts'
@@ -8,7 +8,8 @@ import { Runtime } from '../src/runtime.ts'
 import { serve } from '../src/server.ts'
 import { sshConnections } from '../src/connected-apps/ssh.ts'
 import { sshWorkspaceConnection } from '../src/ssh-workspaces.ts'
-import { sshLaunch } from '../packages/harness/src/connectors/ssh.ts'
+import { sshCommandAddress, sshLaunch, sshTargetAddress } from '../packages/harness/src/connectors/ssh.ts'
+import { sshDestination } from '../web/shared/ssh-draft.ts'
 import { prepareAskpass } from '../packages/harness/src/connectors/ssh-password.ts'
 import { spawnSync } from 'node:child_process'
 
@@ -120,6 +121,65 @@ it('rejects credentials, raw client options, invalid endpoints and out-of-accoun
   expect(open.signal.aborted).toBe(true)
   expect(host.devices.active(owner)).toEqual([])
   await expect(host.devices.check(owner, { version: saved.version, id }, new AbortController().signal)).rejects.toThrow(/network/)
+})
+
+it('accepts short SSH destinations and keeps managed workspace paths absolute', () => {
+  expect(sshDestination(' lab ')).toEqual({ hostAlias: 'lab', username: undefined })
+  expect(sshDestination('qa@host.test')).toEqual({ username: 'qa', hostAlias: 'host.test' })
+  expect(sshDestination('qa@[2001:db8::1]')).toEqual({ username: 'qa', hostAlias: '2001:db8::1' })
+  expect(sshDestination('::1')).toEqual({ hostAlias: '::1' })
+  for (const invalid of ['qa@', '@host', 'qa@@host', 'host name', '', 'host:22', 'user@-oControlPath']) {
+    expect(sshCommandAddress.safeParse({ ...sshDestination(invalid), directory: '~' }).success).toBe(false)
+  }
+  const home = { hostAlias: 'lab', directory: '~' }
+  expect(sshCommandAddress.parse(home)).toEqual(home)
+  expect(sshTargetAddress.safeParse(home).success).toBe(false)
+  expect(sshCommandAddress.safeParse({ ...home, directory: '~; pwd' }).success).toBe(false)
+})
+
+it('opts personal devices into accept-new without weakening managed SSH or exposing client flags', async () => {
+  const { host } = fixture({ lab: { owner, hostAlias: 'managed', directory: '/project' } })
+  const settings = host.devices
+  const version = settings.inventory(owner).version
+  const personal = { ...device, enabled: true, directory: '~' }
+  await expect(settings.update(owner, { action: 'save', version, device: { ...personal, acceptNewHostKeys: false } })).rejects.toThrow()
+  await settings.update(owner, { action: 'save', version, device: personal })
+  for (const target of settings.active(owner)) {
+    const { client } = settings.bind(target)
+    for (const password of [true, false]) {
+      const args = sshLaunch({hostAlias: target.hostAlias}, 'pwd', password, client).args
+      expect(args.filter(arg => arg.includes('StrictHostKeyChecking'))).toEqual([
+        target.managed ? '-oStrictHostKeyChecking=yes' : '-oStrictHostKeyChecking=accept-new',
+      ])
+      expect(args).toContain('-oUpdateHostKeys=no')
+    }
+  }
+})
+
+it('uses the local identity path as a single argument and keeps it out of device and agent views', async () => {
+  const { host } = fixture()
+  const settings = host.devices
+  const version = settings.inventory(owner).version
+  const save = { action: 'save', version, device: { ...device, enabled: true } }
+  for (const path of ['-oProxyCommand=x', 'id_ed25519', '~/bad\npath', '/tmp/%h']) {
+    await expect(settings.update(owner, { ...save, auth: { kind: 'identity', path } })).rejects.toThrow()
+  }
+  const auth = { kind: 'identity', path: '~/.ssh/nonexistent test identity' }
+  const view = await settings.update(owner, { ...save, auth })
+  const id = view.devices[0]!.id
+  const binding = settings.bind(settings.active(owner)[0]!)
+  expect(binding.password).toBeUndefined()
+  const args = sshLaunch({hostAlias:'devbox'}, 'pwd', false, binding.client).args
+  expect(args).toContain('-oIdentitiesOnly=yes')
+  expect(args[args.indexOf('-i') + 1]).toBe(join(homedir(), '.ssh/nonexistent test identity'))
+  expect(JSON.stringify([view, settings.active(owner), sshConnections(host, owner)])).not.toContain('nonexistent test identity')
+  const signal = new AbortController().signal
+  expect(await settings.check(owner, { id, version: view.version }, signal)).toEqual({ ready: false, reason: 'identity' })
+  const edit = { ...save, id, version: view.version, auth: { kind: 'identity' } }
+  expect(await settings.update(owner, edit)).toEqual(view)
+  await expect(settings.update(owner, { ...edit, device: { ...save.device, username: 'other' } })).rejects.toMatchObject({
+    code: 'device_credential_required',
+  })
 })
 
 it('preserves SSH alias defaults and passes explicit usernames and ports as distinct arguments', () => {

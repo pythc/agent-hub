@@ -3,7 +3,9 @@ import { constants, closeSync, mkdtempSync, openSync, rmSync, writeFileSync, wri
 import { ToolNotExecutedError } from '../contracts/errors.js'
 
 export class SshCredentialError extends ToolNotExecutedError {
-  constructor() { super('SSH password unavailable. Check the credential on the Roppo host.') }
+  constructor(kind: 'password' | 'identity' = 'password') {
+    super(kind === 'identity' ? 'SSH identity file unavailable' : 'SSH password unavailable. Check the credential on the Roppo host.')
+  }
 }
 export type SshPassword = (signal: AbortSignal) => Promise<Buffer>
 

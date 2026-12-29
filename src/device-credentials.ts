@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { SettingsError } from './settings.ts'
 import { stableDigest } from './sources.ts'
@@ -8,13 +10,17 @@ import { stableDigest } from './sources.ts'
 // This write-only input must never be merged into device metadata, receipts, or the model context.
 export const deviceAuth = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('key') }),
+  z.strictObject({ kind: z.literal('identity'), path: z.string().trim().min(1).max(2048)
+    .transform(path => path.startsWith('~/') ? join(homedir(), path.slice(2)) : path)
+    .refine(path => isAbsolute(path) && !/[\x00-\x1f%]|\$\{/.test(path)).optional() }),
   z.strictObject({ kind: z.literal('keychain'), password: z.string().min(1).max(768)
     .refine(value => !/[\0\r\n]/.test(value) && Buffer.byteLength(value) <= 768).optional() }),
   z.strictObject({ kind: z.literal('onepassword'), reference: z.string().max(1024)
     .regex(/^op:\/\/[^/?#\x00-\x1f\x7f]+(?:\/[^/?#\x00-\x1f\x7f]+){2,3}$/).optional() }),
 ])
 type KeychainEntry = { kind: 'keychain'; nonce: string }
-export type Credential = KeychainEntry | { kind: 'onepassword'; reference: string }
+type PasswordCredential = KeychainEntry | { kind: 'onepassword'; reference: string }
+export type Credential = PasswordCredential | { kind: 'identity'; path: string }
 type Endpoint = { hostAlias: string; username?: string; port?: number }
 export const login = ({ hostAlias, username, port }: Endpoint) => [hostAlias, username, port]
 export const binding = (owner: string, id: string, target: Endpoint) => stableDigest([owner, id, ...login(target)])
@@ -69,7 +75,7 @@ export const deviceCredentials = {
   async remove(binding: string, nonce: string) {
     await run(security, ['delete-generic-password', '-s', service, '-a', stableDigest([binding, nonce])])
   },
-  async read(binding: string, credential: Credential, signal?: AbortSignal): Promise<Buffer> {
+  async read(binding: string, credential: PasswordCredential, signal?: AbortSignal): Promise<Buffer> {
     if (credential.kind === 'onepassword') {
       const op = onePassword()
       if (!op) throw opError()

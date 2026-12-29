@@ -7,11 +7,11 @@ import type { AppConnection } from './contract.ts'
 export function sshConnections(host: Runtime, principal: string) {
   return host.devices.active(principal).map(target => {
     const { id, label, tags, purpose, checkOnly, workspace } = target
-    const { signal, isCurrent, password } = host.devices.bind(target)
+    const { signal, isCurrent, password, client } = host.devices.bind(target)
     const revision = stableDigest(['ssh', id, target])
     const connection = createSshConnection({
       id: 'ssh-' + id, principal, revision, ...sshAddress(target),
-      isCurrent, password,
+      isCurrent, password, client,
     })
     const provider: AppConnection = {
       ...connection,

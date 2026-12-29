@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { checkSshAccess, sshTargetAddress, SshCredentialError } from '#roppo-harness'
+import { checkSshAccess, sshCommandAddress, SshCredentialError } from '#roppo-harness'
 import { deviceProfile, type Config } from './config.ts'
 import type { DeviceAuth, DeviceView, DeviceCheck } from './device-contract.ts'
 import { binding, deviceCredentials, deviceAuth, login, type Credential } from './device-credentials.ts'
@@ -11,7 +11,7 @@ import { stableDigest } from './sources.ts'
 const kind = 'direct-ssh-devices'
 const id = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/)
 const version = z.string().min(1).max(128)
-const endpoint = sshTargetAddress.omit({ configFile: true })
+const endpoint = sshCommandAddress.omit({ configFile: true })
 const profile = deviceProfile.extend({ enabled: z.boolean(), checkOnly: z.boolean() })
 const edit = profile.extend(endpoint.shape)
 const change = z.discriminatedUnion('action', [
@@ -58,10 +58,17 @@ function selectCredential(target: Target | undefined, old: Credential | undefine
   auth?: z.infer<typeof deviceAuth>): Credential | { password: string } | undefined {
   if (auth?.kind === 'key' || (!auth && !old)) return
   if (target?.managed) throw conflict()
+  if (auth?.kind === 'identity' && auth.path) return { kind: 'identity', path: auth.path }
   if (auth?.kind === 'keychain' && auth.password) return { password: auth.password }
   if (auth?.kind === 'onepassword' && auth.reference) return { kind: 'onepassword', reference: auth.reference }
   if (target && old && (!auth || old.kind === auth.kind) && stableDigest(login(address)) === stableDigest(login(target))) return old
   throw new SettingsError('device_credential_required', 'Enter a credential for this SSH login.')
+}
+
+// Only personal devices use OpenSSH trust on first use. Host-provided grants stay strict.
+function clientOptions(managed: boolean, credential?: Credential | { password: string }) {
+  if (managed) return
+  return { acceptNewHostKeys: true, identityFile: credential && 'path' in credential ? credential.path : undefined }
 }
 
 /** Personal devices and host-provided SSH grants share the same execution path. Never copy a
@@ -118,11 +125,14 @@ export class DeviceSettings {
     const signal = this.signal(target)
     const startup = () => this.host.config.sshTargets?.[target.id]
     const baseline = target.managed ? stableDigest(startup()) : undefined
+    const identity = target.auth === 'identity' ? savedCredential(this.snapshot(target.owner).rows, target) : undefined
+    if (target.auth === 'identity' && identity?.kind !== 'identity') throw conflict()
     return {
       signal,
-      password: target.auth === 'key' ? undefined : async (stop: AbortSignal) => {
+      client: clientOptions(target.managed, identity),
+      password: target.auth === 'key' || target.auth === 'identity' ? undefined : async (stop: AbortSignal) => {
         const credential = savedCredential(this.snapshot(target.owner).rows, target)
-        if (!credential || signal.aborted || stop.aborted || !target.enabled) throw conflict()
+        if (!credential || credential.kind === 'identity' || signal.aborted || stop.aborted || !target.enabled) throw conflict()
         return deviceCredentials.read(binding(target.owner, target.id, target), credential, AbortSignal.any([stop, signal]))
       },
       isCurrent: () => !signal.aborted && this.host.config.work.network &&
@@ -207,11 +217,11 @@ export class DeviceSettings {
       return this.host.config.work.network && this.snapshot(owner).version === version
     }
     const selected = selectCredential(existing, savedCredential(rows, existing), address, input.auth)
-    const password = selected && ((stop: AbortSignal) => 'password' in selected
+    const password = !selected || 'path' in selected ? undefined : ((stop: AbortSignal) => 'password' in selected
       ? Promise.resolve(Buffer.from(selected.password))
       : deviceCredentials.read(binding(owner, existing?.id ?? '', address), selected, stop))
     try {
-      const result = await checkSshAccess(address, signal, current, password)
+      const result = await checkSshAccess(address, signal, current, password, clientOptions(!!existing?.managed, selected))
       if (!current()) throw conflict()
       if (result.ready) return { ready: true as const }
       // Do not forward remote banners, local file paths or raw ssh diagnostics to the UI.
