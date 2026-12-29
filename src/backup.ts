@@ -3,13 +3,15 @@ import {captureDelegationIdentity,verifyDelegationIdentity,prepareDelegationRest
 import {captureMarketPackages,verifyMarketPackages,restoreMarketPackages} from './plugin-market-backup.ts'
 import {exportHistoryIndex,verifyHistoryIndex,type HistoryReader} from './history-backup.ts'
 import {DatabaseSync,backup} from 'node:sqlite'
+import {peerRefusalsId} from './connector-records.ts'
+import {peerRestorePlan,restorePeerRefusals} from './roppo-peers/restore.ts'
 import {mkdirSync,writeFileSync,readFileSync,existsSync,copyFileSync,unlinkSync,chmodSync,openSync,closeSync,renameSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {readRevocations} from './router-memory.ts'
 import {configSchema,type Config} from './config.ts'
 import {managedFiles,recoverManagedFiles,prepareManagedFiles,validateManagedSnapshot,atomicPrivateFile} from './managed-config.ts'
-import {TEAM_RECOVERY_DB_SCHEMA,ROPPO_EXPERIENCE_DB_SCHEMA,DIRECT_CHAT_DB_SCHEMA,ROPPO_CHAT_DB_SCHEMA,MAX_DB_SCHEMA,GOAL_UPDATE_SOURCES_DB_SCHEMA,WORKFLOW_COMMITMENTS_DB_SCHEMA,WEBHOOK_REHEARSAL_DB_SCHEMA,GOAL_REPLACEMENT_DB_SCHEMA,ASYNC_WORKER_DB_SCHEMA,WORKER_INQUIRY_DB_SCHEMA,CHAT_RESULT_REVIEW_DB_SCHEMA,CHAT_INTERJECTION_DB_SCHEMA} from './store.ts'
+import {REMOTE_CHAT_DB_SCHEMA,TEAM_RECOVERY_DB_SCHEMA,ROPPO_EXPERIENCE_DB_SCHEMA,DIRECT_CHAT_DB_SCHEMA,ROPPO_CHAT_DB_SCHEMA,MAX_DB_SCHEMA,GOAL_UPDATE_SOURCES_DB_SCHEMA,WORKFLOW_COMMITMENTS_DB_SCHEMA,WEBHOOK_REHEARSAL_DB_SCHEMA,GOAL_REPLACEMENT_DB_SCHEMA,ASYNC_WORKER_DB_SCHEMA,WORKER_INQUIRY_DB_SCHEMA,CHAT_RESULT_REVIEW_DB_SCHEMA,CHAT_INTERJECTION_DB_SCHEMA} from './store.ts'
 const hash=(path:string)=>createHash('sha256').update(readFileSync(path)).digest('hex')
 const digest=(text:string)=>createHash('sha256').update(text).digest('hex')
 function captureManaged(state:string){const files=managedFiles(state);if(existsSync(files.journal))throw Error('Setup is changing; retry backup after configuration recovery');return {connections:existsSync(files.connections)?readFileSync(files.connections,'utf8'):undefined,secrets:existsSync(files.secrets)?readFileSync(files.secrets,'utf8'):undefined}}
@@ -92,6 +94,7 @@ export async function restoreState(config:Config,directory:string){
   const packageDB=new DatabaseSync(join(directory,'state.sqlite'),{readOnly:true})
   try{restoreMarketPackages(packageDB,directory,config.stateDir)}finally{packageDB.close()}
   recoverManagedFiles(config.stateDir)
+  let peerRefusals:ReturnType<typeof peerRestorePlan>=[]
   const currentPath=join(config.stateDir,'state.sqlite')
   const ledger=readRevocations(config.stateDir),incoming=readRevocations(directory)
   if(ledger.some((r,i)=>incoming[i]&&incoming[i]!.hash!==r.hash))throw Error('Revocation histories conflict; offline reconciliation required')
@@ -99,6 +102,8 @@ export async function restoreState(config:Config,directory:string){
    const live=new DatabaseSync(currentPath,{readOnly:true}),old=new DatabaseSync(join(directory,'state.sqlite'),{readOnly:true})
    try{
     const liveSchema=Number(live.prepare('PRAGMA user_version').get()!.user_version)
+    if(liveSchema>=REMOTE_CHAT_DB_SCHEMA&&verified.schema<REMOTE_CHAT_DB_SCHEMA)
+      throw Error('Older backup cannot preserve remote Chat authority and operation receipts')
     if(liveSchema>=TEAM_RECOVERY_DB_SCHEMA&&verified.schema<TEAM_RECOVERY_DB_SCHEMA)
       throw Error('Older backup cannot preserve team approvals, effect receipts and delivery versions')
     if(liveSchema>=ROPPO_EXPERIENCE_DB_SCHEMA&&verified.schema<ROPPO_EXPERIENCE_DB_SCHEMA)
@@ -120,6 +125,7 @@ export async function restoreState(config:Config,directory:string){
        UNION ALL SELECT 'direct-job',id,state FROM jobs WHERE kind='direct' ORDER BY 1,2`).all()
      if(JSON.stringify(directState(live))!==JSON.stringify(directState(old)))throw Error('Direct Chat sessions, grants or execution receipts advanced after backup; reconcile before restore')
     }
+    peerRefusals=peerRestorePlan(live,old)
     // A restored host must still recognize every delivered shell call, including
     // aliases received while its original command was pending or in progress.
     const shellCalls=(db:DatabaseSync)=>db.prepare(`SELECT c.id,c.body,json_extract(p.body,'$.phase') AS phase,
@@ -222,6 +228,9 @@ export async function restoreState(config:Config,directory:string){
     // External calls can finish without changing the task. Their intent/result
     // receipts are the replay fence, including running and uncertain outcomes.
     for(const row of live.prepare("SELECT kind,id,body FROM records WHERE kind IN ('tool-receipt','browser-receipt','merge-attempt','backend-plugin-tool','workflow-action')").all()){
+     // Refusals are independently checked and carried forward. The write
+     // checkpoint stays subject to this byte-for-byte comparison.
+     if(row.kind==='tool-receipt'&&row.id===peerRefusalsId)continue
      const previous=old.prepare('SELECT body FROM records WHERE kind=? AND id=?').get(String(row.kind),String(row.id))
      if(!previous||previous.body!==row.body)throw Error('External tool or merge effects advanced after backup; reconcile before restore')
     }
@@ -241,7 +250,12 @@ export async function restoreState(config:Config,directory:string){
   }
   copyFileSync(join(directory,'state.sqlite'),temporary);chmodSync(temporary,0o600)
   const id='restore-'+randomUUID(),db=new DatabaseSync(temporary)
-  try{db.exec('PRAGMA journal_mode=DELETE');db.prepare('INSERT INTO records VALUES(?,?,?)').run('restore-commit',id,'{}')}finally{db.close()}
+  try{
+   db.exec('PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE')
+   restorePeerRefusals(db,peerRefusals)
+   db.prepare('INSERT INTO records VALUES(?,?,?)').run('restore-commit',id,'{}')
+   db.exec('COMMIT')
+  }finally{db.close()}
   const files=prepareManagedFiles(config.stateDir,id,{...backupManaged(directory,verified),restore:true})
   let replaced=false
   try{
@@ -251,7 +265,8 @@ export async function restoreState(config:Config,directory:string){
    prepareDelegationRestore(config.stateDir,directory,verified.delegationIdentity)
    renameSync(temporary,target);replaced=true;files.finish()
   }catch(error){if(!replaced)files.rollback();throw error}
-  return {restored:true,previous,manifest:verified}
+  return {restored:true,previous,manifest:verified,
+   ...(peerRefusals?.length&&{retainedRemoteRefusals:peerRefusals.length})}
  }finally{
   if(existsSync(temporary))unlinkSync(temporary)
   unlinkSync(lock)

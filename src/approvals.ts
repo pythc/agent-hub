@@ -8,7 +8,7 @@ import type { Store } from './store.ts'
 import type { NativeRequest } from './model.ts'
 
 export interface ApprovalOrigin {conversationId:string;runId:string;workerId:string}
-export interface Approval { decision?:{answers?:Record<string,unknown>};key?:string;delivered?:boolean;automatic?:boolean;chat?:ApprovalOrigin;outcome?:'approved'|'denied'|'answered'; id:string; ticketId:string; native:NativeRequest; createdAt:number; expiresAt:number; status:'pending'|'resolved'|'expired' }
+export interface Approval { decidedAt?:number; decision?:{answers?:Record<string,unknown>};key?:string;delivered?:boolean;automatic?:boolean;chat?:ApprovalOrigin;outcome?:'approved'|'denied'|'answered'; id:string; ticketId:string; native:NativeRequest; createdAt:number; expiresAt:number; status:'pending'|'resolved'|'expired' }
 // A native permission grant cannot widen the task's host sandbox. Explicit additional
 // work directories go through the managed shell, which mounts only the reviewed directory.
 export function withinNativeTask(native:NativeRequest,cwd:string,writable:boolean,network:boolean,privateState:string){
@@ -46,7 +46,7 @@ export class Approvals {
     for(const value of store.list<Approval>('approval')){
       if(value.status==='pending'&&!value.key)store.put('approval',value.id,{...value,status:'expired'})
       if(value.key&&hasSecret(value.native)&&value.status==='resolved'&&!value.delivered)
-        store.put('approval',value.id,{...value,status:'pending',outcome:undefined,decision:undefined})
+        store.put('approval',value.id,{...value,status:'pending',outcome:undefined,decision:undefined,decidedAt:undefined})
     }
   }
   private permission(native:NativeRequest,value:'accept'|'decline'){
@@ -123,7 +123,7 @@ export class Approvals {
       stored={answers:Object.fromEntries(Object.entries((result as {answers:Record<string,unknown>}).answers).filter(([id])=>!secret.has(id)))}
     }
     if(item.key&&hasSecret(item.native))this.privateAnswers.set(id,result)
-    this.store.put('approval',id,{...item,status:'resolved',outcome:item.native.method==='item/tool/requestUserInput'?'answered':value==='accept'?'approved':'denied',decision:stored,...(item.key&&pending?{delivered:true}:{})})
+    this.store.put('approval',id,{...item,status:'resolved',decidedAt:Date.now(),outcome:item.native.method==='item/tool/requestUserInput'?'answered':value==='accept'?'approved':'denied',decision:stored,...(item.key&&pending?{delivered:true}:{})})
     if(pending){clearTimeout(pending.timer);this.pending.delete(id);pending.resolve(result)}
   }
   private expire(id:string){

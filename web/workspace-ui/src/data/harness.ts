@@ -42,7 +42,13 @@ export const EFFORT_LABELS: Record<ReasoningEffort, string> = {
   ultra: 'Ultra',
 };
 
-export function formatEffortLabel(effort: ReasoningEffort | null): string {
+const englishEfforts: Record<ReasoningEffort, string> = {
+  enabled: 'On', budget: 'Custom', none: 'Off', minimal: 'Minimal', low: 'Low',
+  medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra',
+};
+
+export function formatEffortLabel(effort: ReasoningEffort | null, language: 'zh' | 'en' = 'zh'): string {
+  if (language === 'en') return effort === null ? 'Model default' : englishEfforts[effort];
   return effort === null ? '模型默认' : EFFORT_LABELS[effort];
 }
 
@@ -90,6 +96,9 @@ export interface ContextComposition {
 }
 
 export interface ContextUsageSnapshot {
+  activity?: string | null;
+  previous?: boolean;
+  preflight?: boolean;
   compaction?: import('../../../../src/usage-contract').ContextCompaction;
   capacitySource?: import('../../../../src/usage-contract').ContextWindowSource;
   model: string;
@@ -108,8 +117,11 @@ export interface ContextUsageSnapshot {
     role: string;
     model: string;
     inputTokens: number;
-    cachedInputTokens: number;
+    cachedInputTokens: number | null;
     capacity: number;
+    preflight?: boolean;
+    startedAt?: number;
+    composition?: ContextComposition;
     taskLabel: string;
   }>;
 }
@@ -133,6 +145,7 @@ export interface AttachedFileItem {
 
 export interface QuotedMessageRef {
   messageId: string;
+  origin?: 'self' | 'remote';
   role: 'user' | 'bot';
   speaker: string;
   text: string;
@@ -140,7 +153,18 @@ export interface QuotedMessageRef {
 
 export interface CheckpointRecord {
   id: string;
-  kind: 'user' | 'assistant' | 'tool' | 'edit' | 'delivery';
+  kind: 'user' | 'assistant' | 'tool' | 'edit' | 'delivery' | 'handoff';
+  tool?: {
+    name: string;
+    action?: string;
+    trace?: { kind: string; label?: string };
+    state: 'running' | 'completed' | 'failed' | 'interrupted';
+    permission?: 'pending' | 'denied' | 'uncertain' | 'cancelled';
+    receipt?: { kind: 'files' | 'matches' | 'bytes'; count: number } | { kind: 'shell'; jobId: string };
+  };
+  duration?: number;
+  nativeBatch?: import('../live/call-details').CallDetail['nativeBatch'];
+  links?: Array<{ kind: 'patch' | 'delivery' | 'attachment'; id: string; name: string }>;
   speaker?: string;
   label: string;
   text: string;

@@ -111,6 +111,14 @@ try {
   assert.match(draft, /83/)
   assert.doesNotMatch(draft, /same|WB_VALUE/)
   await label('收起终端').click()
+  await page.locator('.wb-bottom').waitFor({ state: 'detached' })
+  // A hidden shell can still write files. Snapshot capture must leave it running.
+  const operationId = randomUUID()
+  const snapshot = () => context.request.post(host.url + '/api/chat/conversations/' + id + '/checkpoints/versions', {
+    headers: { origin: host.url }, data: { operationId },
+  })
+  const blocked = await snapshot()
+  assert.equal((await blocked.json()).code, 'snapshot_busy')
   await page.keyboard.press('Control+Backquote')
   await page.locator('.wb-bottom .xterm').waitFor()
   await label('移到右侧').click()
@@ -120,8 +128,16 @@ try {
   page.once('dialog', (d) => void d.accept())
   await label('结束终端').click()
   await text('打开终端').waitFor()
+  const recovery = runtime.direct.workspaces.manager.get(id)?.checkpoint
+  const saved = await snapshot()
+  assert.equal(saved.status(), 200)
+  const receipt = await saved.json()
+  assert.equal(receipt.point, 's:' + operationId)
+  assert.equal(receipt.kind, 'manual')
+  assert.deepEqual(await (await snapshot()).json(), receipt)
+  assert.equal(runtime.direct.workspaces.manager.get(id)?.checkpoint, recovery)
   assert.deepEqual(errors, [])
-  console.log('Workbench UI passed: files, conflict recovery, terminal search, quote, docking and PTY lifetime.')
+  console.log('Workbench UI passed: files, conflict recovery, terminal search, quote, docking, PTY lifetime and snapshots.')
 } finally {
   await browser?.close()
   await host.shutdown()

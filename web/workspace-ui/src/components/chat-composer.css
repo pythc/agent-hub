@@ -120,3 +120,40 @@
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+
+/* Keep actions reachable even when the inspector is open or the model has a long ID. */
+.harness-toolbar { container: composer-tools / inline-size; }
+.composer-controls { display: flex; min-width: 0; align-items: center; gap: 4px; }
+.composer-controls > :first-child,
+.composer-controls .composer-policy,
+.composer-model > :not(.composer-model-name),
+.harness-toolbar > :last-child { flex: none; }
+.composer-controls .composer-model { min-width: 0; }
+.composer-model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.composer-controls :is(.composer-model, .composer-policy) { padding-inline: 10px; }
+.composer-policy-short { display: none; }
+
+.composer-policies {
+  max-height: var(--palette-space, 52dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.composer-policies > * { flex: none; }
+
+@container composer-tools (max-width: 395px) {
+  .composer-controls :is(.composer-model, .composer-policy) { padding-inline: 5px; }
+  .composer-policy:has(.composer-policy-short) span:not(.composer-policy-short) { display: none; }
+  .composer-policy .composer-policy-short { display: inline; }
+}
+
+@container composer-tools (max-width: 330px) {
+  .composer-model .composer-model-effort { display: none; }
+}
+
+@container composer-tools (max-width: 286px) {
+  .composer-model > svg { display: none; }
+}

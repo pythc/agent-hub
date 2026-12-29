@@ -10,6 +10,26 @@ export interface ProductConnectorReceipt extends ConnectorReceipt {
   revision?: string
 }
 
+// The pre-peer offline restore tool checks this ledger even if it cannot
+// open the live schema. This row records the local journal commit only. Its
+// fingerprint carries no address, account, argument or user-facing result.
+export const peerCheckpointId = 'host:roppo-peer-journal'
+// Keep refusals distinct from writes so their presence can never hide a changed
+// effect checkpoint or get overwritten by an older writer of that checkpoint.
+export const peerRefusalsId = 'host:roppo-peer-refusals'
+export const peerCheckpoints: readonly string[] = [peerCheckpointId, peerRefusalsId]
+type CheckpointId = typeof peerCheckpointId | typeof peerRefusalsId
+export function peerCheckpoint(fingerprint: string, id: CheckpointId = peerCheckpointId) {
+  return {
+    id, ticketId: 'host', connection: 'roppo-peer', tool: 'receipt_checkpoint',
+    state:'complete', fingerprint,
+  } satisfies ProductConnectorReceipt
+}
+
+export function checkpointPeerLedger(store: Store, fingerprint: string, id: CheckpointId = peerCheckpointId) {
+  store.put('tool-receipt', id, peerCheckpoint(fingerprint, id))
+}
+
 export function connectorJournal(store: Store) {
   const journal = new ConnectorReceipts<ProductConnectorReceipt>({
     claim: (row) =>
@@ -40,11 +60,11 @@ export function configuredConnections(config: Record<string, ToolConnection>) {
 export function connectorReceiptViews(store: Store, ticketId?: string) {
   // Status and inventory polls return metadata even when stored results contain large documents or images.
   const sql =
-    "SELECT json_remove(body,'$.result','$.fingerprint') AS metadata FROM records WHERE kind='tool-receipt'"
+    "SELECT json_remove(body,'$.result','$.fingerprint') AS metadata FROM records WHERE kind='tool-receipt' AND id NOT IN (?,?)"
   const rows =
     ticketId === undefined
-      ? store.db.prepare(sql + ' ORDER BY rowid').all()
-      : store.db.prepare(sql + " AND json_extract(body,'$.ticketId')=? ORDER BY rowid").all(ticketId)
+      ? store.db.prepare(sql + ' ORDER BY rowid').all(...peerCheckpoints)
+      : store.db.prepare(sql + " AND json_extract(body,'$.ticketId')=? ORDER BY rowid").all(...peerCheckpoints,ticketId)
   return rows.map((row) => {
     const metadata = JSON.parse(String(row.metadata)) as Omit<
       ProductConnectorReceipt,

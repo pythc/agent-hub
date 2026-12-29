@@ -70,12 +70,31 @@ function ticketEvents(ticket: Ticket): TaskExecutionEvent[] {
   return events
 }
 
-export function taskExecutionDetail(store: Store, conversationId: string, activity: TaskActivity, source: {
+type TaskSource = {
   plan?: ChatPlan
   planTurn?: string
   goalCreatedAt?: number
-}, visible: Visible): TaskExecutionDetail {
-  const { plan, planTurn, goalCreatedAt } = source
+}
+
+// Ticket IDs cover continuations and older calls without a runId. Router
+// calls come from the plan's publishing activation or its exact original turn.
+// Materialize the conversation's edges once. Otherwise each recursive step
+// can revisit every stored call to decode its JSON parent.
+export const taskCallWhere = `(json_extract(body,'$.ticketId') IN (SELECT value FROM json_each(?))
+  OR id IN (WITH RECURSIVE edges(id,parent,trigger,run) AS MATERIALIZED (
+    SELECT id,json_extract(body,'$.parentId'),json_extract(body,'$.triggerId'),json_extract(body,'$.runId')
+      FROM records WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=?
+        AND json_extract(body,'$.ticketId') IS NULL
+  ), router_calls(id) AS (
+    SELECT id FROM edges WHERE id=? OR (trigger=run AND run IN (SELECT value FROM json_each(?)))
+    UNION
+    SELECT child.id FROM edges child JOIN router_calls origin ON child.parent=origin.id
+  ) SELECT id FROM router_calls))`
+
+// The activity timeline and the tool inspector share task membership. The
+// latter additionally verifies each call's run before counting or paging.
+export function taskCallScope(store: Store, conversationId: string, activity: TaskActivity, source: TaskSource, visible: Visible) {
+  const { plan, planTurn } = source
   const tickets = activity.tickets.flatMap(task => {
     const ticket = store.tickets.get(task.id)
     return ticket && visible('ticket', ticket.id, ticket) ? [ticket] : []
@@ -91,6 +110,15 @@ export function taskExecutionDetail(store: Store, conversationId: string, activi
     }
   }
   const turnIds = JSON.stringify([...turns])
+  const params = [ticketIds,conversationId,plan?.activityId??null,turnIds]
+  return {tickets,turns,ticketIds,turnIds,filter:{task:activity.id,conversationId,params}}
+}
+export type TaskCallFilter = ReturnType<typeof taskCallScope>['filter']
+
+export function taskExecutionDetail(store: Store, conversationId: string, activity: TaskActivity, source: TaskSource,
+  visible: Visible): TaskExecutionDetail {
+  const { plan, goalCreatedAt } = source
+  const {tickets,turns,ticketIds,turnIds,filter} = taskCallScope(store,conversationId,activity,source,visible)
   const events = tickets.flatMap(ticketEvents)
   const createdAt = plan?.createdAt ?? goalCreatedAt
   if (valid(createdAt)) events.push({ id: 'created:' + activity.id, kind: 'created', at: createdAt })
@@ -124,22 +152,9 @@ export function taskExecutionDetail(store: Store, conversationId: string, activi
     }
   }
 
-  // Ticket IDs cover continuations and older calls without a runId. Router
-  // calls come from the plan's publishing activation or its exact original turn.
-  const rows = store.db.prepare(`WITH RECURSIVE router_calls(id) AS (
-    SELECT id FROM records WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=?
-      AND json_extract(body,'$.ticketId') IS NULL
-      AND (id=? OR (json_extract(body,'$.triggerId')=json_extract(body,'$.runId')
-        AND json_extract(body,'$.runId') IN (SELECT value FROM json_each(?))))
-    UNION
-    SELECT child.id FROM records child JOIN router_calls parent ON json_extract(child.body,'$.parentId')=parent.id
-    WHERE child.kind='chat-call' AND json_extract(child.body,'$.conversationId')=?
-      AND json_extract(child.body,'$.ticketId') IS NULL
-  ) SELECT body FROM records WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=?
-    AND (json_extract(body,'$.ticketId') IN (SELECT value FROM json_each(?))
-      OR id IN (SELECT id FROM router_calls))
-    ORDER BY json_extract(body,'$.startedAt') DESC,id DESC`)
-    .iterate(conversationId,plan?.activityId??null,turnIds,conversationId,conversationId,ticketIds)
+  const rows = store.db.prepare(`SELECT body FROM records WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=?
+    AND ${taskCallWhere} ORDER BY json_extract(body,'$.startedAt') DESC,id DESC`)
+    .iterate(conversationId,...filter.params)
   const calls: TaskExecutionCall[] = []
   let callsTruncated = false
   for (const row of rows) {

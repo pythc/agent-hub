@@ -633,7 +633,7 @@ export class ApiModel implements Model {
         wireStart: 0,
         responseStarts: [] as number[],
       },
-      queue: { text: string; onRead?: () => void; note?: boolean }[] = []
+      queue: { text: string; onRead?: () => void; note?: boolean; onHistory?: () => void }[] = []
     let repairs = 0,
       toolCalls = 0,
       acceptingInput = true
@@ -719,6 +719,12 @@ export class ApiModel implements Model {
           requireOpenInput()
           queue.push({ text, onRead })
         },
+        // The presence of onRead changes the model-facing prefix. Keep
+        // human corrections distinct from source and Worker receipts.
+        ...(r.directTurn && !r.ephemeral && { steerOperator: async (text: string, onHistory: () => void) => {
+          requireOpenInput()
+          queue.push({ text, onHistory })
+        }}),
         refresh: async (text) => {
           requireOpenInput()
           instructions = text
@@ -1046,7 +1052,10 @@ export class ApiModel implements Model {
               persist()
               if (!started) {
                 observation?.ack()
-                for (const item of incoming) item.onRead?.()
+                for (const item of incoming) {
+                  item.onRead?.()
+                  item.onHistory?.()
+                }
               }
               r.onConfiguration?.({
                 requested: r.options ?? {},

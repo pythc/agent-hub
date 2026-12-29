@@ -75,6 +75,7 @@ import {CommunicationAccounts} from './connected-apps/communications-auth.ts'
 import {visibleWork} from './connected-apps/visibility.ts'
 import {ConnectedApps} from './connected-apps/settings.ts'
 import {DeviceSettings} from './device-settings.ts'
+import {RoppoPeers} from './roppo-peers/manager.ts'
 import {OfficeMcp} from './office-mcp.ts'
 import {pairedOfficeBot} from './office-groups.ts'
 import {GithubConnector} from './github-connector.ts'
@@ -226,6 +227,7 @@ export class Runtime {
   get toolConnections(){return this.workerConnections ??= new ToolConnections(this,this.officeMcp,this.connectorMcp)}
   readonly connectedApps=new ConnectedApps(this)
   readonly devices=new DeviceSettings(this)
+  readonly peers=new RoppoPeers(this)
   readonly communicationAccounts:CommunicationAccounts
   readonly officeMcp:OfficeMcp
   readonly github:GithubConnector
@@ -300,7 +302,7 @@ export class Runtime {
     this.activity = new ExecutionActivity(this.store,(id,name,args,items)=>this.chat.toolImages.record(id,name,args,items))
     this.usage = new UsageLedger(this.store,join(this.config.stateDir,'watchdog','state.sqlite'))
     this.approvals = new Approvals(this.store)
-    this.permissions=new ChatPermissions(this.store)
+    this.permissions=new ChatPermissions(this.store,()=>this.activity.currentToolId())
     this.github=new GithubConnector(this)
     try{
       const initial=this.store.atomic(()=>{
@@ -876,7 +878,7 @@ export class Runtime {
         return dispatch.run(shared,()=>{
           signal?.throwIfAborted()
           if(request.directTurn)checkDirectProgram()
-          markHostToolStart(id)
+          markHostToolStart(id,activity,name)
           // A checklist patch is serialized with other writes but only changes this turn's
           // local progress. Keep the recovery fence available for the first actual effect.
           const progress = name === chatStatusTool.name || (request.directTurn && name === 'todo_write')
@@ -897,8 +899,10 @@ export class Runtime {
           largeToolResults: request.largeToolResults ?? this.config.execution.direct?.largeToolResults,
         }
       }
-      request = withDirectToolSurface(request,toolLimit,(name,args,run)=>
-        this.activity.tool(name,context,run,activity,chatToolDetails(name,args),args),this.directSearchCache)
+      request = withDirectToolSurface(request,toolLimit,(name,args,run,id)=>{
+        markHostToolStart(id,activity,name)
+        return this.activity.tool(name,context,run,activity,chatToolDetails(name,args),args)
+      },this.directSearchCache)
     } else {
       if(role!=='router')request=withCodeMode(request,toolLimit,true)
       if(request.managed&&(role==='router'||role==='worker')&&this.model instanceof BackendRegistry)request=withProgressiveTools(request)
@@ -3248,7 +3252,7 @@ export class Runtime {
       }
       return saved
     })
-    if(!this.config.work.network){this.connectedApps.close();this.devices.close()}
+    if(!this.config.work.network){this.connectedApps.close();this.devices.close();this.peers.close()}
     for(const source of this.sources.values()){
       const current=this.config.sources.find(s=>s.id===source.config.id)
       if(!current)continue
@@ -3372,6 +3376,7 @@ export class Runtime {
   async close(): Promise<void> {
     this.closing = true
     this.chatSteering.revalidatePending()
+    this.peers.close()
     this.direct.close()
     if(this.model instanceof BackendRegistry)await this.model.close()
     this.terminals.close()

@@ -1,7 +1,54 @@
+import { composerText } from './composer-text';
+import { approvalText } from './approval-options';
+import { tasksText } from './tasks-text';
+import { runSourcesEnglish } from './run-sources-text';
+import { evidenceUiEnglish } from './evidenceui-text';
+import { traceText } from './trace-text';
+import { diffText } from './diff-text';
+import { draftText } from './draft-text';
+import { compareText } from './compare-text';
+import { checkpointText } from './checkpoints-text';
+import { stationEnglish } from './station-text';
 import { useInterfacePreferences } from './interfacePreferences';
 
 // Translate static interface labels only. Model IDs, server messages and user data remain verbatim.
 const english: Record<string, string> = {
+  ...stationEnglish,
+  '查找工作记录': 'Search activity', '查文件、交付和异常': 'Find files, deliveries and issues',
+  '全部会话': 'All chats', '交付': 'Delivery', '文件、工具、错误': 'File, tool or issue', '搜索工作记录': 'Search activity',
+  '记录已更新，请重新查找。': 'Records changed. Please run the search again.',
+  '无法访问这些记录，请检查会话或权限。': 'Check access to the conversation and try again.',
+  '请将关键词缩短至 120 个字符以内。': 'Use up to 120 characters.',
+  '记录类型': 'Record type', '刷新记录': 'Refresh records', '已显示 {n} 条记录': 'Showing {n} records',
+  '清空关键词': 'Clear keyword', '正在查找…': 'Searching…', '会话已不可用': 'Conversation unavailable',
+  '已发附件': 'Sent attachment', '模型请求': 'Model request',
+  ...approvalText,
+  ...composerText,
+  '运行对比': 'Compare runs',
+  ...checkpointText,
+  ...tasksText,
+  ...evidenceUiEnglish,
+  ...traceText,
+  ...diffText,
+  ...draftText,
+  ...compareText,
+  '原消息已不可用，当前展示该会话的最新内容。':'Original message unavailable. Showing the latest conversation.',
+  '未能加载原消息，请重试。':'Could not load the original message. Try again.',
+  '中间还有消息':'Some messages are omitted', '继续加载':'Load more', '回到最新':'Jump to latest',
+  任务中心:"Activity", 执行详情:"Execution details", 成果来源:"File history", 返回:"Back",
+  '面板加载失败，请刷新页面后重试。': 'Could not open this panel. Refresh the page to try again.',
+  '发送到远程 Roppo': 'Send to remote Roppo',
+  '停止远程任务': 'Stop remote task',
+  '远程操作': 'Remote action',
+  '仅允许本次操作': 'This action only',
+  '需授权': 'Approval required',
+  '操作详情不完整，暂时无法允许。': 'Details incomplete. Approval is unavailable.',
+  '权限边界说明': 'What this allows',
+  '允许一次': 'Allow once',
+  '本会话始终允许': 'Always allow in this chat',
+  '已授权执行一次': 'Approved once',
+  '已授权（本会话免确认）': 'Approved for this chat',
+  '已拒绝该指令执行': 'Request declined',
   桌面控制:'Desktop control', 准备桌面驱动:'Set up desktop driver', 辅助功能:'Accessibility', 屏幕录制:'Screen Recording',
   文稿文件夹:'Documents folder', 下载文件夹:'Downloads folder', 桌面文件夹:'Desktop folder', 完全磁盘访问权限:'Full Disk Access',
   '桌面操作需要 Cua Driver。确认后将下载并安装驱动，系统权限需另行授权。':'Desktop control requires Cua Driver. Confirm to download and install it. System access requires separate consent.',
@@ -20,10 +67,13 @@ const english: Record<string, string> = {
   '本次已保存 {n} 个方法版本': 'Method versions saved this turn · {n}',
   '学习设置或来源已变更，本次方法未保存。': 'Learning settings or sources changed. No methods were saved this turn.',
   '本次方法未保存，工作经验中没有新增版本。': 'No new method versions were saved this turn.',
+  工作台工具:'Workbench tools', 打开新标签页:'Open new tab', 关闭标签页:'Close tab',
+  退出全屏并恢复对话:'Restore chat', '放大占据整个 Chat 页':'Expand workbench',
+  拖动调整右侧栏宽度:'Resize workbench', '拖动调整宽度，双击恢复默认':'Drag to resize, double-click to reset',
   新标签页:'New tab', 文件管理器:'Files', 终端:'Terminal', 文件改动:'Changes', 检查点:'Checkpoints',
   上下文用量:'Context usage', 提交轨迹:'Commits', 协作时间线:'Team timeline', 最近改动:'Recent changes',
   时间线回合:'Timeline turn', 后台运行中:'Running in background', 位子助理:'subagents', 仅主助理:'Lead only',
-  '搜索工作区文件，或点击下方工具卡片打开...':'Search workspace files or open a tool below…',
+  搜索工具或工作区文件:'Search tools or workspace files', 未找到匹配的工具或文件:'No tools or files found',
   '今天想构建什么？':'What would you like to build?', 了解项目结构:'Explore the project', 定位并修复问题:'Find and fix a problem', 审查未提交改动:'Review uncommitted changes',
   网络连接:'Network',
   设置:'Settings', 通用设置:'Settings', 通用:'General', 模型与推理:'Models & reasoning', 安全与边界:'Safety & limits',
@@ -63,13 +113,15 @@ const english: Record<string, string> = {
   '默认路由（与输入框模型选择实时同步）':'Default routing', 主助理默认模型:'Primary model', 默认思考强度:'Reasoning effort',
   快速子任务模型:'Fast subagent model', 默认:'Default', 低:'Low', 中:'Medium', 高:'High', 判断方式:'Decision mode',
   '默认审批策略（与对话输入框审批胶囊实时同步）':'Default approval policy', 沙盒隔离与执行限额:'Sandbox & limits',
+  选择新任务使用的宿主沙盒驱动:'Sandbox for new tasks', 允许任务联网:'Allow network access',
+  控制受沙盒约束的命令能否连接外网:'Allow sandboxed commands to access the network',
   工作区沙盒隔离:'Sandbox driver', 允许沙盒访问外网:'Allow network access', 并行子代理上限:'Parallel subagents',
   子代理层级上限:'Delegation depth', 单次对话超时:'Turn timeout', 后台任务时限:'Background timeout', 自动恢复:'Automatic recovery',
   分支与工作树隔离:'Branches & worktrees', 默认分支前缀:'Branch prefix', 提交规范与作者身份:'Commits & authorship',
   'PR 合并':'Pull requests', 自动合并:'Auto-merge', 合并方式:'Merge method', 长期记忆与偏好:'Memory & preferences',
   自动记录偏好与经验:'Automatic learning', '全局行为规则（System Instructions）':'System instructions', 保存规则:'Save instructions',
   新增记忆:'Add memory', '导出 Markdown':'Export Markdown', 保存:'Save', 取消:'Cancel', 测试:'Test', 编辑:'Edit',
-  添加连接:'Add connection', 配置:'Configure', 收起:'Collapse', 配置服务:'Configure', 请求批准:'Ask for approval', 无需审批:'No approval',
+  添加连接:'Add connection', 配置:'Configure', 收起:'Collapse', 配置服务:'Configure',
   动态:'Activity', 资料库:'Library', 例行任务:'Routines', 运行中:'Running', 已暂停:'Paused', 休眠中:'Asleep', 电脑:'Computer',
   重命名会话:'Rename conversation', 会话名称:'Conversation name', 创建:'Create', 关闭:'Close',
   '点一下小 Roppo，换个动作':'Click Roppo for another move',
@@ -216,6 +268,7 @@ const english: Record<string, string> = {
   '保留委托': 'Keep goal',
   '小 Roppo · 互动预览':'Roppo · Preview', '小 Roppo · 颜色':'Roppo · Colors',
   '在这里试试颜色和动作，不会更改助理设置':'Try colors and moves without changing your assistant.',
+  ...runSourcesEnglish,
 };
 const original = (label: string) => label;
 const translate = (label: string) => Object.hasOwn(english, label) ? english[label] : label;

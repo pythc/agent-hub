@@ -83,7 +83,7 @@ export function TimelineTrack({
     anchor.setAttribute('aria-describedby', id);
 
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
       event.preventDefault();
       dismiss();
     };

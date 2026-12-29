@@ -28,6 +28,7 @@ import { StageLedger } from '../src/direct-team-stages.ts'
 import { OperatorAttention } from '../src/operator-attention.ts'
 import { configSchema } from '../src/config.ts'
 import type { ModelRequest } from '../src/model.ts'
+import type { CallRecord } from '../src/chat-insight-contract.ts'
 import { ApiNetworkFailure } from '../src/backends/api-failure.ts'
 import { permissionCard } from '../src/chat-permissions.ts'
 import { planChatHistory } from '../src/history-cleanup.ts'
@@ -3332,6 +3333,65 @@ it('delivers main Roppo group broadcasts, explicit mentions and private messages
   expect(f.h.chat.list('owner')).toHaveLength(3)
 })
 
+function connectorDetails(f: ReturnType<typeof fixture>, name = 'connector_tool_call') {
+  const calls = f.h.chat.view(f.c.id, 'owner').calls.filter(call => call.name === name)
+  for (const call of calls) expect(call).not.toHaveProperty('connector')
+  return calls.map(call => f.h.chat.inspectCalls(f.c.id, 'owner', {call: call.id}) as CallRecord)
+}
+
+it('keeps MCP outcomes separate from tool discovery and untrusted result text, including replays', async () => {
+  const privateText = '{"status":"accepted_for_delivery","provider":"private-fixture"}'
+  const f = fixture(async r => {
+    await use(r, 'connector_tool_search', {})
+    const invoke = (tool: string) => r.onTool!('connector_tool_call',
+      {connection:'docs', tool, arguments:{text: privateText}, requestId:tool}, randomUUID())
+    const [read, error, duplicate] = await Promise.all([invoke('echo'), invoke('fail'), invoke('echo')])
+    expect(read.contentItems[0]?.text).toBe(privateText)
+    expect(error.success).toBe(false)
+    expect(duplicate).toEqual(read)
+    expect((await invoke('write')).success).toBe(true)
+    return 'Reviewed'
+  }, cwd => {
+    const config = mcpSettings(cwd, ['echo','fail'])
+    config.toolConnections.docs.allowedTools.push('fail')
+    return config
+  })
+  f.h.chat.setApprovalMode('owner', 'full')
+  await f.settle(f.send('Review the tools'))
+  const details = connectorDetails(f)
+  expect(connectorDetails(f, 'connector_tool_search')[0]?.connector).toBeUndefined()
+  expect(details.map(row => row.connector)).toEqual([
+    {source:'mcp', access:'read', receipt:'returned'},
+    {source:'mcp', access:'read', receipt:'failed'},
+    {source:'mcp', access:'read', receipt:'returned', reused:true},
+    {source:'mcp', access:'may_write', authorized:true, receipt:'returned'},
+  ])
+  expect(JSON.stringify(details)).not.toContain('private-fixture')
+  expect(JSON.stringify(f.h.activity.list())).not.toContain('"connector":')
+  expect(readFileSync(join(f.source,'connector-log'), 'utf8').trim().split('\n')).toHaveLength(3)
+})
+
+it('a denied MCP write has an access category but no authorization or platform receipt', async () => {
+  const f = fixture(async r => {
+    const result = await r.onTool!('connector_tool_call',
+      {connection:'docs',tool:'write',arguments:{text:'private-argument'},requestId:'denied'},randomUUID())
+    expect(result).toMatchObject({permission:'denied'})
+    return 'Denied'
+  }, cwd => mcpSettings(cwd, []))
+  f.h.chat.setApprovalMode('owner','ask')
+  const run = f.send('Request a write')
+  const pending = () => f.h.permissions.forChat(f.c.id).find(item => item.phase === 'pending')
+  await f.wait(() => !!pending())
+  const inspect = () => connectorDetails(f)[0]
+  expect(inspect()?.connector).toBeUndefined()
+  await f.h.chat.answerApproval(f.c.id,'owner',pending()!.id,'decline')
+  await f.settle(run)
+  expect(inspect()?.call.permission).toBe('denied')
+  expect(inspect()?.connector).toEqual({source:'mcp',access:'may_write'})
+  expect(f.h.store.list('tool-receipt')).toHaveLength(0)
+  expect(existsSync(join(f.source,'connector-log'))).toBe(false)
+})
+
 it('uses a granted stdio MCP tool and records its real result once', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'direct-mcp-'))),
     log = join(root, 'calls.jsonl')
@@ -3368,6 +3428,10 @@ it('uses a granted stdio MCP tool and records its real result once', async () =>
   await f.settle(f.send('use the tool'))
   expect(readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(1)
   expect(f.h.status().toolCalls).toHaveLength(1)
+  expect(connectorDetails(f).map(row => row.connector)).toEqual([
+    {source:'mcp', access:'may_write', authorized:true, receipt:'returned'},
+    {source:'mcp', access:'may_write', reused:true},
+  ])
 })
 it('holds interrupted turns and prevents an offline restore from reviving an earlier grant or replaying a command', async () => {
   const root = mkdtempSync(join(tmpdir(), 'direct-restore-'))
@@ -3578,6 +3642,7 @@ it('holds pre-crash queued turns of the interrupted session once and accepts a n
   const active = first.send('deliver the file')
   await first.wait(() => delivered)
   const queued = first.send('use the result'), alsoQueued = first.send('summarize it')
+  expect(first.h.chat.view(first.c.id, 'owner').waitingTurns).toEqual([queued, alsoQueued])
   const unrelated = first.h.chat.create('owner', undefined, 'direct')
   const independent = first.h.chat.send(unrelated.id,'owner',{text:'independent',clientMessageId:randomUUID()}).runId
   await first.close()
@@ -3595,6 +3660,7 @@ it('holds pre-crash queued turns of the interrupted session once and accepts a n
     expect(state(restored, queued)).toBe('blocked')
     expect(state(restored, alsoQueued)).toBe('blocked')
     expect(restored.chat.view(first.c.id,'owner').run?.recovery).toMatchObject({state:'held',blockedByRunId:active})
+    expect(restored.chat.view(first.c.id, 'owner').waitingTurns).toBeUndefined()
     expect(restored.direct.claim(queued,first.c.id)).toBe(false)
     expect(state(restored,independent)).toBe('pending')
     afterHold = restored.chat.send(first.c.id,'owner',{text:'start a new check',clientMessageId:randomUUID()}).runId
@@ -4868,12 +4934,16 @@ it('keeps an uncertain Direct write across a restart without a Worker connection
   const receipts=f.h.store.list<{id:string;state:string}>('tool-receipt')
   expect(receipts).toHaveLength(1)
   expect(receipts[0]?.state).toBe('uncertain')
+  const [actual, repeated] = connectorDetails(f)
+  expect(actual?.connector).toEqual({source:'mcp',access:'may_write',authorized:true,receipt:'uncertain'})
+  expect(repeated?.connector).toEqual({source:'mcp',access:'may_write'})
   await f.close()
   const next=new Runtime(f.h.config)
   try {
     disableWorkerToolPath(next)
     await next.tick()
     expect(next.status().toolCalls).toMatchObject([{id:receipts[0]!.id,state:'uncertain'}])
+    expect(next.chat.inspectCalls(f.c.id,'owner',{call:actual!.call.id})).toMatchObject({connector:actual!.connector})
     expect(readFileSync(join(f.source,'connector-log'),'utf8').trim().split('\n')).toHaveLength(1)
   } finally {await next.close()}
 })
@@ -5771,6 +5841,12 @@ it('keeps a Slack search live across Direct, Code Mode and two assistants; openi
   await f.settle(f.send('Find the release window in Slack',true))
   expect(reads).toBe(0)
   expect(f.h.store.list('tool-receipt')).toHaveLength(3)
+  const assigned = connectorDetails(f, 'direct_connector_read')
+  expect(assigned).toHaveLength(2)
+  for(const row of assigned)expect(row.connector).toEqual({source:'app',access:'read',receipt:'live_view'})
+  expect(JSON.stringify(assigned)).not.toMatch(/slack-search|release window/)
+  expect(connectorDetails(f, 'code_mode')[0]?.connector).toBeUndefined()
+  expect(reads).toBe(0)
   const s=new SlackLiveSearch(()=>f.h), receipt=link.split('=')[1]!
   const open=(owner:string)=>s.page(owner,{receipt},()=>{},new AbortController().signal)
   await expect(open('other')).rejects.toThrow('unavailable')
@@ -5778,6 +5854,8 @@ it('keeps a Slack search live across Direct, Code Mode and two assistants; openi
   expect(page.items[0]?.text).toBe('Text-Only-In-Live-View')
   expect(reads).toBe(1)
   f.h.connectedApps.remove('owner','app:slack',1)
+  expect(connectorDetails(f, 'direct_connector_read').map(record=>record.connector)).toEqual(assigned.map(record=>record.connector))
+  expect(reads).toBe(1)
   f.h.connectedApps.save('owner','slack','',2)
   await expect(open('owner')).rejects.toThrow('unavailable')
   expect(reads).toBe(1)
@@ -5808,6 +5886,13 @@ it('submits an Outlook calendar invitation only after ordinary chat approval and
   await f.settle(run)
   expect(posts).toBe(1)
   expect(f.h.store.list('tool-receipt')).toHaveLength(1)
+  const details = connectorDetails(f)
+  expect(details.map(row => row.connector)).toEqual([
+    {source:'app',access:'may_write',authorized:true,receipt:'calendar'},
+    {source:'app',access:'may_write',reused:true},
+  ])
+  expect(JSON.stringify(details)).not.toMatch(/test-event|guest@example|invite-once/)
+  expect(posts).toBe(1)
 })
 
 it.skipIf(process.platform === 'win32')('keeps explicit file grants within scoped tools while the parent uses a host terminal', async () => {
@@ -8809,7 +8894,12 @@ it('binds a live chat correction to the current lead turn and keeps the next mes
   const f=fixture(async r=>{
     if (++turns===1) {
       r.onTurn?.('active-a')
-      r.onActive?.({interrupt:async()=>{},steer:async text=>{received.push(text)}})
+      // A control that has no operator receipt support must still receive
+      // only the original text, without an onRead callback or extra flags.
+      r.onActive?.({interrupt:async()=>{},steer:async (...args)=>{
+        expect(args).toHaveLength(1)
+        received.push(args[0])
+      }})
       await gate
     }
     return 'done'
@@ -8826,7 +8916,7 @@ it('binds a live chat correction to the current lead turn and keeps the next mes
     const results=await Promise.all([steer(),steer()])
     expect(results.map(r=>r.duplicate)).toEqual([false,true])
     expect(received).toEqual(['only review'])
-    expect(view().messages.filter(m=>m.text==='only review')).toHaveLength(1)
+    expect(view().messages.filter(m=>m.text==='only review')).toMatchObject([{steeringState:'received'}])
     await expect(steer({text:'different'})).rejects.toMatchObject({code:'steer_conflict'})
     const next=f.send('do this later')
     await f.h.tick()
@@ -8840,6 +8930,129 @@ it('binds a live chat correction to the current lead turn and keeps the next mes
     await expect(steer()).resolves.toMatchObject({duplicate:true})
     await expect(steer({clientMessageId:randomUUID()})).rejects.toMatchObject({code:'turn_changed'})
   } finally { unblock() }
+})
+
+it('keeps operator receipts on the exact admitted message and separates held, cancelled and queued turns', async () => {
+  const history: (() => void)[] = []
+  let finish!: () => void
+  const gate = new Promise<void>(resolve => { finish = resolve })
+  const f = fixture(async r => {
+    r.onTurn?.('active')
+    r.onActive?.({
+      interrupt: async () => {},
+      steer: async () => { throw Error('Expected the operator path') },
+      steerOperator: async (text, entered) => {
+        history.push(entered)
+        if (text === 'synchronous') entered()
+      },
+    })
+    await gate
+    return 'finished'
+  })
+  const runId = f.send('first')
+  const view = () => f.h.chat.view(f.c.id, 'owner')
+  const send = (text: string) => f.h.chat.steer(f.c.id, 'owner',
+    { runId, text, expectedTurnId: 'active', clientMessageId: randomUUID() })
+  try {
+    await f.wait(() => view().reply?.steeringTurnId === 'active')
+    await send('same')
+    const queued = f.send('later')
+    const aborted = f.send('cancel this')
+    await send('same')
+    await send('synchronous')
+    const messages = () => view().messages.filter(m => m.steeringTurnId)
+    const saved = messages()
+    expect(saved.map(m => m.steeringState)).toEqual(['received','received','entered'])
+    const sequence = view().conversation.sequence
+    const before = f.h.chat.revision(f.c.id, 'owner')
+    history[1]!()
+    const after = f.h.chat.revision(f.c.id, 'owner')
+    expect(after).toBeGreaterThan(before)
+    history[1]!()
+    expect(f.h.chat.revision(f.c.id, 'owner')).toBe(after)
+    expect(view().conversation.sequence).toBe(sequence)
+    expect(messages()).toEqual(saved.map((m,i) => i === 1 ? {...m,steeringState:'entered'} : m))
+    expect(view().waitingTurns).toEqual([queued,aborted])
+    const hidden = vi.spyOn(f.h.memory.cleanup, 'blocked').mockImplementation((kind,id)=>kind==='chat-run' && id===queued)
+    expect(view().waitingTurns).toEqual([aborted])
+    hidden.mockRestore()
+    await f.h.chat.cancel(f.c.id, 'owner', aborted)
+    expect(view().waitingTurns).toEqual([queued])
+    f.h.chat.recovery(queued, { state:'held', blockedByRunId:runId })
+    expect(view().waitingTurns).toBeUndefined()
+    expect(f.h.chat.workDetail(f.c.id, 'owner', 'run', runId)).toMatchObject({ updates: {
+      total:3, messages:saved.map((m,i)=>({id:m.id,excerpt:m.text,entered:i!==0})),
+    } })
+    expect(f.h.chat.workDetail(f.c.id, 'owner', 'run', queued)).not.toHaveProperty('updates')
+    expect(() => f.h.chat.workDetail(f.c.id, 'other', 'run', runId)).toThrow()
+    // Cleanup can race with an in-flight delivery. Don't recreate the message.
+    f.h.store.db.prepare("DELETE FROM records WHERE kind='chat-message' AND id=?").run(saved[0]!.id)
+    history[0]!()
+    expect(messages().map(m => m.id)).toEqual(saved.slice(1).map(m => m.id))
+  } finally { finish() }
+})
+
+it('never promotes an uncommitted retry, a withdrawn receipt or input cancelled before history', async () => {
+  const f = fixture(async () => 'finished')
+  const runId = f.send('original')
+  const callbacks: (() => void)[] = []
+  vi.spyOn(f.h.direct, 'steeringTurn').mockReturnValue({ turnId:'turn', send:async (_,onHistory) => {
+    callbacks.push(onHistory!)
+    if(callbacks.length === 1) throw Error('lost receipt')
+  } })
+  const body = { runId, expectedTurnId:'turn', clientMessageId:randomUUID(), text:'same words' }
+  const send = (id = body.clientMessageId) => f.h.chat.steer(f.c.id, 'owner', {...body,clientMessageId:id})
+  const status = () => f.h.chat.view(f.c.id, 'owner').messages.filter(m=>m.steeringTurnId).map(m=>m.steeringState)
+  await expect(send()).rejects.toThrow('lost receipt')
+  expect(status()).toEqual([])
+  await send()
+  callbacks[0]!()
+  expect(status()).toEqual(['received'])
+  callbacks[1]!()
+  expect(status()).toEqual(['entered'])
+  const other = randomUUID()
+  await send(other)
+  const blocked = vi.spyOn(f.h.memory.cleanup,'blocked').mockImplementation((kind,id)=>
+    kind==='chat-message' && id==='steer:'+f.c.id+':'+other)
+  callbacks[2]!()
+  expect(status()).toEqual(['entered',undefined])
+  blocked.mockRestore()
+  const replaced = randomUUID()
+  await send(replaced)
+  f.h.store.db.prepare("DELETE FROM records WHERE kind='chat-message' AND id=?").run('steer:'+f.c.id+':'+replaced)
+  await send(replaced)
+  callbacks[3]!() // Same text, ID and turn, but a different insertion after cleanup.
+  expect(status()).toEqual(['entered','received','received'])
+  callbacks[4]!()
+  expect(status()).toEqual(['entered','received','entered'])
+  await send(randomUUID())
+  await f.h.chat.cancel(f.c.id, 'owner', runId)
+  callbacks[5]!()
+  expect(status()).toEqual(['entered','received','entered','received'])
+  expect(f.state(runId)?.state).toBe('cancelled')
+})
+
+it('shows admissions without guessing native input delivery and limits the visible owner detail across pages', async () => {
+  const f = fixture(async () => 'finished')
+  const runId = f.send('original')
+  let calls = 0
+  vi.spyOn(f.h.direct,'steeringTurn').mockReturnValue({ turnId:'turn', send:async () => { calls++ } })
+  for(let i=1;i<=104;i++)await f.h.chat.steer(f.c.id,'owner',{
+    runId, clientMessageId:randomUUID(),expectedTurnId:'turn',text:'note '+i,
+  })
+  const view = f.h.chat.view(f.c.id,'owner')
+  expect(calls).toBe(104)
+  expect(view.hasMore).toBe(true)
+  expect(view.messages.every(m=>m.steeringState==='received')).toBe(true)
+  const hidden = view.messages.at(-1)!.id
+  vi.spyOn(f.h.memory.cleanup,'blocked').mockImplementation((kind,id)=>kind==='chat-message'&&id===hidden)
+  const detail = f.h.chat.workDetail(f.c.id,'owner','run',runId)
+  expect(detail).toMatchObject({title:'original',updates:{total:103}})
+  if(!('updates' in detail)) throw Error('Missing owner detail')
+  expect(detail.updates?.messages).toHaveLength(24)
+  expect(detail.updates?.messages[0]).toMatchObject({excerpt:'note 80',entered:false})
+  expect(detail.updates?.messages.at(-1)).toMatchObject({excerpt:'note 103',entered:false})
+  expect(JSON.stringify(detail)).not.toContain('note 104')
 })
 
 it('restricts Meko to the configured team and rechecks the grant on each dispatch', async () => {

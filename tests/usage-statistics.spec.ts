@@ -66,3 +66,66 @@ it('keeps yearly activity out of the trend window and splits cache hits without 
   expect(result.overview?.longestTurnMs).toBe(4000)
   expect(JSON.stringify(result.overview)).not.toContain('today')
 })
+
+describe('overview coverage', () => {
+  const at = '2026-10-12T04:00:00Z'
+  const calendar = usageCalendar(365, 'UTC', Date.parse(at))
+  const detail = (...steps: UsageRecord['steps'][]) => {
+    const stats = usageOverview(steps.map((s, i) => call('record-' + i, at, s, 'same')), calendar)
+    return stats.overview!.breakdown['2026-10-12']![0]!
+  }
+
+  it('distinguishes a reported cache zero, a missing reading, and partial reporting within or across calls', () => {
+    const missing = {id:'a', inputTokens:10, outputTokens:1}
+    const zero = {...missing, id:'b', cachedInputTokens:0}
+    const hit = {...missing, id:'c', cachedInputTokens:4}
+    expect(detail({missing})).toMatchObject({total:11, input:10, cached:0, coverage:{total:'complete', cached:'missing'}})
+    expect(detail({zero})).toMatchObject({total:11, cached:0, coverage:{total:'complete', cached:'complete'}})
+    expect(detail({missing,zero})).toMatchObject({total:22, cached:0, coverage:{total:'complete', cached:'partial'}})
+    expect(detail({hit}, {missing})).toMatchObject({total:22, cached:4, input:16, coverage:{total:'complete', cached:'partial'}})
+    expect(detail({hit}, {})).toMatchObject({total:11, cached:4,
+      coverage:{total:'partial', cached:'partial', input:'partial', output:'partial'}})
+    expect(detail({bad: {...hit, cachedInputTokens:15}}).coverage?.cached).toBe('missing')
+  })
+
+  it('keeps requests without counters, incomplete steps and reported zeros separate', () => {
+    expect(detail({})).toMatchObject({total:null, coverage:{total:'missing',input:'missing',cached:'missing',output:'missing'}})
+    expect(detail({a:{id:'a',requestInputTokens:19}})).toMatchObject({total:null, coverage:{input:'missing'}})
+    expect(detail({a:{id:'a',inputTokens:0}})).toMatchObject({total:0,
+      coverage:{total:'partial',input:'complete',output:'missing'}})
+    expect(detail({a:{id:'a',inputTokens:0,outputTokens:0}})).toMatchObject({total:0,
+      coverage:{total:'complete',input:'complete',output:'complete',cached:'missing'}})
+    expect(detail({a:{id:'a',totalTokens:16}})).toMatchObject({total:16, unsplit:16,
+      coverage:{total:'complete',input:'missing',cached:'missing',output:'missing'}})
+  })
+
+  it('never allocates cache hits in unsplit totals to the next step', () => {
+    const a = {id:'a', inputTokens:100, cachedInputTokens:99, totalTokens:125}
+    const b = {id:'b', inputTokens:10, cachedInputTokens:0, outputTokens:10}
+    expect(detail({a,b})).toMatchObject({total:145, unsplit:125, input:10, output:10, cached:0,
+      coverage:{total:'complete',cached:'complete',input:'complete',output:'partial'},
+      unallocated:{input:100,cached:99,output:0}})
+  })
+
+  it('retains explicit zero readings even when a reported total cannot be split', () => {
+    const row = detail({a:{id:'a', totalTokens:11, inputTokens:10, cachedInputTokens:0}})
+    expect(row).toMatchObject({total:11, unsplit:11, input:0, cached:0, output:0,
+      coverage:{total:'complete',input:'complete',cached:'complete',output:'missing'},
+      unallocated:{input:10,cached:0,output:0}})
+    expect(detail({a:{id:'a', cachedInputTokens:0}})).toMatchObject({total:null, cached:0,
+      coverage:{total:'missing',input:'missing',cached:'complete',output:'missing'}})
+    expect(detail({a:{id:'a', totalTokens:10, cachedInputTokens:30}}).coverage?.cached).toBe('missing')
+    expect(detail({a:{id:'a', totalTokens:Number.MAX_SAFE_INTEGER},b:{id:'b',totalTokens:5}})).toMatchObject({
+      total:null, unsplit:0, coverage:{total:'missing'},
+    })
+  })
+
+  it('tracks partial calendar dates outside the current window without exposing the earlier breakdown', () => {
+    const old = '2026-01-05T01:23:00Z'
+    const rows = [call('empty', old, {}), call('zero', old, {a:{id:'a',totalTokens:0}})]
+    const {overview} = usageOverview(rows, calendar)
+    expect(overview!.activity.find(row => row.date === '2026-01-05')).toMatchObject({calls:2, incompleteCalls:1,tokens:0})
+    expect(overview!.breakdown['2026-01-05']).toBeUndefined()
+    expect(aggregateUsage(rows, calendar).total).toEqual({calls:2,incompleteCalls:1,tokens:{input:0,output:0,total:0,unsplit:0}})
+  })
+})

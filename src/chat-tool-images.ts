@@ -5,6 +5,7 @@ import type { ChatAttachment } from './chat-attachments.ts'
 import { imagePreviewMime } from './chat-images.ts'
 import { chatUploadLimits, maxInlineImageBytes } from './execution-limits.ts'
 import type { Runtime } from './runtime.ts'
+import { siteHostname } from './tool-sites.ts'
 
 interface ImageAsset {
   id: string
@@ -19,6 +20,7 @@ interface ImageAsset {
   previewType?: string
   state?: string
   createdAt?: number
+  url?: string
 }
 
 type Origin = { conversationId: string; runId: string; ticketId?: string }
@@ -53,6 +55,22 @@ export class ChatToolImages {
     if (file?.isFile() && file.size === asset.bytes) return { ...asset, mime: asset.mime }
   }
 
+  private captureAsset(call: Origin, id: unknown) {
+    if (typeof id !== 'string' || !validId.test(id)) return
+    const asset = this.asset(call.conversationId, id)
+    if (asset?.id !== id || asset.kind !== 'browser-screenshot' || asset.runId !== call.runId ||
+        asset.ticketId !== (call.ticketId ?? 'direct:' + call.runId)) return
+    return asset
+  }
+
+  capture(call: Origin & {name: string; analysisImageIds?: string[]}) {
+    if (!captureTools.has(call.name) || call.analysisImageIds?.length !== 1) return
+    const asset = this.captureAsset(call,call.analysisImageIds[0])
+    if (!asset) return
+    const site = siteHostname(asset.url)
+    return { id:asset.id, ...(site && {site}) }
+  }
+
   record(callId: string, name: string, args: unknown, items: readonly { type: string; text?: string; imageUrl?: string }[]) {
     const inline = items.filter(item => item.type === 'inputImage' && item.imageUrl)
     const isCapture = captureTools.has(name)
@@ -64,11 +82,8 @@ export class ChatToolImages {
       let id: unknown
       try { id = text && JSON.parse(text)?.screenshot?.id }
       catch { /* A capture can also return an inline image without a receipt. */ }
-      if (typeof id === 'string' && validId.test(id)) {
-        const asset = this.asset(call.conversationId, id)
-        if (asset?.kind === 'browser-screenshot' && asset.runId === call.runId &&
-            asset.ticketId === (call.ticketId ?? 'direct:' + call.runId)) return [id]
-      }
+      const asset = this.captureAsset(call,id)
+      if (asset) return [asset.id]
     }
     if (!inline.length) return
     const start = args && typeof args === 'object' ? args as Record<string, unknown> : undefined

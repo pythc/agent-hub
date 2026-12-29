@@ -4,7 +4,7 @@ import {type StepKind} from './transforms.ts'
 import {CanvasNote} from './CanvasNote.tsx'
 import {CanvasAnnotations, type WorkflowAnnotation} from './CanvasAnnotations.tsx'
 import {TextField} from '../../ui/controls.tsx'
-import {useCallback, useEffect, useMemo, useRef, useState, type DragEvent} from 'react'
+import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent} from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -45,6 +45,7 @@ import {
   Play,
   Plus,
   Repeat,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -107,7 +108,17 @@ type FlowEdgeData = {
   L?: Labels
 }
 type VisualEdge = Edge<FlowEdgeData, 'flow'>
-const canvasFit = {padding: 0.2, maxZoom: 1}
+const wideFit = {padding: 0.2, maxZoom: 1}
+const compactFit = {padding: {x: '14px', top: '62px', bottom: '70px'}, maxZoom: 1} as const
+
+// The embedded editor runs the settings-only appearance runtime. Its live
+// values include OS changes, even while the saved preference stays "system".
+function subscribeAppearance(listener: () => void) {
+  window.addEventListener('roppo:appearancechange', listener)
+  return () => window.removeEventListener('roppo:appearancechange', listener)
+}
+const canvasMode = () => window.roppoAppearance.getMode()
+const reducedMotion = () => window.roppoAppearance.motionPreference.matches
 
 export function kindIcon(type?: StepKind) {
   switch (type) {
@@ -497,37 +508,74 @@ function FlowCanvasInner({
   L,
 }: InnerCanvasProps) {
   const canvas = useRef<HTMLDivElement>(null)
+  const colorMode = useSyncExternalStore(subscribeAppearance, canvasMode)
+  const reduced = useSyncExternalStore(subscribeAppearance, reducedMotion)
+  const duration = reduced ? 0 : 180
   const {screenToFlowPosition, fitView} = useReactFlow()
   const updateNodeInternals = useUpdateNodeInternals()
-  const viewportSize = useStore(s => s.width && s.height ? s.width+'x'+s.height : '')
-  const priorSize = useRef('')
+  const width = useStore(s => s.width)
+  const height = useStore(s => s.height)
+  const canvasFit = width <= 720 && height > 200 ? compactFit : wideFit
+  const priorSize = useRef({width: 0, height: 0})
   const fitAfterLayout = useRef(false)
   useEffect(() => {
-    if (!viewportSize) return
-    if (fitAfterLayout.current || (priorSize.current && priorSize.current !== viewportSize)) {
-      fitAfterLayout.current = false
-      void fitView(canvasFit)
+    if (!width || !height) return
+    const prior = priorSize.current
+    priorSize.current = {width, height}
+    const resized = prior.width > 0 && (prior.width !== width || prior.height !== height)
+    const arranging = fitAfterLayout.current
+    if (!arranging && !resized) return
+    fitAfterLayout.current = false
+    // Opening the bottom inspector halves the phone canvas. Fitting every
+    // step there makes the newly selected one illegible. Fit still shows all.
+    const inspecting = !arranging && width <= 420 && width === prior.width && height < prior.height * 0.7
+    const selected = inspecting && nodes.find(node => node.id === selectedNodeId)
+    if (selected) {
+      // Leave both insert buttons within reach beside a 240-unit step.
+      void fitView({...canvasFit, nodes: [selected], maxZoom: Math.min(.85, width / 400), duration})
+    } else {
+      void fitView({...canvasFit, duration: arranging ? duration : 0})
     }
-    priorSize.current = viewportSize
-  }, [viewportSize, nodes, fitView])
+  }, [width, height, nodes, selectedNodeId, fitView, canvasFit, duration])
   const [measuredMap, setMeasuredMap] = useState<Record<string, {width?: number; height?: number}>>({})
   const [pickerTab,setPickerTab] = useState<'nodes'|'tools'>('nodes')
   const [tools,setTools] = useState<CanvasTool[]>([])
   const [catalogStatus,setCatalogStatus] = useState('')
   const [stepQuery, setStepQuery] = useState('')
+  const pickerOpener = useRef<HTMLButtonElement | null>(null)
   const [menuPoint,setMenuPoint]=useState({x:8,y:8})
   const locateMenu=(clientX:number,clientY:number,shell:Element)=>{
     const rect=shell.getBoundingClientRect()
-    setMenuPoint({x:Math.max(6,Math.min(clientX-rect.left+8,rect.width-382)),y:Math.max(6,Math.min(clientY-rect.top-20,rect.height-Math.min(500,rect.height-16)-8))})
+    setMenuPoint({x:clientX-rect.left+8,y:clientY-rect.top-20})
   }
   const [pickerTarget, setPickerTarget] = useState<{position?:{x:number;y:number};sourcePort?:string; edgeId?: string; afterNodeId?: string} | null>(null)
+  const dismissPicker = () => {
+    setPickerTarget(null)
+    pickerOpener.current?.focus({preventScroll: true})
+  }
+  useEffect(() => { if (!pickerTarget) pickerOpener.current = null }, [pickerTarget])
   const annotating = !!annotations?.active
   useEffect(() => { if (annotating) setPickerTarget(null) }, [annotating])
   const [mode, setMode] = useState<'pointer'|'hand'>('pointer')
+  // React Flow suppresses pane clicks in marquee mode, but reserves touch
+  // drags for panning. Track the actual pointer so a tap can dismiss details
+  // and a mouse on the same device can still draw a selection.
+  const [touchPointer, setTouchPointer] = useState(() => window.matchMedia('(pointer: coarse)').matches)
   const [issuesOpen, setIssuesOpen] = useState(false)
   const notes = document.meta?.notes ?? {}
   const [focusedNote,setFocusedNote]=useState<string>()
-  const [showMiniMap, setShowMiniMap] = useState(true)
+  // Keep the overview available on phones. Only a deliberate toggle takes
+  // precedence over the size of the actual pane (including a split inspector).
+  const [mapChoice, setMapChoice] = useState<boolean>()
+  const showMiniMap = mapChoice ?? (width >= 640 && height >= 380)
+  const mapWidth = Math.round(Math.max(96, Math.min(width * 0.28, 156)))
+  const ariaLabels = useMemo(() => ({
+    'controls.ariaLabel': L('Zoom controls', '缩放画布'),
+    'controls.zoomIn.ariaLabel': L('Zoom in', '放大'),
+    'controls.zoomOut.ariaLabel': L('Zoom out', '缩小'),
+    'node.a11yDescription.default': L('Enter or Space to select a node. Escape to cancel.', '回车或空格选择节点，按 Esc 取消。'),
+    'edge.a11yDescription.default': L('Enter or Space to select a connection. Escape to cancel.', '回车或空格选择连线，按 Esc 取消。'),
+  }), [L])
 
   const matchingSteps = STEP_CATALOG.filter(item =>
     [item.type, item.enTitle, item.zhTitle].some(text => text.toLowerCase().includes(stepQuery.trim().toLowerCase()))
@@ -609,10 +657,10 @@ function FlowCanvasInner({
   // untouched, so refresh the handles whenever the rendered port list changes.
   const portLayout = JSON.stringify(visualNodes.map(node => [node.id, node.type, node.data.ports.map(port => port.id)]))
   useEffect(() => {
-    if (!viewportSize) return
+    if (!width || !height) return
     const ids = (JSON.parse(portLayout) as [string, string, string[]][]).map(([id]) => id)
     updateNodeInternals(ids)
-  }, [portLayout, viewportSize, updateNodeInternals])
+  }, [portLayout, width, height, updateNodeInternals])
 
   const visualEdges = useMemo<VisualEdge[]>(
     () =>
@@ -662,7 +710,19 @@ function FlowCanvasInner({
 
   return (
     <div className="wf-canvas-shell">
-    <div ref={canvas} className="wf-canvas-viewport" onPointerDownCapture={e=>{if(!annotating&&!(e.target as Element).closest('.wf-step-picker'))locateMenu(e.clientX,e.clientY,e.currentTarget)}} onDragOver={(e) => e.preventDefault()} onDrop={annotating ? undefined : handleDrop}>
+    <div ref={canvas} className="wf-canvas-viewport"
+      onPointerOverCapture={e => {
+        const touch = e.pointerType === 'touch'
+        if (touch !== touchPointer) setTouchPointer(touch)
+      }}
+      onPointerDownCapture={e => {
+        if (!annotating && !(e.target as Element).closest('.wf-step-picker')) {
+          locateMenu(e.clientX, e.clientY, e.currentTarget)
+        }
+      }}
+      onDragOver={e => e.preventDefault()}
+      onDrop={annotating ? undefined : handleDrop}
+    >
       {diagnostics.length > 0 && (
         <div className="wf-canvas-overlay-bar">
           <button
@@ -681,18 +741,28 @@ function FlowCanvasInner({
               if (issue.edgeId) onSelectEdge(issue.edgeId)
               else if (issue.nodeId) onSelectNode(issue.nodeId)
               const target = nodes.find(n => n.id === issue.nodeId)
-              if (target) void fitView({nodes:[target], maxZoom:1, duration:180})
+              if (target) void fitView({nodes:[target], maxZoom:1, duration})
             }}>{issue.nodeId ?? issue.field} {issue.message}</button>
           )}</div>}
         </div>
       )}
 
       {pickerTarget && (
-        <div className="wf-step-picker-backdrop" onClick={() => setPickerTarget(null)}>
-          <div style={{left:menuPoint.x,top:menuPoint.y}} className="lg-glass ah-glass-elevated wf-step-picker" role="dialog" aria-label={L('Choose step type', '添加流程步骤')} onClick={(e) => e.stopPropagation()}>
+        <div className="wf-step-picker-backdrop" onClick={dismissPicker}>
+          <div
+            style={{left:Math.max(6,Math.min(menuPoint.x,width-382)),top:Math.max(8,Math.min(menuPoint.y,height-508))}}
+            className="lg-glass ah-glass-elevated wf-step-picker" role="dialog" aria-label={L('Choose step type', '添加流程步骤')}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={e => {
+              if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
+              e.preventDefault()
+              e.stopPropagation()
+              dismissPicker()
+            }}
+          >
             <div className="wf-card-row">
               <strong>{L('Add step to workflow', '选择要添加的步骤')}</strong>
-              <button type="button" className="wf-node-mini-btn" aria-label={L('Close', '关闭')} onClick={() => setPickerTarget(null)}>
+              <button type="button" className="wf-node-mini-btn" aria-label={L('Close', '关闭')} onClick={dismissPicker}>
                 <X size={13} />
               </button>
             </div>
@@ -704,7 +774,7 @@ function FlowCanvasInner({
                 try {setTools(await loadTools()); setCatalogStatus('')} catch (err) {setCatalogStatus(String(err))}
               }}>{L('Tools','工具')}</button>
             </nav>
-            <TextField type="search" autoFocus label={L('Search steps', '搜索步骤')} placeholder={L('Search steps', '搜索步骤')} value={stepQuery} onChange={e => setStepQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setPickerTarget(null) }} />
+            <TextField type="search" autoFocus icon={<Search size={14}/>} label={L('Search steps', '搜索步骤')} placeholder={L('Search steps', '搜索步骤')} value={stepQuery} onChange={e => setStepQuery(e.target.value)} />
             {pickerTab === 'tools' && <>
               {catalogStatus && <p role="status">{catalogStatus}</p>}
               {(['skill','mcp','tool'] as const).map(kind => {
@@ -756,6 +826,8 @@ function FlowCanvasInner({
       )}
 
       <ReactFlow<VisualNode, VisualEdge>
+        colorMode={colorMode}
+        ariaLabelConfig={ariaLabels}
         nodes={visualNodes}
         edges={visualEdges}
         nodeTypes={nodeTypes}
@@ -766,12 +838,12 @@ function FlowCanvasInner({
         panOnScroll={mode === 'pointer'}
         zoomOnScroll={mode === 'hand'}
         panOnDrag={annotations?.active || mode === 'hand' ? true : [1,2]}
-        selectionOnDrag={!annotations?.active && mode === 'pointer'}
+        selectionOnDrag={!annotations?.active && mode === 'pointer' && !touchPointer}
         nodesDraggable={!annotations?.active && mode === 'pointer'}
         nodesConnectable={!annotations?.active && mode === 'pointer'}
         elementsSelectable={!annotations?.active && mode === 'pointer'}
         edgesReconnectable={!annotations?.active}
-        deleteKeyCode={!annotations?.active && mode === 'pointer' ? ['Backspace', 'Delete'] : null}
+        deleteKeyCode={!annotations?.active && !pickerTarget && mode === 'pointer' ? ['Backspace', 'Delete'] : null}
         onReconnect={(old, connection) => {
           const handle = connection.sourceHandle ?? 'next'
           const rest = edges.filter(e => e.id !== old.id)
@@ -895,10 +967,15 @@ function FlowCanvasInner({
         {showMiniMap && (
           <MiniMap
             ariaLabel={L('Workflow overview','工作流小地图')}
+            style={{width:mapWidth,height:Math.round(mapWidth * 0.64)}}
+            bgColor="var(--lum-surface-elevated)"
+            maskColor="var(--wf-map-mask)"
+            maskStrokeColor="var(--lum-rim-strong)"
+            maskStrokeWidth={1}
             nodeBorderRadius={4}
             nodeStrokeWidth={3}
             nodeStrokeColor={n=>n.id===selectedNodeId?'var(--lum-blue)':'transparent'}
-            onNodeClick={(_,n)=>{onSelectNode(n.id);void fitView({nodes:[n],maxZoom:1,duration:180})}}
+            onNodeClick={(_,n)=>{onSelectNode(n.id);void fitView({nodes:[n],maxZoom:1,duration})}}
             pannable
             zoomable
             nodeColor={(n) => {
@@ -918,7 +995,7 @@ function FlowCanvasInner({
           const edge = edges.find(edge => edge.id === target.id)
           return edge ? nodeLabel(edge.source) + ' → ' + nodeLabel(edge.target) : L('Connection','连线')
         }} />}
-      <div className="wf-bottom-dock wf-tool-rail lg-glass" hidden={annotations?.active}>
+      <div className="wf-bottom-dock wf-tool-rail" role="group" aria-label={L('Canvas tools','画布工具')} hidden={annotations?.active}>
         <GlassTooltip text={L('Pointer','指针模式')}><button className="lg-pill-btn" aria-label={L('Pointer','指针模式')} aria-pressed={mode === 'pointer'} onClick={() => setMode('pointer')}><MousePointer2 size={15}/></button></GlassTooltip>
         <GlassTooltip text={L('Pan','手形模式')}><button className="lg-pill-btn" aria-label={L('Pan','手形模式')} aria-pressed={mode === 'hand'} onClick={() => setMode('hand')}><Hand size={15}/></button></GlassTooltip>
         <GlassTooltip text={L('Add note','添加注释')}><button className="lg-pill-btn" aria-label={L('Add note','添加注释')} onClick={e => {
@@ -932,7 +1009,13 @@ function FlowCanvasInner({
         <GlassTooltip text={L('Add step', '添加步骤')}><button aria-label={L('Add step', '添加步骤')}
           type="button"
           className="lg-pill-btn"
-          onClick={() => { setStepQuery(''); setPickerTarget(selectedNodeId ? {afterNodeId: selectedNodeId} : {}) }}
+          aria-haspopup="dialog"
+          onClick={e => {
+            pickerOpener.current = e.currentTarget
+            if (!e.detail) setMenuPoint({x:8,y:8})
+            setStepQuery('')
+            setPickerTarget(selectedNodeId ? {afterNodeId: selectedNodeId} : {})
+          }}
         >
           <Plus size={13} />
         </button></GlassTooltip>
@@ -951,15 +1034,15 @@ function FlowCanvasInner({
         <GlassTooltip text={L('Fit', '适配')}><button aria-label={L('Fit', '适配')}
           type="button"
           className="lg-pill-btn"
-          onClick={() => void fitView({...canvasFit, duration: 240})}
+          onClick={() => void fitView({...canvasFit, duration})}
         >
           <Maximize2 size={13} />
         </button></GlassTooltip>
         <GlassTooltip text={L('Overview', '小地图')}><button aria-label={L('Overview', '小地图')}
           type="button"
-          className={`lg-pill-btn ${showMiniMap ? 'is-active' : ''}`}
+          className="lg-pill-btn"
           aria-pressed={showMiniMap}
-          onClick={() => setShowMiniMap((v) => !v)}
+          onClick={() => setMapChoice(!showMiniMap)}
         >
           <MapIcon size={13} />
         </button></GlassTooltip>

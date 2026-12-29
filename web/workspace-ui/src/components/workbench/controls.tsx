@@ -70,9 +70,12 @@ export function quote(title: string, text: string) {
   );
   return title + '\n' + fence + '\n' + text + '\n' + fence;
 }
-export function copy(text: string, done: (message: string) => void, t: typeof zh) {
-  navigator.clipboard
-    .writeText(text)
-    .then(() => done(t('已复制', 'Copied')))
-    .catch((error) => done(error.message));
+export async function copy(text: string, done: (message: string) => void, t: typeof zh) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    done(t('复制失败', 'Copy failed'));
+    return;
+  }
+  done(t('已复制', 'Copied'));
 }

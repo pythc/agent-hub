@@ -1,6 +1,11 @@
 import {HostNetwork} from './network/host.ts'
+import {maxTrail,trailLimit} from './chat-commit-trail.ts'
+import {comparisonQuery} from './run-comparison.ts'
+import {workQuery} from './chat-work-center.ts'
+import {workSearchQuery} from './chat-work-search.ts'
 import {flowHttp,FlowCompileError} from './flow-triggers.ts'
 import {siteIcon} from './chat-site-icons.ts'
+import {checkpointWorkspace,snapshotRoute,snapshotRequest} from './checkpoint-workspaces.ts'
 import { renderWordPreview } from './connected-apps/word-preview.ts'
 import {isApiBackend} from './backend-config.ts'
 import {directModelChoice,checkReasoningChoice} from './direct-model-choice.ts'
@@ -85,6 +90,8 @@ import {clientStatus} from './client-status.ts'
 import {operatorWorkspace,operatorTask} from './operator-workspace.ts'
 import {OperatorAttention} from './operator-attention.ts'
 import {PersonalAccount,AccountError,setupAccountSchema,loginAccountSchema,recoverAccountSchema,passwordSchema} from './personal-account.ts'
+import {PeerError} from './roppo-peers/contract.ts'
+import {peerPath} from './roppo-peers/protocol.ts'
 import {accountPage} from './ui/account.ts'
 import {workspaceAssetsPath,workspaceUiAsset,workspaceUiPage} from './ui/workspace-ui-page.ts'
 import {clearSidebarPreviews} from './chat-sidebar.ts'
@@ -94,6 +101,10 @@ import {goalControl,observationControl} from './roppo-goals.ts'
 import {roppoAssistantCreate,roppoRoomRename,roppoUserPost,roppoCreate,roppoMembers} from './chat-roppos.ts'
 import {listWorkbenchFiles,readWorkbenchFile,unavailableFile} from './chat-workbench-files.ts'
 import {changeExplorer,explorerDirectory,explorerDownload,explorerFile,explorerSearch} from './chat-explorer.ts'
+import {patchReferenceStatus,referenceQuery} from './chat-patch-reference.ts'
+import {callQuery} from './chat-calls.ts'
+import {runInsights} from './chat-insights.ts'
+import {runSources} from './chat-run-sources.ts'
 import {chatTerminalRequest,terminalPath} from './chat-terminal-http.ts'
 import {openWorkerPatch,sendWorkerPatch,revealLocalFile,revealRetainedDelivery,sendRetainedDelivery} from './chat-file-http.ts'
 import {heartbeatChange} from './heartbeat.ts'
@@ -134,8 +145,10 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
   runtime.direct.skillCatalog=library
   const modelCapabilities=new ModelCapabilityCatalog()
   const account=new PersonalAccount(runtime.config.stateDir,Date.now,runtime.config.http?.publicOrigin)
+  runtime.peers.bindAccount(account)
   const terminalPairs=new TerminalPairing()
   let changing=false,unavailable=false,runtimeClosed=false,endpoint='',stopping=false,closingRuntime:Promise<void>|undefined
+  account.onSaved=all=>{if(!runtimeClosed)runtime.peers.accountSaved(all)}
   let delegationServer:Awaited<ReturnType<typeof serveDelegation>>|undefined
   const onboarding=new Onboarding(()=>runtime,options.configurationPreview===true)
   const openRouterSetup=new OpenRouterSetup(onboarding)
@@ -157,7 +170,7 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
     await stopRuntime()
     if(stopping)throw Error('Host is stopping')
     const next=await (options.createRuntime?options.createRuntime(configSchema.parse(config),activationId,startupSourceIds):Runtime.create(configSchema.parse(config),{pluginActivation:activationId,startupSourceIds}))
-    runtime=next;runtime.direct.skillCatalog=library;runtimeClosed=false;closingRuntime=undefined;runtime.endpoint=endpoint;delegationServer=runtime.delegation.enabled?await serveDelegation(runtime.delegation,runtime.delegation.preferredPort):undefined;runtime.start()
+    runtime=next;runtime.peers.bindAccount(account);runtime.direct.skillCatalog=library;runtimeClosed=false;closingRuntime=undefined;runtime.endpoint=endpoint;delegationServer=runtime.delegation.enabled?await serveDelegation(runtime.delegation,runtime.delegation.preferredPort):undefined;runtime.start()
   }
   let token: string
   try { token = readFileSync(tokenPath, 'utf8').trim() }
@@ -322,14 +335,22 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
         sessions.revokeAll();send(res,201,result);return
       }
       if(path==='/account/login'){send(res,200,await account.login(loginAccountSchema.parse(await body(req)),res));return}
-      if(path==='/account/recover'){send(res,200,await account.recover(recoverAccountSchema.parse(await body(req)),res));return}
+      if(path==='/account/recover'){
+        const result=await account.recover(recoverAccountSchema.parse(await body(req)),res)
+        runtime.peers.accountChanged();send(res,200,result);return
+      }
       if(!account.authorized(req))throw new AccountError('account_login_required','Sign in to your account.',401)
-      if(path==='/account/logout'||path==='/account/logout-all'){send(res,200,account.logout(req,res,path==='/account/logout-all'));clearSidebarPreviews(runtime);return}
+      if(path==='/account/logout'||path==='/account/logout-all'){
+        const result=account.logout(req,res,path==='/account/logout-all')
+        if(path==='/account/logout-all')runtime.peers.accountChanged()
+        send(res,200,result);clearSidebarPreviews(runtime);return
+      }
       if(path==='/account/profile'){
         const input=z.object({displayName:z.string().trim().min(1).max(60)}).strict().parse(await body(req));send(res,200,account.updateProfile(req,input.displayName));return
       }
       if(path==='/account/password'){
-        const input=z.object({currentPassword:z.string().min(1).max(128),password:passwordSchema}).strict().parse(await body(req));send(res,200,await account.changePassword(req,res,input.currentPassword,input.password));return
+        const input=z.object({currentPassword:z.string().min(1).max(128),password:passwordSchema}).strict().parse(await body(req));const result=await account.changePassword(req,res,input.currentPassword,input.password)
+        runtime.peers.accountChanged();send(res,200,result);return
       }
       if(path==='/account/recovery-code'){
         const input=z.object({currentPassword:z.string().min(1).max(128)}).strict().parse(await body(req));send(res,200,await account.replaceRecovery(req,input.currentPassword));return
@@ -403,7 +424,48 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
       }
       send(res,405,{error:'Method not allowed'});return
     }
+    // This endpoint accepts only the signed, single-use peer protocol. Never
+    // accept an operator cookie, bearer token or browser origin on its behalf.
+    if(path===peerPath){
+      if(!localDesktop||req.method!=='POST'||req.url!==path||req.headers.cookie||req.headers.authorization||
+        req.headers.origin||req.headers['x-roppo-peer-protocol']!=='1'||req.headers['content-type']!=='application/json'){
+        send(res,403,{code:'peer_unverified'});return
+      }
+      const active=runtime
+      try{
+        const payload=await body(req,96/1024)
+        if(active!==runtime||stopping||changing||unavailable||runtimeClosed)throw new PeerError('peer_unavailable')
+        send(res,200,await active.peers.receive(req.socket,payload))
+      }catch{send(res,403,{code:'peer_unverified'})}
+      return
+    }
     if (!operator) { send(res, 401, { error: 'Operator access required',code:'token_required' }); return }
+    if(path==='/api/settings/roppo-peers'){
+      const owner=account.status(req).user?.id,active=runtime
+      if(!localDesktop||!browserOperator||!owner||req.headers.authorization||req.url!==path){
+        send(res,403,{code:'peer_account_required'});return
+      }
+      const controller=new AbortController()
+      const abort=()=>controller.abort()
+      res.once('close',abort)
+      const current=()=>{
+        if(active!==runtime||stopping||changing||unavailable||runtimeClosed)throw new PeerError('peer_unavailable')
+        if(controller.signal.aborted||account.status(req).user?.id!==owner)throw new PeerError('peer_account_required',403)
+      }
+      try{
+        current()
+        if(req.method==='GET'){send(res,200,active.peers.inventory(owner));return}
+        if(req.method!=='POST'||req.headers.origin!==requestOrigin)throw new PeerError('peer_invalid',400)
+        const payload=await body(req,96/1024).catch(()=>{throw new PeerError('peer_invalid',400)})
+        const result=await active.peers.command(owner,payload,{signal:controller.signal,current})
+        current()
+        send(res,200,result)
+      }catch(error){
+        if(error instanceof PeerError)send(res,error.status,{code:error.code})
+        else send(res,503,{code:'peer_unavailable'})
+      }finally{res.removeListener('close',abort)}
+      return
+    }
     if(req.method==='POST'&&path.startsWith('/api/terminal/')){
       const owner=account.status(req).user?.id
       if(!owner){send(res,401,{code:'account_login_required'});return}
@@ -961,6 +1023,30 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
       const query=new URL(req.url!,'http://localhost').searchParams
       const chatId=/^\/api\/chat\/conversations\/([a-f0-9-]{36})(?:\/|$)/.exec(path)?.[1]
       if(chatId)runtime.chat.assertVisibleConversation(chatId,owner)
+      if(path==='/api/chat/run-comparisons'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        send(res,200,runtime.chat.comparisons(owner,comparisonQuery.parse(Object.fromEntries(query))));return
+      }
+      // Keep operator search terms out of URLs and access logs.
+      if(path==='/api/chat/work-search'&&req.method==='POST'){
+        res.setHeader('cache-control','private, no-store')
+        const input=workSearchQuery.parse(await operatorBody(req,1))
+        send(res,200,runtime.chat.workSearch(owner,input));return
+      }
+      if(path==='/api/chat/work-center'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        const input=workQuery.parse(Object.fromEntries(query))
+        send(res,200,runtime.chat.workCenter(owner,input,localDesktop));return
+      }
+      if(chatId&&path==='/api/chat/conversations/'+chatId+'/work-detail'&&req.method==='GET'){
+        res.setHeader('cache-control','private, no-store')
+        const input=z.object({kind:z.enum(['run','request','schedule','task','decision','goal']),id:z.string().min(1).max(1000)})
+          .strict().parse(Object.fromEntries(query))
+        const detail=runtime.chat.workDetail(chatId,owner,input.kind,input.id)
+        // Display-only capability. Every receipt request still rechecks the local operator.
+        const localReceipts=!!(localDesktop&&browserOperator&&!req.headers.authorization&&account.status(req).user?.id===owner)
+        send(res,200,'peer' in detail && detail.peer ? {...detail,localReceipts} : detail);return
+      }
       if(path==='/api/chat/workspace-bootstrap'&&req.method==='GET'){
         res.setHeader('cache-control','private, no-store')
         const conversations=runtime.chat.workspaceConversations(owner,query.get('recent')==='1'?40:Infinity)
@@ -1059,7 +1145,13 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
         send(res,200,changeChatPersonalization(runtime.store,owner,input));return
       }
       if(path==='/api/chat/commit-trail'&&req.method==='GET'){
-        const input=z.object({conversation:z.string().uuid().optional(),repository:z.string().max(250).optional(),branch:z.string().max(300).optional()}).parse(Object.fromEntries(query))
+        const {offset,cursor,...scope}=z.object({conversation:z.string().uuid().optional(),
+          repository:z.string().max(250).optional(),branch:z.string().max(300).optional(),
+          offset:z.coerce.number().int().min(trailLimit).lt(maxTrail).multipleOf(trailLimit).optional(),
+          cursor:z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/).optional(),
+        }).refine(value=>value.offset===undefined&&value.cursor===undefined||!!(value.offset&&value.cursor&&value.repository&&value.branch))
+          .parse(Object.fromEntries(query))
+        const input={...scope,page:offset&&cursor?{offset,cursor}:undefined}
         const controller=new AbortController()
         res.once('close',()=>controller.abort())
         res.setHeader('cache-control','private, no-store')
@@ -1100,6 +1192,41 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
         if(req.method==='GET'){send(res,200,{conversations:runtime.chat.list(owner,query.get('archived')==='true')});return}
         if(req.method==='POST'){const mode=z.enum(['direct','team']).optional().parse(query.get('mode')??undefined);const from=query.get('from');send(res,201,from?runtime.chat.createRelated(owner,z.string().uuid().parse(from),mode??'team'):runtime.chat.create(owner,undefined,mode));return}
       }
+      const snapshot=snapshotRoute.exec(path)
+      if(snapshot){
+        res.setHeader('cache-control','private, no-store')
+        const stop=new AbortController()
+        res.once('close',()=>stop.abort())
+        const result=await snapshotRequest(runtime.chat.checkpointWorkspaces,snapshot[1]!,owner,snapshot[2]!,req.method??'',
+          query,()=>operatorBody(req),()=>requireCurrentOperator(req),AbortSignal.any([stop.signal,AbortSignal.timeout(120_000)]))
+        requireCurrentOperator(req)
+        if(!res.destroyed)send(res,200,result)
+        return
+      }
+      if(chatId && (req.method==='GET'||req.method==='POST') && path==='/api/chat/conversations/'+chatId+'/calls'){
+        res.setHeader('Cache-Control','private, no-store')
+        // Search text may contain filenames. Keep it out of URLs and never
+        // echo arbitrary request fields in validation errors.
+        const scope=Object.fromEntries(query)
+        if(req.method==='GET'){send(res,200,runtime.chat.inspectCalls(chatId,owner,callQuery.parse(scope)));return}
+        const active=runtime
+        const search=await operatorBody(req,64/1024)
+        if(active!==runtime||(account.status(req).user?.id??'local-operator')!==owner)
+          throw new AccountError('operator_session_ended','Operator session ended',401)
+        const parsed=callQuery.safeParse({...scope,search})
+        if(!parsed.success){send(res,400,{code:'validation_error',error:'Invalid call query.'});return}
+        send(res,200,runtime.chat.inspectCalls(chatId,owner,parsed.data));return
+      }
+      if(chatId && req.method==='GET' && path==='/api/chat/conversations/'+chatId+'/run-sources'){
+        res.setHeader('Cache-Control','private, no-store')
+        const {run,reply}=z.strictObject({run:z.string().min(1).max(256),reply:z.string().min(1).max(512)}).parse(Object.fromEntries(query))
+        send(res,200,runSources(runtime,chatId,owner,run,reply));return
+      }
+      if(chatId && req.method==='GET' && path==='/api/chat/conversations/'+chatId+'/insights'){
+        const {run}=z.object({run:z.string().min(1).max(256).optional()}).strict().parse(Object.fromEntries(query))
+        res.setHeader('Cache-Control','private, no-store')
+        send(res,200,runInsights(runtime,chatId,owner,run));return
+      }
       const icon=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/calls\/([a-f0-9-]{36})\/icons\/([0-7]|web-\d{1,3})$/)
       if(icon && req.method==='GET'){
         const source=icon[3]!
@@ -1134,9 +1261,16 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
             if(runtime.direct.workspaceFenced(id))throw new ChatError('workspace_busy','Workspace integration is in progress.',409)
           }
           authorize()
+          const active=runtime
           const input=await operatorBody(req,22)
-          authorize()
-          send(res,200,await changeExplorer(root,input,authorize))
+          // Keep the body read outside the lease. A checkpoint must see either
+          // side of the edit, never a lock file or partially written staging file.
+          const result=await active.direct.workspaces.manager.withHostEdit(id,async()=>{
+            if(res.destroyed || active!==runtime)throw unavailableFile()
+            authorize()
+            return changeExplorer(root,input,authorize)
+          })
+          send(res,200,result)
           return
         }
         if(req.method!=='GET'){send(res,405,{code:'method_not_allowed'});return}
@@ -1190,9 +1324,12 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
         const id=workbench[1]!,action=workbench[2]!
         if(req.method!==(action==='reveal'?'POST':'GET')){send(res,405,{code:'method_not_allowed'});return}
         if(action==='jobs'){
-          const input=z.object({jobId:z.string().uuid().optional(),page:z.coerce.number().int().min(0).max(1000000).default(0),
-            offset:z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0)}).strict().parse(Object.fromEntries(query))
-          send(res,200,runtime.chat.workbenchJobs(id,owner,input));return
+          const jobId=z.string().uuid(),offset=z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0)
+          const input=z.union([
+            z.object({jobId,callId:z.string().uuid(),offset}).strict(),
+            z.object({jobId:jobId.optional(),page:z.coerce.number().int().min(0).max(1000000).default(0),offset}).strict()
+          ]).parse(Object.fromEntries(query))
+          send(res,200,'callId' in input?runtime.chat.commandOutput(id,owner,input):runtime.chat.workbenchJobs(id,owner,input));return
         }
         if(action==='files'){send(res,200,await listWorkbenchFiles(await runtime.chat.prepareWorkbench(id,owner)));return}
         if(action==='reveal'&&(!local||process.platform!=='darwin'||req.headers.origin!==requestOrigin||req.headers.forwarded||req.headers['x-forwarded-for']||req.headers['x-real-ip'])){
@@ -1204,6 +1341,26 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
         if(action==='reveal'){await revealLocalFile(file);send(res,200,{revealed:true})}
         else send(res,200,await readWorkbenchFile(file))
         return
+      }
+      const citation=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/patches\/([a-f0-9-]{36})\/reference$/)
+      if(citation){
+        if(req.method!=='GET'){send(res,405,{code:'method_not_allowed'});return}
+        res.setHeader('cache-control','private, no-store')
+        const input=referenceQuery.parse(Object.fromEntries(query))
+        send(res,200,patchReferenceStatus(runtime,citation[1]!,owner,citation[2]!,input));return
+      }
+      const changes=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/patches(?:\/([a-f0-9-]{36})\/net)?$/)
+      if(changes){
+        if(req.method!=='GET'){send(res,405,{code:'method_not_allowed'});return}
+        res.setHeader('cache-control','private, no-store')
+        if(changes[2]){
+          const {through}=z.object({through:z.literal('1').optional()}).strict().parse(Object.fromEntries(query))
+          send(res,200,runtime.chat.turnPatch(changes[1]!,owner,changes[2],!!through));return
+        }
+        const input=z.object({before:z.string().regex(/^\d{1,15}:\d{1,10}$/).optional(),q:z.string().max(256).optional(),
+          path:z.string().min(1).max(4096).optional(),runId:z.string().min(1).max(600).optional(),patchId:z.string().uuid().optional()
+        }).strict().parse(Object.fromEntries(query))
+        send(res,200,runtime.chat.patchHistory(changes[1]!,owner,input));return
       }
       const patch=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/patches\/([a-f0-9-]{36})(\/open)?$/)
       if(patch){
@@ -1228,6 +1385,16 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
           'content-disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(name),
           'x-content-type-options':'nosniff','cache-control':'private, no-store'})
         res.end(req.method==='HEAD'?undefined:bytes);return
+      }
+      const evidence=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/deliveries\/([a-f0-9-]{36})\/evidence$/)
+      if(evidence){
+        if(req.method!=='GET'){send(res,405,{code:'method_not_allowed'});return}
+        const [conversation,file]=z.tuple([z.string().uuid(),z.string().uuid()]).parse(evidence.slice(1))
+        const {before,compare}=z.strictObject({before:z.string().uuid().optional(),compare:z.string().uuid().optional()})
+          .refine(input=>!input.before||!input.compare).parse(Object.fromEntries(query))
+        res.setHeader('cache-control','private, no-store')
+        send(res,200,compare?runtime.chat.deliveryComparison(conversation,owner,file,compare):
+          runtime.chat.deliveryEvidence(conversation,owner,file,before));return
       }
       const delivery=path.match(/^\/api\/chat\/conversations\/([a-f0-9-]{36})\/deliveries\/([a-f0-9-]{36})(\/reveal)?$/)
       if(delivery?.[3]){
@@ -1312,11 +1479,15 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
         if(action==='checkpoints'){
           const point=z.string().min(3).max(640)
           if(req.method==='GET'){
-            send(res,200,runtime.chat.checkpoints(id,owner,point.optional().parse(query.get('before')??undefined)));return
+            const {before,through}=z.object({before:point.optional(),through:point.optional()})
+              .refine(input=>!input.before||!input.through).parse(Object.fromEntries(query))
+            res.setHeader('cache-control','no-store')
+            send(res,200,runtime.chat.checkpoints(id,owner,before,through));return
           }
           if(req.method==='POST'){
-            const input=z.object({point,operationId:z.string().uuid()}).strict().parse(await operatorBody(req))
-            send(res,201,await runtime.chat.forkCheckpoint(id,owner,input.point,input.operationId));return
+            const input=z.object({point,operationId:z.string().uuid(),workspace:checkpointWorkspace.optional()}).strict().parse(await operatorBody(req))
+            const fork=await runtime.chat.forkCheckpoint(id,owner,input.point,input.operationId,input.workspace,()=>requireCurrentOperator(req))
+            send(res,201,fork);return
           }
         }
         if(action==='checkpoint-origin'&&req.method==='GET'){send(res,200,runtime.chat.checkpointOrigin(id,owner));return}

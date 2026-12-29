@@ -1,0 +1,65 @@
+.rp-price {
+  color: var(--workspace-subtle, var(--text-secondary));
+  font-size: calc(12px + var(--workspace-font-delta, 0px));
+  line-height: 1.5;
+}
+.rp-price :is(summary, button, input):focus-visible { outline: 2px solid var(--workspace-focus, #2479c9); outline-offset: -2px; }
+.rp-price summary, .rp-price-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rp-price summary {
+  cursor: pointer;
+  width: fit-content;
+  min-height: 34px;
+  list-style: none;
+  color: var(--text-primary);
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.rp-price summary:active { opacity: .75; }
+.rp-price summary::-webkit-details-marker { display: none; }
+.rp-price summary span { color: var(--workspace-subtle, var(--text-secondary)); }
+.rp-price summary svg:last-child { transition: transform .16s ease; }
+.rp-price[open] summary svg:last-child { transform: rotate(-180deg); }
+/* Animate visible fields without delaying native keyboard focus on opening. */
+.rp-price[open] > :not(summary) { animation: rp-price-open .16s ease; }
+@keyframes rp-price-open { from { opacity: .55; transform: translateY(-2px); } }
+.rp-price-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-block: 6px;
+}
+.rp-price-inputs label { display: flex; flex-direction: column; justify-content: flex-end; }
+.rp-price-inputs input {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  border: 0;
+  padding: 3px;
+  border-bottom: 1px solid var(--workspace-border, var(--border-hairline));
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.rp-price-inputs input[aria-invalid="true"] { border-color: var(--workspace-danger, #ab243a); }
+.rp-price-status { min-height: 30px; justify-content: space-between; }
+.rp-price-status button {
+  white-space: nowrap;
+  min-height: 30px;
+  padding-inline: 4px;
+  font-size: inherit;
+  color: var(--text-primary);
+}
+.rp-price-status button:hover { text-decoration: underline; }
+@media (pointer: coarse) {
+  .rp-price summary, .rp-price-status button, .rp-price-inputs input { min-height: 42px; }
+  .rp-price .rp-price-inputs input { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp-price summary svg:last-child { transition: none; }
+  .rp-price[open] > :not(summary) { animation: none; }
+}
+:is([data-settings-reduced-motion],[data-appearance-motion='on']) .rp-price summary svg:last-child { transition: none; }
+:is([data-settings-reduced-motion],[data-appearance-motion='on']) .rp-price[open] > :not(summary) { animation: none; }

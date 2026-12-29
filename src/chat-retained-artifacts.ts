@@ -491,6 +491,15 @@ export class ChatRetainedArtifacts {
   }finally{if(!committed)await rm(dir,{recursive:true,force:true})}
  }
 
+ /** Metadata reads recheck the source grant without opening or hashing a large
+  * file. Download still checks the exact saved bytes or original signature. */
+ canDescribe(triggerId:string,reference:RetainedChatFile){
+  try{
+   const candidate=this.resolve(triggerId,reference.id)
+   return !candidate.original || candidate.original.sha256===reference.sha256
+  }catch{return false}
+ }
+
  async access(triggerId:string,reference:RetainedChatFile){
   const checkSource=()=>this.resolve(triggerId,reference.id)
   const candidate=checkSource()

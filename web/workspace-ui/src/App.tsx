@@ -1,6 +1,9 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { InsertReference } from './components/FileChanges';
+import React, { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { roppoVariantFor, type MascotVariant } from './components/BlobMascot';
+import { AsyncPanel } from './components/AsyncPanel';
+import { ReviewLinks } from './components/ReviewLinks';
 import { ChatStage } from './components/ChatStage';
 import type { WorkflowCanvasFrame } from '../../chat/workflows/canvas-frame';
 import { ComputerPreviewModal } from './components/ComputerPreviewModal';
@@ -13,19 +16,28 @@ import { BottomTerminal, type OpenFile } from './components/workbench/Panels';
 import { InspectorTabId, RightInspector } from './components/RightInspector';
 import { WorkspaceModals, type ConversationModalTarget, type SidebarModalKind } from './components/WorkspaceModals';
 import { agentDisplayName, type BotProfile, type ChoiceOption } from './data/bots';
-import type { AttachedFileItem, ChatSkillItem, CheckpointRecord, DirectProject, QuotedMessageRef } from './data/harness';
+import type { AttachedFileItem, ChatSkillItem, DirectProject, QuotedMessageRef } from './data/harness';
 import { clearChatDrafts, read, workerDiffStorageKey, write } from '../../shared/chat-preference-storage';
 import { parseSendShortcut, sendModifier, sendShortcutStorageKey, type SendShortcut } from '../../shared/send-shortcut';
 import type { RoppoBotState } from './engine/roppo-player.js';
 import { useMascotState } from './live/mascot-state';
 import { preferences } from './live/api';
 import { useAppearance } from '../../shared/appearance-store';
+import { useUiText } from './live/interfaceText';
 import { useWorkspaceReminders } from './live/interfacePreferences';
 import { useWorkspace } from './live/useWorkspace';
 import { useRoppoRooms } from './live/useRoppoRooms';
 import { withPrivateChatNotices } from './live/private-chat';
 import { workspaceLayout } from './workspace-layout';
 import { WorkspaceData } from './live/WorkspaceData';
+import type { CheckpointTarget } from './live/contracts';
+import type { ForkFromCheckpoint } from './live/checkpoint-history';
+import { DiffNavigationProvider } from './live/diff-navigation';
+import type { ReceiptTarget, StationDrafts, StationTarget } from './live/station';
+
+const RemoteStation = lazy(async () => ({
+  default: (await import('./components/station/RemoteStation')).RemoteStation,
+}));
 
 const SettingsDialog = lazy(async () => ({
   default: (await import('./components/settings/SettingsDialog')).SettingsDialog,
@@ -40,6 +52,7 @@ const draftBot: BotProfile = {
 };
 
 export const App: React.FC = () => {
+  const t = useUiText();
   const [desktopLeft, setLeftSidebarOpen] = useState(true);
   const [leftWidth, setLeftWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [desktopRight, setInspectorOpen] = useState(true);
@@ -66,7 +79,7 @@ export const App: React.FC = () => {
     const toggle = document.querySelector<HTMLButtonElement>('.sidebar-edge-toggle[data-side="' + drawer + '"]');
     toggle?.focus({ preventScroll: true });
     const close = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], [aria-modal="true"]')) return;
       setDrawer(null);
       toggle?.focus({ preventScroll: true });
     };
@@ -78,10 +91,15 @@ export const App: React.FC = () => {
   }, [compact, drawer]);
   const [inspectorTabs, setInspectorTabs] = useState<InspectorTabId[]>(['home']);
   const [inspectorActiveTab, setInspectorActiveTab] = useState<InspectorTabId>('home');
+  const touchedInspector = useRef(false);
   const [companionOpen, setCompanionOpen] = useState(false);
   const [settingsState, setSettingsState] = useState<'idle' | 'open' | 'closed'>('idle');
-  const [settingsTab, setSettingsTab] = useState<'general' | 'models' | 'connectors'>('general');
-  const openSettings = (tab: typeof settingsTab) => {
+  const [settingsTab, setSettingsTab] = useState<'general' | 'models' | 'connectors' | 'devices'>('general');
+  const stationDrafts = useRef<StationDrafts>(new Map());
+  const [stationTarget, setStationTarget] = useState<StationTarget>({});
+  const [settingsReceipt, setSettingsReceipt] = useState<ReceiptTarget>();
+  const openSettings = (tab: typeof settingsTab, receipt?: ReceiptTarget) => {
+    setSettingsReceipt(receipt);
     setSettingsTab(tab);
     setSettingsState('open');
   };
@@ -90,6 +108,7 @@ export const App: React.FC = () => {
     const toggleSettings = (event: KeyboardEvent) => {
       if (event.key !== ',' || !event[sendModifier.eventKey] || event.altKey || event.shiftKey || event.repeat || event.defaultPrevented) return;
       event.preventDefault();
+      setSettingsReceipt(undefined);
       setSettingsTab('general');
       setSettingsState(state => state === 'open' ? 'closed' : 'open');
     };
@@ -116,10 +135,6 @@ export const App: React.FC = () => {
     write(workerDiffStorageKey, enabled ? 'on' : 'off');
     setAutoExpandDiff(enabled);
   };
-  const [draft, setDraft] = useState('');
-  const [activeSkill, setActiveSkill] = useState<ChatSkillItem | null>(null);
-  const [planMode, setPlanMode] = useState(false);
-  const [quotedMessage, setQuotedMessage] = useState<QuotedMessageRef | null>(null);
   const [openModal, setOpenModal] = useState<SidebarModalKind>(null);
   const [renameTarget, setRenameTarget] = useState<ConversationModalTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ConversationModalTarget | null>(null);
@@ -142,15 +157,28 @@ export const App: React.FC = () => {
   const workspace = useWorkspace(showToast, teamView);
   const [canvas, setCanvas] = useState<{ id: string; fresh: boolean; conversation?: string | null; openKey?: string }>();
   const currentCanvas = canvas?.conversation === workspace.selected ? canvas : undefined;
+  const visibleTab = !currentCanvas && inspectorActiveTab === 'workflow' ? 'home' : inspectorActiveTab;
+  const visibleTabs = useMemo(() => {
+    if (currentCanvas) return inspectorTabs;
+    const tabs = inspectorTabs.filter((id): boolean => id !== 'workflow');
+    // A canvas belongs to one conversation. Other conversations must still have a
+    // selected, keyboard-accessible tab even if the launcher was closed there.
+    return tabs.includes(visibleTab) ? tabs : [...tabs, visibleTab];
+  }, [inspectorTabs, currentCanvas, visibleTab]);
   const [appearance] = useAppearance();
   useWorkspaceReminders(workspace.current);
   const clearWorkspaceDraft = () => {
     clearChatDrafts();
-    setDraft('');
-    setQuotedMessage(null);
-    setActiveSkill(null);
-    setPlanMode(false);
+    rooms.clearDrafts();
+    workspace.clearComposer();
+    for (const sessions of stationDrafts.current.values()) {
+      for (const [id, draft] of sessions) sessions.set(id, { ...draft, text: '' });
+    }
   };
+  const {
+    text: draft, setText: setDraft, skill: activeSkill, setSkill: setActiveSkill, planMode, setPlanMode,
+    quote: quotedMessage, setQuote: setQuotedMessage,
+  } = workspace.composer;
   const defaultVariant = roppoVariantFor(workspace.personalization?.preferences?.appearance ?? 'classic');
   const rooms = useRoppoRooms(workspace.roppoRoomsEnabled, workspace.beginDirectorySync, report);
   const teamInput = useRef<HTMLInputElement>(null);
@@ -166,8 +194,23 @@ export const App: React.FC = () => {
   const separateRoom = !!rooms.roomId && !privateRoom;
   useEffect(() => { setOpenModal(value => value === 'schedules' ? null : value); }, [rooms.roomId, workspace.selected]);
   const selected = workspace.selected;
-  useEffect(() => { setDrawer(null); }, [selected, separateRoom]);
+  const openingRoomWorkflow = useRef(false);
+  useEffect(() => {
+    if (!openingRoomWorkflow.current) setDrawer(null);
+    openingRoomWorkflow.current = false;
+  }, [selected, separateRoom]);
   const privateOrigin = useRef<{ trigger: HTMLButtonElement; scroll: HTMLElement | null; top: number }>();
+  const pendingReference = useRef<{ conversation?: string }>();
+  useEffect(() => {
+    const pending = pendingReference.current;
+    if (!pending) return;
+    if (pending.conversation !== selected) { pendingReference.current = undefined; return; }
+    if (drawer || chatHidden || rooms.roomId) return;
+    pendingReference.current = undefined;
+    const input = center.current?.querySelector<HTMLTextAreaElement>('textarea.chat-composer-input');
+    input?.focus({ preventScroll: true });
+    input?.setSelectionRange(input.value.length, input.value.length);
+  }, [draft, drawer, chatHidden, selected, rooms.roomId]);
   const chatReady = workspace.current?.conversation.id === activeBot.id;
   const personalWork = !rooms.roomId && chatReady && workspace.current?.conversation.executionMode === 'direct'
     && !workspace.current.conversation.archived ? workspace.current : undefined;
@@ -185,7 +228,7 @@ export const App: React.FC = () => {
     !workspace.modelCatalog.some(item => item.id === backendId);
   const modelId = missingConnection ? '请重新选择模型' : workspace.selectedRow?.model ?? workspace.modelCatalog[0]?.defaultModel ?? '';
   const effort = missingConnection ? null : workspace.effort;
-  const { approvalMode, attachments, checkpoints: currentCheckpoints, usage: currentUsage, schedules, connectors } = workspace;
+  const { approvalMode, attachments, usage: currentUsage, schedules, connectors } = workspace;
   const isStreaming = workspace.isRunning;
   const requesting = workspace.requestingConversations.has(activeBot.id);
   const currentMascotState = useMascotState(chatReady ? workspace.current : undefined, isStreaming, composerListening, requesting);
@@ -199,8 +242,6 @@ export const App: React.FC = () => {
     if (id !== draftBot.id) workspace.select(id);
     setRightMaximized(false);
     setCompanionOpen(false);
-    setQuotedMessage(null);
-    setDraft('');
   };
   const selectRoom = (id: string) => {
     setDrawer(null);
@@ -225,7 +266,7 @@ export const App: React.FC = () => {
     origin.trigger.focus({ preventScroll: true });
   };
   const roomStage = rooms.roomId && <RoppoRoomStage key={rooms.roomId} summary={activeRoom}
-    view={rooms.current} bots={bots} error={rooms.error} loadingEarlier={rooms.loadingEarlier}
+    view={rooms.current} drafts={rooms.drafts} bots={bots} error={rooms.error} loadingEarlier={rooms.loadingEarlier}
     privateChat={privateRoom && { conversationId: activeBot.id, onClose: closePrivateChat }}
     sendShortcut={sendShortcut} onEarlier={rooms.loadEarlier} onSend={rooms.send}
     onRename={name => rooms.rename(rooms.roomId, name)} onError={report} />;
@@ -236,6 +277,7 @@ export const App: React.FC = () => {
   const [quickOpen, setQuickOpen] = useState<{thread:string; token:string}>();
   const showBottom = bottomOpen && !compact && !separateRoom && !chatHidden;
   const showRightTab = useCallback((tab: InspectorTabId) => {
+    touchedInspector.current = true;
     if (compact) setDrawer('right');
     else setInspectorOpen(true);
     setInspectorTabs(prev => prev.includes(tab) ? prev : [...prev, tab]);
@@ -250,11 +292,24 @@ export const App: React.FC = () => {
   }, [compact, dockBottom, bottomOpen, selected, showRightTab]);
   const closeInspectorTab = useCallback((tab: InspectorTabId) => {
     if (tab === 'workflow') setCanvas(undefined);
-    const remaining = inspectorTabs.filter(item => item !== tab);
+    if (tab === 'station') setStationTarget({});
+    const remaining = visibleTabs.filter(item => item !== tab);
     const next = remaining.length ? remaining : ['home'] as InspectorTabId[];
-    setInspectorTabs(next);
-    setInspectorActiveTab(value => value === tab ? next[next.length - 1] : value);
-  }, [inspectorTabs]);
+    // Keep a hidden canvas for its own conversation. Never select a hidden neighbor.
+    setInspectorTabs(!currentCanvas && inspectorTabs.includes('workflow') ? [...next, 'workflow'] : next);
+    if (visibleTab === tab) setInspectorActiveTab(next[Math.min(visibleTabs.indexOf(tab), next.length - 1)]);
+  }, [inspectorTabs, visibleTabs, visibleTab, currentCanvas]);
+  const [checkpointTarget, setCheckpointTarget] = useState<CheckpointTarget>();
+  const openCheckpoint = (target: CheckpointTarget) => {
+    if (target.conversation !== selected || separateRoom) return;
+    setCheckpointTarget(target);
+    openInspectorTab('checkpoints');
+  };
+  const selectCheckpointBranch = (id: string, point?: string) => {
+    const parent = workspace.selectedRow?.forkedFrom;
+    selectBot(id);
+    if (point && parent?.conversation === id && parent.point === point) setCheckpointTarget(parent);
+  };
   const moveTerminal = (bottom: boolean) => {
     preferences.write('terminal-dock', bottom ? 'bottom' : 'right');
     setDockBottom(bottom);
@@ -269,12 +324,14 @@ export const App: React.FC = () => {
       closeInspectorTab('terminal');
     }
   }, [compact, dockBottom, bottomOpen, inspectorTabs, inspectorActiveTab, closeInspectorTab]);
-  const insertReference = (text: string) => {
-    workspace.discardRetry();
-    setDraft(previous => previous ? previous + '\n' + text : text);
+  const insertReference: InsertReference = (text, patch, replace) => {
+    pendingReference.current = { conversation: selected };
+    if (privateRoom) { privateOrigin.current = undefined; closePrivateChat(); }
+    workspace.composer.insert(text, patch, replace);
     setRightMaximized(false);
     setDrawer(null);
-    showToast('已插入引用到输入框');
+    if (!patch) showToast(t('已插入引用到输入框'));
+    else if (replace) showToast(t('已更新草稿引用'));
   };
   useEffect(() => {
     if (separateRoom) return;
@@ -303,8 +360,13 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
   }, [separateRoom, showBottom, compact, selected, inspectorOpen, inspectorActiveTab, openInspectorTab, closeInspectorTab]);
-  const loadInspector = workspace.loadInspector;
   const openWorkflow = (id?: string) => {
+    // The canvas lives in the conversation inspector, absent in group rooms.
+    if (separateRoom) {
+      openingRoomWorkflow.current = true;
+      rooms.close(selected ?? undefined);
+      setRightMaximized(false);
+    }
     setCanvas({ id: id ?? 'workflow-' + crypto.randomUUID(), fresh: !id, conversation: selected, openKey: crypto.randomUUID() });
     openInspectorTab('workflow');
   };
@@ -313,25 +375,27 @@ export const App: React.FC = () => {
     .map(item => item.id), [workspace.current?.assistants]);
   const lastAssistant = useRef<{ conversation: string; run?: string; ids: Set<string> }>();
   useEffect(() => {
-    if (inspectorOpen && inspectorActiveTab === 'checkpoints') {
-      void loadInspector('checkpoints').catch(report);
-    }
-  }, [inspectorActiveTab, inspectorOpen, loadInspector, report, selected, runId]);
+    if (!checkpointTarget) return;
+    if (checkpointTarget.conversation !== selected || inspectorActiveTab !== 'checkpoints' || separateRoom)
+      setCheckpointTarget(undefined);
+    else if (compact) setDrawer('right');
+  }, [checkpointTarget, selected, inspectorActiveTab, separateRoom, compact]);
   const snapshotReady = !!workspace.current;
   useEffect(() => {
     if (!snapshotReady) return;
     const previous = lastAssistant.current;
     if (assistantIds.length && (workspace.isRunning || previous?.conversation === selected) &&
         (previous?.conversation !== selected || previous.run !== runId || assistantIds.some(id => !previous.ids.has(id)))) {
-      // Background activity must not cover a pending question on a small screen.
-      if (!compact) openInspectorTab('branches');
-      else if (!drawer) {
-        setInspectorTabs(prev => prev.includes('branches') ? prev : [...prev, 'branches']);
+      // Offer the timeline only on the untouched desktop launcher. A background
+      // update must never replace a tool, take focus or reopen a closed panel.
+      if (!compact && !separateRoom && inspectorOpen && !touchedInspector.current &&
+          inspectorActiveTab === 'home' && inspectorTabs.length === 1) {
+        setInspectorTabs(['home', 'branches']);
         setInspectorActiveTab('branches');
       }
     }
     lastAssistant.current = { conversation: selected, run: runId, ids: new Set(assistantIds) };
-  }, [runId, assistantIds, snapshotReady, selected, workspace.isRunning, openInspectorTab, compact, drawer]);
+  }, [runId, assistantIds, snapshotReady, selected, workspace.isRunning, compact, separateRoom, inspectorOpen, inspectorTabs, inspectorActiveTab]);
 
   const handleSendMessage = (payload: {
     steering?: { runId: string; expectedTurnId: string };
@@ -341,15 +405,7 @@ export const App: React.FC = () => {
     quote: QuotedMessageRef | null;
     attachments: AttachedFileItem[];
   }) => {
-    void workspace.send(payload).then(current => {
-      if (!current) return;
-      setActiveSkill(null);
-      setQuotedMessage(null);
-      setPlanMode(false);
-    }).catch(error => {
-      setDraft(value => value || payload.text);
-      report(error);
-    });
+    void workspace.submit(payload).catch(report);
   };
   const handleNewAssistant = (options: { project?: DirectProject; name?: string; variant?: MascotVariant }) => {
     return workspace.create(options).then(row => {
@@ -357,8 +413,6 @@ export const App: React.FC = () => {
       setNewAssistantDraft(null);
       setRightMaximized(false);
       setCompanionOpen(false);
-      setDraft('');
-      setQuotedMessage(null);
       return row;
     });
   };
@@ -367,15 +421,16 @@ export const App: React.FC = () => {
     const text = '帮我构建并保存一个工作流。' + request;
     try {
       await workspace.send({ text, skill: null, planMode: false, quote: null, attachments: [] }, row.id);
-      setActiveSkill(null);
-      setPlanMode(false);
     } catch (error) {
-      setDraft(text);
+      setDraft(previous => previous || text, row.id);
       report(error);
     }
   };
-  const handleForkFromCheckpoint = (point: CheckpointRecord) => {
-    void workspace.fork(point.id).then(() => { setDrawer(null); setRightMaximized(false); setQuotedMessage(null); }).catch(report);
+  const handleForkFromCheckpoint: ForkFromCheckpoint = async (point, files, signal) => {
+    if (await workspace.fork(selected, point, files, signal)) {
+      setDrawer(null);
+      setRightMaximized(false);
+    }
   };
   const handleCompactContext = () => {
     void workspace.loadInspector('context').then(() => showToast('已刷新上下文用量。')).catch(report);
@@ -390,7 +445,8 @@ export const App: React.FC = () => {
   const handleResetChoiceOption = () => showToast('已提交的回复可在当前会话继续补充。');
 
   return (
-    <WorkspaceData.Provider value={{ ...workspace, openSettings }}>
+    <WorkspaceData.Provider value={{ ...workspace, openSettings, openCheckpoint }}>
+    <DiffNavigationProvider conversation={selected} openTab={openInspectorTab}>
     <MotionConfig reducedMotion={appearance.motion === 'on' ? 'always' : 'user'}>
       <div
         className="workspace-shell"
@@ -404,6 +460,12 @@ export const App: React.FC = () => {
           position: 'relative',
         }}
       >
+        <ReviewLinks center={center} select={selectBot}
+          openReceipt={target => openSettings('devices', target)}
+          openStation={separateRoom ? undefined : (peer, conversation) => {
+            setStationTarget({ peer, conversation });
+            openInspectorTab('station');
+          }}>
         <input
           ref={teamInput}
           type="file"
@@ -472,7 +534,7 @@ export const App: React.FC = () => {
             onOpenComputer={() => setComputerModalBotId(activeBot.id)}
             onOpenPrivateChat={openPrivateChat}
             draft={draft}
-            onDraftChange={value => { workspace.discardRetry(); setDraft(value); }}
+            onDraftChange={setDraft}
             onComposerListeningChange={setComposerListening}
             backendId={backendId}
             modelId={modelId}
@@ -524,14 +586,19 @@ export const App: React.FC = () => {
           maximized={chatHidden}
           onToggleMaximize={compact ? undefined : () => setRightMaximized(v => !v)}
           reserveLeftToggle={!leftSidebarOpen && chatHidden}
-          tabs={currentCanvas ? inspectorTabs : inspectorTabs.filter(tab => tab !== 'workflow')}
-          activeTab={inspectorActiveTab === 'workflow' && !currentCanvas ? 'home' : inspectorActiveTab}
+          tabs={visibleTabs}
+          activeTab={visibleTab}
+          onInteract={() => { touchedInspector.current = true; }}
           onSelectTab={setInspectorActiveTab}
           onOpenTab={openInspectorTab}
+          station={inspectorTabs.includes('station') && <AsyncPanel>
+            <RemoteStation active={inspectorOpen && inspectorActiveTab === 'station' && settingsState !== 'open'}
+              drafts={stationDrafts.current} target={stationTarget} navigate={setStationTarget} manage={() => openSettings('devices')} sendShortcut={sendShortcut} />
+          </AsyncPanel>}
           workflowLibrary={
-            <Suspense fallback={null}>
+            <AsyncPanel>
               <WorkflowSettings key={selected} onOpen={openWorkflow} onBuild={buildWorkflow} />
-            </Suspense>
+            </AsyncPanel>
           }
           workflowCanvas={currentCanvas && <iframe
             key={currentCanvas.openKey ?? currentCanvas.id}
@@ -545,7 +612,6 @@ export const App: React.FC = () => {
               frame.proposeChange = async (text,file) => {
                 if (file) await workspace.upload([{id:crypto.randomUUID(),name:file.name,sizeBytes:file.size,file}]);
                 if (!frame.isConnected) return;
-                workspace.discardRetry();
                 setDraft(previous => previous.trim() ? previous + '\n' + text : text);
                 setRightMaximized(false);
               };
@@ -563,9 +629,9 @@ export const App: React.FC = () => {
           }}
           usage={currentUsage}
           onCompactContext={handleCompactContext}
-          checkpoints={currentCheckpoints}
+          checkpointTarget={checkpointTarget?.conversation === selected ? checkpointTarget : undefined}
           onForkFromCheckpoint={handleForkFromCheckpoint}
-          onSelectAssistant={selectBot}
+          onSelectAssistant={selectCheckpointBranch}
           initialFile={initialFile}
           quickOpen={quickOpen?.thread === selected ? quickOpen?.token : undefined}
           onDockTerminal={compact ? undefined : () => moveTerminal(true)}
@@ -573,15 +639,21 @@ export const App: React.FC = () => {
         />}
 
         {settingsState !== 'idle' && (
-          <Suspense fallback={null}>
-            <SettingsDialog initialTab={settingsTab} onOpenWorkflow={openWorkflow} onBuildWorkflow={buildWorkflow} onOpenContext={workspace.selected && !separateRoom ? () => {
+          <AsyncPanel onUnavailable={message => { setSettingsState('idle'); showToast(message); }}>
+            <SettingsDialog key={settingsReceipt && settingsReceipt.id + '/' + settingsReceipt.operationId}
+              initialTab={settingsTab} initialReceipt={settingsReceipt} stationDrafts={stationDrafts.current} onOpenStation={separateRoom ? undefined : id => {
+              setSettingsState('closed');
+              setStationTarget({ peer: id });
+              openInspectorTab('station');
+            }} onOpenWorkflow={openWorkflow} onBuildWorkflow={buildWorkflow} onOpenContext={workspace.selected && !separateRoom ? () => {
               setSettingsState('closed');
               openInspectorTab('context');
             } : undefined} open={settingsState === 'open'} onClose={() => setSettingsState('closed')}
               sendShortcut={sendShortcut} onChangeSendShortcut={changeSendShortcut}
               autoExpandDiff={autoExpandDiff} onChangeAutoExpandDiff={changeAutoExpandDiff}
+              workflowDestination={separateRoom ? activeBot.name : undefined}
               onProfileChange={setUpdatedProfileName} onClearDrafts={clearWorkspaceDraft} />
-          </Suspense>
+          </AsyncPanel>
         )}
 
         {/* Workspace Feature Modals */}
@@ -655,7 +727,7 @@ export const App: React.FC = () => {
         <AnimatePresence>
           {toast && (
             <motion.div
-              key="global-toast"
+              key="global-toast" role="status"
               initial={{ opacity: 0, y: 14, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.96 }}
@@ -679,8 +751,10 @@ export const App: React.FC = () => {
             </motion.div>
           )}
         </AnimatePresence>
+        </ReviewLinks>
       </div>
     </MotionConfig>
+    </DiffNavigationProvider>
     </WorkspaceData.Provider>
   );
 };

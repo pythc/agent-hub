@@ -15,6 +15,7 @@ import { bodyDigest, stableDigest } from '../sources.ts'
 import { maxMcpResultBytes, maxWireBytes } from '../execution-limits.ts'
 import type { connectorJournal } from '../connector-records.ts'
 import type { ConnectorAccess, ConnectorCall } from '../direct-mcp.ts'
+import { appReceipt, observeConnector } from '../connector-activity.ts'
 import { observeDirectAccess } from '../direct-tool-results.ts'
 import { GithubError } from '../github-errors.ts'
 import { containsAppAccess } from './visibility.ts'
@@ -172,6 +173,7 @@ export class AppSession {
     const fn = scoped.tools.find((t) => t.name === alias)
     if (!fn) throw rejected()
     const signal = AbortSignal.any([app.signal, this.lifetime, ctx.signal])
+    const fact = observeConnector(this.host.activity.currentObservation(), 'app', readOnly)
     let dispatched = false
     const receiptId = bodyDigest([owner.ticketId, owner.agentId ?? '', input.requestId])
     const row = await this.receipts.run(
@@ -220,13 +222,17 @@ export class AppSession {
         }
       },
     )
-    if (row.state === 'uncertain')
+    if (row.state === 'uncertain') {
+      if (fact && row.revision === expected) fact.receipt = 'uncertain'
       return { ...reply({ status: 'uncertain', receipt: row.id }, false), permission: 'uncertain' }
+    }
     const saved = row.result as
       | { value?: Json; resource?: string; failed?: boolean; reason?: string }
       | undefined
-    if (!saved || !Object.hasOwn(saved, 'value'))
+    if (!saved || !Object.hasOwn(saved, 'value')) {
+      if (fact && saved?.failed && row.revision === expected) fact.receipt = 'failed'
       return reply({ error: saved?.reason ?? row.reason ?? 'App call unavailable' }, false)
+    }
     if (expected !== row.revision || !this.host.direct.valid(owner)) throw rejected()
     scoped.assertCurrent()
     const proof = {
@@ -241,6 +247,12 @@ export class AppSession {
       observeDirectAccess(proof)
     }
     if (owner.agentId && readOnly) this.remember(owner.assignmentId, owner.agentId, [proof])
+    if (fact) {
+      if (!dispatched) fact.reused = true
+      fact.receipt = readOnly
+        ? saved.resource === 'live-view' && app.provider.liveViews?.[input.tool] ? 'live_view' : 'returned'
+        : appReceipt(app.provider.id, input.tool, saved.value)
+    }
     return reply(saved.value!)
   }
   remember(run: string, job: string, proofs: readonly ConnectorAccess[]) {

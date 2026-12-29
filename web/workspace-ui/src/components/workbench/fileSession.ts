@@ -16,7 +16,7 @@ export type FileTab = {
   path: string;
   draft?: Draft;
   preview?: boolean;
-  position: { top: number; anchor: number; head: number };
+  position: { previewTop?: number; top: number; anchor: number; head: number };
   jump?: { line: number; endLine?: number };
 };
 export const name = (path: string) => path.split('/').at(-1) ?? '';
@@ -98,7 +98,7 @@ if (typeof window !== 'undefined')
 // At most one outstanding request per visible resource. Revalidate immediately
 // on focus, and do not issue new reads when a tab is hidden.
 export function useResource<T>(url: string, refresh: number, interval = 5000, versioned = false) {
-  const [state, set] = useState<{ url: string; value?: T; error?: string }>();
+  const [state, set] = useState<{ url: string; refresh: number; value?: T; error?: string }>();
   useEffect(() => {
     if (!url) return;
     const controller = new AbortController();
@@ -118,11 +118,11 @@ export function useResource<T>(url: string, refresh: number, interval = 5000, ve
         if (signal.aborted) return;
         if (!data.unchanged) {
           if (versioned) revision = data.revision ?? '';
-          set({ url, value: data });
+          set({ url, refresh, value: data });
         }
       } catch (e) {
         revision = '';
-        if (!signal.aborted) set({ url, error: (e as Error).message });
+        if (!signal.aborted) set({ url, refresh, error: (e as Error).message });
       } finally {
         pending = false;
         if (!signal.aborted && interval) timer = window.setTimeout(read, interval);
@@ -140,5 +140,6 @@ export function useResource<T>(url: string, refresh: number, interval = 5000, ve
       document.removeEventListener('visibilitychange', read);
     };
   }, [url, refresh, interval, versioned]);
-  return state?.url === url ? state : undefined;
+  // A manual refresh must not keep the previous response actionable.
+  return state?.url === url && state.refresh === refresh ? state : undefined;
 }

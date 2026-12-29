@@ -11,7 +11,7 @@ export type InstanceIdentity=z.infer<typeof identitySchema>
 export const publicIdentitySchema=identitySchema.omit({privateKey:true})
 export type PublicIdentity=z.infer<typeof publicIdentitySchema>
 export const identityFile=(state:string)=>join(state,'delegation-identity.json')
-export function readIdentity(state:string):InstanceIdentity {
+export function readIdentity(state:string,create=true):InstanceIdentity {
  const file=identityFile(state)
  if(existsSync(file)){
   requireDelegation(lstatSync(file).isFile()&&!lstatSync(file).isSymbolicLink(),'invalid_identity_file')
@@ -19,6 +19,7 @@ export function readIdentity(state:string):InstanceIdentity {
   requireDelegation(createPublicKey(value.privateKey).export({type:'spki',format:'pem'}).toString()===value.publicKey,'identity_key_mismatch')
   chmodSync(file,0o600);return value
  }
+ requireDelegation(create,'invalid_identity_file')
  const pair=generateKeyPairSync('ed25519'),value:InstanceIdentity={version:1,id:randomUUID(),publicKey:pair.publicKey.export({format:'pem',type:'spki'}).toString(),privateKey:pair.privateKey.export({format:'pem',type:'pkcs8'}).toString()}
  writeFileSync(file,JSON.stringify(value)+'\n',{mode:0o600,flag:'wx'});return value
 }

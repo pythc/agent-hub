@@ -68,7 +68,7 @@ export async function runCodexDirect(model: Model, request: ModelRequest, backen
       for (const call of delivered) {
         const receipt = messages.findLast(item => item.role === 'tool' && item.callId === call.id)
         if (!receipt) throw Error('Missing harness tool receipt for ' + call.id)
-        store.timings.handoff(call.id)
+        store.timings.handoff(call.id, true)
         call.reply(call.result ?? store.sdkReceipt(call, delegationReceipt(call,receipt.content,request.tools?.find(t=>t.name===call.name)?.inputSchema)))
         pending.delete(call.id)
       }

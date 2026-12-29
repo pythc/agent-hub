@@ -1,0 +1,125 @@
+.commit-trail {
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: calc(12px + var(--workspace-font-delta, 0px));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  --trail-fg: color-mix(in srgb, var(--text-primary) 67%, var(--bg-canvas));
+  --trail-line: var(--border-hairline);
+}
+.commit-trail :is(input,button,select) { font: inherit; color: inherit; }
+.commit-trail :is(input,button,select):focus-visible {
+  outline: 2px solid var(--workspace-focus, var(--accent-blue));
+  outline-offset: -2px;
+}
+.commit-trail button { transition: background-color 150ms ease, color 150ms ease, transform 150ms ease; }
+.commit-trail button:not(:disabled):active { transform: scale(.985); }
+.commit-trail button:not(:disabled):hover { background: var(--bg-sidebar-hover); color: var(--text-primary); }
+.commit-trail button:disabled { cursor: default; }
+.commit-trail svg { flex: none; }
+.commit-trail-controls, .commit-trail-controls label, .commit-trail-search, .commit-trail-meta,
+.commit-trail-summary, .commit-trail-links, .commit-trail-state { display: flex; align-items: center; gap: 6px; }
+.commit-trail-controls { margin-block-end: 9px; }
+.commit-trail-controls > span { flex: 1; padding-inline: 6px; }
+.commit-trail-controls > select, .commit-trail-controls label {
+  min-height: 32px;
+  min-width: 0;
+  flex: 1;
+  border-radius: 8px;
+  border: 1px solid var(--border-card);
+  background: var(--workspace-control, var(--bg-canvas));
+  padding-inline: 8px 4px;
+}
+.commit-trail-controls label select { flex: 1; min-width: 0; border: none; min-height: 30px; background-color: inherit; }
+.commit-trail-controls select { text-overflow: ellipsis; cursor: pointer; }
+.commit-trail-controls select:disabled { cursor: default; }
+.commit-trail .commit-trail-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  min-height: 30px;
+  border-radius: 8px;
+  color: var(--trail-fg);
+}
+.commit-trail-controls .commit-trail-icon:disabled svg { animation: commit-trail-spin 1.1s linear infinite; }
+.commit-trail-search { color: var(--trail-fg); gap: 2px; padding-inline-start: 8px; border-bottom: 1px solid var(--trail-line); }
+.commit-trail-search input { flex: 1; min-width: 0; border: none; background: transparent; padding: 6px; min-height: 33px; }
+.commit-trail-search input::placeholder { color: var(--trail-fg); }
+.commit-trail ol { list-style: none; padding: 0; margin-top: 6px; }
+.commit-trail-row { position: relative; padding-inline-start: 20px; }
+.commit-trail-row::before {
+  position: absolute;
+  content: "";
+  inset: 0 auto 0 9px;
+  border-left: 1px solid var(--border-card);
+}
+.commit-trail-row:first-child::before { top: 20px; }
+.commit-trail-row:last-child::before { bottom: auto; height: 19px; }
+.commit-trail-row:only-child::before { display: none; }
+.commit-trail-marker { position: absolute; top: 11px; left: 2px; color: var(--trail-fg); background: var(--bg-canvas); }
+.commit-trail-summary { align-items: start; gap: 2px; }
+.commit-trail-summary .commit-trail-icon { margin-top: 4px; }
+.commit-trail-entry {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  padding: 9px 8px;
+  gap: 3px;
+  text-align: start;
+  border-radius: 8px;
+}
+.commit-trail-entry > span:nth-child(2) { font-weight: 500; font-size: 1.04em; }
+.commit-trail-meta, .commit-trail-entry time, .commit-trail-detail small {
+  font-size: .94em;
+  color: var(--trail-fg);
+  font-variant-numeric: tabular-nums;
+}
+.commit-trail-meta { width: 100%; line-height: 20px; gap: 8px; }
+.commit-trail-meta > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; }
+.commit-trail-meta > code { color: var(--text-primary); }
+.commit-trail-linked { display: inline-flex; }
+.commit-trail-meta > svg { transition: transform 170ms ease; }
+.commit-trail-entry[aria-expanded=true] .commit-trail-meta > svg { transform: rotate(180deg); }
+.commit-trail-detail:not([hidden]) {
+  margin: 0 8px 8px;
+  display: grid;
+  gap: 7px;
+  padding-block: 2px 10px;
+  border-bottom: 1px solid var(--trail-line);
+  animation: commit-trail-show 170ms ease-out;
+}
+.commit-trail-detail p { white-space: pre-wrap; }
+.commit-trail-sha { color: var(--trail-fg); font-size: .94em; word-break: break-all; user-select: all; }
+.commit-trail-detail h4 { margin-top: 5px; font-size: 1em; font-weight: 600; }
+.commit-trail-detail ol { margin-top: 0; min-width: 0; }
+.commit-trail-links { flex-wrap: wrap; gap: 2px; }
+.commit-trail-links > span { flex-basis: 100%; }
+.commit-trail-links button, .commit-trail-state button, .commit-trail-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  border-radius: 7px;
+  padding-inline: 7px;
+}
+.commit-trail-links button:first-of-type { margin-inline-start: -7px; }
+.commit-trail-icon[data-state=copied] svg { color: var(--workspace-success, #157557); }
+.commit-trail-icon[data-state=failed] svg { color: var(--workspace-danger, #ae2536); }
+.commit-trail-state { color: var(--trail-fg); padding: 10px 5px; justify-content: center; }
+.commit-trail-state button { flex: none; }
+.commit-trail-more { width: 100%; margin-top: 8px; }
+@keyframes commit-trail-show { from {opacity:.5; transform:translateY(-3px)} to {opacity:1; transform:none} }
+@keyframes commit-trail-spin { to { transform:rotate(360deg) } }
+@media (pointer: coarse) {
+  .commit-trail .commit-trail-icon { width: 36px; min-height: 36px; }
+  .commit-trail :is(button, select, input) { min-height: 36px; }
+}
+[data-settings-reduced-motion] .commit-trail * { animation: none !important; transition: none !important; }
+[data-settings-reduced-motion] .commit-trail button:not(:disabled):active { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .commit-trail * { animation: none !important; transition: none !important; }
+  .commit-trail button:not(:disabled):active { transform: none; }
+}

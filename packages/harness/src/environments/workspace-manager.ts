@@ -19,13 +19,13 @@ export interface WorkspaceRecord {
 export interface WorkspaceIntegration {selection?:WorkspaceSelection; status:'integrated'|'conflict'|'stale'|'verification_failed'|'recovery_required'; files?:string[];verificationFailure?:'command_failed'|'candidate_changed'}
 type WorkspaceSetup=(cwd:string,signal:AbortSignal)=>Promise<void>
 export type WorkspaceVerification=(cwd:string,signal:AbortSignal)=>Promise<boolean>
-export function workspaceHistoryPaths(state:string,id:string,child:boolean){
+export function workspaceHistoryPaths(state:string,id:string,child:boolean,includePending=false){
   const key=workspaceKey(id)
   const directory=child?'assistant-workspaces':'session-workspaces',leaf=child?id:key
   const cwd=join(state,directory,leaf),physical=join(existsSync(state)?realpathSync(state):state,directory,leaf)
   const paths=[cwd,join(state,'workspace-git',workspaceKey(physical)),join(state,'workspace-records',key+'.json')]
   if(!child)for(const kind of ['workspace-versions','workspace-integrations','workspace-views','workspace-retained'])paths.push(join(state,kind,key))
-  return paths.filter(existsSync)
+  return includePending?paths:paths.filter(existsSync)
 }
 /** A state directory has one host writer. Logical leases serialize operations within
  * that host. Persisted checkpoints and an intent written before publication survive it. */
@@ -60,6 +60,11 @@ export class WorkspaceManager {
     const operation=(previous??Promise.resolve()).catch(()=>{}).then(fn)
     this.operations.set(id,operation)
     try{return await operation}finally{if(this.operations.get(id)===operation)this.operations.delete(id)}
+  }
+  /** Hold the same lease as snapshot capture and publication through cleanup
+   * of a host edit's temporary files. The host rechecks access inside edit. */
+  withHostEdit<T>(id:string,edit:()=>Promise<T>):Promise<T>{
+    return this.locked(id,edit)
   }
   checkedPath(id:string,child=false){
     const path=this.path(id,child)
@@ -110,21 +115,42 @@ export class WorkspaceManager {
     this.checkedPath(record.id,!!record.parent)
     return this.get(record.id)!
   }
+  private receipt(git:WorkspaceGit,id:string,operation?:string){
+    return operation && join(git.versions,'dispatch',workspaceKey(id+'/'+operation))
+  }
+  private rememberVersion(receipt:string,version:string){
+    mkdirSync(dirname(receipt),{recursive:true,mode:0o700})
+    const temp=receipt+'.'+randomUUID()
+    writeFileSync(temp,version,{flush:true,mode:0o600})
+    renameSync(temp,receipt)
+  }
+  /** User snapshots never update runtime recovery. A fork operation can reuse
+   * its own dispatch receipt, including one saved before a host upgrade. */
+  async saveSnapshot(id:string,guard:()=>void,signal:AbortSignal,operation?:string){
+    return this.locked(id,async()=>{
+      guard()
+      const record=this.get(id)
+      if(!record || record.session!==id || record.status!=='active' || record.publication)
+        throw Error('Workspace is busy or unavailable')
+      const git=this.gitFor(id),receipt=this.receipt(git,id,operation)
+      const previous=receipt && existsSync(receipt)
+      const snapshot=previous?await git.sealed(readFileSync(receipt,'utf8')):await git.capture(this.checkedPath(id),signal)
+      signal.throwIfAborted()
+      guard()
+      if(receipt && !previous)this.rememberVersion(receipt,snapshot.id)
+      return snapshot
+    })
+  }
   async checkpoint(id:string,signal:AbortSignal,operation?:string){
     return this.locked(id,async()=>{
       const record=this.get(id)
       if(!record||record.status==='released')throw Error('Unknown workspace')
       const git=this.gitFor(record.session)
-      const receipt=operation && join(git.versions,'dispatch',workspaceKey(id+'/'+operation))
+      const receipt=this.receipt(git,id,operation)
       if(receipt && existsSync(receipt))return git.version(readFileSync(receipt,'utf8'))
       const version=await git.capture(this.checkedPath(id,!!record.parent),signal)
       this.save({...record,checkpoint:version.id})
-      if(receipt){
-        mkdirSync(dirname(receipt),{recursive:true,mode:0o700})
-        const temp=receipt+'.'+randomUUID()
-        writeFileSync(temp,version.id,{flush:true,mode:0o600})
-        renameSync(temp,receipt)
-      }
+      if(receipt)this.rememberVersion(receipt,version.id)
       return version
     })
   }

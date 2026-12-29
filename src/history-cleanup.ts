@@ -8,6 +8,7 @@ import {
 import {setImmediate as yieldToIO} from 'node:timers/promises'
 import {hasForeignHistoryOwner,type PersonalReset} from './personal-memory-reset.ts'
 import type {Store} from './store.ts'
+import type {PermissionAction} from './chat-permissions.ts'
 import {isHistoryId,needsHistoryScopeReview} from './history-fence.ts'
 import {stableDigest} from './sources.ts'
 import type {Model} from './model.ts'
@@ -24,7 +25,11 @@ export function protocolTombstone(id:string,value:any){return {id,deleted:true,e
 // semantics. They must never be swept through a free-text or shared-scope join.
 // A task or reviewed method can mention multiple chat IDs. Its lifecycle
 // belongs to the project, not to a participant's private history.
-const excluded=/^(?:project-(?:knowledge|task)(?:-|$)|router-duty$|router-proactive-settings$|memory-|history-|settings|scope-|management-scope$|entry-|source-(?:cursor|health|live|observed|event-key|change-receipt|invalid-trigger|entry-state|member-state|message-state|message-observation|freshness|identity|identity-mismatch)$|context-session-fence$|identity-link$|backend-(?:binding|deleted)$|task-(?:ownership|channel)$|worker-(?:pool|grant)$|retired-worker$|clock$|health$|tenant-epoch$|router-route$|context-manifest$)/
+// Peer grants contain only a device binding, selected IDs, revision digests
+// and visibility floors. Link and receipt rows never contain conversation
+// content. Keep revocation and deduplication usable after the selected chat
+// is erased. Every actual read and write still requires a visible chat.
+const excluded=/^(?:roppo-peer-(?:grant|link|receipt)$|project-(?:knowledge|task)(?:-|$)|router-duty$|router-proactive-settings$|memory-|history-|settings|scope-|management-scope$|entry-|source-(?:cursor|health|live|observed|event-key|change-receipt|invalid-trigger|entry-state|member-state|message-state|message-observation|freshness|identity|identity-mismatch)$|context-session-fence$|identity-link$|backend-(?:binding|deleted)$|task-(?:ownership|channel)$|worker-(?:pool|grant)$|retired-worker$|clock$|health$|tenant-epoch$|router-route$|context-manifest$)/
 const metadata=new Set(('id key type kind state status phase code role name source sourceId actor actorId tenantId scopeId entryId routerId ticketId assignmentId triggerId triggerIds parentTrigger threadId turnId discussion channel address channels origin follows threads inputs undelivered assignments mandate basis policyVersion rules authority human addressed at createdAt startedAt endedAt capturedAt occurredAt updatedAt revision version epoch generation ownerEpoch dataRevision workerId agentId backendId backendKind model cwd path requestId callId operationId fingerprint digest hash sha256 expires expiresAt nextAt attempts pid exitCode notify prepared toolsVersion toolsDigest format ephemeral reason depth sandbox parentId activity contextId external local bytes success deleted').split(' '))
 for(const key of ['messageId','chat','root','parent','userId','conversationId','strength','via','cell','row','connection','tool','report','ended','meta','owner','responseTo','ref','subscriptions','correlated','pending','context','evalId','decisionId','fanout','acked','handbacks','inputIds','lastAt','by','outcome','answers','attention','readAt','deliveredAt'])metadata.add(key)
 const payloads=new Set('text title summary reply scope content prompt instructions result error description question command arguments output data payload body message details input parameters sent requested confirmed assessment acceptance ruleAssessments messages turns effects name reason'.split(' '))
@@ -131,6 +136,14 @@ function expandPlan(store:Store,stateDir:string,plan:HistoryPlan):HistoryPlan {
    if(directory && selected.has('chat-conversation\0'+r.body.conversationId))files.add(directory)
   }
   if(r.kind==='chat-conversation' && r.body.executionMode==='direct')for(const path of workspaceHistoryPaths(stateDir,r.id,false))files.add(path)
+  // A fork can be interrupted after cloning a version, before the child exists.
+  if(r.kind==='chat-workspace-fork' && isHistoryId(r.body.conversationId) &&
+     selected.has('chat-conversation\0'+r.body.conversationId) && typeof r.body.forkId==='string' &&
+     /^[a-f0-9-]{36}$/.test(r.body.forkId) && !store.get('chat-conversation',r.body.forkId)){
+    // The receipt is redacted when the fence goes up. Record both locations
+    // even if checkout has not created the directories yet.
+    for(const id of [r.body.conversationId,r.body.forkId])for(const path of workspaceHistoryPaths(stateDir,id,false,true))files.add(path)
+  }
   if(r.kind==='chat-conversation')for(const session of [r.body.directSession,...(r.body.previousDirectSessions??[])]){
     if(!isHistoryId(session?.threadId))continue
     const {threadId}=session
@@ -201,6 +214,15 @@ function sharedCopies(store:Store,stateDir:string,plan:HistoryPlan){
 
 export class HistoryCleanup {
  private busy=false
+ private workspaceWrites=new Map<string,number>()
+ async duringWorkspaceCopy<T>(id:string,copy:()=>Promise<T>){
+  this.workspaceWrites.set(id,(this.workspaceWrites.get(id)??0)+1)
+  try{return await copy()}finally{
+   const remaining=this.workspaceWrites.get(id)!-1
+   if(remaining)this.workspaceWrites.set(id,remaining)
+   else this.workspaceWrites.delete(id)
+  }
+ }
  private readonly blockedDirectories=new Map<string,{at:number;retryAt:number;version:string;cwd:string;threadId:string}>()
  // A failed spawn can mean that the original working directory disappeared.
  // Keep the fence and receipt intact. Never substitute an unrelated cwd for a purge.
@@ -267,6 +289,14 @@ export class HistoryCleanup {
  private filter(kind:string,id:string,value:unknown){
   if(!this.blocked(kind,id,value))return value
   if(kind===externalCandidateKind||kind.startsWith('memory-'))return {deleted:true}
+  if(kind==='chat-permission'){
+   const action=value as PermissionAction
+   // Erasure removes the args required to finish a handshake. Only a positive
+   // reservation proves dispatch has not started. Keep that bit for late callbacks.
+   if(action?.tool==='roppo_remote'&&action.remoteDispatch==='reserved'&&
+      ['executing','uncertain','cancelled'].includes(action.phase))
+    return {...redactBody(value),phase:'cancelled',remoteDispatch:'reserved'}
+  }
   if(kind==='thread'){
    const v=value as any,ref=v.ref??this.store.triggers.get(id)?.threads[0]??this.store.list<any>('trigger').flatMap(t=>t.threads??[]).find(r=>r.source+':'+r.id===id)
    if(!ref)throw Error('Deleted thread requires its original source identity for reconciliation')
@@ -336,7 +366,8 @@ export class HistoryCleanup {
    try{
     save({attempts:receipt.attempts+1,error:undefined,nextAt:undefined,phase:'quiescing'})
     const {chats,copies,absent}=sharedCopies(this.store,this.stateDir,plan)
-    if(!await quiesce(plan)||creatingSharedWord(this.store,chats)||[...copies.values()].some(copy=>sharedWordBusy(copy.path))){
+    if(!await quiesce(plan)||creatingSharedWord(this.store,chats)||[...copies.values()].some(copy=>sharedWordBusy(copy.path))||
+       plan.records.some(([kind,id])=>kind==='chat-conversation'&&this.workspaceWrites.has(id))){
      if(quiesceRetryMs>0)save({nextAt:Date.now()+quiesceRetryMs})
      continue
     }

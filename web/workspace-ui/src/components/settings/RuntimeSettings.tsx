@@ -1,3 +1,4 @@
+import { approvalOptions } from '../../live/approval-options';
 import { DesktopAccessSettings } from './DesktopAccessSettings';
 import { useUiText } from '../../live/interfaceText';
 import { motion, useReducedMotion } from 'framer-motion';
@@ -8,11 +9,6 @@ import { command } from '../../live/api';
 import { ROPPO_SPRING_GLIDE, RollingStepper, TagTokenInput } from '../ui/RoppoPrimitives';
 import { SettingsButton, SettingsDisclosure, SettingsField, SettingsInput, SettingsNotice, SettingsRow, SettingsSection, SettingsSegments, SettingsSelect, SettingsSwitch } from './SettingsControls';
 import { type DeliverySettings, type MemoryView, type WorkSettings, saveConfiguration, useConfiguration, useSettingsAction, useSettingsResource } from './settings-data';
-
-const approvalOptions = [
-  { value: 'ask', label: '请求批准', description: '写入文件、执行命令等敏感操作前先请求批准' },
-  { value: 'full', label: '无需审批', description: '新任务在已有权限内连续执行，适合可信环境' },
-] as const;
 
 export function SafetySettings() {
   const t = useUiText();
@@ -32,13 +28,13 @@ export function SafetySettings() {
   return (
     <>
       <SettingsSection title="默认审批策略（与对话输入框审批胶囊实时同步）">
-        <div className="settings-approval" role="group" aria-label="审批策略">
+        <div className="settings-approval" role="group" aria-label={t('审批策略')}>
           {approvalOptions.map(({ value, label, description }) => {
             const active = workspace?.approvalMode === value;
             return <motion.button key={value} type="button" aria-pressed={active} disabled={!workspace || action.busy}
               whileTap={reduced ? undefined : { scale: 0.985 }} transition={ROPPO_SPRING_GLIDE}
               onClick={() => { if (workspace && !active) void action.run(() => workspace.changeApproval(value)); }}>
-              <span><strong>{t(label)}</strong><small>{description}</small></span>
+              <span><strong>{t(label)}</strong><small>{t(description)}</small></span>
               <span className="settings-radio" aria-hidden="true" />
             </motion.button>;
           })}
@@ -55,7 +51,7 @@ export function SafetySettings() {
               onChange={value => saveWork({ sandboxDriver: value as WorkSettings['sandboxDriver'] })} />
           </SettingsRow>
           <SettingsRow title="允许沙盒访问外网" description="控制受沙盒约束的命令能否连接外网">
-            <SettingsSwitch label="允许任务联网" checked={work.network} disabled={action.busy}
+            <SettingsSwitch label={t('允许任务联网')} checked={work.network} disabled={action.busy}
               onChange={network => saveWork({ network })} />
           </SettingsRow>
           <SettingsRow title="并行子代理上限" description="单次任务允许同时运行的最大子代理数量">

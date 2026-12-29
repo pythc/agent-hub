@@ -64,6 +64,7 @@ export function scopedWebTool(name: WebReadTool, inputSchema: Record<string, unk
 
 /** Host-owned for one activation. A child receives individual read grants. */
 export class DirectConnectors {
+  remote?: import('./direct-remote.ts').DirectRemote
   readonly apps: AppSession
   readonly mcp: DirectMcp
   readonly github?: ConnectorScope
@@ -249,6 +250,10 @@ export class DirectConnectors {
   }
   async assertAccess(proof: ConnectorAccess, observe=true, client=this.mcp) {
     this.current()
+    if (proof.connection.startsWith('roppo-peer:')) {
+      if (!this.remote) throw new ToolNotExecutedError('Previous remote access is no longer available')
+      return this.remote.verify(proof, this.lifetime, observe)
+    }
     if (proof.connection.startsWith('app:')) return this.apps.verify(proof,observe)
     if (this.github && proof.connection === 'github' && proof.tool === 'issue_get' && proof.revision === this.revision) {
       this.github.assertCurrent()

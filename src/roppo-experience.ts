@@ -9,6 +9,7 @@ import { comparePrograms, programCase, reserve, trialFields, tryHypothesis, type
 import { boundedWindow, windowLimit } from './roppo-experience-window.ts'
 import { shareable, topic } from './roppo-learning.ts'
 import { stableDigest } from './sources.ts'
+import type { ExperienceSource } from '../web/shared/run-sources.ts'
 
 const statement = z.string().trim().min(1).max(500).refine(shareable)
 export const hypothesis = z.strictObject({
@@ -86,6 +87,53 @@ export class RoppoExperience {
   }
   libraryAvailable(bot:ChatConversation){
     return !!bot.roppoProfile&&this.allowed(bot)
+  }
+  private sourceEpisode(bot:ChatConversation,runId:string,replyId:string){
+    if(!this.libraryAvailable(bot))return
+    const row=this.read<Episode>(episode,runId)
+    if(row?.runId!==runId||row.source?.replyId!==replyId||!this.resolve(bot,row))return
+    if(row.offered?.length||row.methodHints?.length||row.inspected?.length||row.choices?.length||
+        row.executed?.length||row.trials?.length)return row
+  }
+  hasRecordedSources(bot:ChatConversation,runId:string,replyId:string){
+    return !!this.sourceEpisode(bot,runId,replyId)
+  }
+  recordedSources(bot:ChatConversation,runId:string,replyId:string):ExperienceSource[]{
+    const row=this.sourceEpisode(bot,runId,replyId)
+    if(!row)return []
+    // Only resolve retained, currently visible versions. A save receipt or
+    // library-wide popularity does not establish use on this turn.
+    const choices=new Map(row.choices?.map(c=>[c.id,c.choice]))
+    const inspected=new Set(row.inspected)
+    const offered=new Set([...(row.offered??[]),...(row.methodHints??[])])
+    const compared=new Set(row.trials?.flatMap(t=>t.against&&t.against.kind!=='case'?[t.id,t.against.id]:[t.id]))
+    const executions=new Map<string,number>()
+    for(const e of row.executed??[])executions.set(e.id,(executions.get(e.id)??0)+1)
+    const ids=new Set([...choices.keys(),...executions.keys(),...inspected,...compared,...offered])
+    const items=new Map<string,ExperienceSource>()
+    const add=(id:string,method:string,origin:ExperienceSource['origin'],version?:string,messageId?:string)=>{
+      if(!ids.has(id)||!itemId.safeParse(id).success||typeof method!=='string'||!method.trim()||
+        method.length>500||!shareable(method))return
+      const choice=choices.get(id)
+      items.set(id,{
+        method,origin,version,messageId,offered:offered.has(id),inspected:inspected.has(id),compared:compared.has(id),
+        choice:choice==='use'||choice==='reject'?choice:undefined,executions:version?executions.get(id)??0:0,
+      })
+    }
+    for(const item of this.items(bot,true)){
+      const from=item.evidence.from,source=item.row.source
+      if(!ids.has(item.id)||from==='verification_record')continue
+      const messageId=from==='past_request'?'user:'+source.messageId:source.replyId
+      const m=messageId&&this.read<ChatMessage>('chat-message',messageId)
+      const run=m&&this.read<ChatRun>('chat-run',m.runId)
+      // Only link the actual message cited by the suggestion, never a
+      // quiet goal review or a remote message with a separate lifetime.
+      if(!m||m.id!==messageId||m.conversationId!==bot.id||m.recipient||m.remotePeer||
+        !run||run.id!==m.runId||run.conversationId!==bot.id||run.remotePeer||run.roppoDelivery||run.feedback)continue
+      add(item.id,item.method,from,undefined,m.id)
+    }
+    for(const v of this.versions(bot,undefined,true))add(v.id,v.method,'saved_method',v.id)
+    return [...ids].flatMap(id=>items.get(id)??[])
   }
   // The stream compares snapshot hashes. Episodes are immutable apart from retries and
   // one final review. Only signal additions, removals, completed reviews and retractions.

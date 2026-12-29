@@ -2,6 +2,8 @@ import { execFile } from 'node:child_process'
 import { realpath } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { promisify } from 'node:util'
+import type { CommitEvidence } from './chat-commit-evidence.ts'
+import { ChatError } from './chat-errors.ts'
 
 export type CommitKind = 'feature' | 'fix' | 'docs' | 'merge' | 'release'
 export interface ChatCommit {
@@ -15,6 +17,7 @@ export interface ChatCommit {
   added?: number
   removed?: number
   commits?: ChatCommit[]
+  evidence?: CommitEvidence[]
 }
 
 export interface CommitHistory {
@@ -22,6 +25,14 @@ export interface CommitHistory {
   branches: string[]
   commits: ChatCommit[]
   hasMore: boolean
+  limited?: boolean
+}
+
+export interface CommitPage { offset: number; cursor: string }
+export const maxTrail = 1000
+function verifyPage(page: CommitPage, previous?: ChatCommit) {
+  if (previous?.id !== page.cursor)
+    throw new ChatError('commit_history_changed', 'Commit history changed. Refresh and try again.', 409)
 }
 
 export interface CommitRepository { id: string; label: string }
@@ -66,9 +77,9 @@ export function commitKind(message: string, parents: string[]): CommitKind | und
 }
 
 const format = '%H%x00%P%x00%an%x00%at%x00%s%x00%b'
-async function log(cwd: string, refs: string[], limit: number, signal: AbortSignal, firstParent = false) {
+async function log(cwd: string, refs: string[], limit: number, signal: AbortSignal, firstParent = false, skip = 0) {
   const data = await git(cwd, [
-    'log', ...(firstParent ? ['--first-parent'] : []), '-z', '--max-count=' + limit,
+    'log', ...(skip ? ['--skip=' + skip] : []), ...(firstParent ? ['--first-parent'] : []), '-z', '--max-count=' + limit,
     '--encoding=UTF-8', '--format=' + format, ...refs, '--',
   ], signal)
   const fields = data.split('\0')
@@ -86,7 +97,7 @@ async function log(cwd: string, refs: string[], limit: number, signal: AbortSign
   return commits
 }
 
-export async function localCommitHistory(cwd: string, requested: string | undefined, signal: AbortSignal): Promise<CommitHistory> {
+export async function localCommitHistory(cwd: string, requested: string | undefined, signal: AbortSignal, page?: CommitPage): Promise<CommitHistory> {
   const rawRefs = await git(cwd, ['for-each-ref', '--sort=-committerdate', '--count=60',
     '--format=%(HEAD)%00%(refname:lstrip=2)%00%(objectname)', 'refs/heads'], signal)
   const refs = rawRefs.trimEnd().split('\n').filter(Boolean).map(line => line.split('\0'))
@@ -97,8 +108,12 @@ export async function localCommitHistory(cwd: string, requested: string | undefi
   if (head && !current) options.set('HEAD', head)
   const branch = requested && options.has(requested) ? requested : current?.[1] ?? (head ? 'HEAD' : options.keys().next().value ?? '')
   const tip = options.get(branch)
+  if (page && (!tip || branch !== requested)) verifyPage(page)
   if (!tip) return { branch, branches: [...options.keys()], commits: [], hasMore: false }
-  const records = await log(cwd, [tip], trailLimit + 1, signal, true)
+  // Resolve only trusted branch tips. Re-read the previous boundary instead
+  // of using a client-supplied SHA as a Git revision or merging shifted pages.
+  const records = await log(cwd, [tip], trailLimit + (page ? 2 : 1), signal, true, page ? page.offset - 1 : 0)
+  if (page) verifyPage(page, records.shift()?.entry)
   const recent = records.slice(0, trailLimit)
   // First-parent history keeps the merged commits within the merge row.
   for (const record of recent) {
@@ -108,7 +123,9 @@ export async function localCommitHistory(cwd: string, requested: string | undefi
       .catch(() => { signal.throwIfAborted(); return [] })
     if (children.length) record.entry.commits = children.map(child => child.entry)
   }
-  return { branch, branches: [...options.keys()], commits: recent.map(record => record.entry), hasMore: records.length > trailLimit }
+  const hasMore = records.length > trailLimit
+  return { branch, branches: [...options.keys()], commits: recent.map(record => record.entry), hasMore,
+    ...(hasMore && (page?.offset ?? 0) + recent.length >= maxTrail && {limited:true}) }
 }
 
 type RemoteCommit = {
@@ -119,7 +136,7 @@ type RemoteCommit = {
 
 // GitHub lists reachable commits by date. Follow the returned first-parent links
 // and group only branch commits whose ancestry is actually present in the read.
-export function remoteCommitHistory(raw: RemoteCommit[], head = raw[0]?.sha) {
+export function remoteCommitHistory(raw: RemoteCommit[], head = raw[0]?.sha, page?: CommitPage) {
   const nodes = new Map(raw.filter(item => item?.sha && item.commit).map(item => [item.sha, item]))
   const entries = new Map([...nodes].map(([id, item]) => {
     const [subject, ...body] = item.commit.message.split('\n')
@@ -144,7 +161,8 @@ export function remoteCommitHistory(raw: RemoteCommit[], head = raw[0]?.sha) {
   const main: ChatCommit[] = []
   let id = head
   const visited = new Set<string>()
-  while (id && main.length < trailLimit && !visited.has(id)) {
+  const offset = page?.offset ?? 0
+  while (id && main.length < offset + trailLimit && !visited.has(id)) {
     const node = nodes.get(id), entry = entries.get(id)
     if (!node || !entry) break
     visited.add(id)
@@ -158,5 +176,8 @@ export function remoteCommitHistory(raw: RemoteCommit[], head = raw[0]?.sha) {
     main.push(entry)
     id = parent?.sha
   }
-  return { commits: main, hasMore: !!id }
+  // GitHub is a bounded sample. Never send an untrusted page cursor back
+  // to the connector or claim that a truncated response is the whole branch.
+  if (page) verifyPage(page, main[page.offset - 1])
+  return { commits: main.slice(offset), hasMore: !!id, ...(id && !nodes.has(id) && { limited: true }) }
 }

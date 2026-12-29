@@ -50,6 +50,7 @@ export default function Files({
   const [narrow, compact] = useState(false);
   const [browse, setBrowse] = useState(false);
   const [search, find] = useState(false);
+  const [filter, setFilter] = useState('');
   const [operation, ask] = useState<Operation>();
   const [value, change] = useState('');
   const [busy, setBusy] = useState(false);
@@ -247,7 +248,7 @@ export default function Files({
         >
           {folder ? name(folder) : t('工作区', 'Workspace')}
         </button>
-        <Action label={t('快速打开', 'Quick open')} onClick={() => find(true)}>
+        <Action label={t('快速打开', 'Quick open')} disabled={!root?.value} onClick={() => find(true)}>
           <Search />
         </Action>
         {canWrite && (
@@ -273,7 +274,10 @@ export default function Files({
             />
           </>
         )}
-        <Action label={t('刷新文件', 'Refresh files')} onClick={session.reload}>
+        <Action label={t('刷新文件', 'Refresh files')} disabled={!root} onClick={() => {
+          report('');
+          session.reload();
+        }}>
           <RefreshCw />
         </Action>
       </div>
@@ -318,16 +322,16 @@ export default function Files({
         </form>
       )}
       {(message || root?.error) && (
-        <div className="wb-alert" role="status">
-          <span>{message || root?.error}</span>
-          {message && (
+        <div className="wb-alert" role={root?.error ? 'alert' : 'status'}>
+          <span>{root?.error ? t('文件列表不可用或访问权限已变更。', 'The file list is unavailable or access has changed.') : message}</span>
+          {!root?.error && message && (
             <Action label={t('关闭', 'Dismiss')} onClick={() => report('')}>
               <X />
             </Action>
           )}
         </div>
       )}
-      <div className="wb-body">
+      {!root?.error && <div className="wb-body">
         {showTree && (
           <div className="wb-tree" style={showDoc ? { width, maxWidth: '44%' } : { flex: 1 }}>
             <div className="wb-tree-title">
@@ -436,15 +440,18 @@ export default function Files({
             </div>
             <Document
               key={active}
+              ready={!!root?.value}
               {...{ tab, session, base, insert, report }}
               reveal={threadPath(thread, '/workbench/reveal')}
               act={start}
             />
           </div>
         )}
-      </div>
-      {search && (
+      </div>}
+      {search && !!root?.value && (
         <QuickOpen
+          query={filter}
+          setQuery={setFilter}
           base={base}
           index={threadPath(thread, '/workbench/files')}
           refresh={refresh}

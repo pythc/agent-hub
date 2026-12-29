@@ -1,8 +1,13 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { BookCheck, ChevronRight, Workflow, CircleAlert, ClipboardList, FileDiff, Quote, X } from 'lucide-react';
+import React, { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotionConfig } from 'framer-motion';
+import { BookCheck, ChevronRight, Workflow, CircleAlert, ClipboardList, CornerUpLeft, Quote, X } from 'lucide-react';
+import { peerMessageLabel, quoteSpeaker } from '../live/peer-label';
+import { MessageNavigation, useOpenTasks } from '../live/review-navigation';
+import { useWorkspaceData } from '../live/WorkspaceData';
+import { resultLinks } from '../live/task-summary';
 import { useUiText } from '../live/interfaceText';
 import type { MethodReceipt } from '../live/contracts';
+import { InlineChanges } from './FileChanges';
 import { WorkflowRunResult } from './WorkflowRunResult';
 import type { ChatMessageAttachment, ChatMessageItem, ChoiceOption } from '../data/bots';
 import type { QuotedMessageRef } from '../data/harness';
@@ -25,7 +30,7 @@ import './conversation-stage.css';
 
 function MethodSaveStatus({ receipt }: { receipt: MethodReceipt }) {
   const t = useUiText();
-  const reduced = useReducedMotion();
+  const reduced = useReducedMotionConfig();
   const saved = receipt.status === 'saved';
   const Icon = saved ? BookCheck : CircleAlert;
   const label = saved ? t('本次已保存 {n} 个方法版本').replace('{n}', String(receipt.count))
@@ -81,28 +86,62 @@ export function messageText(message: ChatMessageItem) {
 }
 
 export function messageReference(message: ChatMessageItem, title: string): QuotedMessageRef {
+  const text = messageText(message) || message.attachments?.map(file => file.name).join(' · ') || '';
   return {
     messageId: message.id,
     role: message.role,
-    speaker: message.role === 'user' ? '你' : message.senderName || title,
-    text: messageText(message).replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\s+/g, ' ').trim(),
+    origin: message.role === 'user' ? (message.remotePeer ? 'remote' : 'self') : undefined,
+    speaker: message.role === 'bot' ? message.senderName || title : '',
+    text: text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\s+/g, ' ').trim(),
   };
 }
 
 export function ConversationStage({
   id, title, header, compactHeader, overlay, messages, leading, afterMessage, empty, composer, error, isTyping = false, privateNotices, history, actions,
 }: ConversationStageProps) {
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useReducedMotionConfig();
+  const t = useUiText();
+  const openTasks = useOpenTasks();
+  const view = useWorkspaceData()?.current;
+  const results = useMemo(() => resultLinks(view?.conversation.id === id ? view : undefined), [id, view]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const historyAnchor = useRef<{ conversation: string; height: number; top: number }>();
   const following = useRef(true);
-  const [hoveredMsgId, setHoveredMsgId] = useState<string | null>(null);
+  const showMessage = useContext(MessageNavigation);
+  const showQuote = (quote: NonNullable<ChatMessageItem['quote']>) => {
+    const target = quote.messageId;
+    const canLocate = target && showMessage && actions?.live && view?.conversation.id === id;
+    const label = t('引用') + ' · ' + quoteSpeaker(quote, t);
+    const content = <>
+      <span className="conversation-quote__source">
+        <bdi>{label}</bdi>{canLocate && <CornerUpLeft size={12} aria-hidden />}
+      </span>
+      {quote.text && <span className="conversation-quote__sample" dir="auto">{quote.text}</span>}
+    </>;
+    return canLocate
+      ? <button className="conversation-quote" type="button" title={t('定位原消息')}
+          aria-label={t('定位原消息') + ' · ' + label + ' ' + quote.text.slice(0, 96)}
+          onClick={() => showMessage(id, target)}>{content}</button>
+      : <blockquote className="conversation-quote">{content}</blockquote>;
+  };
+  const quoteButton = (message: ChatMessageItem) => (
+    <button type="button" className="icon-button" title={t('引用此消息到输入框')}
+      aria-label={t('引用此消息到输入框')} onClick={event => {
+        actions?.onQuote(messageReference(message, title));
+        event.currentTarget.closest('.conversation-stage')
+          ?.querySelector<HTMLTextAreaElement>('.chat-composer-input')?.focus({ preventScroll: true });
+      }}>
+      <Quote size={13} aria-hidden />
+    </button>
+  );
   const [previewRef, setPreviewRef] = useState<WorkspaceReference | null>(null);
   const [imagePreview, setImagePreview] = useState<ChatMessageAttachment>();
-  const openReference = (file: WorkspaceReference) => {
-    if (actions?.fileConversationId && !file.path.startsWith('/')) actions.onOpenInspectorTab('files', file);
+  // Keep markdown links mounted when the composer or timeline changes.
+  const openInspector = actions?.fileConversationId ? actions.onOpenInspectorTab : undefined;
+  const openReference = useCallback((file: WorkspaceReference) => {
+    if (openInspector && !file.path.startsWith('/')) openInspector('files', file);
     else setPreviewRef(file);
-  };
+  }, [openInspector]);
   const livePreview = useWorkspaceFile(actions?.fileConversationId, previewRef?.path);
   const isEmpty = messages.length === 0 && !isTyping && !history?.canLoad;
   const loadEarlier = () => {
@@ -186,20 +225,23 @@ export function ConversationStage({
               {messages.map((msg) => {
                 if (msg.privateChat && privateNotices) return <PrivateChatNotice key={msg.id}
                   notice={msg.privateChat} variant={privateNotices.variant(msg.privateChat.peerId)} onOpen={privateNotices.open} />;
+                const result = results.get(msg.id);
                 const isUser = msg.role === 'user';
                 const streaming = msg.streamStatus === 'streaming';
-                const isHovered = hoveredMsgId === msg.id;
                 const imageOnly = msg.imageShares?.[0]?.id === msg.id;
                 const text = imageOnly ? '' : messageText(msg);
+                const input = isUser && actions?.live ? msg.turnInput : undefined;
+                const sender = peerMessageLabel(text, isUser && msg.remotePeer);
+                const deliveryLabel = !!msg.attachments?.length && msg.attachments.every(file => file.delivery)
+                  && text === msg.attachments.map(file => file.name).join(', ');
 
                 return (
                   <motion.div
                     key={msg.renderKey ?? msg.id}
+                    data-workspace-anchor={msg.id}
                     initial={leading || reducedMotion || streaming ? false : { opacity: 0, y: 10, scale: 0.985 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     transition={ROPPO_SPRING_SNAPPY}
-                    onMouseEnter={() => setHoveredMsgId(msg.id)}
-                    onMouseLeave={() => setHoveredMsgId(null)}
                     style={{
                       marginBottom: 0,
                       display: 'flex',
@@ -252,9 +294,11 @@ export function ConversationStage({
                         style={{ width: '100%' }}
                       >
                         <ThinkingActivityCard
+                          conversationId={actions?.fileConversationId}
                           entries={msg.processActivity.entries}
                           running={msg.processActivity.running}
                           elapsedSeconds={msg.processActivity.elapsedSeconds}
+                          duration={msg.processActivity.duration}
                           openReference={actions ? openReference : undefined}
                           openImage={setImagePreview}
                         />
@@ -267,35 +311,13 @@ export function ConversationStage({
                         <div className="assistant-body">
                           <div className="message-line">
                             <div className="message-stack">
-                              {msg.quote && (
-                                <blockquote
-                                  style={{
-                                    fontSize: 13,
-                                    lineHeight: 1.5,
-                                    maxWidth: 340,
-                                  }}
-                                >
-                                  <div style={{ fontWeight: 600 }}>
-                                    引用 · {msg.quote.speaker}
-                                  </div>
-                                  <div
-                                    style={{
-                                      whiteSpace: 'nowrap',
-                                      overflow: 'hidden',
-                                      textOverflow: 'ellipsis',
-                                    }}
-                                  >
-                                    {msg.quote.text}
-                                  </div>
-                                </blockquote>
-                              )}
-
+                              {msg.quote && showQuote(msg.quote)}
                               {!imageOnly && <MessageAttachments files={msg.attachments} openImage={setImagePreview} />}
                               {msg.imageShares?.map(share => (
                                 <MessageAttachments key={share.id} files={share.files} openImage={setImagePreview} />
                               ))}
                               {msg.methodReceipt && msg.methodReceipt.status !== 'saved' && <MethodSaveStatus receipt={msg.methodReceipt} />}
-                              {text && <ChatMarkdown text={text} streamStatus={msg.streamStatus} files={msg.attachments}
+                              {text && !deliveryLabel && <ChatMarkdown text={text} streamStatus={msg.streamStatus} files={msg.attachments}
                                 openReference={actions ? openReference : undefined} />}
                               {msg.methodReceipt?.status === 'saved' && <MethodSaveStatus receipt={msg.methodReceipt} />}
                               {msg.workflowResults && <WorkflowRunResult results={msg.workflowResults} trial={!!msg.workflowPreviews?.length} />}
@@ -311,17 +333,18 @@ export function ConversationStage({
 
                           {!streaming && (
                             <div className="message-actions">
-                              {text && <CopyButton className="icon-button copy-button" value={text} label="复制内容" />}
-                              {actions && (
-                                <button
-                                  type="button"
-                                  className="icon-button"
-                                  title="引用此消息到输入框"
-                                  onClick={() => actions.onQuote(messageReference(msg, title))}
-                                >
-                                  <Quote size={13} />
-                                </button>
-                              )}
+                              {text && <CopyButton className="icon-button copy-button" value={text} label={t('复制内容')} />}
+                              {actions && quoteButton(msg)}
+                              {result && <button type="button" className="message-result"
+                                title={t(result.note ?? '查看本轮结果')}
+                                onClick={() => openTasks({ conversationId: id, runId: result.runId })}>
+                                {t('本轮结果')}{result.delivered && result.changed ? ' · ' + t('文件与变更')
+                                  : result.delivered ? ' · ' + t('已交付文件') : result.changed ? ' · ' + t('文件变更')
+                                  : result.note ? ' · ' + t(result.note) : ''}
+                                {result.note && (result.delivered || result.changed) &&
+                                  <CircleAlert aria-label={t(result.note)} role="img" size={12} />}
+                                <ChevronRight size={12} aria-hidden />
+                              </button>}
                             </div>
                           )}
                         </div>
@@ -334,15 +357,17 @@ export function ConversationStage({
                       </div>
                     )}
 
-                    {/* 2b. User reply keeps its bubble */}
+                    {sender && <span className="peer-sender">
+                      {t(sender.type === 'operator' ? '远程操作员' : '远程助理')} · <bdi>{sender.name}</bdi>
+                    </span>}
                     {isUser && !!text && (
                       <div
                         className="user-bubble"
                         style={{
                           position: 'relative',
                           minWidth: 0,
-                          maxWidth: '76%',
-                          marginBottom: 12,
+                          maxWidth: 'min(76%, 100% - 72px)',
+                          marginBottom: input ? 0 : 12,
                           padding: '9px 15px',
                           borderRadius: '19px 19px 6px 19px',
                           background: 'var(--bg-user-bubble)',
@@ -354,83 +379,23 @@ export function ConversationStage({
                           gap: 7,
                         }}
                       >
-                        {msg.quote && (
-                          <div
-                            style={{
-                              padding: '5px 9px',
-                              borderRadius: 9,
-                              background: 'rgba(255,255,255,0.12)',
-                              borderLeft: '2px solid rgba(255,255,255,0.55)',
-                              fontSize: 11.5,
-                              opacity: 0.92,
-                            }}
-                          >
-                            <div style={{ fontWeight: 600 }}>
-                              引用 · {msg.quote.speaker}
-                            </div>
-                            <div
-                              style={{
-                                whiteSpace: 'nowrap',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                maxWidth: 340,
-                              }}
-                            >
-                              {msg.quote.text}
-                            </div>
-                          </div>
-                        )}
+                        {msg.quote && showQuote(msg.quote)}
+                        <ChatMarkdown text={sender?.body ?? text} files={msg.attachments}
+                          reviewLinks={!msg.remotePeer} inertReferences={msg.remotePeer} openReference={actions && !msg.remotePeer ? openReference : undefined} />
 
-                        <ChatMarkdown text={text} files={msg.attachments} openReference={actions ? openReference : undefined} />
-
-                        {/* Hover Micro-Toolbar: Copy + Quote */}
-                        <AnimatePresence>
-                          {isHovered && (
-                            <motion.div
-                              initial={{ opacity: 0, y: 3, scale: 0.95 }}
-                              animate={{ opacity: 1, y: 0, scale: 1 }}
-                              exit={{ opacity: 0, y: 2, scale: 0.95 }}
-                              transition={{ duration: 0.12 }}
-                              style={{
-                                position: 'absolute',
-                                top: -12,
-                                left: 8,
-                                background: 'var(--workspace-control, #FFFFFF)',
-                                border: '1px solid var(--workspace-border, #E5E5EB)',
-                                borderRadius: 999,
-                                boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
-                                padding: '2px 4px',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 2,
-                                zIndex: 10,
-                              }}
-                            >
-                              <CopyButton value={text} label="复制内容" />
-                              {actions && (
-                              <button
-                                type="button"
-                                title="引用此消息到输入框"
-                                onClick={() => actions?.onQuote(messageReference(msg, title))}
-                                style={{
-                                  width: 22,
-                                  height: 22,
-                                  borderRadius: 999,
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  color: 'var(--workspace-subtle, #52525B)',
-                                }}
-                              >
-                                <Quote size={12} />
-                              </button>
-                              )}
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
+                        <div className="conversation-stage__user-actions">
+                          <CopyButton className="icon-button copy-button" value={text} label={t('复制内容')} />
+                          {actions && quoteButton(msg)}
+                        </div>
                       </div>
                     )}
 
+                    {input && <button type="button" className="turn-input" data-state={input.state} aria-live="polite" aria-atomic="true"
+                      title={t('查看本轮结果')} onClick={() => openTasks({ conversationId: id, runId: input.runId })}>
+                      <span key={input.state}>{t(input.state === 'queued' ? '等待后续轮次'
+                        : input.state === 'entered' ? '本轮补充 · 已加入上下文' : '本轮补充 · 已接收')}</span>
+                      <ChevronRight size={12} aria-hidden />
+                    </button>}
                     {afterMessage?.(msg.id)}
                     {msg.deliveryStatus && (
                       <div className="conversation-stage__delivery">
@@ -461,6 +426,8 @@ export function ConversationStage({
                         <RoppoApprovalCard
                           onceOnly={actions?.live}
                           blocked={msg.approvalCard.blocked}
+                          edit={msg.approvalCard.edit}
+                          conversationId={actions?.live ? id : undefined}
                           title={msg.approvalCard.title}
                           command={msg.approvalCard.command}
                           scope={msg.approvalCard.scope}
@@ -576,133 +543,13 @@ export function ConversationStage({
                       </div>
                     )}
 
-                    {/* 6. Monochrome Inline File Diff Card */}
-                    {actions && msg.diffCard && (
-                      <div
-                        style={{
-                          width: '100%',
-                          maxWidth: 620,
-                          marginBottom: 12,
-                          borderRadius: 14,
-                          border: '1px solid var(--workspace-border, #EAEAEF)',
-                          background: 'var(--workspace-control, #FFFFFF)',
-                          overflow: 'hidden',
-                        }}
-                      >
-                        <div
-                          style={{
-                            padding: '8px 12px',
-                            background: 'var(--workspace-control-hover, #F7F7F9)',
-                            borderBottom: '1px solid var(--workspace-border, #ECECF1)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                          }}
-                        >
-                          <span
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              fontSize: 12,
-                              fontWeight: 600,
-                              color: 'var(--workspace-control-ink, #18181B)',
-                              fontFamily:
-                                'ui-monospace, SFMono-Regular, Menlo, monospace',
-                            }}
-                          >
-                            <FileDiff size={13.5} color="var(--workspace-subtle, #52525B)" />
-                            {msg.diffCard.file}
-                          </span>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{ fontSize: 11.5, color: 'var(--workspace-success, #059669)' }}>
-                              +{msg.diffCard.added}
-                            </span>
-                            <span style={{ fontSize: 11.5, color: 'var(--workspace-danger, #DC2626)' }}>
-                              -{msg.diffCard.removed}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => actions.onOpenInspectorTab('diff')}
-                              style={{
-                                fontSize: 11,
-                                color: 'var(--workspace-control-ink, #18181B)',
-                                background: 'var(--workspace-control, #FFFFFF)',
-                                border: '1px solid var(--workspace-border, #E4E4EA)',
-                                padding: '1.5px 8px',
-                                borderRadius: 999,
-                                fontWeight: 500,
-                              }}
-                            >
-                              查看明细
-                            </button>
-                          </div>
-                        </div>
-
-                        {actions.autoExpandDiff && (
-                          <div
-                            style={{
-                              fontFamily:
-                                'ui-monospace, SFMono-Regular, Menlo, monospace',
-                              fontSize: 11.5,
-                              lineHeight: 1.6,
-                              padding: '6px 0',
-                              overflowX: 'auto',
-                            }}
-                          >
-                            {msg.diffCard.lines.map((ln) => (
-                              <div
-                                key={`${msg.id}-${ln.num}-${ln.kind}`}
-                                style={{
-                                  padding: '0 12px',
-                                  background:
-                                    ln.kind === 'add'
-                                      ? 'rgba(16,185,129,0.1)'
-                                      : ln.kind === 'del'
-                                        ? 'rgba(239,68,68,0.09)'
-                                        : 'transparent',
-                                  color:
-                                    ln.kind === 'add'
-                                      ? 'var(--workspace-success, #065F46)'
-                                      : ln.kind === 'del'
-                                        ? 'var(--workspace-danger, #991B1B)'
-                                        : 'var(--workspace-control-ink, #3F3F46)',
-                                  whiteSpace: 'pre',
-                                }}
-                              >
-                                <span
-                                  style={{
-                                    display: 'inline-block',
-                                    width: 24,
-                                    color: 'var(--workspace-subtle, #A1A1AA)',
-                                    userSelect: 'none',
-                                  }}
-                                >
-                                  {ln.num}
-                                </span>
-                                <span style={{ marginRight: 6 }}>
-                                  {ln.kind === 'add'
-                                    ? '+'
-                                    : ln.kind === 'del'
-                                      ? '-'
-                                      : ' '}
-                                </span>
-                                {ln.code}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    {actions && msg.diffCard && <InlineChanges key={String(actions.autoExpandDiff)}
+                      changes={msg.diffCard.changes} runId={msg.diffCard.runId} expanded={actions.autoExpandDiff} />}
                   </motion.div>
                 );
               })}
 
-              {isTyping && !hasLiveOutput && (
-                <div className="turn-process" style={{ maxWidth: 648 }}>
-                  <span className="process-sheen">正在思考</span>
-                </div>
-              )}
+              {isTyping && !hasLiveOutput && <ThinkingActivityCard entries={[]} running />}
             </motion.div>
           </div>
         )}

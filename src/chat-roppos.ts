@@ -115,6 +115,7 @@ function wantsPrivateReply(text:string){
 
 export const roppoUserPost = z.object({
   clientMessageId:id,text:z.string().trim().max(messageCharacters),mentions:members.optional(),everyone:z.boolean().optional(),
+  memberRevision:z.string().regex(/^[a-f0-9]{64}$/).optional(),
   replyTo:z.string().min(1).max(640).optional(),attachments:z.array(id).max(chatUploadLimits.maxFiles).optional(),
   privateReply:z.literal(true).optional(),answers:z.array(z.string().trim().max(2000)).min(1).max(10).optional(),
 }).strict()
@@ -277,11 +278,19 @@ export class ChatRoppos {
     }
   }
 
+  private composerRoom(room:Room) {
+    const info=this.roomInfo(room,true)
+    // A group post is visible to the room, even when its reply is private.
+    // Include aliases since an inline @name can change its destination.
+    return {...info,...(room.kind==='group'&&{memberRevision:stableDigest(info.members.map(
+      ({id,name,title,unavailable})=>[id,name,title,unavailable]))})}
+  }
+
   view(owner:string,roomId:string,before=Number.MAX_SAFE_INTEGER) {
     const room=this.get(owner,roomId)
     const page=this.messages(room,before,50)
     const job=this.host.store.db.prepare("SELECT state FROM jobs WHERE id=? AND kind='direct'")
-    return {...page,room:this.roomInfo(room,true),messages:page.messages.map(({runs,receivedBy,generated,audience,forwarded,...message})=>({
+    return {...page,room:this.composerRoom(room),messages:page.messages.map(({runs,receivedBy,generated,audience,forwarded,...message})=>({
       ...message,
       deliveries:runs.map(({recipientId,runId})=>({recipientId,state:String(job.get('direct:'+runId)?.state??'unavailable')})),
     }))}
@@ -499,7 +508,12 @@ export class ChatRoppos {
   private targets(room:Room,input:z.infer<typeof roppoUserPost>,quote?:RoomMessage){
     const chosen=new Set(input.mentions)
     let all=input.everyone
-    const roster=this.roomInfo(room,true).members
+    // The idempotency receipt was checked first. Verify the audience only
+    // for a new post, in the same transaction as publication.
+    const current=this.composerRoom(room)
+    if(input.memberRevision&&input.memberRevision!==current.memberRevision)
+      throw new ChatError('roppo_members_changed','群成员已变化，请先核对当前成员再发送。')
+    const roster=current.members
     const tags=input.text.matchAll(/(?:^|[\s,，、])[@＠]([^\s,，、:：!！?？。]+)/gu)
     for(const [,tag] of tags){
       if(/^(?:everyone|全体成员|所有人)$/iu.test(tag!)){all=true;continue}

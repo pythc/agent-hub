@@ -9,6 +9,7 @@ import { putBook,readBook,sharedId,type Entry,type Notebook,type Reference,type 
 import { RoppoExperience } from './roppo-experience.ts'
 import { RoppoExtraction } from './roppo-extraction.ts'
 import { RoppoEncoder } from './roppo-encoder.ts'
+import type { RecalledMemory } from '../web/shared/run-sources.ts'
 
 type RoomSource = {id:string;roomId:string;sender?:unknown;text:string;replyTo?:string;receivedBy:string[];runs:{recipientId:string}[];createdAt:number}
 type Witness = {text:string;createdAt:number;sequence?:number}
@@ -78,7 +79,7 @@ export class RoppoMemory {
     }
     if(!ref.id.startsWith('user:'))return
     const msg=store.get<ChatMessage>('chat-message',ref.id)
-    if(!msg||msg.conversationId!==bot.id||msg.role!=='user'||msg.quote||msg.skill||
+    if(!msg||msg.conversationId!==bot.id||msg.role!=='user'||msg.remotePeer||msg.quote||msg.skill||
       memory.cleanup.blocked('chat-message',ref.id,msg))return
     return msg
   }
@@ -331,11 +332,11 @@ export class RoppoMemory {
     }catch{return []}
   }
 
-  private candidates(bot:ChatConversation,target:Target,selected?:ReadonlyMap<string,string>):Fact[]{
+  private candidates(bot:ChatConversation,target:Target,selected?:ReadonlyMap<string,string>,retained?:[string,Notebook][]):Fact[]{
     if(!this.accessible(bot)||this.settings?.enabled===false)return []
     if(this.host.scopes.enabled())return target.inRoom?this.managed(bot):[]
     const name=this.store.get<{preferences?:{name?:string}}>('settings','chat-personalization:'+bot.owner)?.preferences?.name
-    return this.books(bot,target.exclude).flatMap(([book,index])=>index.items.flatMap((entry):Fact[]=>{
+    return (retained??this.books(bot,target.exclude)).flatMap(([book,index])=>index.items.flatMap((entry):Fact[]=>{
       if(selected&&!selected.has(entry.id+'#'+entry.revision))return []
       if(entry.id===target.exclude||entry.kind==='candidate'||entry.kind==='profile'&&entry.field==='name'&&name)return []
       if(target.inRoom&&(entry.personal||entry.roomId&&entry.roomId!==target.roomId))return []
@@ -354,6 +355,32 @@ export class RoppoMemory {
       .sort((a,b)=>b.at-a.at||b.revision-a.revision)
     const end=Math.min(items.length,offset+12)
     return {items:items.slice(offset,end),total:items.length,...(end<items.length&&{nextOffset:end})}
+  }
+
+  // Never bootstrap a legacy notebook while viewing history. Resolve only exact
+  // references to ordinary, still visible messages in this conversation. The
+  // result carries no fact text, private notes, room or cross-chat references.
+  recalledSources(bot:ChatConversation,runId:string):RecalledMemory[]{
+    if(!this.local(bot))return []
+    const log=this.store.get<{conversationId:string;epoch:number;evidence:Pick<Fact,'id'|'kind'|'scope'|'revision'>[]}>('roppo-recall',runId)
+    if(!log||log.conversationId!==bot.id||log.epoch!==this.epoch(bot)||!Array.isArray(log.evidence)||
+      this.host.memory.cleanup.blocked('roppo-recall',runId,log))return []
+    const selected=new Map(log.evidence.filter(e=>e?.scope==='bot'||e?.scope==='profile')
+      .map(e=>[e.id+'#'+e.revision,e.scope+':'+e.kind]))
+    if(!selected.size)return []
+    const retained:[string,Notebook][]=[]
+    for(const id of [bot.id,sharedId(bot.owner,this.store)]){
+      const book=readBook(this.store,id)
+      if(book&&!this.host.memory.cleanup.blocked('roppo-notebook',id,book))
+        retained.push([id,{...book,items:book.items.filter(e=>e.botId===bot.id&&!e.personal&&!e.roomId)}])
+    }
+    return this.candidates(bot,{inRoom:false,exclude:'user:'+runId},selected,retained).flatMap(f=>{
+      if(selected.get(factId(f))!==f.scope+':'+f.kind||(f.kind!=='fact'&&f.kind!=='rule'&&f.kind!=='profile')||
+        !Number.isSafeInteger(f.revision)||f.revision<1)return []
+      const m=this.store.get<ChatMessage>('chat-message',f.id)
+      if(!m||m.conversationId!==bot.id||m.id!==f.id||f.id!=='user:'+m.runId||m.recipient||m.steeringTurnId)return []
+      return [{kind:f.kind,revision:f.revision,messageId:f.id}]
+    })
   }
 
   context(bot:ChatConversation,inRoom:boolean,exclude?:string,question='',roomId?:string){

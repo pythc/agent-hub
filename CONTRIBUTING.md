@@ -56,6 +56,8 @@ npx tsx tests/acceptance/chat-acceptance.ts workspace .local/contributor-chat
 
 This fixture uses deterministic model replies, not a paid model. Its private `browser.json` contains test login material. Do not publish that file. For Python browser checks, install Playwright in a virtual environment, install Chromium, and read each script's arguments before running it. Store screenshots and reports under `.local/`; never use a real account recovery screen as public evidence.
 
+After `npm run build:workspace`, run `python tests/browser/check-workbench.py` in a Python 3.10+ environment with Playwright and Chromium. It starts fresh loopback hosts and deterministic models for each scenario, including two separate hosts for device pairing. Use `--list` for case names, `--case remote-lost` to check a lost acknowledgment, and `--capture` for private screenshots under `.local/`. Set `CHROME_PATH` to use an installed Chrome executable.
+
 Verify light and dark themes, a narrow viewport, keyboard focus, reduced motion, loading and failure states, and the browser console. UI animations must follow real runtime state. A fixture screenshot proves the interface, not live model or external-platform acceptance.
 
 `native` examples and provider checks may invoke installed CLIs, spend model quota, or write to an external service. Run them only with your own test configuration and explicit intent. The normal regression suite must remain independent of personal credentials.

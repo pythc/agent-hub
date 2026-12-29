@@ -1,0 +1,60 @@
+.process-headline, .process-call, .rp-call-summary,
+.rp-call-summary button, .rp-call-jump {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+.process-headline, .rp-call-summary { flex-wrap: wrap; row-gap: 0; }
+.process-headline { column-gap: 12px; }
+.process-headline > .rp-call-summary { margin-inline-start: auto; }
+.process-call .process-line { flex: 1; }
+.rp-call-summary button, .rp-call-jump {
+  min-height: 30px;
+  color: var(--workspace-subtle, var(--lum-ink-tertiary));
+  font-size: calc(11.5px + var(--workspace-font-delta, 0px));
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+  text-align: start;
+}
+.rp-call-summary button { flex-wrap: wrap; }
+.rp-call-summary .rp-call-count { column-gap: 8px; }
+.rp-call-jump { flex: none; max-width: 58%; }
+.rp-call-jump > span { min-width: 0; overflow-wrap: anywhere; }
+.rp-call-jump > svg, .rp-call-summary svg { flex: none; }
+.rp-call-jump[data-state="completed"] > svg:first-child {
+  color: var(--workspace-success, #15805b);
+}
+.rp-call-jump:not([data-state="completed"], [data-state="running"]),
+.rp-call-summary .rp-call-issues {
+  color: var(--workspace-danger, #b4383d);
+}
+.rp-call-jump:is([data-state="pending"], [data-state="uncertain"]) { color: var(--workspace-warning, #945009); }
+.rp-call-next { opacity: .7; }
+:is(.rp-call-summary button, .rp-call-jump):is(:hover, :focus-visible) .rp-call-next {
+  opacity: 1;
+  transform: translateX(2px);
+}
+:is(.rp-call-summary button, .rp-call-jump):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-appearance-motion="on"], [data-settings-reduced-motion]) .rp-call-next {
+    transition: transform 160ms var(--process-ease, ease-out), opacity 160ms ease;
+  }
+}
+:root:is([data-appearance-motion="on"], [data-settings-reduced-motion]) .turn-process :is(.process-fold, .process-chevron, .process-sheen, [data-arrival]) {
+  transition: none;
+  animation: none;
+}
+:root:is([data-appearance-motion="on"], [data-settings-reduced-motion]) .turn-process .process-sheen { color: inherit; background: none; }
+
+@media (max-width: 640px), (pointer: coarse) {
+  .turn-process .process-headline .process-heading, .turn-process .process-call .process-line,
+  .rp-call-jump, .rp-call-summary button { min-height: 44px; }
+  .rp-call-jump, .rp-call-summary button { -webkit-tap-highlight-color: transparent; }
+  .rp-call-jump:active, .rp-call-summary button:active { opacity: .62; }
+  .rp-call-jump { min-width: 44px; }
+}

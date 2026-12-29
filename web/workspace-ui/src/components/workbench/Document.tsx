@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Code2,
   Copy,
@@ -34,6 +34,7 @@ function size(bytes: number) {
 export type EditAction = 'copy' | 'move' | 'remove' | 'saveAs';
 type Props = {
   base: string;
+  ready: boolean;
   reveal: string;
   session: FileSession;
   tab: FileTab;
@@ -41,11 +42,12 @@ type Props = {
   act: (action: EditAction, revision?: string) => void;
   report: (s: string) => void;
 };
-export default function Document({ base, reveal, session, tab, insert, act, report }: Props) {
+export default function Document({ base, ready, reveal, session, tab, insert, act, report }: Props) {
   const t = useLabels();
   const { path, draft } = tab;
   const uri = base + '?path=' + encodeURIComponent(path);
-  const state = useResource<DocumentFile>(uri + '&view=file', session.get().refresh, 3500, true);
+  const refresh = session.get().refresh;
+  const state = useResource<DocumentFile>(ready ? uri + '&view=file' : '', refresh, 3500, true);
   const file = state?.value;
   const suffix = ext(path);
   const table = ['csv', 'tsv'].includes(suffix);
@@ -63,6 +65,16 @@ export default function Document({ base, reveal, session, tab, insert, act, repo
   const revision = recent?.revision ?? file?.revision;
   const original = recent?.text ?? file?.text;
   const source = draft?.text ?? original;
+  // A late clipboard write belongs to its document and revision only.
+  const copyAttempt = useRef(0);
+  useLayoutEffect(() => () => { copyAttempt.current++; }, [source, revision, refresh]);
+  const copyText = (text: string) => {
+    const attempt = ++copyAttempt.current;
+    report('');
+    void copy(text, (message) => {
+      if (copyAttempt.current === attempt) report(message);
+    }, t);
+  };
   const conflict = !!draft && !!state && revision !== draft.revision;
   const mixed = !!original && new Set(original.match(/\r\n|\r|\n/g)).size > 1;
   const readOnly = !file?.writable || mixed || !!file?.truncated;
@@ -157,7 +169,7 @@ export default function Document({ base, reveal, session, tab, insert, act, repo
         <button
           className="wb-grow"
           title={t('复制相对路径', 'Copy relative path') + ' · ' + path}
-          onClick={() => copy(path, report, t)}
+          onClick={() => copyText(path)}
         >
           <bdi>{path}</bdi>
         </button>
@@ -188,6 +200,7 @@ export default function Document({ base, reveal, session, tab, insert, act, repo
         )}
         <Action
           label={code && selection?.text ? t('引用选区', 'Quote selection') : t('引用文件路径', 'Quote path')}
+          disabled={!file && !draft}
           onClick={cite}
         >
           <Quote />
@@ -214,14 +227,14 @@ export default function Document({ base, reveal, session, tab, insert, act, repo
                 {t('自动换行', 'Word wrap')}
               </button>
             )}
-            <button onClick={() => copy(path, report, t)}>
+            <button onClick={() => copyText(path)}>
               <Copy />
               {t('复制相对路径', 'Copy relative path')}
             </button>
             {source !== undefined && (
-              <button onClick={() => copy(source, report, t)}>
+              <button onClick={() => copyText(source)}>
                 <Copy />
-                {t('复制全文', 'Copy contents')}
+                {file?.truncated && !draft ? t('复制预览', 'Copy preview') : t('复制全文', 'Copy contents')}
               </button>
             )}
             {canTransfer && (
@@ -292,7 +305,7 @@ export default function Document({ base, reveal, session, tab, insert, act, repo
           <pre className="wb-output">{original}</pre>
         ) : source !== undefined ? (
           preview ? (
-            <Preview text={source} table={table} />
+            <Preview text={source} table={table} position={tab.position} />
           ) : (
             <Editor
               key={resetCount + ':' + editorId}
@@ -309,8 +322,8 @@ export default function Document({ base, reveal, session, tab, insert, act, repo
         ) : !state ? (
           loading
         ) : state.error ? (
-          <div className="wb-empty">
-            {state.error}
+          <div className="wb-empty" role="alert">
+            {t('文件不可用或已无权查看。', 'File unavailable or access has changed.')}
             <button onClick={session.reload}>{t('重试', 'Retry')}</button>
           </div>
         ) : canTransfer && file?.type?.startsWith('image/') ? (

@@ -74,6 +74,7 @@ The database backup command snapshots committed SQLite state and managed configu
 This is **not a complete personal installation backup**. Separately preserve, as applicable:
 
 - `personal-account.json`, including remembered-session state;
+- `roppo-peers/delegation-identity.json` when using paired devices. Keep it private and separate from the database backup. The original receiving identity is needed to issue offline receipts.
 - the `browser/` directory and its encryption key, including an externally configured key;
 - subscription account credentials and external environment files;
 - source working directories, task worktrees, and local artifacts;
@@ -88,6 +89,12 @@ Stop the host and supervisor before restoring:
 ```
 
 Restore verifies the database format and checksum and preserves the previous database state before replacement. It does not restore files omitted from the backup or undo external effects. Use code compatible with the backup's schema; do not assume an arbitrary older checkout can read newer state. Restoring an old account file can also restore old remembered sessions; revoke them after recovery.
+
+### Paired devices and older versions
+
+Before enabling remote sends, review [pairing, receipt checks and recovery](../guides/roppo-peers.md). A host accepting its first remote Direct request advances to database schema 31. Binaries supporting only schema 30 cannot reopen it. Viewing, pairing, stopping or sending from a controller alone does not cause this upgrade.
+
+Check outstanding operation IDs on both hosts before clearing chats, changing device identities, downgrading or migrating. A drained scheduler can still have unconfirmed remote operations. A current native restore rejects an older schema or a rollback of protected operations, preserves verifiable receiver refusals and invalidates existing pairings. Older tools may see a generic receipt guard. Clearing chats with old software can erase receiver-side refusal evidence. Missing evidence leaves the operation unresolved. Do not resubmit just because the remote response was lost.
 
 ## Runtime and platform notes
 

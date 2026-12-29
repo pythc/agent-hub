@@ -1,0 +1,56 @@
+.edit-approval {
+  --edit-muted: var(--work-muted, var(--workspace-subtle, #71717a));
+  --edit-line: var(--work-line, var(--border-hairline));
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.55;
+  user-select: text;
+}
+.edit-approval dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 14px;
+  margin-block: 6px 12px;
+  align-items: baseline;
+}
+.edit-approval dt { color: var(--edit-muted); }
+.edit-approval dd, .edit-approval pre {
+  min-width: 0;
+  margin: 0;
+  font: 12px/1.65 var(--font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+  tab-size: 2;
+}
+.edit-approval-change + .edit-approval-change { margin-top: 9px; }
+.edit-approval-change small { display: block; margin-bottom: 5px; color: var(--edit-muted); }
+.edit-approval-change pre { display: flex; gap: 10px; padding: 5px 10px; }
+.edit-approval-change pre span { flex: none; user-select: none; }
+.edit-approval-change code { font: inherit; min-width: 0; }
+.edit-approval-change [data-edit=add] {
+  color: var(--workspace-success, #166644);
+  background: var(--workspace-success-bg, #edf8f0);
+}
+.edit-approval-change [data-edit=remove] {
+  color: var(--workspace-danger, #ac2739);
+  background: var(--workspace-danger-bg, #fff0f1);
+}
+.edit-approval details, .task-detail .edit-approval details {
+  padding: 6px 0 0;
+  color: var(--edit-muted);
+  font-size: 12px;
+}
+.edit-approval details pre { margin-top: 6px; }
+.edit-approval summary { cursor: pointer; width: fit-content; padding: 4px 0; }
+.edit-approval button { margin-top: 6px; text-decoration: underline; text-underline-offset: 3px; }
+.edit-approval :is(button, summary):focus-visible { outline: 2px solid var(--workspace-focus, #2479c9); }
+@media (pointer: coarse) {
+  .edit-approval button, .edit-approval summary { min-height: 36px; }
+}
+.conversation-stage .edit-approval {
+  overflow-y: auto;
+  max-height: min(340px, 46dvh);
+  overscroll-behavior: contain;
+}

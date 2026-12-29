@@ -180,6 +180,27 @@ it.each(['amount','recipient','version'])('invalidates a changed structured %s',
  expect(()=>f.h.chat.decide(f.chat.id,'owner',answer(f,d))).toThrow('decision_stale')
 })
 
+it('shares only assignment lookup between questions and tasks on a work page',async()=>{
+ const f=await fixture();await f.finish()
+ const {h,chat}=f, question=current(f)
+ h.chat.create('owner')
+ const assignments=vi.spyOn(h.store,'list')
+ const page=(view:'all'|'approvals')=>{
+   assignments.mockClear()
+   const result=h.chat.workCenter('owner',{view})
+   expect(assignments.mock.calls.filter(([kind])=>kind==='worker-assignment').length).toBeLessThanOrEqual(1)
+   return result.items.find(row=>row.id===question.id)
+ }
+ const before=database(h)
+ expect(page('all')).toMatchObject({kind:'request',conversationId:chat.id,state:'question'})
+ expect(database(h)).toBe(before)
+ h.chat.decide(chat.id,'owner',answer(f,question))
+ expect(page('all')).toBeUndefined()
+ expect(page('approvals')).toMatchObject({kind:'decision',conversationId:chat.id,state:'answered'})
+ h.config.sources[0]!.enabled=false
+ expect(page('approvals')).toBeUndefined()
+})
+
 it('hides revoked question context and never repairs routes in the read projection',async()=>{
  const f=await fixture();await f.finish();const before=database(f.h)
  expect(f.h.chat.businessDecisions(f.chat.id,'owner')).toHaveLength(1);expect(database(f.h)).toBe(before)

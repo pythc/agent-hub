@@ -1,4 +1,10 @@
-import { messageAttempt, uncertainDelivery, type MessageAttempt } from './message-attempt';
+import { useConversationHistory } from './useConversationHistory';
+import { useConversationDrafts } from './conversation-drafts';
+import { checkpointSender } from './checkpoint-history';
+import type { CheckpointWorkspace } from './checkpoint-compare';
+import { mergeChatCalls } from './call-history';
+import { hasMessageReceipt, messageAttempt, uncertainDelivery, type MessageAttempt } from './message-attempt';
+import { draftAttachment, useDraftAttachments } from './draft-attachments';
 import { questionCommand, type QuestionCard } from './request-cards';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TimelineUsage } from '../../../../src/usage-contract';
@@ -8,9 +14,9 @@ import type { ApprovalMode, AttachedFileItem, ChatSkillItem, DirectProject, Mode
 import type { ChoiceOption } from '../data/bots';
 import { requestIndicatorMs } from '../data/roppo-request';
 import { readTeamFile, savedDraftTeam, saveDraftTeam, teamDraftError, type TeamDraft } from '../../../shared/team-template-draft';
-import { chat, command, preferences, request, threadPath, visibleEvents, WorkspaceRequestError } from './api';
-import type { Attachment, Bootstrap, Checkpoints, Conversation, Effort, SkillEntry, Snapshot, TeamUsage, Usage } from './contracts';
-import { bot, checkpoints, contextUsage, modelDefaults, schedulesFor, title, working } from './projection';
+import { chat, command, preferences, reconnectDelays, request, threadPath, visibleEvents, WorkspaceRequestError } from './api';
+import type { Attachment, Bootstrap, Conversation, Effort, SkillEntry, Snapshot, TeamUsage, Usage } from './contracts';
+import { bot, contextUsage, modelDefaults, schedulesFor, title, working } from './projection';
 import { useContextReading } from './useContextReading';
 import { collaborationTimeline } from './timeline';
 
@@ -28,12 +34,6 @@ interface Draft {
   quote: QuotedMessageRef | null;
   attachments: AttachedFileItem[];
 }
-function draftAttachment(file: Attachment, conversationId: string): AttachedFileItem {
-  return {
-    id: file.id, name: file.name, sizeBytes: file.bytes, conversationId,
-    previewUrl: file.mimeType?.startsWith('image/') ? file.thumbnailUrl ?? file.previewUrl : undefined,
-  };
-}
 const teamError = (code: string) => teamDraftError(code, (_en, zh) => zh);
 const locale = () => ({ locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 const validId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -44,6 +44,10 @@ const fromLocation = () => {
 const fail = (report: (message: string) => void, error: unknown) => {
   if (!(error instanceof DOMException && error.name === 'AbortError')) report(error instanceof Error ? error.message : '操作未完成，请稍后重试。');
 };
+
+// Snapshot order belongs to a single visit. Selecting A → B → A must
+// invalidate reads from A's first visit, even when the same ID is reused.
+const snapshotReads = () => ({ started: 0, applied: 0, latest: undefined as Snapshot | undefined });
 
 function waitingForFirstReply(view?: Snapshot) {
   if (!view?.run) return false;
@@ -64,45 +68,67 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const latestConversations = useRef(conversations);
   latestConversations.current = conversations;
   const [selected, setSelected] = useState(fromLocation);
+  const composer = useConversationDrafts(selected);
+  const { adopt, remove: removeDraft, settle } = composer;
   const [primary, setPrimary] = useState('');
   const [teamDraft, setTeamDraft] = useState(() => savedDraftTeam(selected || null));
   const [readingTeam, setReadingTeam] = useState(false);
   const teamDrafts = useRef(new Map<string, TeamDraft | null>());
   const [snapshot, setSnapshot] = useState<Snapshot>();
-  const [points, setPoints] = useState<Checkpoints>();
+  const reads = useRef(snapshotReads());
+  const [sendFork] = useState(checkpointSender);
   const [skills, setSkills] = useState<ChatSkillItem[]>([]);
   const [modelCatalog, setModelCatalog] = useState<ModelConnection[]>([]);
   const [approvalMode, setApproval] = useState<ApprovalMode>('ask');
   const [variants, setVariants] = useState<Record<string, MascotVariant>>(() => preferences.read('variants', {}));
   const capabilityCache = useRef(new Map<string, { result: Promise<Capabilities>; expires: number }>());
   const requestedCapability = useRef(new Map<string, string>());
-  const [attachments, setAttachments] = useState<AttachedFileItem[]>([]);
+  const files = useDraftAttachments(selected);
+  const { update: updateFiles, detach } = files;
   const [uploading, setUploading] = useState(0);
   const [sending, setSending] = useState('');
   const [requesting, setRequesting] = useState<ReadonlySet<string>>(() => new Set());
   const requestTimers = useRef(new Map<string, number>());
-  const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const [earlier, setEarlier] = useState<Snapshot['messages']>([]);
-  const [earlierCalls, setEarlierCalls] = useState<Snapshot['calls']>([]);
   const [timelineChoice, chooseTimeline] = useState<string>();
-  const [hasEarlier, setHasEarlier] = useState(true);
   const selection = useRef(selected);
   const pendingCreation = useRef<Promise<Conversation> | undefined>();
-  const activeSend = useRef<{ id: string; clientMessageId: string } | undefined>();
+  const activeSend = useRef<{ attempt: MessageAttempt; epoch: number; confirm: () => void }>();
   const submitting = useRef(false);
-  const retry = useRef<MessageAttempt>();
-  const discardRetry = useCallback(() => { retry.current = undefined; }, []);
+  const [pending, setPending] = useState<MessageAttempt[]>([]);
+  const [checking, setChecking] = useState('');
+  const receiptCheck = useRef<AbortController>();
+  const draftEpoch = useRef(0);
+  const removed = useRef(new Set<string>());
+  const outstanding = useRef(new Set<MessageAttempt>());
+  const receipts = useMemo(() => pending.filter(item => item.conversationId === selected), [pending, selected]);
+  // Keep files belonging to unresolved messages out of subsequent requests.
+  const attachments = receipts.length ? files.files.filter(file => !receipts.some(item =>
+    item.fields.attachments.includes(file.id))) : files.files;
+  const forgetAttempt = useCallback((attempt: MessageAttempt) => {
+    if (outstanding.current.delete(attempt)) setPending(list => list.filter(item => item !== attempt));
+  }, []);
+  const acknowledge = useCallback((attempt: MessageAttempt) => {
+    forgetAttempt(attempt);
+    detach(attempt.conversationId, attempt.fields.attachments);
+  }, [detach, forgetAttempt]);
   const current = snapshot?.conversation.id === selected ? snapshot : undefined;
+  useEffect(() => {
+    for (const attempt of pending) if (hasMessageReceipt(attempt, current)) acknowledge(attempt);
+  }, [current, pending, acknowledge]);
+  const { reset: resetHistory, earlier, earlierCalls, canLoadOlder, loadingEarlier, loadOlder,
+    locateMessage, gapAfter, loadGap } = useConversationHistory(selected, current);
   const selectedRow = current?.conversation ?? conversations.find(item => item.id === selected);
   const rootCall = current?.contextActivity ?? current?.calls.filter(call => call.kind === 'direct' || call.kind === 'router').at(-1);
   const initialModel = !selected ? startup?.models.find(entry => entry.selected) : undefined;
   const contextPath = selected && current ? threadPath(selected, '/context') : initialModel ? chat + '/context' : undefined;
-  const { value: usage, refresh: refreshUsage } = useContextReading<Usage>(contextPath,
+  const { value: usage, failed: windowFailed, refresh: refreshUsage } = useContextReading<Usage>(contextPath,
     [rootCall?.id, rootCall?.usageRevision, current?.run?.state].join(':'),
     selectedRow?.backend ?? initialModel?.backend, selectedRow?.model ?? initialModel?.selected?.model);
+  const chatCalls = useMemo(() => current && earlierCalls.length
+    ? mergeChatCalls(current, earlierCalls) : current?.calls ?? [], [current, earlierCalls]);
   const timelineRound = useMemo(() => teamView === 'branches' && current
-    ? collaborationTimeline(current, timelineChoice, earlier, earlierCalls) : undefined,
-    [current, teamView, timelineChoice, earlier, earlierCalls]);
+    ? collaborationTimeline({ ...current, calls: chatCalls }, timelineChoice, earlier) : undefined,
+    [current, teamView, timelineChoice, earlier, chatCalls]);
   const teamRun = timelineRound?.id;
   const teamPath = selected && teamView && (teamView === 'context' || teamRun)
     ? threadPath(selected, '/team-context') + (teamRun ? '?timeline=1&run=' + encodeURIComponent(teamRun) : '') : undefined;
@@ -110,7 +136,7 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     call.kind === 'worker' || call.kind === 'subagent' || call.kind === 'router' || (teamRun && call.kind === 'direct'))
     .map(call => [call.id, call.usageRevision, call.state].join(':')).join('|') : '',
     [current?.calls, teamPath, teamRun, timelineRound]);
-  const { value: readings, refresh: refreshTeam } = useContextReading<TeamUsage[] | TimelineUsage>(teamPath, revision);
+  const { value: readings, failed: actorsFailed, refresh: refreshTeam } = useContextReading<TeamUsage[] | TimelineUsage>(teamPath, revision);
   const team = Array.isArray(readings) ? readings : undefined;
   const timeline = Array.isArray(readings) ? undefined : readings;
   selection.current = selected;
@@ -188,24 +214,34 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   }, []);
   const select = useCallback((id: string, hash = true) => {
     if (selection.current === id) return;
-    retry.current = undefined;
+    receiptCheck.current?.abort();
+    reads.current = snapshotReads();
     selection.current = id;
     setSelected(id);
     setTeamDraft(restoreTeam(id));
-    setEarlier([]);
-    setEarlierCalls([]);
+    resetHistory();
     chooseTimeline(undefined);
-    setHasEarlier(true);
-    setAttachments([]);
-    setPoints(undefined);
     if (hash) history.replaceState(null, '', id ? '/chat#conversation/' + id : '/chat');
-  }, [restoreTeam]);
+  }, [restoreTeam, resetHistory]);
   const refresh = useCallback(async (id = selection.current, signal?: AbortSignal) => {
-    if (!id) return;
+    if (!id || selection.current !== id) return;
+    const batch = reads.current;
+    const order = ++batch.started;
     const view = await request<Snapshot>(threadPath(id) + '?withPending=1&workspacePreview=1&toolCommands=1', { signal });
-    if (signal?.aborted || selection.current !== id) return;
+    if (signal?.aborted || reads.current !== batch || view.conversation.id !== id) return;
+    // A matching user message proves admission even if a newer snapshot
+    // has already paged it out. Never infer admission from the run state.
+    const sending = activeSend.current;
+    if (sending && sending.epoch === draftEpoch.current && !removed.current.has(id) &&
+      hasMessageReceipt(sending.attempt, view)) sending.confirm();
+    // Commands, receipt checks and SSE reads can finish out of order, even
+    // when message sequences tie. Only the newest successful read goes on screen.
+    if (order < batch.applied) return view;
+    batch.applied = order;
+    batch.latest = view;
     setSnapshot(view);
     upsert(view.conversation);
+    return view;
   }, [upsert]);
 
   const reloadWorkspace = useCallback(async (signal?: AbortSignal) => {
@@ -286,18 +322,33 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     let busy = false;
     let dirty = false;
     let timer = 0;
+    let retry = 0;
+    let failures = 0;
     const read = async () => {
       if (controller.signal.aborted) return;
       if (busy) { dirty = true; return; }
+      window.clearTimeout(retry);
       busy = true;
       try {
         await refresh(selected, controller.signal);
+        failures = 0;
       } catch (error) {
         if (controller.signal.aborted || selection.current !== selected) return;
         if (error instanceof WorkspaceRequestError && (error.code === 'conversation_missing' || error.code === 'conversation_reset')) {
+          reads.current = snapshotReads();
           setSnapshot(undefined);
           await reloadWorkspace(controller.signal).catch(reason => fail(report, reason));
-        } else fail(report, error);
+        } else {
+          // SSE only announces changes. A single failed GET can otherwise
+          // leave an idle chat blank until another message arrives.
+          const transient = error instanceof TypeError ||
+            error instanceof WorkspaceRequestError && (error.status === 408 || error.status >= 500);
+          const delay = transient ? reconnectDelays[failures++] : undefined;
+          if (delay === undefined) fail(report, error);
+          else if (!dirty) retry = window.setTimeout(() => {
+            if (document.visibilityState === 'visible') void read();
+          }, delay);
+        }
       } finally {
         busy = false;
         if (dirty && !controller.signal.aborted) { dirty = false; schedule(); }
@@ -322,16 +373,9 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
         if (stream.readyState === EventSource.CLOSED && !controller.signal.aborted) schedule();
       });
     });
-    request<{ attachments: Attachment[] }>(threadPath(selected, '/attachments'), { signal: controller.signal }).then(value => {
-      if (!controller.signal.aborted) setAttachments(prev => {
-        const merged = new Map(prev.map(file => [file.id, file]));
-        for (const file of value.attachments) merged.set(file.id, draftAttachment(file, selected));
-        return [...merged.values()];
-      });
-    }).catch(() => {});
     // A buffered or unavailable stream must not prevent an ordinary HTTP read.
     if (first) timer = window.setTimeout(() => { first = false; timer = 0; void read(); }, 180);
-    return () => { controller.abort(); unsubscribe(); window.clearTimeout(timer); };
+    return () => { controller.abort(); unsubscribe(); window.clearTimeout(timer); window.clearTimeout(retry); };
   }, [selected, refresh, reloadWorkspace, report]);
 
   const shouldLoadSkills = !!selected || !!startup;
@@ -402,6 +446,13 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
       return value;
     });
   }, [report, upsert]);
+  const adoptInitialDraft = useCallback((id: string) => {
+    adopt(id);
+    const template = restoreTeam('');
+    if (!template) return;
+    saveTeam(id, template);
+    saveTeam('', null);
+  }, [adopt, restoreTeam, saveTeam]);
   const create = useCallback(async (options?: { project?: DirectProject; name?: string; variant?: MascotVariant }) => {
     const name = options?.name?.trim();
     const assistantSkin = !options?.project && name && options?.variant ? roppoSkinFor(options.variant) : undefined;
@@ -411,6 +462,10 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
       const { conversation } = await command<{ conversation: Conversation }>(chat + '/space?mode=direct', {});
       upsert(conversation);
       setPrimary(conversation.id);
+      if (!selection.current) {
+        adoptInitialDraft(conversation.id);
+        select(conversation.id);
+      }
     }
     const row = options?.project
       ? await command<Conversation>(chat + '/projects', { sourceId: options.project.id })
@@ -425,24 +480,18 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     if (options?.variant && !assistantSkin) applyVariant(renamed.id, options.variant);
     select(renamed.id);
     return renamed;
-  }, [select, upsert, applyVariant]);
-  const moveDraftTeam = useCallback((id: string) => {
-    const template = restoreTeam('');
-    if (!template) return;
-    saveTeam(id, template);
-    saveTeam('', null);
-  }, [restoreTeam, saveTeam]);
+  }, [select, upsert, applyVariant, adoptInitialDraft]);
   const ensureThread = useCallback(async () => {
     if (selection.current) return selection.current;
     const running = pendingCreation.current ??= create();
     try {
       const row = await running;
-      moveDraftTeam(row.id);
+      adoptInitialDraft(row.id);
       return row.id;
     } finally {
       if (pendingCreation.current === running) pendingCreation.current = undefined;
     }
-  }, [create, moveDraftTeam]);
+  }, [create, adoptInitialDraft]);
   const rename = useCallback(async (id: string, heading: string) => {
     const row = await command<Conversation>(threadPath(id), { title: heading }, 'PATCH');
     upsert(row);
@@ -453,25 +502,44 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
   const remove = useCallback(async (id: string) => {
     await request(threadPath(id), { method: 'DELETE' });
     if (restoreTeam(id)) saveTeam(id, null);
+    removeDraft(id);
+    removed.current.add(id);
+    updateFiles({ type: 'forget', id });
+    for (const attempt of outstanding.current) if (attempt.conversationId === id) forgetAttempt(attempt);
     const remaining = conversations.filter(item => item.id !== id);
     setConversations(list => list.filter(item => item.id !== id));
     setPrimary(prev => prev === id ? (remaining.find(item => !item.forkedFrom) ?? remaining[0])?.id ?? '' : prev);
     if (selection.current === id) select(remaining[0]?.id ?? '');
-  }, [conversations, restoreTeam, saveTeam, select]);
+  }, [conversations, restoreTeam, saveTeam, select, removeDraft, updateFiles, forgetAttempt]);
   const chooseModel = useCallback(async (backendId: string, model: string, effort: ReasoningEffort | null, tokens?: number) => {
     if (effort === 'budget' && !tokens) return;
     const reasoningControl = effort === 'enabled' ? true : effort === 'budget' ? tokens : undefined;
-    const id = selection.current;
-    const path = id ? threadPath(id, '/model') : chat + '/direct-models';
-    const row = await command<Conversation>(path, { backendId, ...(model ? { model } : {}), effort: reasoningControl ? null : effort, reasoningControl });
-    upsert(row);
-    if (selection.current !== id) return;
-    if (row.id === id) await refresh(row.id);
-    else {
-      if (!id) moveDraftTeam(row.id);
-      select(row.id);
+    // A quick send or upload while choosing the first model must join its
+    // conversation creation, not race it by starting a second default chat.
+    let id = selection.current;
+    if (!id && pendingCreation.current) {
+      id = (await pendingCreation.current).id;
+      if (selection.current !== id) return;
     }
-  }, [moveDraftTeam, refresh, select, upsert]);
+    const path = id ? threadPath(id, '/model') : chat + '/direct-models';
+    const request = command<Conversation>(path, { backendId, ...(model ? { model } : {}), effort: reasoningControl ? null : effort, reasoningControl });
+    if (!id) pendingCreation.current = request;
+    try {
+      const row = await request;
+      upsert(row);
+      if (selection.current !== id) return;
+      if (row.id === id) await refresh(row.id);
+      else {
+        if (!id) {
+          adoptInitialDraft(row.id);
+          setPrimary(previous => previous || row.id);
+        }
+        select(row.id);
+      }
+    } finally {
+      if (pendingCreation.current === request) pendingCreation.current = undefined;
+    }
+  }, [adoptInitialDraft, refresh, select, upsert]);
   const setModelLock = useCallback(async (id: string, locked: boolean) => {
     const row = await command<Conversation>(threadPath(id, '/model-lock'), { locked });
     upsert({ ...row, modelLocked: !!row.modelLocked });
@@ -492,34 +560,94 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
         return request<Attachment>(threadPath(id, '/attachments/' + draft.id) + '?name=' + encodeURIComponent(file.name),
           { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
       }));
-      if (selection.current === id) {
-        setAttachments(list => [...list, ...uploaded.flatMap(item => item.status === 'fulfilled'
-          && !list.some(existing => existing.id === item.value.id)
-          ? [draftAttachment(item.value, id)] : [])]);
-      }
+      if (!removed.current.has(id)) updateFiles({ type: 'add', id, files: uploaded.flatMap(item =>
+        item.status === 'fulfilled' ? [draftAttachment(item.value, id)] : []) });
       const rejected = uploaded.find(item => item.status === 'rejected');
       if (rejected?.status === 'rejected') throw rejected.reason;
     } finally { setUploading(count => count - 1); }
-  }, [ensureThread]);
+  }, [ensureThread, updateFiles]);
   const removeAttachment = useCallback(async (id: string) => {
     const target = selection.current;
     await request(threadPath(target, '/attachments/' + encodeURIComponent(id)), { method: 'DELETE' });
-    if (selection.current === target) setAttachments(list => list.filter(file => file.id !== id));
-  }, []);
-  const send = useCallback(async (draft: Draft, newAssistantId?: string) => {
+    detach(target, [id]);
+  }, [detach]);
+  const transmit = useCallback(async (attempt: MessageAttempt) => {
+    const { conversationId: id, route, body } = attempt;
+    const epoch = draftEpoch.current;
+    const retry = outstanding.current.has(attempt);
+    const receipt = new Promise<void>(confirm => { activeSend.current = { attempt, epoch, confirm }; });
+    setSending(id);
+    showRequest(id);
+    try {
+      // Settle once. A delayed POST response must not affect the next draft or its Stop target.
+      await Promise.race([command(threadPath(id, route), body), receipt]);
+      acknowledge(attempt);
+      if (selection.current === id) chooseTimeline(undefined);
+      return true;
+    } catch (error) {
+      // An event-stream snapshot can confirm a retry before its HTTP reply.
+      if (retry && !outstanding.current.has(attempt)) return epoch === draftEpoch.current && !removed.current.has(id);
+      if (!uncertainDelivery(error)) throw error;
+      if (epoch === draftEpoch.current && !removed.current.has(id) && !outstanding.current.has(attempt)) {
+        outstanding.current.add(attempt);
+        setPending(list => [...list, attempt]);
+      }
+      return false;
+    } finally {
+      activeSend.current = undefined;
+      setSending('');
+    }
+  }, [acknowledge, showRequest]);
+
+  // Only the explicit retry button can repeat an unknown write. Check for an
+  // already committed user message first, then use the original path and body.
+  useEffect(() => () => receiptCheck.current?.abort(), []);
+  const checkDelivery = async (attempt: MessageAttempt, retry: boolean) => {
+    const id = attempt.conversationId;
+    if (receiptCheck.current || selection.current !== id || !outstanding.current.has(attempt)) return;
+    const controller = new AbortController();
+    receiptCheck.current = controller;
+    setChecking(attempt.clientMessageId);
+    try {
+      const view = await refresh(id, AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]));
+      if (!view || controller.signal.aborted || !outstanding.current.has(attempt)) return;
+      // Either snapshot may include a receipt already outside the other's page.
+      if (hasMessageReceipt(attempt, view) || hasMessageReceipt(attempt, reads.current.latest)) {
+        acknowledge(attempt);
+        return true;
+      }
+      if (!retry) return false;
+      if (submitting.current) throw new Error('消息正在提交。');
+      submitting.current = true;
+      try {
+        const accepted = await transmit(attempt);
+        void refresh(id).catch(error => fail(report, error));
+        if (!controller.signal.aborted) return accepted;
+      } finally { submitting.current = false; }
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      receiptCheck.current = undefined;
+      setChecking('');
+    }
+  };
+
+  const send = useCallback(async (draft: Draft, newAssistantId?: string, onTarget?: (id: string) => void) => {
     const team = newAssistantId ? undefined : teamDraft;
     if (uploading) throw new Error('附件仍在上传。');
+    if (onTarget && files.status !== 'ready') throw new Error('请先确认草稿附件。');
     if (readingTeam) throw new Error('正在读取团队模板。');
     if (team && draft.planMode) throw new Error(teamError('team_template_requires_direct'));
     if (submitting.current) throw new Error('消息正在提交。');
     submitting.current = true;
-    const previous = retry.current;
-    retry.current = undefined;
-    let id = selection.current;
+    let id = newAssistantId ?? selection.current;
+    const epoch = draftEpoch.current;
     try {
       id = newAssistantId ?? await ensureThread();
+      onTarget?.(id);
+      if (team && !canLoadTeam) throw new Error(teamError('team_template_requires_new_chat'));
       const fields = {
-        ...(draft.steering && {steering: draft.steering}),
+        ...(draft.steering && { steering: draft.steering }),
         text: draft.text,
         ...(draft.skill ? { skillId: draft.skill.id } : {}),
         ...(team ? { teamTemplate: team.source } : {}),
@@ -527,43 +655,37 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
         ...(draft.planMode ? { startPlan: true } : {}),
         attachments: draft.attachments.filter(file => file.conversationId === id).map(file => file.id),
       };
-      const attempt = messageAttempt(id, fields, !newAssistantId && current?.planning?.state === 'question' ? current.planning.id : undefined, previous);
-      if (team && !canLoadTeam && attempt !== previous) throw new Error(teamError('team_template_requires_new_chat'));
-      const { clientMessageId, planningId } = attempt;
-      if (!draft.steering) activeSend.current = { id, clientMessageId };
-      setSending(id);
-      showRequest(id);
-      try {
-        if (draft.steering) {
-          await command(threadPath(id, '/steer'), { ...draft.steering, text: draft.text, clientMessageId });
-        } else {
-          await command(threadPath(id, '/messages'), { ...fields, clientMessageId, planningId, ...locale() });
-        }
-        if (selection.current === id) chooseTimeline(undefined);
-      } catch (error) {
-        if (selection.current === id && uncertainDelivery(error)) retry.current = attempt;
-        throw error;
-      }
+      const planningId = !newAssistantId && current?.planning?.state === 'question' ? current.planning.id : undefined;
+      const attempt = messageAttempt(id, fields, planningId, undefined, locale());
+      const accepted = await transmit(attempt);
       const savedTeam = restoreTeam(id);
       if (team && savedTeam?.source === team.source && savedTeam.name === team.name) saveTeam(id, null);
-      if (selection.current === id) setAttachments(list => list.filter(file => !draft.attachments.some(sent => sent.id === file.id)));
-      await refresh(id).catch(error => fail(report, error));
-      return selection.current === id;
+      // A pending write owns its own immutable copy. Never put its text back
+      // into the next turn, where Enter might be interpreted as steering.
+      if (onTarget && epoch === draftEpoch.current && !removed.current.has(id)) settle(id, draft, true);
+      void refresh(id).catch(error => fail(report, error));
+      return accepted && selection.current === id;
     } catch (error) {
-      if (selection.current !== id) { fail(report, error); return false; }
+      if (!onTarget && selection.current !== id) { fail(report, error); return false; }
       const reason = error instanceof WorkspaceRequestError ? teamError(error.code) : undefined;
       if (reason) throw new Error(reason);
       throw error;
-    } finally {
-      submitting.current = false;
-      activeSend.current = undefined;
-      setSending('');
+    } finally { submitting.current = false; }
+  }, [canLoadTeam, current, ensureThread, files.status, readingTeam, refresh, report, restoreTeam, saveTeam, settle, teamDraft, transmit, uploading]);
+  const submit = useCallback(async (draft: Draft) => {
+    const epoch = draftEpoch.current;
+    let id = selection.current;
+    try { await send(draft, undefined, target => { id = target; }); }
+    catch (error) {
+      if (draftEpoch.current === epoch && !removed.current.has(id))
+        settle(id, { ...draft, text: composer.text || draft.text, patches: composer.patches }, false);
+      throw error;
     }
-  }, [canLoadTeam, current, ensureThread, readingTeam, refresh, report, restoreTeam, saveTeam, showRequest, teamDraft, uploading]);
+  }, [send, settle, composer.text, composer.patches]);
   const stop = useCallback(async (target = selection.current) => {
     if (!target) return;
-    const sending = activeSend.current;
-    if (sending?.id === target) {
+    const sending = activeSend.current?.attempt;
+    if (sending?.route === '/messages' && sending.conversationId === target) {
       await command(threadPath(target, '/cancel'), { clientMessageId: sending.clientMessageId });
     } else {
       const view = current?.conversation.id === target ? current : await request<Snapshot>(threadPath(target));
@@ -604,36 +726,18 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     await command(threadPath(id, '/planning'), { messageId, action: 'confirm' });
     await refresh(id);
   }, [refresh]);
-  const loadInspector = useCallback(async (target: 'context' | 'checkpoints') => {
-    const id = selection.current;
-    if (!id) return;
-    if (target === 'context') {
-      await Promise.all([refreshUsage(), refreshTeam()]);
-    } else {
-      const data = await request<Checkpoints>(threadPath(id, '/checkpoints'));
-      if (selection.current === id) setPoints(data);
-    }
+  const loadInspector = useCallback(async (_target: 'context') => {
+    if (selection.current) await Promise.all([refreshUsage(), refreshTeam()]);
   }, [refreshUsage, refreshTeam]);
-  const fork = useCallback(async (point: string) => {
-    const id = selection.current;
-    const branch = await command<Conversation>(threadPath(id, '/checkpoints'), { point, operationId: crypto.randomUUID() });
+  const fork = useCallback(async (conversation: string, point: string, workspace: CheckpointWorkspace | undefined, signal: AbortSignal) => {
+    if (signal.aborted || selection.current !== conversation) return false;
+    const branch = await sendFork(conversation, point, workspace);
     upsert(branch);
+    // Navigating away detaches the UI, never attempts to cancel a committed write.
+    if (signal.aborted || selection.current !== conversation) return false;
     select(branch.id);
-  }, [select, upsert]);
-  const loadOlder = useCallback(async () => {
-    const oldest = earlier[0] ?? current?.messages[0];
-    if (!oldest || loadingEarlier || !hasEarlier || (earlier.length === 0 && !current?.hasMore)) return;
-    setLoadingEarlier(true);
-    try {
-      const data = await request<Snapshot>(threadPath(selected) + '?toolCommands=1&before=' + oldest.sequence);
-      if (selection.current === selected) {
-        setEarlier(prev => [...data.messages, ...prev.filter(item => !data.messages.some(value => value.id === item.id))]);
-        setEarlierCalls(prev => [...new Map([...data.calls, ...prev].map(call => [call.id, call])).values()]);
-        setHasEarlier(data.hasMore);
-      }
-    } finally { setLoadingEarlier(false); }
-  }, [current, earlier, hasEarlier, loadingEarlier, selected]);
-
+    return true;
+  }, [select, upsert, sendFork]);
   const changeSchedule = useCallback(async (id: string, action: 'toggle' | 'run') => {
     const target = selection.current;
     const schedule = current?.schedules?.find(item => item.id === id);
@@ -645,12 +749,25 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     await refresh(target);
   }, [current?.schedules, refresh]);
   const bots = useMemo(() => {
-    const view = current && earlier.length ? { ...current, messages: [...earlier.filter(item => !current.messages.some(last => last.id === item.id)), ...current.messages] } : current;
+    const view = current && earlier.length ? {
+      ...current,
+      messages: [...earlier.filter(item => !current.messages.some(last => last.id === item.id)), ...current.messages],
+      calls: chatCalls,
+    } : current;
     return conversations.map(value => bot(value, view, variants[value.id], primary, startup?.personalization?.preferences?.appearance));
-  }, [conversations, current, earlier, variants, primary, startup?.personalization?.preferences?.appearance]);
+  }, [conversations, current, earlier, chatCalls, variants, primary, startup?.personalization?.preferences?.appearance]);
 
   return {
     roppoRoomsEnabled: startup?.roppoRooms === true, beginDirectorySync,
+    composer, submit, clearComposer: () => {
+      draftEpoch.current++;
+      receiptCheck.current?.abort();
+      composer.clear();
+      outstanding.current.clear();
+      setPending([]);
+    },
+    receipts, checking, checkDelivery, forgetAttempt,
+    attachmentStatus: files.status, reloadAttachments: files.retry, useShownAttachments: files.useShown,
     bots, selected, select, selectedRow, current, skills, modelCatalog, loadCapabilities, reloadModels, reloadWorkspace, approvalMode,
     personalization: startup?.personalization, setPersonalization,
     projects: (startup?.projects ?? []).map(item => ({ id: item.id, label: item.label ?? item.cwd.split('/').at(-1) ?? item.id,
@@ -664,10 +781,11 @@ export function useWorkspace(report: (message: string) => void, teamView?: 'bran
     isRunning, isSending, requestingConversations, canLoadTeam, teamDraft, readingTeam, loadTeamFile,
     removeTeamDraft: () => saveTeam(selection.current, null),
     attachments, upload, removeAttachment, uploading: uploading > 0,
-    create, ensureThread, rename, remove, chooseModel, setModelLock, changeApproval, send, discardRetry, stop, answerApproval, answerQuestion, answerChoice, confirmPlan, cancelPlan, refresh,
-    applyVariant, usage: contextUsage(usage, team, current, initialModel?.selected?.contextWindow ?? undefined), checkpoints: checkpoints(points, conversations), loadInspector, fork, loadOlder,
-    timeline, timelineRound, chooseTimeline,
-    canLoadOlder: hasEarlier && (!!earlier.length || !!current?.hasMore), loadingEarlier,
+    create, ensureThread, rename, remove, chooseModel, setModelLock, changeApproval, send, stop, answerApproval, answerQuestion, answerChoice, confirmPlan, cancelPlan, refresh,
+    applyVariant, usage: contextUsage(usage, team, current, initialModel?.selected?.contextWindow ?? undefined), loadInspector, fork, loadOlder,
+    timeline, timelineRound, chooseTimeline, contextHistory: earlier,
+    contextProblem: windowFailed || (teamView === 'context' && actorsFailed),
+    canLoadOlder, loadingEarlier, locateMessage, gapAfter, loadGap,
     schedules: schedulesFor(current), changeSchedule, report,
   };
 }

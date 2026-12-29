@@ -12,11 +12,13 @@ import {stableDigest} from './sources.ts'
 import {atomicPrivateFile} from './managed-config.ts'
 import {makePolicy} from './policy.ts'
 import {workflowEffectState} from './effect-receipt.ts'
+import {storedPeerReceipt} from './roppo-peers/stored-receipt.ts'
 import {backupState,verifyBackup} from './backup.ts'
 
 // Persistent formats owned by this host. Unknown plugin kinds require an explicit migration adapter.
 export const migrationKinds=new Set(`flow-definition flow-binding flow-run flow-step flow-command flow-approval workflow-action webhook-protocol skill-version skill-lifecycle trigger disposition thread ticket decision run clock settings settings-history settings-backends
 browser-profile browser-session browser-receipt browser-workspace chat-result-review chat-worker-patch execution-trace-meta native-context router-dispatch chat-call chat-context-input chat-conversation chat-delivery chat-file-inspection chat-message chat-plan chat-planning chat-pending-reactions chat-permission chat-revision chat-run
+chat-workspace-fork chat-workspace-snapshot chat-roppo-memory roppo-notebook direct-app-context direct-app-proof roppo-peer-link roppo-peer-grant roppo-peer-receipt
 router-cancelled router-candidate router-candidate-job router-followup router-followup-notice router-followup-stop-attempt router-followup-stopped router-handback
 approval asset backend-binding backend-thread capabilities entry-client-event entry-client-install entry-client-receipt entry-invite entry-label entry-plan entry-verification
 execution-call model-usage health member-preview merge-attempt merge-grant onboarding onboarding-deployment pr-delivery progress prompt-preview prompt-use resource-page retired-worker review-action review-rounds
@@ -30,7 +32,23 @@ const specSchema=z.object({operationId:z.string().min(1).max(100),commands:z.arr
 export type MigrationSpec=z.infer<typeof specSchema>
 interface MigrationItem {kind:string;id:string;status:'mapped'|'held'|'conflict'|'unchanged';reason?:string;scopeId?:string;entryId?:string}
 export interface MigrationPlan {protocol:1;operationId:string;schema:number;fingerprint:string;configFingerprint:string;items:MigrationItem[];counts:Record<string,number>;taskOwners:TaskOwnership[];commands:unknown[];canApply:boolean}
+const reconcileEffects='Reconcile in-flight external effects'
+const requiresDrain=new Set(['execution_requires_reconciliation','background_work_not_drained',reconcileEffects])
 function rows(db:DatabaseSync){return db.prepare('SELECT kind,id,body FROM records ORDER BY kind,id').all().map(r=>({kind:String(r.kind),id:String(r.id),body:JSON.parse(String(r.body))}))}
+function classifyRecord({kind,id,body}:ReturnType<typeof rows>[number]):MigrationItem{
+ if(!migrationKinds.has(kind))return {kind,id,status:'conflict',reason:'Unknown persistent format; adapter required'}
+ // Peer links and grants stay bound to their local account. Leave reservation
+ // recovery to the original host and require a terminal result for each write.
+ const unsettled=kind==='chat-pending-reactions'||
+  kind==='workflow-action'&&['applying','uncertain'].includes(workflowEffectState(body))||
+  kind==='browser-session'&&body.active||
+  kind==='browser-receipt'&&['running','uncertain'].includes(body.state)||
+  kind==='chat-call'&&body.state==='running'||
+  kind==='chat-message'&&body.status==='streaming'||
+  kind==='roppo-peer-receipt'&&(!storedPeerReceipt(id,body)||body.receipt.state==='unknown')||
+  kind==='chat-permission'&&body?.tool==='roppo_remote'&&['executing','uncertain'].includes(body.phase)
+ return unsettled?{kind,id,status:'held',reason:reconcileEffects}:{kind,id,status:'unchanged'}
+}
 function fingerprint(db:DatabaseSync){return stableDigest({schema:db.prepare('PRAGMA user_version').get(),records:db.prepare('SELECT * FROM records ORDER BY kind,id').all(),jobs:db.prepare('SELECT * FROM jobs ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),audit:db.prepare('SELECT * FROM audit ORDER BY seq').all()})}
 export function scopeMigrationFingerprint(db:DatabaseSync,config:Config){return stableDigest([fingerprint(db),stableDigest(config)])}
 export function previewScopeMigration(config:Config,value:unknown):MigrationPlan{
@@ -49,7 +67,7 @@ export function previewScopeMigration(config:Config,value:unknown):MigrationPlan
   const bindings=spec.commands.filter(c=>c.action==='entry.bind').map(c=>{const scope=scopes.find(s=>s.id===c.scopeId),source=config.sources.find(s=>s.id===c.sourceId);if(!scope||!source)throw Error('Migration bindings need an explicit scope and configured source');return {...c,tenantId:scope.tenantId,id:stableDigest([scope.tenantId,source.kind,c.accountNamespace,c.nativeId])}})
   if(spec.commands.some(c=>!['scope.put','entry.bind'].includes(c.action)||c.expectedRevision!==0))throw Error('Migration plan can only create new scope definitions and bindings')
   if(new Set(scopes.map(s=>s.id)).size!==scopes.length||new Set(bindings.map(b=>b.sourceId+':'+b.nativeId)).size!==bindings.length)throw Error('Migration mapping is ambiguous')
-  const taskOwners:TaskOwnership[]=[],items:MigrationItem[]=records.map(r=>({kind:r.kind,id:r.id,status:migrationKinds.has(r.kind)?'unchanged':'conflict',...(!migrationKinds.has(r.kind)?{reason:'Unknown persistent format; adapter required'}:{})}))
+  const taskOwners:TaskOwnership[]=[],items=records.map(classifyRecord)
   for(const item of items.filter(i=>i.kind==='ticket')){
    const ticket=lookup('ticket',item.id),a=lookup('worker-assignment',item.id),trigger=a?.parentTrigger?lookup('trigger',a.parentTrigger):undefined
    const matches=trigger?bindings.filter(b=>b.sourceId===trigger.source&&b.nativeId===String(trigger.meta.chat??trigger.meta.scope??trigger.threads?.[0]?.id)):[]
@@ -63,18 +81,14 @@ export function previewScopeMigration(config:Config,value:unknown):MigrationPlan
    }
   }
   for(const item of items.filter(i=>i.kind==='work')){const work=lookup('work',item.id);let alive=false;if(work.kind==='shell'&&Number.isSafeInteger(work.pid)&&work.pid>0){try{process.kill(work.pid,0);alive=true}catch(error:any){if(error.code!=='ESRCH')alive=true}}if(['starting','running'].includes(work.state)||alive){item.status='held';item.reason='background_work_not_drained'}}
-  for(const item of items){
-   const value=lookup(item.kind,item.id)
-   if(item.kind==='chat-pending-reactions'||item.kind==='workflow-action'&&['applying','uncertain'].includes(workflowEffectState(value))||item.kind==='browser-session'&&value.active||item.kind==='browser-receipt'&&['running','uncertain'].includes(value.state)||item.kind==='chat-call'&&value.state==='running'||item.kind==='chat-message'&&value.status==='streaming'){
-    item.status='held';item.reason='Reconcile in-flight external effects'
-   }
-  }
   for(const table of ['jobs','outbox'])for(const r of db.prepare('SELECT * FROM '+table+' ORDER BY id').all()){
    const state=String(r.state??r.status),uncertain=['running','sending','uncertain'].includes(state)
-   items.push({kind:table,id:String(r.id),status:uncertain?'held':'unchanged',...(uncertain?{reason:'Reconcile in-flight external effects'}:{})})
+   items.push({kind:table,id:String(r.id),status:uncertain?'held':'unchanged',...(uncertain?{reason:reconcileEffects}:{})})
   }
   const counts=Object.fromEntries(['mapped','held','conflict','unchanged'].map(s=>[s,items.filter(i=>i.status===s).length]))
-  return {protocol:1,operationId:spec.operationId,schema,fingerprint:scopeMigrationFingerprint(db,config),configFingerprint:stableDigest(config),items,counts,taskOwners,commands:spec.commands,canApply:counts.conflict===0}
+  // Unassigned tickets can stay quarantined. Unresolved effects block staging itself.
+  const canApply=counts.conflict===0&&!items.some(item=>item.reason&&requiresDrain.has(item.reason))
+  return {protocol:1,operationId:spec.operationId,schema,fingerprint:scopeMigrationFingerprint(db,config),configFingerprint:stableDigest(config),items,counts,taskOwners,commands:spec.commands,canApply}
  }finally{db.close()}
 }
 /** Takes the same exclusive lease as Runtime, stages a full copy, then switches while stopped. */
@@ -101,8 +115,8 @@ export async function applyScopeMigration(config:Config,spec:unknown,expected:st
   options.onPhase?.('M2')
   const plan=previewScopeMigration(config,parsed)
   if(plan.fingerprint!==expected)throw Error('Migration preview expired; state changed')
-  if(!plan.canApply)throw Error('Unknown or conflicting records block migration')
-  if(plan.items.some(i=>i.reason==='execution_requires_reconciliation'||i.reason==='background_work_not_drained'||i.reason==='Reconcile in-flight external effects'))throw Error('Drain execution and reconcile effects before migration')
+  if(plan.counts.conflict)throw Error('Unknown or conflicting records block migration')
+  if(!plan.canApply)throw Error('Drain execution and reconcile effects before migration')
   if(existsSync(folder)){
    const prior=JSON.parse(readFileSync(join(folder,'plan.json'),'utf8'))
    if(prior.fingerprint!==plan.fingerprint||stableDigest(prior.commands)!==stableDigest(plan.commands))throw Error('Staging belongs to a different migration plan')

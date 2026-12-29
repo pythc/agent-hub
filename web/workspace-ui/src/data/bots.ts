@@ -19,10 +19,12 @@ export interface InlineChoiceCardData {
 export interface TurnProcessBlock {
   running?: boolean;
   elapsedSeconds?: number;
+  duration?: import('../live/call-summary').ProcessDuration;
   entries: PreservedProcessEntry[];
 }
 
 export interface ChatMessageAttachment {
+  delivery?: { conversationId: string; deliveryId: string };
   id?: string;
   name: string;
   sizeLabel: string;
@@ -34,6 +36,7 @@ export interface ChatMessageAttachment {
 
 import type { WorkflowResult } from '../live/contracts';
 export interface ChatMessageItem {
+  turnInput?: { runId: string; state: 'queued' | 'received' | 'entered' };
   methodReceipt?: import('../live/contracts').MethodReceipt;
   workflowPreviews?: { id: string; name: string }[];
   workflowResults?: WorkflowResult[];
@@ -49,6 +52,7 @@ export interface ChatMessageItem {
   paragraphs?: string[];
   /** Optional sender badge for multi-bot group thread (草台班子) */
   senderName?: string;
+  remotePeer?: true;
   senderVariant?: MascotVariant;
   mentions?: string[];
   deliveryStatus?: { pending: number; incomplete: string[] };
@@ -60,10 +64,9 @@ export interface ChatMessageItem {
   systemPermission?: import('../live/contracts').SystemPermissionCard & { conversationId: string };
   /** Roppo-styled inline code diff or approval card */
   diffCard?: {
-    file: string;
-    added: number;
-    removed: number;
-    lines: Array<{ num: number; kind: 'ctx' | 'add' | 'del'; code: string }>;
+    runId: string;
+    scope: string;
+    changes: import('../../../../src/worker-patch.ts').WorkerFilePatch[];
   };
   approvalCard?: {
     id: string;
@@ -71,10 +74,13 @@ export interface ChatMessageItem {
     command: string;
     scope: string;
     blocked?: boolean;
+    edit?: import('../live/edit-approval').EditApproval;
     status?: 'pending' | 'approved' | 'rejected';
   };
   /** Optional quoted message block from /ref */
   quote?: {
+    messageId?: string;
+    origin?: 'self' | 'remote' | 'unavailable';
     speaker: string;
     text: string;
   };

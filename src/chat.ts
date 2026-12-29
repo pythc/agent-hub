@@ -1,20 +1,25 @@
-import { isWebReadTool } from './connector-read-grants.ts'
 import { localFiles } from './local-files.ts'
 import { latestWorkflowPreviews, workflowOutput, workflowResult, type WorkflowPreview } from './chat-workflow-results.ts'
 import type { FlowRun } from './flow-engine.ts'
-import { restoreWebActivities } from './web-activity.ts'
+import { restoreWebActivities, webActivityForCall } from './web-activity.ts'
 import { siteHostname } from './tool-sites.ts'
 import type {WordPreview} from './connected-apps/word-preview.ts'
 import { sharedWordBusy } from './connected-apps/shared-word.ts'
+import {CheckpointWorkspaces,checkpointWorkspace,type CheckpointWorkspace} from './checkpoint-workspaces.ts'
 import {checkpointNow,displayCheckpoint,ensureCheckpointIndex,checkpointPage,checkpointForkHistory,inheritedCheckpoints,checkpointModelContext,transcriptText,type CheckpointFork} from './chat-checkpoints.ts'
 import type {ChatInterjection} from './chat-tool-turn.ts'
 import {chatReviewStatus,type ChatResultReview} from './chat-result-review.ts'
 import {authorizedQuestion,type WorkerInquiry} from './worker-inquiry.ts'
 import type {InquiryTask,StatusQuestion} from './router-inquiry-context.ts'
 import {resourcePage} from './execution-limits.ts'
+import type {ScheduleOrigin} from '../web/shared/delivery-evidence.ts'
 import {chatScheduleCards,type ChatScheduleChange} from './chat-schedules.ts'
 import {clearSidebarPreviews,workspaceSidebarPreviews} from './chat-sidebar.ts'
 import {teamContext,contextReading,timelineContext} from './chat-team-context.ts'
+import {captureToolTiming, inspectChatCalls, remoteApprovalCall, visibleCallReader, type CallQuery} from './chat-calls.ts'
+import {commandCalls, commandOutcomes, shellHistory} from './chat-job-evidence.ts'
+import type {CommandOutcome} from '../web/shared/task-center.ts'
+import {connectorActivity} from './connector-activity.ts'
 import {realpathSync,statSync} from 'node:fs'
 import {z} from 'zod'
 import {businessDecision,assertBusinessDecision,decisionActorMatches,hasOutstandingQuestion,isRuntimeRecoveryQuestion,runtimeRecoveryQuestions,type BusinessDecisionView} from './business-decisions.ts'
@@ -39,6 +44,7 @@ import type {ModelOutput,ModelRequest} from './model.ts'
 import type {ContextCompaction} from './usage-contract.ts'
 import {measureChatInput,type ChatInputSize} from './chat-input.ts'
 import {toolTrace} from './tool-trace.ts'
+import {visibleFileIssue} from './workspace-file-issues.ts'
 import type {ExecutionCall,ExecutionContext} from './execution-activity.ts'
 import {bodyDigest,stableDigest} from './sources.ts'
 import {partialReply} from './partial-reply.ts'
@@ -52,6 +58,9 @@ import {chatScreenshotId,chatSendImagesInput,imagePreviewMime} from './chat-imag
 import {ChatToolImages} from './chat-tool-images.ts'
 import {evidenceBytes} from './goal-artifacts.ts'
 import {ChatDeliveries,routerFileInput,type ChatDelivery} from './chat-deliveries.ts'
+import {linkCommitHistory} from './chat-commit-evidence.ts'
+import {deliveryRun,visibleDelivery} from './chat-delivery-links.ts'
+import {deliveryComparison,deliveryEvidence} from './chat-delivery-evidence.ts'
 import { parseTeamTemplate, type TeamTemplate } from './direct-team-template.ts'
 import { directTodoPlans } from './direct-todos.ts'
 import {decisionSchema,goalPlan,publicApproval,publicPlanSchema,type ChatDecision,type ChatPlan} from './chat-workflow.ts'
@@ -63,9 +72,15 @@ import type {UsageRecord} from './usage-ledger.ts'
 import type {BudgetReceipt} from './context-budget.ts'
 import {ChatError} from './chat-errors.ts'
 import {chatRunControl} from './chat-run-control.ts'
+import {localDirectInput,operatorReceipt} from './chat-steering.ts'
 import {messageText,normalizeExcerpt,isReaction,chatReactionSchema,type AgentReaction,type ChatQuote,type ChatQuoteView} from './chat-interactions.ts'
+import {comparisonPage,intakeProfile,type ComparisonQuery,type IntakeProfile} from './run-comparison.ts'
+import {workSearchPage,type WorkSearchQuery} from './chat-work-search.ts'
+import {approvalPeerReceipt,fullEditRequest,requestEntries,resultForRun,workCenterPage,workChecks,type WorkQuery} from './chat-work-center.ts'
+import {commitEvidenceForRun} from './chat-commit-evidence.ts'
+import {hasRunSources} from './chat-run-sources.ts'
 import {taskActivities,type ChatTask} from './chat-task-activity.ts'
-import {taskExecutionDetail,type TaskExecutionDetail} from './chat-task-detail.ts'
+import {taskCallLimit, taskCallScope, taskExecutionDetail,type TaskExecutionDetail} from './chat-task-detail.ts'
 import {retainedGoalDelivery} from './goal-acceptance.ts'
 import {basename,isAbsolute,join,relative,resolve,sep} from 'node:path'
 import {setupWorkspace} from './onboarding.ts'
@@ -73,10 +88,11 @@ import {managedWorkspacePath} from './workspace.ts'
 import {projectWorkspace} from './project-code.ts'
 import {openWorkbenchFile,unavailableFile,withinWorkspace} from './chat-workbench-files.ts'
 import {directHostCommandsAllowed,isDirectWork,type WorkItem} from './work.ts'
-import {splitWorkerPatch,type WorkerFilePatch} from './worker-patch.ts'
+import {ensurePatchIndex,patchHistory,turnPatch} from './chat-patches.ts'
+import {splitWorkerPatch,type WorkerFilePatch,type PatchQuery} from './worker-patch.ts'
 import { RoppoGoals, type GoalWake } from './roppo-goals.ts'
 export type {WorkerFilePatch} from './worker-patch.ts'
-import {commitRepository,localCommitHistory,type ChatCommitHistory} from './chat-commit-trail.ts'
+import {commitRepository,localCommitHistory,type ChatCommitHistory,type CommitPage} from './chat-commit-trail.ts'
 import type {ChatSkillRef,SelectedChatSkill} from './chat-skills.ts'
 import {chatPersonalization} from './chat-personalization.ts'
 import {ChatRoppos,roppoName,roppoAppearance,type RoppoChannel,type RoppoDelivery,type RoppoProfile} from './chat-roppos.ts'
@@ -96,6 +112,7 @@ interface Conversation {
   fork?: CheckpointFork
   directWorkspaceOrigin?: 'session'
   directSeed?: string
+  fileSelection?: Omit<CheckpointWorkspace,'paths'> & {digest:string;count?:number}
   directWorkspaceId?: string
   directPrepared?: {cwd:string;sourceRoot:string}
   executionMode?:ChatExecutionMode
@@ -113,7 +130,9 @@ interface Conversation {
 interface Speaker {id:string;label:string;kind:'router'|'worker'}
 export interface FileReview {fileId:string;resolvedAt?:number;notice?:string;state:'pending'|'approved'|'denied'|'superseded'|'cancelled'}
 interface Message {
+  remotePeer?:true
   steeringTurnId?:string
+  steeringState?:'received'|'entered'
   methodReceipt?:{status:'saved';count:number}|{status:'not_saved'|'withdrawn'}
   checkpointAt?: number
   timelineAt?: number
@@ -150,11 +169,13 @@ interface Message {
 export type {Conversation as ChatConversation, Message as ChatMessage, ChatRun}
 type PendingCard =
   | {kind:'choice';id:string;runId:string;createdAt:number;decision:ChatDecision}
-  | {kind:'file';id:string;runId:string;createdAt:number;name:string;review:FileReview}
+  | {kind:'file';id:string;runId:string;createdAt:number;name:string;review:FileReview;schedule?:ScheduleOrigin}
   | {kind:'approval';id:string;messageId:string;createdAt:number;request:ReturnType<typeof publicApproval>|ReturnType<typeof permissionCard>}
   | {kind:'question';id:string;messageId:string;createdAt:number;question:ReturnType<ChatSessions['businessDecisions']>[number]}
 type ChatRouterBinding=Pick<ModelRequest,'backendId'|'model'|'options'|'useConnectionDefault'>
 interface ChatRun {
+  intake?:IntakeProfile
+  remotePeer?:{id:string;agent:boolean}
   methodsStaged?:true
   goalWake?:GoalWake
   roppoDelivery?:RoppoDelivery
@@ -176,11 +197,12 @@ interface ChatRun {
   localUi?:true
   executionMode?:ChatExecutionMode;allowSubagents?:true;workerTargets?:import('./chat-worker-steering.ts').ChatWorkerTarget[];workerReceipt?:import('./chat-worker-steering.ts').ChatWorkerReceipt;beforeWork?:true;resumedAt?:number;namedParticipants?:import('./chat-supplied-evidence.ts').EvidenceGroup;suppliedEvidence?:import('./chat-supplied-evidence.ts').EvidenceGroup;interjection?:ChatInterjection;inquiryIds?:string[];textReplyAttempt?:{jobId:string;threadId:string;turnId:string};openingLocale?:'zh-CN'|'en';permissionEpoch?:number;directApprovalMode?:ApprovalMode;decisionTicketId?:string;id:string; conversationId:string; triggerId:string; clientMessageId:string; locale?:string; timeZone?:string; createdAt:number; cancelRequested?:boolean; cancelled?:boolean;feedback?:ReactionChange[];skill?:SelectedChatSkill;router?:ChatRouterBinding;recovery?:import('./chat-status.ts').ChatRecovery;planningId?:string;startPlan?:true;planApproval?:PlanApproval}
 interface PlanApproval {messageId:string;turns:string[]}
-interface ChatSendInput {teamTemplate?:string;resumeAssistantId?:string;allowSubagents?:true;clientMessageId:string;text:string;locale?:string;timeZone?:string;openingLocale?:'zh-CN'|'en';attachments?:string[];quote?:ChatQuote;skillId?:string;startPlan?:true;planningId?:string;localUi?:true}
+interface ChatSendInput {remotePeer?:ChatRun['remotePeer'];teamTemplate?:string;resumeAssistantId?:string;allowSubagents?:true;clientMessageId:string;text:string;locale?:string;timeZone?:string;openingLocale?:'zh-CN'|'en';attachments?:string[];quote?:ChatQuote;skillId?:string;startPlan?:true;planningId?:string;localUi?:true}
 type ResolveChatSkill = (skillId:string,project:string|undefined)=>SelectedChatSkill|undefined
 interface ReactionChange {messageId:string;before:string[];after:string[]}
 interface PendingReactions {timeZone?:string;id:string;conversationId:string;changes:ReactionChange[];createdAt:number;dueAt:number}
 interface Delegation {ticketId:string; workerId:string; discussion:string; parentTrigger?:string}
+type DecisionQuery={runIds?:Set<string>; questionId?:string; workerId?:string; currentOnly?:boolean}
 type ChatCall=ExecutionCall&{conversationId:string;runId:string;compaction?:ContextCompaction;usageRevision?:number;checkpointAt?:number;timelineAt?:number;foregroundEndedAt?:number}
 type PublicChatCall=ChatCall&{shellCommand?:string;analysisImages?:NonNullable<ReturnType<ChatToolImages['describe']>>[]}
 export type ChatDetailMode='detailed'|'simple'
@@ -193,7 +215,7 @@ export function chatToolDetails(name:string,args:unknown,callId?:string):Pick<Ex
   if(!args||typeof args!=='object')return {}
   const value=args as Record<string,unknown>
   if(name==='direct_delegate' && callId)return {trace:{kind:'delegate',creationGroup:stableDigest(callId)}}
-  if (['browser_control','workspace_browser','workspace_terminal','desktop_control','team_memory','project_team','router_memory','router_skill','roppo_manage','roppo_goal','roppo_experience','roppo_method'].includes(name)) {
+  if (['browser_control','workspace_browser','workspace_terminal','desktop_control','team_memory','project_team','router_memory','router_skill','roppo_manage','roppo_remote','roppo_goal','roppo_experience','roppo_method'].includes(name)) {
     const action = typeof value.action === 'string' && /^[a-z_]{1,30}$/.test(value.action) ? value.action : undefined
     return { action, trace: toolTrace(name,args) }
   }
@@ -210,6 +232,7 @@ export function chatToolDetails(name:string,args:unknown,callId?:string):Pick<Ex
 /** Authenticated conversation state shared by the web, desktop and terminal clients. */
 export class ChatSessions {
   readonly uploads:ChatAttachments
+  readonly checkpointWorkspaces:CheckpointWorkspaces
   readonly toolImages:ChatToolImages
   readonly roppos:ChatRoppos
   readonly personalGoals:RoppoGoals
@@ -223,6 +246,8 @@ export class ChatSessions {
   private unsubscribe:()=>void
   constructor(private host:Runtime){
     ensureCheckpointIndex(host)
+    this.checkpointWorkspaces=new CheckpointWorkspaces(host,(id,owner)=>this.get(id,owner))
+    ensurePatchIndex(host)
     this.roppos=new ChatRoppos(host,this)
     this.personalGoals=new RoppoGoals(host,this)
     this.deliveries=new ChatDeliveries(host)
@@ -322,7 +347,7 @@ export class ChatSessions {
     const c=this.host.store.get<Conversation>('chat-conversation',run.conversationId)!
     const goals=this.conversationGoals(c)
     if(goals.some(g=>g.state==='needs_input'||g.state==='held'||g.state==='paused'))return
-    const unresolved=this.tasks(c,undefined,undefined,goals).filter(t=>t.state!=='completed'&&t.state!=='cancelled')
+    const unresolved=this.tasks(c,undefined,{goals}).filter(t=>t.state!=='completed'&&t.state!=='cancelled')
     const task=unresolved[0]
     if(unresolved.length!==1||task?.state!=='running'||!this.host.executionActive(task.id)||
        !['starting','running'].includes(this.host.store.get<Run>('run',task.id)?.phase??''))return
@@ -339,14 +364,25 @@ export class ChatSessions {
     const checkpointAt=call.kind==='tool'&&call.endedAt ? previous?.checkpointAt??checkpointNow() : undefined
     const timelineAt=previous?.timelineAt??(previous||call.endedAt ? call.startedAt : checkpointNow())
     const compaction=previous?.compaction==='running' && call.state!=='running' ? undefined : previous?.compaction
-    const saved={...call,checkpointAt,timelineAt,compaction,usageRevision:previous?.usageRevision,conversationId:previous?.conversationId??run.conversationId,runId:previous?.runId??run.id}
+    const observation=this.host.activity.observationFor(call.id)
+    const connector=connectorActivity(call,observation?.connector)
+    const fileIssue=observation?.fileIssue && observation.name===call.name
+      ? visibleFileIssue({...call,fileIssue:observation.fileIssue}) : undefined
+    const saved={...call,...(connector&&{connector}),...(fileIssue&&{fileIssue}),checkpointAt,timelineAt,compaction,usageRevision:previous?.usageRevision,conversationId:previous?.conversationId??run.conversationId,runId:previous?.runId??run.id}
     this.host.store.put('chat-call',call.id,saved);this.changed(saved.conversationId)
+    if(!previous && call.kind==='tool' && call.state==='running')captureToolTiming(this.host,saved)
   }
   preparationActivity(triggerId:string,name:'chat_skill_load'|'chat_team_template',source:{id:string;name:string},agentId?:string){
     const id='preparation:'+stableDigest([triggerId,agentId,name,source.id])
     if(this.host.store.get('chat-call',id))return
     const at=Date.now()
     this.recordCall({id,kind:'tool',name,target:source.name,triggerId,agentId,startedAt:at,endedAt:at,state:'completed'})
+  }
+  inspectCalls(id:string,owner:string,input:CallQuery){
+    const conversation=this.get(id,owner)
+    if(conversation.roppoDelivery)throw new ChatError('conversation_missing','Conversation not found.',404)
+    const scope='task' in input&&input.task ? this.workTask(conversation,input.task).filter : undefined
+    return inspectChatCalls(this.host,conversation,input,call=>this.shellCommand(call),scope)
   }
   private shellCommand(call:ChatCall){
     const {store,memory}=this.host
@@ -390,18 +426,8 @@ export class ChatSessions {
     const call=this.host.store.get<ChatCall>('chat-call',callId)
     if(call?.conversationId!==conversation||call.permission||!['completed','running'].includes(call.state)||
        this.host.memory.cleanup.blocked('chat-call',callId,call))return
-    if(web && !call.trace?.webActivity && call.state==='completed' && chat.executionMode==='direct' &&
-       (call.name==='connector_tool_call' || call.name==='direct_connector_read' || isWebReadTool(call.name))){
-      const rows=this.host.store.db.prepare(`SELECT rowid AS position,body FROM records WHERE kind='chat-call'
-        AND json_extract(body,'$.conversationId')=? AND json_extract(body,'$.runId')=?
-        AND coalesce(json_extract(body,'$.agentId'),'')=?
-        AND json_extract(body,'$.name') IN ('connector_tool_call','direct_connector_read','web_search','web_read')`)
-        .all(conversation,call.runId,call.agentId??'')
-        .map(row=>({position:Number(row.position),call:JSON.parse(String(row.body)) as ChatCall}))
-      restoreWebActivities(this.host,rows,callId)
-      call.trace=rows.find(row=>row.call.id===callId)?.call.trace
-    }
-    const host=web ? siteHostname(call.trace?.webActivity?.sources[index]?.url) : call.trace?.sites?.[index]
+    const host=web ? siteHostname(webActivityForCall(this.host,conversation,chat.executionMode==='direct',call)?.sources[index]?.url)
+      : call.trace?.sites?.[index]
     if(host)return {host,allowFetch:call.state==='completed'}
   }
   output(jobId:string,runId:string,event:ModelOutput,authorize?:()=>void){
@@ -545,7 +571,8 @@ export class ChatSessions {
     const plain=messageText(message.text)||[...(message.attachments??[]),...(message.deliveries??[])].map(a=>a.name).join(' · ')
     const text=quote.excerpt??plain
     const speaker=message.speaker?.kind==='worker'?this.worker(message.speaker.id):message.speaker?this.router(message.runId):undefined
-    return {messageId:message.id,text,role:message.role,label:speaker?.label??'',speakerId:speaker?.id}
+    return {messageId:message.id,text,role:message.role,label:speaker?.label??'',speakerId:speaker?.id,
+      ...(message.role==='user'&&message.remotePeer&&{remotePeer:true as const})}
   }
   references(id:string,owner:string,query:string){
     const c=this.get(id,owner),results:ChatQuoteView[]=[]
@@ -904,6 +931,10 @@ export class ChatSessions {
     if(!run||run.cancelRequested||run.cancelled||run.feedback)return
     const conversation=this.host.store.get<Conversation>('chat-conversation',run.conversationId)
     if(!conversation||this.host.memory.cleanup.blocked('chat-conversation',conversation.id,conversation))return
+    if(run.remotePeer){
+      if(agentId||ticketId||run.directApprovalMode!=='ask'||!this.currentPermissionEpoch(conversation.owner,run.permissionEpoch))return
+      try{if(!this.host.peers.admit(conversation,run.remotePeer).workspace)return}catch{return}
+    }
     return {conversationId:conversation.id,runId:run.id,triggerId,ticketId,agentId,workerId:dest?.worker.id??this.router(triggerId).id,
       mode:this.permissionMode(conversation.owner,run)}
   }
@@ -1101,9 +1132,11 @@ export class ChatSessions {
     const key='chat-space:'+c.owner
     this.host.store.put('settings',key,{...this.host.store.get<ChatSpaceSettings>('settings',key),conversationId:c.id,nativeId:c.nativeId??'chat:'+c.id})
   }
-  checkpoints(id:string,owner:string,before?:string){
+  checkpoints(id:string,owner:string,before?:string,through?:string){
     this.get(id,owner)
-    const page=checkpointPage(this.host,id,before)
+    const page=checkpointPage(this.host,id,through??before,{inclusive:!!through,displayLinks:true})
+    if(through&&page.records.at(-1)?.id!==through)
+      throw new ChatError('checkpoint_unavailable','The selected checkpoint is unavailable.',404)
     const parents=new Set(page.records.map(point=>point.id))
     const rows=this.host.store.db.prepare(`SELECT body FROM records WHERE kind='chat-conversation'
       AND json_extract(body,'$.fork.parent')=? AND json_extract(body,'$.owner')=?
@@ -1127,6 +1160,7 @@ export class ChatSessions {
       JOIN records u ON u.kind='chat-message' AND u.id='user:'||json_extract(m.body,'$.runId')
       WHERE m.kind='chat-message' AND json_extract(m.body,'$.conversationId')=?
       AND json_extract(u.body,'$.sequence')>=? AND json_extract(u.body,'$.sequence')<?
+      AND json_extract(u.body,'$.remotePeer') IS NULL
       AND (json_extract(m.body,'$.role')='user' OR (m.id LIKE 'reply:%'
         AND json_extract(m.body,'$.status')='complete' AND json_extract(m.body,'$.commentary') IS NULL))
       ORDER BY json_extract(m.body,'$.sequence') DESC LIMIT 16`).all(conversation.id,conversation.modelHistoryStart??0,user.sequence)
@@ -1147,18 +1181,29 @@ export class ChatSessions {
     const c=this.get(id,owner)
     if(!c.fork)return null
     const source=this.get(c.fork.parent,owner,true)
-    return {conversation:source.id,mode:source.executionMode??'team',title:source.title,sourceDeleted:source.deletedAt!==undefined,
+    const selected=c.fileSelection
+    return {...(selected && {fileSelection:{point:selected.point,version:selected.version,onto:selected.onto,count:selected.count}}),
+      conversation:source.id,mode:source.executionMode??'team',title:source.title,sourceDeleted:source.deletedAt!==undefined,
       truncated:!!c.fork.truncated,records:inheritedCheckpoints(this.host,c).map(displayCheckpoint)}
   }
-  async forkCheckpoint(id:string,owner:string,point:string,operation:string){
+  async forkCheckpoint(id:string,owner:string,point:string,operation:string,workspace?:CheckpointWorkspace,
+    authorize:()=>void=()=>{},signal:AbortSignal=new AbortController().signal){
     const {store}=this.host
+    const input=workspace && checkpointWorkspace.parse(workspace)
+    const selection=input && stableDigest({...input,paths:input.paths?.toSorted()})
+    const conflict=()=>new ChatError('checkpoint_conflict','Operation already used for another checkpoint.')
+    const validate=()=>{
+      signal.throwIfAborted()
+      authorize()
+      return this.get(id,owner)
+    }
     const findFork=()=>{
-      this.get(id,owner)
-      const previous=store.db.prepare(`SELECT id FROM records WHERE kind='chat-conversation'
-        AND json_extract(body,'$.owner')=? AND json_extract(body,'$.fork.operation')=? LIMIT 1`).get(owner,operation)
+      validate()
+      const previous=store.db.prepare("SELECT id FROM records WHERE kind='chat-conversation' AND json_extract(body,'$.owner')=? AND json_extract(body,'$.fork.operation')=? LIMIT 1").get(owner,operation)
       if(previous){
         const child=this.get(String(previous.id),owner)
-        if(child.fork?.parent!==id||child.fork.point!==point)throw new ChatError('checkpoint_conflict','Operation already used for another checkpoint.')
+        if(child.fork?.parent!==id||child.fork.point!==point||child.fileSelection?.digest!==selection)throw conflict()
+        if(input)this.checkpointWorkspaces.validateSelection(id,owner,input)
         return this.publicConversation(child)
       }
     }
@@ -1166,22 +1211,31 @@ export class ChatSessions {
     if(existing)return existing
     const initial=this.get(id,owner)
     checkpointForkHistory(this.host,initial,point)
-    let forkId:string=randomUUID()
-    const manager=this.host.direct.workspaces.manager
+    const receipt=stableDigest([owner,operation])
+    const saved=store.get<{conversationId:string;point:string;forkId:string;selection?:string}>('chat-workspace-fork',receipt)
+    if(saved && (saved.conversationId!==id||saved.point!==point||saved.selection!==selection))throw conflict()
+    const forkId=saved?.forkId??randomUUID()
     let seed:string|undefined
+    let verifyCurrent:(()=>void)|undefined
     if(initial.executionMode==='direct' && this.host.direct.workspaces.needsProject(initial)){
-      await this.prepareWorkbench(id,owner)
-      seed=(await manager.checkpoint(id,new AbortController().signal,'chat-fork/'+operation)).id
-      const receipt=stableDigest([owner,operation])
-      const saved=store.get<{conversationId:string;point:string;forkId:string}>('chat-workspace-fork',receipt)
-      if(saved && (saved.conversationId!==id||saved.point!==point))throw new ChatError('checkpoint_conflict','Operation already used for another checkpoint.')
-      forkId=saved?.forkId??forkId
-      if(!saved)store.put('chat-workspace-fork',receipt,{conversationId:id,point,forkId})
-      await manager.gitFor(forkId).inherit(manager.gitFor(id),seed)
+      if(input)this.checkpointWorkspaces.validateSelection(id,owner,input)
+      // Persist the operation binding before the first await. A retry can never
+      // silently reuse a different file selection, even after a host restart.
+      if(!saved)store.put('chat-workspace-fork',receipt,{conversationId:id,point,forkId,selection})
+      seed=await this.host.memory.cleanup.duringWorkspaceCopy(id,async()=>{
+        if(input)return this.checkpointWorkspaces.inherit(id,owner,forkId,input,authorize,signal)
+        const current=await this.checkpointWorkspaces.inheritCurrent(id,owner,forkId,operation,authorize,signal)
+        verifyCurrent=current.guard
+        return current.seed
+      })
+    }else if(input || saved){
+      throw new ChatError('snapshot_unavailable','The saved workspace version is unavailable.',404)
     }
     return store.atomic(()=>{
       const duplicate=findFork()
       if(duplicate)return duplicate
+      verifyCurrent?.()
+      if(input)this.checkpointWorkspaces.validateSelection(id,owner,input)
       const parent=this.get(id,owner)
       const {selected,...inherited}=checkpointForkHistory(this.host,parent,point)
       const mode=parent.executionMode??'team'
@@ -1200,6 +1254,8 @@ export class ChatSessions {
       child.title=number===1 ? base : base+' ('+number+')'
       while(titles.has(child.title))child.title=base+' ('+(++number)+')'
       if(seed)child.directSeed=seed
+      if(input && selection)child.fileSelection={point:input.point,version:input.version,
+        onto:input.onto,count:input.paths?.length,digest:selection}
       store.put('chat-conversation',child.id,child)
       this.changed(parent.id)
       return this.publicConversation(child)
@@ -1269,6 +1325,7 @@ export class ChatSessions {
     const sequence=latest.sequence+1,at=Date.now()
     this.host.store.put('chat-message',m.id,{...m,conversationId:c.id,sequence,createdAt:at,...(m.status!=='streaming'?{checkpointAt:checkpointNow()}:{})})
     this.host.store.put('chat-conversation',c.id,{...latest,sequence,updatedAt:at,...(!latest.title&&m.role==='user'?{title:m.text.replace(/\s+/g,' ').slice(0,70)}:{})})
+    return sequence
   }
   private router(triggerId:string):Speaker {
     const run=this.host.store.get<ChatRun>('chat-run',triggerId)
@@ -1542,13 +1599,13 @@ export class ChatSessions {
       const budgetAttempt=receipt?(receipt.attempt??0):undefined
       const latest=attempts.at(-1)??recorded?.attempt
       const sample=(attempt:number|undefined)=>{
-        const {inputTokens,cachedInputTokens,capacity:reported}=contextReading(this.host.store,usage,source?.backend,attempt)
+        const {inputTokens,cachedInputTokens,preflight,capacity:reported}=contextReading(this.host.store,usage,source?.backend,attempt)
         const pending=direct && !selected && !previous && (!source || (
           source.state==='running' && (!source.model || source.model===model) && inputTokens===null))
         const capacity=reported ?? (pending && backend ? configuredContextWindow({model},this.host.config.backends[backend]) : null)
         const budget=receipt&&(attempt===undefined||budgetAttempt===attempt)?{bytes:receipt.bytes,reservedBytes:receipt.reservedBytes,maxBytes:receipt.maxBytes}:null
         return {activity:activity??null,at:source?.startedAt??null,model:usage?.model??source?.model??model??null,
-          composition:recorded?.attempt===attempt?recorded?.size??null:null,inputTokens,cachedInputTokens,capacity,budget,previous}
+          composition:recorded?.attempt===attempt?recorded?.size??null:null,inputTokens,cachedInputTokens,capacity,budget,previous,...(preflight && {preflight})}
       }
       const measured=sample(latest)
       if(previous&&latest!==undefined&&!usable(measured)){
@@ -1629,13 +1686,32 @@ export class ChatSessions {
     if(!triggerId.startsWith('scheduled:'))return false
     return !!this.originRun(triggerId)
   }
-  private fileTarget(triggerId:string){
-    if(!triggerId.startsWith('scheduled:'))return this.cardTarget(triggerId).c
-    const run=this.originRun(triggerId)
-    if(!run)throw new ChatError('delivery_missing','Scheduled Chat unavailable.',404)
-    const c=this.cardTarget(run.triggerId).c
+  private scheduledFileSource(triggerId:string){
+    const run=this.host.proactive.runForTrigger(triggerId)
+    if(!run||triggerId!=='scheduled:'+run.id||run.spec.notification==='silent'||run.spec.id!==run.scheduleId||
+       run.spec.scopeId!==run.scopeId||run.spec.revision!==run.revision)
+      throw new ChatError('delivery_missing','Scheduled Chat unavailable.',404)
+    const {c,run:anchor}=this.cardTarget(run.spec.triggerId)
+    if(anchor.id!==run.spec.triggerId||anchor.triggerId!==anchor.id||
+       this.host.memory.cleanup.blocked('chat-run',anchor.id,anchor))
+      throw new ChatError('delivery_missing','Scheduled Chat unavailable.',404)
+    // The anchor authorizes this Chat. The occurrence has its own authority,
+    // trigger hash, revocation state, and a distinct set of messages and files.
     this.host.routerIngress.authority(triggerId)
-    return c
+    const schedule:ScheduleOrigin={id:run.scheduleId,name:run.spec.name,at:run.startedAt??run.createdAt}
+    return {c,schedule,state:run.state,taskIds:run.taskIds}
+  }
+  scheduleOccurrence(conversationId:string,triggerId:string){
+    if(!triggerId?.startsWith('scheduled:'))return
+    try{
+      return this.host.scopes.readOnly(()=>this.host.memory.readOnly(()=>{
+        const {c,...source}=this.scheduledFileSource(triggerId)
+        if(c.id===conversationId)return source
+      }))
+    }catch{return}
+  }
+  private fileTarget(triggerId:string){
+    return triggerId.startsWith('scheduled:')?this.scheduledFileSource(triggerId).c:this.cardTarget(triggerId).c
   }
   async pickup(triggerId:string,text:string,signal:AbortSignal){
     const {c,run}=this.cardTarget(triggerId),store=this.host.store
@@ -1848,13 +1924,13 @@ export class ChatSessions {
     }
     return this.uploads.downloadVersion(id, owner, preview.attachmentId, preview.revision).content
   }
-  deliverDirect(runId:string,name:string,bytes:Buffer){
+  deliverDirect(runId:string,name:string,bytes:Buffer,pathKey?:string){
     const run=this.host.store.get<ChatRun>('chat-run',runId)!
     const c=this.host.store.get<Conversation>('chat-conversation',run.conversationId)!
     const digest=createHash('sha256').update(bytes).digest('hex'),key='direct-file:'+stableDigest([runId,name,digest])
     return this.host.store.atomic(()=>{
       const prior=this.host.store.get<Message>('chat-message',key)?.deliveries?.[0]
-      const file=prior??this.deliveries.workspaceFile(c.id,runId,name,bytes)
+      const file=prior??this.deliveries.workspaceFile(c.id,runId,name,bytes,{sha256:digest,pathKey})
       if(!prior)this.message(c,{id:key,runId,role:'assistant',text:name,status:'complete',deliveries:[file]})
       this.changed(c.id)
       return {name,size:file.size,sha256:digest,url:'/api/chat/conversations/'+c.id+'/deliveries/'+file.id}
@@ -1894,8 +1970,7 @@ export class ChatSessions {
   }
   private fileReviewMessage(id:string,owner:string,messageId:string){
     const c=this.get(id,owner),m=this.sourceMessage(c,messageId)
-    if(!m.fileReview)throw new ChatError('request_missing','File review not found.',404)
-    this.fileTarget(m.runId)
+    if(!m.fileReview||this.fileTarget(m.runId).id!==id)throw new ChatError('request_missing','File review not found.',404)
     return {message:m,review:m.fileReview}
   }
   fileReviewText(id:string,owner:string,messageId:string){
@@ -1936,12 +2011,20 @@ export class ChatSessions {
       const files=patches.map(({file,raw:text})=>{
         const id=randomUUID(),path=root?join(root,file.path):file.path
         this.host.store.put('chat-worker-patch',id,{id,conversationId:dest.c.id,ticketId,messageId,path,text})
-        return {...file,path,id}
+        return {...file,path,id,bytes:Buffer.byteLength(text),...(root&&file.previousPath?{previousPath:join(root,file.previousPath)}:{})}
       })
       this.message(dest.c,{id:messageId,workerPatchReceipt:true,runId:dest.run.id,role:'assistant',text:'',status:'complete',
         speaker:dest.worker,...(direct?{}:{recipient:this.router(dest.run.triggerId),ticketId}),fileChanges:files})
     })
     this.changed(dest.c.id)
+  }
+  patchHistory(conversationId:string,owner:string,input:PatchQuery={}){
+    this.get(conversationId,owner)
+    const receipt=input.patchId?this.workerPatch(conversationId,owner,input.patchId).messageId:undefined
+    return patchHistory(this.host,conversationId,input,receipt)
+  }
+  turnPatch(conversationId:string,owner:string,id:string,through=false){
+    return turnPatch(this.host,conversationId,id,key=>this.workerPatch(conversationId,owner,key),through)
   }
   workerPatch(conversationId:string,owner:string,id:string){
     const conversation=this.get(conversationId,owner)
@@ -1965,12 +2048,12 @@ export class ChatSessions {
     if(c.project && root!==c.project)throw unavailableFile()
     return root
   }
-  async prepareWorkbench(id:string,owner:string){
+  async prepareWorkbench(id:string,owner:string,signal?:AbortSignal){
     const c=this.get(id,owner)
     if(c.executionMode!=='direct')return this.workbenchRoot(id,owner)
     const source=this.source(c.sourceId,c.executionMode,c.directModel?.backendId)?.source
     if(!source?.allowedActors.includes(c.actor)||c.project && setupWorkspace(this.host.config,source.cwd)!==c.project)throw unavailableFile()
-    return this.host.direct.prepare(c,source,id)
+    return this.host.direct.prepare(c,source,id,signal)
   }
   terminalScope(id:string, owner:string, run?:ChatRun) {
     const c=this.get(id,owner), entry=this.source(c.sourceId,c.executionMode,c.directModel?.backendId)
@@ -1990,61 +2073,40 @@ export class ChatSessions {
     if(this.host.direct.workspaceFenced(id))throw new ChatError('workspace_busy','Workspace integration is in progress',409)
     return {...this.terminalScope(id,owner),commandMode}
   }
+  private readShellHistory<T>(c:Conversation,read:(jobs:WorkItem[])=>T,onlyRun?:string){
+    const h=this.host
+    return h.scopes.readOnly(()=>h.memory.readOnly(()=>
+      read(shellHistory(h,c,onlyRun?'receipts':'terminal')(onlyRun))))
+  }
+  commandsForRun(id:string,owner:string,runId:string,selected?:ChatCall):Map<string,CommandOutcome>{
+    const c=this.get(id,owner)
+    if(c.archived||c.roppoDelivery)return new Map()
+    const calls=selected?[selected]:commandCalls(this.host,c,runId)
+    if(!calls.length)return new Map()
+    try{
+      return this.readShellHistory(c,jobs=>commandOutcomes(this.host,c,runId,calls,jobs),runId)
+    }catch{
+      // A revoked workspace or unavailable manifest must hide its jobs
+      // without making the original conversation or tool timing unreadable.
+      return new Map()
+    }
+  }
+  commandOutput(id:string,owner:string,input:{callId:string;jobId:string;offset:number}){
+    const c=this.get(id,owner),missing=()=>new ChatError('job_missing','Shell job unavailable.',404)
+    const call=visibleCallReader(this.host,c)(input.callId)
+    if(c.archived||c.roppoDelivery||!call||call.receipt?.kind!=='shell'||call.receipt.jobId!==input.jobId)throw missing()
+    // The user selected one receipt. Recheck both records and return only
+    // that page, without the terminal's command history or working directory.
+    return this.readShellHistory(c,jobs=>{
+      const job=jobs.find(row=>row.id===input.jobId)
+      if(!job||!commandOutcomes(this.host,c,call.runId,[call],[job]).has(job.id))throw missing()
+      const view=this.host.work.view(job,input.offset)
+      return {selected:{id:job.id,error:job.error,output:view.output,offset:view.outputOffset,nextOffset:view.nextOffset}}
+    },call.runId)
+  }
   workbenchJobs(id:string,owner:string,input:{jobId?:string;offset:number;page:number}){
     const c=this.get(id,owner),h=this.host
-    this.workbenchRoot(id,owner)
-    return h.scopes.readOnly(()=>h.memory.readOnly(()=>{
-      const jobs:WorkItem[]=[]
-      if(c.executionMode==='direct'){
-        const contextId=c.directSession?.contextId
-        if(contextId){
-          const manifest=h.store.get<ContextManifest>('context-manifest',contextId)
-          if(!manifest)throw new ChatError('jobs_unavailable','Job history is unavailable.',404)
-          h.memory.validate(manifest)
-        }
-        // Edits also use managed shell internally. Only expose actual shell tool requests.
-        const shellActions=new Map<string,PermissionAction[]>()
-        for(const action of h.permissions.forChat(id)){
-          if(action.tool!=='workspace_shell'||h.memory.cleanup.blocked('chat-permission',action.id,action))continue
-          const group=shellActions.get(action.actor.runId)??[]
-          group.push(action)
-          shellActions.set(action.actor.runId,group)
-        }
-        for(const [runId,requests] of shellActions){
-          const run=h.store.get<ChatRun>('chat-run',runId)
-          if(!run||run.conversationId!==id||run.executionMode!=='direct'||run.cancelled||run.cancelRequested||
-            h.memory.cleanup.blocked('chat-run',run.id,run))continue
-          if(!this.acceptsProjectSource(c.sourceId,'direct',run.router?.backendId,c.actor))continue
-          try{
-            const mandate=h.routerIngress.directAuthority(run.id,c.discussion)
-            if(mandate.actor.id!==c.actor||mandate.actor.source!==c.sourceId)continue
-          }catch{continue}
-          const receipts=new Map(requests.filter(action=>action.jobId).map(action=>[action.jobId,action.id]))
-          const unbound=requests.filter(action=>!action.jobId)
-          for(const job of h.work.shellCommands('direct:'+run.id)){
-            if(job.assignmentId!==run.id||job.agentId||h.memory.cleanup.blocked('work',job.id,job))continue
-            const receipt=receipts.get(job.id)
-            if(receipt?h.work.matchesRequest(job,receipt):unbound.some(action=>h.work.matchesRequest(job,action.id)))jobs.push(job)
-          }
-        }
-      }else{
-        for(const assignment of this.rows<Delegation>('worker-assignment','discussion',c.discussion)){
-          if(!assignment.parentTrigger)continue
-          const run=h.store.get<ChatRun>('chat-run',assignment.parentTrigger)
-          if(!run||run.conversationId!==id||h.memory.cleanup.blocked('chat-run',run.id,run))continue
-          try{
-            const ctx=this.retained.context(assignment.parentTrigger)
-            if(!this.retained.taskAllowed(ctx,c,assignment.ticketId))continue
-            const saved=h.store.get<{manifest:ContextManifest}>('task-context',assignment.ticketId)
-            if(ctx.scoped&&(!saved||saved.manifest.scopeId!==ctx.scoped.route.scopeId||saved.manifest.entryId!==ctx.scoped.route.entryId))continue
-            if(saved)h.memory.validate(saved.manifest)
-          }catch{continue}
-          const prior=h.store.get<{at:number}>('task-continuation',assignment.ticketId)
-          for(const job of h.work.shellCommands(assignment.ticketId)){
-            if((!prior||job.createdAt>prior.at)&&!h.memory.cleanup.blocked('work',job.id,job))jobs.push(job)
-          }
-        }
-      }
+    return this.readShellHistory(c,jobs=>{
       jobs.sort((a,b)=>b.createdAt-a.createdAt||b.id.localeCompare(a.id))
       const pageSize=30,first=input.page*pageSize
       const page=jobs.slice(first,first+pageSize)
@@ -2054,7 +2116,7 @@ export class ChatSessions {
       const view=selected&&h.work.view(selected,input.offset)
       return {jobs:page.map(job=>({...summary(job),command:job.command?.slice(0,180)})),hasMore:first+pageSize<jobs.length,
         selected:selected&&view?{...summary(selected),error:selected.error,output:view.output,offset:view.outputOffset,nextOffset:view.nextOffset}:null}
-    }))
+    })
   }
   async workbenchFile(id:string,owner:string,path:string,patchId?:string){
     const source=await this.prepareWorkbench(id,owner)
@@ -2092,6 +2154,10 @@ export class ChatSessions {
     }
     throw unavailableFile()
   }
+  deliverySource(ticketId:string){
+    const dest=this.workerDestination(ticketId,{includeDelegated:true})
+    if(dest)return {conversationId:dest.c.id,runId:dest.displayRunId}
+  }
   canDeliverWorkerFiles(ticketId:string){return !!this.workerDestination(ticketId,{includeDelegated:true})}
   captureFiles(ticketId:string,cwd:string,paths:string[]){
     const dest=this.workerDestination(ticketId,{includeDelegated:true})
@@ -2108,6 +2174,14 @@ export class ChatSessions {
     this.message(dest.c,{id,handoff:'files',runId:deliveries[0]!.runId??dest.run.id,role:'assistant',text:deliveries.map(f=>f.name).join(', '),status:'complete',speaker:dest.worker,recipient:this.router(dest.run.triggerId),ticketId,deliveries})
     this.changed(dest.c.id)
     return true
+  }
+  deliveryComparison(id:string,owner:string,fileId:string,other:string){
+    const conversation=this.get(id,owner)
+    return this.host.scopes.readOnly(()=>this.host.memory.readOnly(()=>deliveryComparison(this.host,conversation,fileId,other)))
+  }
+  deliveryEvidence(id:string,owner:string,fileId:string,before?:string){
+    const conversation=this.get(id,owner)
+    return this.host.scopes.readOnly(()=>this.host.memory.readOnly(()=>deliveryEvidence(this.host,conversation,fileId,before)))
   }
   delivery(id:string,owner:string,fileId:string,acceptanceTask?:string){
     const c=this.get(id,owner)
@@ -2187,6 +2261,9 @@ export class ChatSessions {
       g.discussion!==c.discussion&&this.delegatedGoalRun(g)?.conversationId===c.id&&
       !this.host.memory.cleanup.blocked('router-goal',g.id,g))
     return [...own,...children.map(g=>this.host.goals.visibleGoal(g))]
+  }
+  projectGoalIds(c:Conversation,runId?:string){
+    return this.conversationGoals(c).filter(goal=>goal.project&&(!runId||this.goalRunId(goal)===runId)).map(goal=>goal.id)
   }
   private schedules(c:Conversation){
     const scopeId='@chat:'+stableDigest(c.owner)
@@ -2520,11 +2597,15 @@ export class ChatSessions {
     const turn=this.host.direct.steeringTurn(id,runId)
     if(run.cancelled||run.cancelRequested||!turn||turn.turnId!==expectedTurnId)
       throw new ChatError('turn_changed','原轮次已结束或发生变化，请确认当前任务后再发送。')
-    const delivery=turn.send(text).then(()=>{
-      this.host.store.atomic(()=>{
-        this.message(this.get(id,owner),{id:key,runId,role:'user',text,clientMessageId,steeringTurnId:expectedTurnId})
+    const receipt=localDirectInput(run)?operatorReceipt(this.host,run,key,expectedTurnId,text,()=>this.get(id,owner)):undefined
+    const delivery=turn.send(text,receipt?.onHistory).then(()=>{
+      const sequence=this.host.store.atomic(()=>{
+        const written=this.message(this.get(id,owner),{id:key,runId,role:'user',text,clientMessageId,steeringTurnId:expectedTurnId,
+          ...(receipt?.entered()&&{steeringState:'entered' as const})})
         this.changed(id)
+        return written
       })
+      receipt?.commit(sequence)
     })
     this.steeringRequests.set(key,{text:signature,delivery})
     try {
@@ -2534,9 +2615,16 @@ export class ChatSessions {
   }
   send(id:string,owner:string,input:ChatSendInput,resolveSkill?:ResolveChatSkill,approval?:PlanApproval,roppoDelivery?:RoppoDelivery,goalWake?:GoalWake){
     return this.host.store.atomic(()=>{
-      const command=!approval&&!roppoDelivery&&/^\/plan(?:\s+([\s\S]*))?$/iu.exec(input.text.trim())
+      const command=!input.remotePeer&&!approval&&!roppoDelivery&&/^\/plan(?:\s+([\s\S]*))?$/iu.exec(input.text.trim())
       if(command)input={...input,text:command[1]?.trim()??'',startPlan:true}
       const c=this.get(id,owner),text=input.text.trim()
+      if(input.remotePeer){
+        if(c.executionMode!=='direct'||roppoDelivery||goalWake||approval||this.directApprovalMode(owner)!=='ask'||
+           Object.keys(input).some(key=>!['clientMessageId','text','remotePeer'].includes(key)))
+          throw new ChatError('remote_turn_unavailable','Remote input requires an ordinary Direct turn with local approvals.')
+        this.host.peers.admit(c,input.remotePeer)
+        this.host.store.requireRemoteChatSchema()
+      }
       if(c.roppoDelivery?.roomId!==roppoDelivery?.roomId||c.roppoDelivery?.recipientId!==roppoDelivery?.recipientId)
         throw new ChatError('conversation_missing','Conversation not found.',404)
       if(this.host.store.get('chat-send-cancelled',id+':'+input.clientMessageId))
@@ -2618,19 +2706,20 @@ export class ChatSessions {
       const hostCommand=this.host.store.get('project-review-input',received.triggerId)||
         this.host.store.db.prepare("SELECT 1 FROM jobs WHERE id=? AND kind='workflow-decision'").get('workflow-decision:'+received.triggerId)
       const ordinary=c.executionMode!=='direct'&&!approval&&!fileRequest&&!hostCommand
-      const direct=c.executionMode==='direct'?{executionMode:c.executionMode,...(roppoDelivery?{roppoDelivery}:{allowSubagents:true as const}),startPlan:input.startPlan,...(input.resumeAssistantId && {resumeAssistantId:input.resumeAssistantId})}:{}
+      const direct=c.executionMode==='direct'?{executionMode:c.executionMode,...(input.remotePeer?{remotePeer:input.remotePeer}:roppoDelivery?{roppoDelivery}:{allowSubagents:true as const}),startPlan:input.startPlan,...(input.resumeAssistantId && {resumeAssistantId:input.resumeAssistantId})}:{}
       const permission=this.permissionSetting(owner)
       const run:ChatRun={...direct,...(goalWake&&{goalWake}),...(teamTemplateDigest && {teamTemplateDigest}),...(ordinary?{beforeWork:true as const}:{}),permissionEpoch:permission.epoch,
         ...(c.executionMode==='direct' && {directApprovalMode:permission.mode,...(input.localUi&&!roppoDelivery&&{localUi:true as const})}),id:received.triggerId,triggerId:received.triggerId,conversationId:id,clientMessageId:input.clientMessageId,locale:input.locale,timeZone:input.timeZone,openingLocale:input.openingLocale,createdAt:Date.now(),router:c.executionMode==='direct'?{backendId:ready.backend,model:ready.model,options:this.directOptions(c.directModel)}:this.routerBinding(ready),...(skill?{skill}:{}),...(approval?{planApproval:approval}:{})}
+      run.intake=intakeProfile(this.host.config,c,run)
       this.host.store.put('chat-run',run.id,run)
       this.uploads.bind(attachments.map(a=>a.id),run.id)
       const visibleText=approval?(input.openingLocale==='zh-CN'||input.locale?.startsWith('zh')?'确认并执行方案':'Confirm and run the plan'):text
-      if(!goalWake?.quiet)this.message(c,{id:'user:'+run.id,runId:run.id,role:goalWake?'assistant':'user',text:visibleText,clientMessageId:input.clientMessageId,
+      if(!goalWake?.quiet)this.message(c,{id:'user:'+run.id,runId:run.id,role:goalWake?'assistant':'user',text:visibleText,clientMessageId:input.clientMessageId,...(input.remotePeer&&{remotePeer:true as const}),
         quote:approval?{messageId:approval.messageId}:input.quote,
         ...(attachments.length?{attachments}:{}),...(skill?{skill:{id:skill.id,name:skill.name}}:{})})
       if(c.executionMode==='direct'){
-        if(!goalWake&&!roppoDelivery&&!input.quote&&!approval&&!skill&&!input.resumeAssistantId)this.roppos.memory.observe(c,{id:'user:'+run.id},text)
-        if(!goalWake&&!c.sequence&&!c.fork&&!c.roppoDelivery)this.host.store.put('settings','chat-first-direct-model:'+owner,
+        if(!input.remotePeer&&!goalWake&&!roppoDelivery&&!input.quote&&!approval&&!skill&&!input.resumeAssistantId)this.roppos.memory.observe(c,{id:'user:'+run.id},text)
+        if(!input.remotePeer&&!goalWake&&!c.sequence&&!c.fork&&!c.roppoDelivery)this.host.store.put('settings','chat-first-direct-model:'+owner,
           {backendId:ready.backend,model:ready.model,...(c.directModel?.options?.effort!==undefined && {options:{effort:c.directModel.options.effort,reasoningControl:c.directModel.options.reasoningControl}})})
         if(!goalWake&&sourceMessage?.decision&&!sourceMessage.decision.replyRunId)
           this.host.store.put('chat-message',sourceMessage.id,{...sourceMessage,decision:{...sourceMessage.decision,answer:text,replyRunId:run.id}})
@@ -2682,10 +2771,13 @@ export class ChatSessions {
       return {runId:run.id,duplicate:false}
     })
   }
-  businessDecisions(id:string, owner:string, query?:{runIds?:Set<string>; questionId?:string; workerId?:string; currentOnly?:boolean}) {
+  businessDecisions(id:string, owner:string, query?:DecisionQuery) {
+    return this.readDecisions(id,owner,query)
+  }
+  private readDecisions(id:string,owner:string,query?:DecisionQuery,assignments?:readonly Delegation[]) {
     const conversation = this.get(id, owner)
     const actor = {source:conversation.sourceId, id:conversation.actor}
-    const tasks = new Map(this.tasks(conversation).map(task => [task.id,task]))
+    const tasks = new Map(this.tasks(conversation,undefined,{assignments}).map(task => [task.id,task]))
     const store = this.host.store
     type RecordRef = Pick<BusinessDecisionView,'id'|'ticketId'> & {originTriggerId?:string}
     const lookup=(id:string)=>store.get<RecordRef>('business-decision',id)
@@ -2791,7 +2883,9 @@ export class ChatSessions {
   /** Pending harness cards (ask_user questions and tool approvals) for this conversation. */
   harnessCards(id:string,owner:string){
     this.get(id,owner)
-    const runs=this.rows<ChatRun>('chat-run','conversationId',id)
+    return this.liveCards(id,this.rows<ChatRun>('chat-run','conversationId',id))
+  }
+  private liveCards(id:string,runs:Pick<ChatRun,'id'|'cancelRequested'|'cancelled'>[]){
     return runs.flatMap(run=>{
       const cards=liveHarnessTurnStores(run.id)
         .filter(store=>store.sessionId===id)
@@ -2833,7 +2927,13 @@ export class ChatSessions {
     }
     return {ok:true}
   }
-  private tasks(c:Conversation,run?:ChatRun,routerPlanIds?:ReadonlySet<string>,goals=this.conversationGoals(c)):ChatTask[]{
+  private taskAssignments():readonly Delegation[]{
+    return this.host.store.list<Delegation>('worker-assignment').map(d=>({...d,...this.host.taskAuthority(d.ticketId)!}))
+  }
+  private tasks(c:Conversation,run?:ChatRun,options:{
+    routerPlanIds?:ReadonlySet<string>;goals?:RouterGoal[];assignments?:readonly Delegation[]
+  }={}):ChatTask[]{
+    const {routerPlanIds,goals=this.conversationGoals(c),assignments=this.taskAssignments()}=options
     const nodes=new Map(goals.flatMap(g=>{
       const goalHeld=g.state==='held'||g.state==='paused'
       return (g.nodes??[]).map(n=>[n.ticketId,{
@@ -2843,7 +2943,7 @@ export class ChatSessions {
         providerWait:(g.state==='active'||g.state==='waiting')&&n.state==='running'?n.providerWait:undefined,
       }] as const)
     }))
-    return this.host.store.list<Delegation>('worker-assignment').map(d=>({...d,...this.host.taskAuthority(d.ticketId)!})).filter(d=>{
+    return assignments.filter(d=>{
       if(run&&d.parentTrigger!==run.triggerId&&d.ticketId!==run.decisionTicketId)return false
       if(d.discussion===c.discussion)return true
       if(!d.parentTrigger)return false
@@ -2881,11 +2981,157 @@ export class ChatSessions {
       return {id:d.ticketId,failed:report?.state==='failed'||undefined,parentPlanId,workerId:d.workerId,title:displayTitle,reviewing,expiredReview:review?.expiredReview,updatedAt:t?.updatedAt?Date.parse(t.updatedAt):0,state,question,summary}
     })
   }
-  private conversationTasks(c:Conversation){
+  private conversationTasks(c:Conversation,assignments?:readonly Delegation[]){
     const conversationPlans=this.rows<ChatPlan>('chat-plan','conversationId',c.id)
     const routerPlanIds=new Set(conversationPlans.filter(plan=>!plan.ticketId&&!plan.workerId).map(plan=>plan.id))
     const goals=this.conversationGoals(c)
-    return {conversationPlans,goals,tasks:this.tasks(c,undefined,routerPlanIds,goals)}
+    return {conversationPlans,goals,tasks:this.tasks(c,undefined,{routerPlanIds,goals,assignments})}
+  }
+  private visibleWorkActivities(c:Conversation,{run,onlyTickets,assignments}:{
+    run?:Pick<ChatRun,'id'>;onlyTickets?:Set<string>;assignments?:readonly Delegation[]
+  }){
+    const {conversationPlans,goals,tasks}=this.conversationTasks(c,assignments)
+    const visible=(kind:string,id:string,value:unknown)=>!this.host.memory.cleanup.blocked(kind,id,value)
+    const publicPlans=conversationPlans.filter(p=>visible('chat-plan',p.id,p))
+    const plans=goals.filter(g=>visible('router-goal',g.id,g)).map(g=>this.goalPlan(this.host.goals.visibleGoal(g)))
+    const allowed=tasks.filter(t=>visible('ticket',t.id,this.host.store.tickets.get(t.id)))
+    const activities=taskActivities({plans,publicPlans,tasks:allowed})
+    if(!run)return activities
+    const attached=new Set([
+      ...plans.filter(p=>p.runId===run.id).map(p=>'goal:'+p.id),
+      ...publicPlans.filter(p=>p.runId===run.id).map(p=>p.id),
+    ])
+    return activities.filter(item=>attached.has(item.id)||item.tickets.some(ticket=>onlyTickets?.has(ticket.id)))
+  }
+  private workPending(c:Conversation,questions?:()=>ReturnType<ChatSessions['businessDecisions']>){
+    const {store,memory}=this.host
+    const closed=new Set<string>()
+    const allowed=new Set<string>()
+    const runs=store.db.prepare(`SELECT id,json_extract(body,'$.cancelled') AS stopped,
+      json_extract(body,'$.cancelRequested') AS stopping FROM records
+      WHERE kind='chat-run' AND json_extract(body,'$.conversationId')=?`).all(c.id)
+    const fence=store.historyFence.current()
+    const visible=(kind:string,id:string)=>!memory.cleanup.blocked(kind,id,fence.roots.size?store.get(kind,id):undefined)
+    for(const row of runs){
+      const id=String(row.id)
+      if(row.stopped||row.stopping||!visible('chat-run',id))closed.add(id)
+      else allowed.add(id)
+    }
+    const {native,managed}=pendingChatApprovals(store,c.id)
+    const cards=this.pendingCards(c,closed,native.filter(a=>visible('approval',a.id)),managed.filter(a=>visible('chat-permission',a.id)),questions)
+      .filter(item=>{
+        if(item.kind==='approval')return allowed.has(item.request.runId)
+        if(item.kind==='question')return allowed.has(item.question.runId)&&visible('business-decision',item.id)
+        // Only the specific file card passed the scheduled publication gate.
+        if(item.kind==='file'&&item.schedule)return true
+        return allowed.has(item.runId)
+      })
+    return {cards,allowed}
+  }
+  comparisons(owner:string,input:ComparisonQuery){
+    return comparisonPage(this.host,this.listedConversations(owner),input)
+  }
+  workSearch(owner:string,input:WorkSearchQuery){
+    return workSearchPage(this.host,this.listedConversations(owner),input)
+  }
+  workCenter(owner:string,input:WorkQuery,localDesktop=false){
+    // Resolve routing at most once in this synchronous read. Keep conversation
+    // membership, decision authorization and history checks local to each view.
+    let routed:readonly Delegation[]|undefined
+    const readAssignments=()=>routed??=this.taskAssignments()
+    return workCenterPage(this.host,this.listedConversations(owner),input,{
+      activities:c=>this.visibleWorkActivities(c,{assignments:readAssignments()}),
+      answered:(c,questionId)=>!!this.readDecisions(c.id,c.owner,{questionId},readAssignments())[0]?.answer,
+      schedules:c=>this.publicSchedules(c),
+      requests:(c,business)=>{
+        const {cards,allowed}=this.workPending(c,()=>business
+          ?this.readDecisions(c.id,c.owner,{currentOnly:true},readAssignments()):[])
+        const plan=this.planning(c.id),runId=plan?.turns.at(-1)
+        const system=localDesktop?this.host.direct.systemAccess.requests.cards(c.id).filter(r=>allowed.has(r.runId)):[]
+        const harness=this.liveCards(c.id,Array.from(allowed,id=>({id})))
+        return requestEntries(c,cards,harness,system,plan&&runId&&allowed.has(runId)?{...plan,runId}:undefined)
+      },
+    })
+  }
+  private workTask(c:Conversation,item:string){
+    const assignments=!c.archived&&!c.roppoDelivery?this.taskAssignments():undefined
+    const activity=assignments&&this.visibleWorkActivities(c,{assignments}).find(row=>row.id===item)
+    if(!activity)throw new ChatError('work_missing','This item is no longer available.',404)
+    const source=this.taskSource(c,item,assignments)
+    return {activity,source,filter:taskCallScope(this.host.store,c.id,activity,source,source.visible).filter}
+  }
+  workDetail(id:string,owner:string,kind:'request'|'run'|'schedule'|'task'|'decision'|'goal',item:string){
+    const c=this.get(id,owner)
+    const missing=()=>new ChatError('work_missing','This item is no longer available.',404)
+    if(c.archived||c.roppoDelivery)throw missing()
+    if(kind==='decision'){
+      const record=this.approvalRecord(id,owner,item)
+      if(record.kind==='file'){
+        const message=this.host.store.get<Message>('chat-message',item)!
+        const run=deliveryRun(this.host,c.id,message.runId)
+        const file=record.review.state==='approved'&&record.review.fileId&&visibleDelivery(this.host,c.id,record.review.fileId)
+        const published=!!(run&&file&&file.runId===message.runId&&message.deliveries?.some(ref=>ref.id===file.id))
+        return {...record,published,schedule:run?.schedule,...(published&&{runId:message.runId})}
+      }
+      if(record.kind!=='approval')return record
+      const request=fullEditRequest(this.host,id,record.request)
+      if(request.method!=='roppo/tool'||request.facts.tool!=='roppo_remote')return {...record,request}
+      const peer=approvalPeerReceipt(this.host,owner,id,item)
+      const peerCallId=remoteApprovalCall(this.host,c,item)
+      return {...record,request,...(peer&&{peer}),...(peerCallId&&{peerCallId})}
+    }
+    if(kind==='task'){
+      const {activity,filter,source}=this.workTask(c,item)
+      const detail=this.readTask(c,source)
+      const page=inspectChatCalls(this.host,c,{task:item},()=>undefined,filter,taskCallLimit)
+      if(!('calls' in page))throw missing()
+      const goal=this.acceptanceGoal(c,item)
+      if(detail.activity.state==='needs_input')activity.state='needs_input'
+      return {activity,events:detail.events,calls:page.calls.map(call=>({id:call.id})),callsTruncated:!!page.before,
+        ...(page.unlinked&&{unlinkedCalls:true as const}),
+        acceptance:detail.acceptance,rounds:goal?workChecks(this.host,goal):[]}
+    }
+    if(kind==='goal'){
+      const goal=this.personalGoals.list(owner,id).find(g=>g.goalId===item)
+      if(!goal)throw missing()
+      const {objective,progress,state,wakeAt,standingUntil,focus,reason,revision}=goal
+      return {objective,progress,state,wakeAt,standingUntil,focus,reason,revision}
+    }
+    if(kind==='request'){
+      const card=this.workPending(c).cards.find(row=>row.id===item)
+      if(!card)throw missing()
+      if(card.kind==='file')return {...card,...this.fileReviewText(id,owner,item)}
+      if(card.kind==='approval')return {...card,request:fullEditRequest(this.host,id,card.request)}
+      return card
+    }
+    if(kind==='schedule'){
+      const plan=this.publicSchedules(c).find(row=>row.id===item)
+      if(!plan)throw missing()
+      const {name,revision,timing,active,nextAt,lastRun,closed,lastResult:receipt}=plan
+      // The latest attempt may have been skipped. Only open the occurrence
+      // that published this result, even after the schedule is edited.
+      const output=receipt&&this.host.store.get<Message>('chat-message',receipt.messageId)
+      const lastResult=receipt&&output&&output.conversationId===c.id&&!this.host.memory.cleanup.blocked('chat-message',output.id,output)&&
+        this.scheduleOccurrence(c.id,output.runId)?.schedule.id===plan.id
+        ?{runId:output.runId,at:receipt.at}:undefined
+      return {name,revision,timing,active,nextAt,lastRun,closed,lastResult}
+    }
+    if(item.startsWith('scheduled:')){
+      const source=this.scheduleOccurrence(c.id,item)
+      if(!source)throw missing()
+      const run={id:item,triggerId:item,createdAt:source.schedule.at}
+      const tasks=this.visibleWorkActivities(c,{run,onlyTickets:new Set(source.taskIds)})
+      const deliveries=this.deliveries.list(c.id).filter(file=>file.runId===item)
+      return resultForRun(this.host,c,run,{deliveries,schedule:source.schedule,state:source.state},tasks,[])
+    }
+    const run=this.host.store.get<ChatRun>('chat-run',item)
+    if(!run||run.conversationId!==c.id||run.feedback||run.roppoDelivery||this.host.memory.cleanup.blocked('chat-run',item,run))
+      throw missing()
+    const view=this.view(id,owner,undefined,undefined,undefined,run.id)
+    const tasks=this.visibleWorkActivities(c,{run,onlyTickets:new Set(view.tasks.map(t=>t.id))})
+    const result=resultForRun(this.host,c,run,view,tasks,commitEvidenceForRun(this.host,id,run.id))
+    if(result.reply&&hasRunSources(this.host,c,run,result.reply.id))result.hasSources=true
+    return result
   }
   async closeExpiredReview(id:string,owner:string,ticketId:string,reviewId:string){
     const c=this.get(id,owner),ticket=this.host.store.tickets.get(ticketId)
@@ -2906,12 +3152,14 @@ export class ChatSessions {
     this.changed(id)
     return {state:'cancelled' as const}
   }
-  private goalRunId(g:RouterGoal){return this.delegatedGoalRun(g)?.id??g.triggerId}
+  /** Attribute delegated work to its proven Chat turn. This alone does not grant access. */
+  goalRunId(g:RouterGoal){return this.delegatedGoalRun(g)?.id??g.triggerId}
   private goalPlan(g:RouterGoal){return {...goalPlan(g),runId:this.goalRunId(g)}}
   private goalInConversation(g:RouterGoal,c:Conversation){
     return g.discussion===c.discussion||this.delegatedGoalRun(g)?.conversationId===c.id
   }
-  private acceptanceGoal(c:Conversation,taskId:string){
+  /** For an owner-visible conversation, share the task viewer's read checks with turn metrics. */
+  acceptanceGoal(c:Conversation,taskId:string){
     if(c.archived||!taskId.startsWith('goal:'))return
     const goal=this.host.goals.get(taskId.slice(5))
     if(!goal||!this.goalInConversation(goal,c)||this.host.memory.cleanup.blocked('router-goal',goal.id,goal))return
@@ -2930,7 +3178,11 @@ export class ChatSessions {
     return result
   }
   taskDetail(id:string,owner:string,taskId:string):TaskExecutionDetail {
-    const c=this.get(id,owner),{conversationPlans,goals,tasks}=this.conversationTasks(c)
+    const c=this.get(id,owner)
+    return this.readTask(c,this.taskSource(c,taskId))
+  }
+  private taskSource(c:Conversation,taskId:string,assignments?:readonly Delegation[]){
+    const {conversationPlans,goals,tasks}=this.conversationTasks(c,assignments)
     const cleanup=this.host.memory.cleanup
     const cleaning=cleanup.plans().length>0
     const visible=(kind:string,key:string,value:unknown)=>!cleaning||!cleanup.blocked(kind,key,value)
@@ -2941,6 +3193,11 @@ export class ChatSessions {
     if(!activity || plan&&!visible('chat-plan',plan.id,plan) || goal&&!visible('router-goal',goal.id,goal))
       throw new ChatError('task_missing','Task not found in this conversation.',404)
     const planTurn=plan&&this.turnPlan(c.id,plan.runId)===plan.id?plan.runId:undefined
+    return {activity,plan,planTurn,goal,visible}
+  }
+  private readTask(c:Conversation,source:ReturnType<ChatSessions['taskSource']>):TaskExecutionDetail {
+    const {activity,plan,planTurn,goal,visible}=source
+    const id=c.id,taskId=activity.id
     const detail=taskExecutionDetail(this.host.store,c.id,activity,{plan,planTurn,goalCreatedAt:goal?.at},visible)
     const acceptance=goal&&this.host.goals.acceptanceStatus(goal)
     if(goal&&acceptance&&this.acceptanceGoal(c,taskId)){
@@ -2955,7 +3212,7 @@ export class ChatSessions {
     }
     return detail
   }
-  async commitHistory(owner:string,input:{conversation?:string;repository?:string;branch?:string},
+  async commitHistory(owner:string,input:{conversation?:string;repository?:string;branch?:string;page?:CommitPage},
     authorize:()=>void,signal:AbortSignal):Promise<ChatCommitHistory>{
     const conversation=input.conversation ? this.get(input.conversation,owner) : undefined
     const source=conversation
@@ -2981,10 +3238,11 @@ export class ChatSessions {
     const repository=named?'github:'+named:input.repository??repositories[0]?.id
     if(!repository)return {repositories}
     const history=repository==='local'
-      ? await localCommitHistory(local!,input.branch,signal)
-      : await this.host.github.commitHistory(repository.slice('github:'.length),input.branch,authorize,signal)
+      ? await localCommitHistory(local!,input.branch,signal,input.page)
+      : await this.host.github.commitHistory(repository.slice('github:'.length),input.branch,authorize,signal,input.page)
     authorize()
-    if(conversation)this.get(conversation.id,owner)
+    if(input.page&&history.branch!==input.branch)throw new ChatError('commit_history_changed','Commit history changed.',409)
+    if(conversation)linkCommitHistory(this.host,this.get(conversation.id,owner),repository,history.commits)
     return {repositories,repository,...history}
   }
   async files(id:string,owner:string,input:{ticket?:string;path?:string;kind?:'directory'|'files';offset?:number;cursor?:string}={}){
@@ -3008,7 +3266,7 @@ export class ChatSessions {
   }
   approvalRecord(id:string,owner:string,item:string){
     this.get(id,owner)
-    const record=approvalHistoryItem(this.host.store,id,item)
+    const record=approvalHistoryItem(this.host,id,item)
     const kind=record.kind==='file'||record.kind==='choice'?'chat-message':record.kind==='question'?'business-decision':record.request.method==='roppo/tool'?'chat-permission':'approval'
     if(this.host.memory.cleanup.blocked(kind,item,this.host.store.get(kind,item)))throw new ChatError('approval_missing','Approval record not found.',404)
     if(record.kind==='question'){
@@ -3018,7 +3276,8 @@ export class ChatSessions {
     }
     return record
   }
-  private pendingCards(c:Conversation,closedRuns:Set<string>,requests:Approval[],managed:PermissionAction[]):PendingCard[]{
+  private pendingCards(c:Conversation,closedRuns:Set<string>,requests:Approval[],managed:PermissionAction[],
+    questions=()=>this.businessDecisions(c.id,c.owner,{currentOnly:true})):PendingCard[]{
     if(c.archived)return []
     const cards:PendingCard[]=[]
     const planning=this.planning(c.id)
@@ -3029,6 +3288,13 @@ export class ChatSessions {
     for(const row of rows){
       const m=JSON.parse(String(row.body)) as Message
       if(closedRuns.has(m.runId)||this.host.memory.cleanup.blocked('chat-message',m.id,m))continue
+      if(m.runId?.startsWith('scheduled:')){
+        if(!m.fileReview||m.decision||m.planningOnly||m.role!=='assistant'||m.status!=='complete')continue
+        const source=this.scheduleOccurrence(c.id,m.runId)
+        if(source)cards.push({id:m.id,runId:m.runId,createdAt:m.createdAt,kind:'file',name:m.text,
+          review:m.fileReview,schedule:source.schedule})
+        continue
+      }
       if(m.planningOnly){
         if(planning?.state!=='question'||planning.messageId!==m.id||planning.turns.at(-1)!==m.runId)continue
       }else{
@@ -3062,22 +3328,26 @@ export class ChatSessions {
       String(anchor.get(c.id,item.runId,item.createdAt,item.ticketId,item.createdAt)?.id??'user:'+item.runId)
     for(const request of approvals)if(!closedRuns.has(request.runId))
       cards.push({kind:'approval',id:request.id,messageId:messageFor(request),createdAt:request.createdAt,request})
-    for(const question of this.businessDecisions(c.id,c.owner,{currentOnly:true})){
+    for(const question of questions()){
       if(!closedRuns.has(question.runId)&&question.status==='pending')
         cards.push({kind:'question',id:question.id,messageId:messageFor(question),createdAt:question.createdAt,question})
     }
     return cards.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id))
   }
-  view(id:string,owner:string,before?:number,participant?:string,around?:string,runId?:string,decisionsFrom?:number,withPending=false,withToolCommands=false){
+  view(id:string,owner:string,before?:number,participant?:string,around?:string,turn?:string|{current:true},decisionsFrom?:number,withPending=false,withToolCommands=false){
     const c=this.get(id,owner),runs=this.rows<ChatRun>('chat-run','conversationId',id)
+    const requested=typeof turn==='string'?turn:undefined
     const storedPlan=this.planning(id)
     const planning=storedPlan?{id:storedPlan.id,state:storedPlan.state,messageId:storedPlan.messageId,runId:storedPlan.turns.at(-1)!}:null
-    const latest=runId?runs.find(run=>run.id===runId):runs.findLast(run=>!run.feedback)
+    const latest=requested?runs.find(run=>run.id===requested):runs.findLast(run=>!run.feedback)
     const link=latest?.interjection
-    const parent=!runId&&link&&link.state!=='queued'?runs.find(run=>run.id===link.parentId):undefined
+    const parent=!requested&&link&&link.state!=='queued'?runs.find(run=>run.id===link.parentId):undefined
     // The companion and its stop button describe the task the user is talking about, including after it stopped.
     const parentIsActive=parent&&this.host.store.db.prepare("SELECT 1 FROM jobs WHERE id=? AND state IN ('running','pending')").get('router:'+parent.id)
     const last=parent&&(parentIsActive||link?.state==='stop'||link?.state==='answered'||link?.state==='applied')?parent:latest
+    // Compare the same turn as the companion, with the task center's per-turn
+    // status checks. An interjection can leave the parent as the visible turn.
+    const runId=typeof turn==='object'&&turn?.current?last?.id:requested
     if(runId&&!last)throw new ChatError('run_missing','Run not found in this conversation.',404)
     if(around)before=this.sourceMessage(c,around).sequence+26
     const {conversationPlans,goals,tasks}=this.conversationTasks(c)
@@ -3123,7 +3393,23 @@ export class ChatSessions {
       ORDER BY json_extract(body,'$.sequence') DESC LIMIT 101`).all(id,JSON.stringify(runtimeRecoveryQuestions),before??Number.MAX_SAFE_INTEGER,runId??null,runId??null,participant??null,participant??null,participant??null).map(r=>JSON.parse(String(r.body)) as Message).reverse()
     const closedRuns=new Set(runs.filter(run=>run.cancelled||run.cancelRequested).map(run=>run.id))
     const replyRunIds=[...new Set(replyJobs.map(job=>String(job.runId)))].filter(runId=>!closedRuns.has(runId))
+    // Only show actual pending work behind a foreground turn. A held,
+    // cancelled, resumed or background turn must never look queued.
+    const localTurns=replyJobs.length>1||messages.some(m=>m.steeringTurnId)
+      ?new Map(runs.filter(localDirectInput).map(run=>[run.id,run])):undefined
+    const waitingTurns=replyJobs.slice(1).flatMap(job=>{
+      const run=localTurns?.get(String(job.runId))
+      return job.state==='pending'&&run&&!closedRuns.has(run.id)&&!run.recovery&&
+        !this.host.memory.cleanup.blocked('chat-run',run.id,run)?[run.id]:[]
+    })
     for(const message of messages){
+      if(message.steeringTurnId||message.steeringState){
+        const run=localTurns?.get(message.runId)
+        if(run&&message.steeringTurnId&&message.role==='user'&&!message.remotePeer&&!message.recipient&&
+          !this.host.memory.cleanup.blocked('chat-run',run.id,run)&&!this.host.memory.cleanup.blocked('chat-message',message.id,message))
+          message.steeringState??='received'
+        else delete message.steeringState
+      }
       if(message.decision&&!message.decision.replyRunId&&closedRuns.has(message.runId))
         message.decision={...message.decision,closed:true}
     }
@@ -3180,7 +3466,14 @@ export class ChatSessions {
           AND json_extract(body,'$.runId') IN (SELECT value FROM json_each(?))
           ORDER BY json_extract(body,'$.startedAt'),rowid`).all(id,JSON.stringify([...pageRuns]))
       : this.host.store.db.prepare("SELECT body FROM records WHERE kind='chat-call' AND json_extract(body,'$.conversationId')=? ORDER BY json_extract(body,'$.startedAt') DESC,rowid DESC LIMIT 200").all(id).reverse()
-    const storedCalls=callRows.map(r=>({call:JSON.parse(String(r.body)) as ChatCall,position:Number(r.position)}))
+    const storedCalls=callRows.map(r=>{
+      // Per-call phase timings are loaded on demand, not on every chat update.
+      const call=JSON.parse(String(r.body)) as ChatCall & {toolTiming?:unknown;fileIssue?:unknown;connector?:unknown}
+      delete call.toolTiming
+      delete call.fileIssue
+      delete call.connector
+      return {call,position:Number(r.position)}
+    })
     if(c.executionMode==='direct')restoreWebActivities(this.host,storedCalls)
     const foregroundEnds=new Map(runs.filter(run=>run.foregroundEndedAt!==undefined).map(run=>[run.id,run.foregroundEndedAt!]))
     const inspectedImages=new Set<string>()
@@ -3292,7 +3585,7 @@ export class ChatSessions {
         if (messageId) (workflowResults[messageId] ??= []).push(workflowResult(run, id))
       }
     }
-    const result={workflowPreviews,workflowResults,backgroundRuns:backgroundTasks,wordPreviews,pausedTasks,handoffs,pendingCards,approvals,plans,publicPlans,sessionRouterPlans,conversation:this.publicConversation(c),messages:page.map(m=>({...m,...(m.role==='user' && !m.steeringTurnId && assistantsByRun.has(m.runId) ? {assistants:assistantsByRun.get(m.runId)} : {}),text:transcriptText(m.id,m.text),quote:m.quote?this.resolveQuote(c,m.quote):undefined,agentReactions:m.agentReactions?.map(r=>({...r,actor:{...r.actor,label:displaySpeaker(r.actor).label}})),...(m.speaker?{speaker:displaySpeaker(m.speaker)}:{}),...(m.recipient?{recipient:displaySpeaker(m.recipient)}:{})})),hasMore:messages.length>100,hasLater:!!before&&before<=c.sequence,run:last?{id:last.id,state,...directRun,...(pendingWork?{beforeWork:true as const}:{}),...(state==='waiting'&&currentTasks.some(t=>t.state==='waiting')?{waitingOnTask:true as const}:{}),...(heldTargets?.size?{questionTicketIds:runGoals.filter(g=>heldTargets.has(g.id)).flatMap(g=>g.taskIds)}:{}),createdAt:last.createdAt,...(last.recovery?{recovery:last.recovery}:{})}:null,workers,calls,contextActivity,routerId:router.id,participants:agents,readiness:this.readiness(c.executionMode,c.directModel)}
+    const result={...(waitingTurns.length&&{waitingTurns}),workflowPreviews,workflowResults,backgroundRuns:backgroundTasks,wordPreviews,pausedTasks,handoffs,pendingCards,approvals,plans,publicPlans,sessionRouterPlans,conversation:this.publicConversation(c),messages:page.map(m=>({...m,...(m.role==='user' && !m.steeringTurnId && assistantsByRun.has(m.runId) ? {assistants:assistantsByRun.get(m.runId)} : {}),text:transcriptText(m.id,m.text),quote:m.quote?this.resolveQuote(c,m.quote):undefined,agentReactions:m.agentReactions?.map(r=>({...r,actor:{...r.actor,label:displaySpeaker(r.actor).label}})),...(m.speaker?{speaker:displaySpeaker(m.speaker)}:{}),...(m.recipient?{recipient:displaySpeaker(m.recipient)}:{})})),hasMore:messages.length>100,hasLater:!!before&&before<=c.sequence,run:last?{id:last.id,state,...directRun,...(pendingWork?{beforeWork:true as const}:{}),...(state==='waiting'&&currentTasks.some(t=>t.state==='waiting')?{waitingOnTask:true as const}:{}),...(heldTargets?.size?{questionTicketIds:runGoals.filter(g=>heldTargets.has(g.id)).flatMap(g=>g.taskIds)}:{}),createdAt:last.createdAt,...(last.recovery?{recovery:last.recovery}:{})}:null,workers,calls,contextActivity,routerId:router.id,participants:agents,readiness:this.readiness(c.executionMode,c.directModel)}
     const captures=this.host.browser.screenshots(id)
     const processImages=captures.flatMap(file=>{
       if(!file.runId||!pageRuns.has(file.runId)||!file.mimeType.startsWith('image/')||
@@ -3417,7 +3710,7 @@ export class ChatSessions {
     this.host.store.put('chat-send-cancelled',id+':'+clientMessageId,{conversationId:id,clientMessageId})
     return {cancelled:true}
   }
-  async cancel(id:string,owner:string,runId:string){
+  async cancel(id:string,owner:string,runId:string,onCancelled?:()=>void){
     // A stop already accepted for the original task must survive cancellation of its acknowledgement.
     const c=this.get(id,owner),input=this.host.store.get<ChatRun>('chat-run',runId)
     if(input?.conversationId===id && input.executionMode==='direct' && !input.cancelRequested &&
@@ -3431,7 +3724,12 @@ export class ChatSessions {
     if(!pending)return {cancelled:true}
     if(pending.run.executionMode==='direct')await this.host.direct.cancel(runId)
     else await this.host.cancelRouter(pending.run.triggerId,pending.c.discussion)
-    this.host.store.put('chat-run',runId,{...this.host.store.get<ChatRun>('chat-run',runId)!,cancelRequested:true,cancelled:true})
+    // Commit a caller's receipt with this exact completion. A subsequent local
+    // cancellation of the same run cannot prove an earlier request succeeded.
+    this.host.store.atomic(()=>{
+      this.host.store.put('chat-run',runId,{...this.host.store.get<ChatRun>('chat-run',runId)!,cancelRequested:true,cancelled:true})
+      onCancelled?.()
+    })
     return {cancelled:true}
   }
 }

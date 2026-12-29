@@ -9,7 +9,9 @@ import { useWorkspaceData } from '../../live/WorkspaceData';
 import { ROPPO_SPRING_GLIDE, ROPPO_SPRING_SNAPPY } from '../ui/RoppoPrimitives';
 import { AccountSettings, GeneralSettings, type GeneralPreferences } from './GeneralSettings';
 import { ConnectorSettings } from './ConnectorSettings';
-import { DeviceSettings, type DeviceEditorHeader } from '../../../../shared/device-settings';
+import type { DeviceEditorHeader } from '../../../../shared/device-settings';
+import { StationSettings } from '../station/StationSettings';
+import type { ReceiptTarget, StationDrafts } from '../../live/station';
 import { useInterfacePreferences } from '../../live/interfacePreferences';
 import { McpSettings } from './McpSettings';
 import { NetworkSettings } from './NetworkSettings';
@@ -29,7 +31,7 @@ const groups = [
   { id: 'git', title: 'Git 与交付', description: '分支前缀、Worktree 隔离、提交规范与 PR 合并策略', terms: '分支 worktree 提交 commit 合并 pr squash rebase', Icon: GitBranch },
   { id: 'memory', title: '记忆与规则', description: '长期偏好记忆与对所有助理生效的全局行为规则', terms: '记忆 学习 提示词 规则 markdown', Icon: Brain },
   { id: 'connectors', title: '连接器', description: '内置浏览器、网页检索与外部应用和会话渠道授权', terms: '浏览器 网页 检索 github gitlab slack 飞书 钉钉 企业微信 微信 wechat qq notion linear huggingface hugging face hf 数据集 论文 spaces kaggle 竞赛 比赛 notebook 排行榜', Icon: Plug },
-  { id: 'devices', title: '设备连接', description: '通过 SSH 连接远程机器，AI 可以按用途和标签查找已授权的设备', terms: '设备 远程 主机 服务器 用户名 端口 ssh gpu remote server tags', Icon: Server },
+  { id: 'devices', title: '设备连接', description: '连接其他设备上的 Roppo，或管理 SSH 设备', terms: '设备 远程 主机 配对 授权 共享 会话 互联 服务器 用户名 端口 ssh gpu remote server tags pair invite roppo', Icon: Server },
   { id: 'mcp', title: 'MCP 服务', description: 'Model Context Protocol 扩展服务器管理与单工具授权', terms: 'mcp stdio http sse 插件 服务 授权 工具', Icon: Blocks },
   { id: 'workflows', title: '工作流', description: '管理已保存的工作流和历史版本', terms: '画布 workflow 流程 自动化 版本 验证', Icon: Workflow },
   { id: 'usage', title: '用量', description: 'Token 活动热力图、连续活跃统计、调用趋势与模型分布', terms: 'token 缓存 统计 消耗 调用 用量', Icon: BarChart3 },
@@ -40,9 +42,13 @@ type SettingsTab = (typeof groups)[number]['id'];
 
 interface SettingsProps extends GeneralPreferences {
   initialTab?: SettingsTab;
+  workflowDestination?: string;
   onOpenWorkflow: (id?: string) => void;
   onBuildWorkflow: (prompt: string) => Promise<void>;
   onOpenContext?: () => void;
+  onOpenStation?: (id: string) => void;
+  stationDrafts?: StationDrafts;
+  initialReceipt?: ReceiptTarget;
   onClose: () => void;
   onProfileChange: (displayName: string) => void;
   onClearDrafts: () => void;
@@ -60,12 +66,13 @@ export function SettingsDialog({ open, ...props }: SettingsProps & { open: boole
   );
 }
 
-function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileChange, onClearDrafts, onOpenContext, onOpenWorkflow, onBuildWorkflow, ...preferences }: SettingsProps & {
+function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileChange, onClearDrafts, onOpenContext, onOpenStation, stationDrafts, initialReceipt, workflowDestination, onOpenWorkflow, onBuildWorkflow, ...preferences }: SettingsProps & {
   open: boolean; onExitComplete: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const scrollArea = useRef<HTMLDivElement>(null);
+  const activeTab = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const id = useId();
   const reduced = useReducedMotion();
@@ -94,7 +101,10 @@ function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileCh
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
   }, []);
-  useLayoutEffect(() => { if (scrollArea.current) scrollArea.current.scrollTop = 0; }, [current?.id]);
+  useLayoutEffect(() => {
+    if (scrollArea.current) scrollArea.current.scrollTop = 0;
+    activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  }, [current?.id, language]);
 
   const name = account.value?.user?.displayName ?? workspace?.user ?? 'Roppo';
   const panels: Record<SettingsTab, ReactNode> = {
@@ -105,7 +115,7 @@ function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileCh
     git: <GitSettings />,
     memory: <MemorySettings />,
     connectors: <ConnectorSettings openMcp={add => { setAddSearch(add); setQuery(''); select('mcp'); }} />,
-    devices: <DeviceSettings embedded onEditorHeader={setDeviceEditor} L={(en, zh) => language === 'en' ? en : zh} />,
+    devices: <StationSettings active={open} initialReceipt={initialReceipt} drafts={stationDrafts} onEditorHeader={setDeviceEditor} onOpen={onOpenStation} onSafety={() => { setQuery(''); select('safety'); }} />,
     mcp: <McpSettings addSearch={addSearch} />,
     workflows: <WorkflowSettings onOpen={id => { onClose(); onOpenWorkflow(id); }}
       onBuild={async prompt => { await onBuildWorkflow(prompt); onClose(); }} />,
@@ -146,7 +156,7 @@ function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileCh
             <LayoutGroup id={id}>
               <nav className="settings-nav clean-scroll" aria-label="设置分组">
                 {visible.map(({ id: tab, title, Icon }) => (
-                  <button key={tab} type="button" aria-current={current?.id === tab ? 'page' : undefined}
+                  <button key={tab} type="button" ref={current?.id === tab ? activeTab : undefined} aria-current={current?.id === tab ? 'page' : undefined}
                     onClick={() => { setAddSearch(false); select(tab); }}>
                     {current?.id === tab && <motion.span className="settings-nav-selection" layoutId="active"
                       transition={noMotion ? { duration: 0 } : ROPPO_SPRING_GLIDE} aria-hidden="true" />}
@@ -177,6 +187,10 @@ function SettingsWindow({ open, initialTab, onExitComplete, onClose, onProfileCh
               {current && <motion.div key={current.id} className="settings-content"
                 initial={noMotion ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: noMotion ? 0 : 0.16, ease: 'easeOut' }}>
+                {current.id === 'workflows' && workflowDestination && <p className="settings-loading">
+                  {language === 'en' ? `The canvas opens in ${workflowDestination}. Your group draft will be kept.`
+                    : `画布将在「${workflowDestination}」的工作台打开，群聊草稿会保留。`}
+                </p>}
                 {panels[current.id]}
               </motion.div>}
             </div>

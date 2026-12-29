@@ -1,17 +1,34 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
 import { normalizeMath, remarkDisplayMath } from '../../../../shared/math';
 import type { ChatMessageItem } from '../../data/bots';
 import { CopyButton } from './CopyButton';
 import { codeText, fadeDuration, fadeText, streamFrame, type StreamFrame } from './stream-fade';
 import { InlineLink, workspaceReference, type OpenWorkspaceReference, type WorkspaceReference } from './InlineLink';
-import 'katex/dist/katex.min.css';
 import './chat-markdown.css';
 
 type Attachments = ChatMessageItem['attachments'];
+type Typesetting = typeof import('./MathTypesetting');
+let loaded: Typesetting | undefined;
+let pending: Promise<Typesetting> | undefined;
+
+// Let the parser identify real math (including math fences) instead of
+// guessing from dollar amounts and escaped or code-quoted text. Ordinary
+// messages never request the typesetter. Keep readable TeX on load failure.
+function useTypesetting(text: string) {
+  const root = useRef<HTMLDivElement>(null);
+  const [engine, setEngine] = useState(() => loaded);
+  useEffect(() => {
+    if (engine || !root.current?.querySelector('.language-math, .math-inline, .math-display')) return;
+    let current = true;
+    pending ??= import('./MathTypesetting').then(module => (loaded = module));
+    void pending.then(module => { if (current) setEngine(module); }, () => { pending = undefined; });
+    return () => { current = false; };
+  }, [text, engine]);
+  return { root, plugins: engine?.plugins };
+}
 
 function attachedFile(url: string, reference: WorkspaceReference | undefined, files: Attachments) {
   const direct = files?.find(file => file.url === url || file.previewUrl === url);
@@ -38,6 +55,7 @@ const renderCodeBlock: NonNullable<Components['pre']> = ({ node, children }) => 
   const language = Array.isArray(classes)
     ? classes.find((name): name is string => typeof name === 'string' && name.startsWith('language-'))?.slice(9)
     : undefined;
+  if (language === 'math') return <pre tabIndex={0}>{children}</pre>;
   const value = codeText(code);
   return (
     <div className="roppo-markdown__code">
@@ -74,12 +92,17 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   streamStatus,
   files,
   openReference,
+  reviewLinks,
+  inertReferences,
 }: {
   text: string;
   streamStatus?: string;
   files?: Attachments;
   openReference?: OpenWorkspaceReference;
+  reviewLinks?: boolean;
+  inertReferences?: boolean;
 }) {
+  const { root, plugins } = useTypesetting(text);
   const source = useMemo(() => normalizeMath(text), [text]);
   const [frame, setFrame] = useState<StreamFrame>();
   if (frame || streamStatus === 'streaming') {
@@ -97,18 +120,18 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   }, [frame]);
 
   return (
-    <div className="roppo-markdown" data-revealing={streamStatus === 'streaming' || frame?.finished || undefined}>
+    <div ref={root} className="roppo-markdown" data-revealing={streamStatus === 'streaming' || frame?.finished || undefined}>
       <Markdown
         remarkPlugins={[remarkGfm, remarkMath, remarkDisplayMath]}
         rehypePlugins={[
           ...(frame?.batches.length ? [fadeText(frame)] : []),
-          [rehypeKatex, { trust: false, strict: 'ignore', maxExpand: 1000 }],
+          ...(plugins ?? []),
         ]}
-        urlTransform={(url, key) => markdownUrl(url, key, files)}
+        urlTransform={(url, key) => inertReferences ? '' : markdownUrl(url, key, files)}
         components={{
           mark: renderMark,
           a: ({ href, children }) => (
-            <InlineLink href={href} openReference={openReference}>{children}</InlineLink>
+            <InlineLink href={href} openReference={openReference} reviewLinks={reviewLinks}>{children}</InlineLink>
           ),
           img: ({ src, alt, title }) => src
             ? <img className="roppo-markdown__image" src={src} alt={alt ?? ''} title={title} loading="lazy" />

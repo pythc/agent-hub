@@ -8,6 +8,8 @@ export interface NativeControl {
   steer(text:string,onRead?:()=>void):Promise<void>
   /** Queue context for the next step without invalidating pending tool calls. */
   note?(text:string):Promise<void>
+  /** Optional Direct receipt for operators. Never classify these as source inputs. */
+  steerOperator?(text:string,onHistory:()=>void):Promise<void>
   interrupt():Promise<void>
   refresh?(instructions:string):Promise<void>
 }

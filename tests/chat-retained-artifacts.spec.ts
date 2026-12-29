@@ -7,6 +7,7 @@ import {Runtime} from '../src/runtime.ts'
 import {configSchema} from '../src/config.ts'
 import {serve} from '../src/server.ts'
 import {ChatDeliveries} from '../src/chat-deliveries.ts'
+import {commitsForCall} from '../src/chat-commit-evidence.ts'
 import {legacyExecutionQuestion} from '../src/business-decisions.ts'
 import {managedWorkspacePath} from '../src/workspace.ts'
 import {stableDigest} from '../src/sources.ts'
@@ -110,6 +111,9 @@ it('reuses an authorized package from a stopped task, supports resumed downloads
  expect(cards).toEqual([expect.objectContaining({name,sha256:sha,localFile:true,retained:true})])
  expect(view().pendingCards).toEqual([])
  const file=cards[0]!
+ expect(h.chat.deliveryEvidence(chat.id,owner,file.id)).toMatchObject({
+  version:{sha256:sha,integrity:'retained'},origin:{mode:'retained',runId:target.runId},
+ })
  expect(h.store.db.prepare('SELECT id FROM chat_delivery_bytes WHERE id=?').get(file.id)).toBeUndefined()
  await expect(h.chat.retainedDelivery(chat.id,'other-owner',file.id)).rejects.toThrow('Conversation not found')
  const other=h.chat.create(owner)
@@ -133,6 +137,7 @@ it('reuses an authorized package from a stopped task, supports resumed downloads
  h.scopes.command({action:'task.channel',operationId:'withdraw',expectedRevision:grant.revision,ticketId:original.ticketId,
   entryId,context:true,request:true,result:false})
  expect((await read('bytes=5-')).status).toBe(404)
+ expect(()=>h.chat.deliveryEvidence(chat.id,owner,file.id)).toThrow('unavailable')
  expect(await h.chat.artifactTool(target.runId,'chat_artifact_find',{query:'Windows'},()=>{})).toMatchObject({
   contentItems:[{text:'{"items":[],"more":false}'}],
  })
@@ -498,4 +503,54 @@ it('previews the verified original of a retained raster image and keeps the sepa
  expect(download.headers.get('content-disposition')).toMatch(/^attachment;/)
  expect(Buffer.from(await download.arrayBuffer())).toEqual(image)
  expect(h.chat.view(chat.id,owner).messages.some(message=>message.deliveries?.some(item=>item.id===file.id))).toBe(true)
+})
+
+it('shows only the exact input a Worker obtained while the original upload remains authorized',async()=>{
+ const inputId=randomUUID(),name='numbers.csv',content=Buffer.from('count\n42\n')
+ const f=fixture(async request=>{
+  if(request.role!=='worker')return {reply:'Received'}
+  const input=await request.onTool!('chat_artifact_open',{id:inputId},'open-input')
+  expect(input.success).toBe(true)
+  writeFileSync(join(request.cwd,'summary.txt'),'count 42')
+  return {state:'ready',summary:'Reported count',reply:'Completed',question:null,handbacks:[],files:['summary.txt']}
+ })
+ const {h,chat,owner}=f
+ await h.chat.uploads.upload(chat.id,owner,inputId,{name,mimeType:'text/csv'},(async function*(){yield content})())
+ const source=h.chat.send(chat.id,owner,{text:'Keep data',clientMessageId:randomUUID(),attachments:[inputId]})
+ const request=f.send('Summarize data')
+ await f.assign(request.runId,'review','Check the counts')
+ const current=()=>h.chat.view(chat.id,owner).messages.flatMap(message=>message.deliveries??[]).find(file=>file.name==='summary.txt')
+ await settle(h,()=>!!current())
+ const file=current()!
+ const evidence=()=>h.chat.deliveryEvidence(chat.id,owner,file.id)
+ expect(evidence().inputs).toEqual([{kind:'worker',attachmentId:inputId,name,size:content.length,
+  sha256:createHash('sha256').update(content).digest('hex')}])
+ h.store.put('router-cancelled',source.runId,true)
+ expect(evidence().inputs).toEqual([])
+})
+
+it('requires the host draft receipt and the same publication grant before linking its push',async()=>{
+ const {h,send,assign,chat}=fixture(async()=>({reply:''}))
+ const {runId}=send('Prepare release')
+ const {ticketId}=await assign(runId,'build','Prepare')
+ const actor=h.chat.permissionActor(runId,ticketId)!
+ const repository='fixture/project',branch='approved-work',sha='c'.repeat(40)
+ const args={title:'Release',body:'Work'},facts={target:repository,branch,sha}
+ const published={phase:'draft',sourceId:'local',ticketId,repository,branch,sha,number:3,confirmedAt:Date.now()}
+ const key=ticketId+':'+branch
+ let callId=''
+ await h.activity.tool('draft_pr_publish',{triggerId:runId,ticketId,workerId:'build'},()=>{
+  callId=h.activity.currentToolId()!
+  return h.permissions.run(actor,'draft_pr_publish',args,facts,async()=>({
+   success:true,contentItems:[{type:'inputText',text:JSON.stringify(published)}],
+  }))
+ })
+ const links=()=>commitsForCall(h,chat.id,runId,callId)
+ expect(links()).toEqual([])
+ h.store.put('pr-delivery',key,published)
+ expect(links()).toEqual([{kind:'push',sha}])
+ for(const stale of [{phase:'uncertain'},{number:4},{sourceId:'unrelated'},{sha:'d'.repeat(40)}]){
+  h.store.put('pr-delivery',key,{...published,...stale})
+  expect(links()).toEqual([])
+ }
 })

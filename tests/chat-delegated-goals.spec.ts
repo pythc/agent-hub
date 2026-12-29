@@ -4,6 +4,10 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {afterEach,expect,it,vi} from 'vitest'
 import {configSchema} from '../src/config.ts'
+import {commitEvidenceForRun,linkCommitHistory} from '../src/chat-commit-evidence.ts'
+import type {ChatConversation} from '../src/chat.ts'
+import type {ChatCommit} from '../src/chat-commit-trail.ts'
+import type {GoalDelivery} from '../src/goal-verification.ts'
 import type {Model,ModelRequest} from '../src/model.ts'
 import type {RouterGoal} from '../src/router-goals.ts'
 import {Runtime} from '../src/runtime.ts'
@@ -131,6 +135,10 @@ it('reads the original Chat goal and its Worker result through the model tools a
  const download=await fetch(url+'/deliveries/'+file.id,{headers})
  expect(download.status).toBe(200)
  expect(await download.text()).toBe('Original retained evidence')
+ const provenance=host.chat.deliveryEvidence(chat.id,owner,file.id)
+ expect(provenance).toMatchObject({version:{integrity:'checked'},origin:{runId:answer.trigger.id,mode:'worker',taskId:'goal:'+goal.id},
+  reviews:{inspected:true,acceptance:{state:'passed',cited:true}}})
+ expect(provenance.origin.handoffTo).toBeTruthy()
  const unrelated=host.chat.create(owner)
  expect((await fetch(server.url+'/api/chat/conversations/'+unrelated.id+q,{headers})).status).toBe(404)
  expect((await fetch(url+q)).status).toBe(401)
@@ -229,4 +237,51 @@ it('requires a real Worker command and finishes a committed cancellation after r
  expect(restarted.goals.command({action:'inspect',id:goal.id},current.scoped).goal.state).toBe('cancelled')
  expect(restarted.goals.command(command,current.scoped).state).toBe('cancelled')
  expect(()=>restarted.goals.beforeTurn(child.trigger.id)).toThrow('cancelled')
+})
+
+it('binds a delegated project receipt only to its original visible turn and current assignment',async()=>{
+ const f=fixture(async request=>{
+  if(request.role!=='worker')return {reply:''}
+  if(request.activity?.workerId!=='review')return {state:'waiting',summary:'Waiting',reply:'',question:null,handbacks:[]}
+  writeFileSync(join(request.cwd,'evidence.txt'),'Captured evidence')
+  return {state:'ready',summary:'Test result',reply:'Done',files:['evidence.txt'],question:null,handbacks:[]}
+ })
+ const {host,chat}=f,{goal,answer,child}=await delegatedGoal(f)
+ await host.goals.advance()
+ const ticketId=host.goals.get(goal.id)!.taskIds[0]!
+ await settle(host,()=>!!host.store.get('goal-delivery',ticketId))
+ const record=host.store.get<GoalDelivery>('goal-delivery',ticketId)!
+ const runId=answer.trigger.id
+ expect(record.triggerId).toBe(child.trigger.id)
+ expect(record.triggerId).not.toBe(runId)
+ const head='a'.repeat(40)
+ const conversation=host.store.get<ChatConversation>('chat-conversation',chat.id)!
+ const project={sourceId:conversation.sourceId,base:'b'.repeat(40),integration:'review',triggerIds:[record.triggerId],
+  policy:{testCommand:'verify'},reviewWaitMs:0}
+ const saved=host.goals.get(goal.id)!
+ host.store.put('router-goal',goal.id,{...saved,project})
+ const receipt={id:record.id,goalId:goal.id,ticketId,head,parents:[],test:{command:'verify',output:'private logs',exit:0}}
+ host.store.put('project-commit',record.id,receipt)
+ expect(host.chat.projectGoalIds(conversation,runId)).toContain(goal.id)
+ expect(host.chat.deliverySource(ticketId)).toMatchObject({conversationId:chat.id,runId})
+ const links=()=>commitEvidenceForRun(host,chat.id,runId)
+ const expected={kind:'project',runId,sha:head,check:'passed'}
+ expect(links()).toEqual([expected])
+ expect(commitEvidenceForRun(host,chat.id,child.trigger.id)).toEqual([])
+ expect(commitEvidenceForRun(host,host.chat.create(owner).id,runId)).toEqual([])
+ const commit:ChatCommit={id:head,author:{name:'Operator'},at:Date.now(),message:'Reviewed'}
+ linkCommitHistory(host,conversation,'local',[commit])
+ expect(commit.evidence).toEqual([expected])
+ host.store.put('project-commit',record.id,{...receipt,test:{...receipt.test,exit:1},error:'Test failure'})
+ expect(links()).toEqual([{...expected,check:'failed'}])
+ for(const invalid of [{assignmentId:randomUUID()},{inputRevision:record.inputRevision+1},{triggerId:runId}]){
+  host.store.put('goal-delivery',ticketId,{...record,...invalid})
+  expect(links()).toEqual([])
+ }
+ host.store.put('goal-delivery',ticketId,record)
+ host.store.put('router-goal',goal.id,{...saved,project:{...project,sourceId:'other'}})
+ expect(links()).toEqual([])
+ host.store.put('router-goal',goal.id,{...saved,project})
+ host.store.put('router-route',child.trigger.id,{...child.scoped.route,entryId:'new-entry'})
+ expect(links()).toEqual([])
 })

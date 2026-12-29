@@ -1,5 +1,8 @@
 import type { ChatConversation, ChatMessage } from './chat.ts'
+import { measuredEnd } from './chat-calls.ts'
+import { deliveryRun, publicDelivery, visibleDelivery } from './chat-delivery-links.ts'
 import { ChatError } from './chat-errors.ts'
+import type { CallDetail } from './chat-insight-contract.ts'
 import { messageText } from './chat-interactions.ts'
 import { isRuntimeRecoveryQuestion } from './business-decisions.ts'
 import type { ExecutionCall } from './execution-activity.ts'
@@ -7,6 +10,7 @@ import type { Runtime } from './runtime.ts'
 import { stableDigest } from './sources.ts'
 
 import { internalChatTools } from './chat-visible-tools.ts'
+import { isResultReply } from '../web/shared/task-center.ts'
 
 export interface CheckpointRef {
   conversation: string
@@ -29,12 +33,19 @@ export interface ChatCheckpoint {
   text: string
   label?: string
   files?: string[]
+  /** Only present when displaying checkpoints in the originating conversation. */
+  links?: Array<{kind:'patch' | 'delivery' | 'attachment'; id:string; name:string}>
   speaker?: string
   tool?: Pick<ExecutionCall, 'name' | 'action' | 'trace' | 'receipt' | 'state' | 'permission'>
   duration?: number
+  /** Counts for the inspector only. Never include provider call IDs or item targets. */
+  nativeBatch?: CallDetail['nativeBatch']
 }
 
 type ChatCall = ExecutionCall & { conversationId: string; runId: string }
+// Older branch digests include the raw timestamp difference even for receipt-only
+// calls and interrupted tools. Keep it until validation, then strip it for display.
+type ProjectedCheckpoint = ChatCheckpoint & {unmeasured?: true}
 type RecordRow = { serial: number; kind: string; id: string; body: string; at: number }
 const pageSize = 60
 const historySize = 100
@@ -65,13 +76,20 @@ export function transcriptText(id:string,text:string){
   return text
 }
 
-function project(host: Runtime, conversation: string, row: RecordRow): ChatCheckpoint | undefined {
+function project(host: Runtime, conversation: string, row: RecordRow, displayLinks = false): ProjectedCheckpoint | undefined {
   if (row.kind === 'chat-call') {
     const call: ChatCall = JSON.parse(row.body)
     if (call.conversationId !== conversation || call.kind !== 'tool' || !call.endedAt ||
         internalChatTools.has(call.name) || host.memory.cleanup.blocked(row.kind, row.id, call)) return
     const {name, action, trace, receipt, state, permission} = call
+    const measured = Number.isSafeInteger(call.startedAt) && call.startedAt >= 0 && measuredEnd(call) !== undefined
+    const nativeBatch = call.webBatch?.items.reduce((counts, item) => {
+      counts[item.status]++
+      return counts
+    }, {completed:0, failed:0, skipped:0})
     return {id: 't:' + row.id, at: row.at, kind: 'tool', text: trace?.label || name,
+      ...(!measured && {unmeasured:true}),
+      ...(nativeBatch && {nativeBatch}),
       tool: {name, action, trace, receipt, state, permission}, duration: Math.max(0, call.endedAt - call.startedAt)}
   }
   const message: ChatMessage = JSON.parse(row.body)
@@ -85,7 +103,9 @@ function project(host: Runtime, conversation: string, row: RecordRow): ChatCheck
   if (!text) return
   const kind = message.fileChanges?.length ? 'edit' : message.deliveries?.length ? 'delivery' :
     message.handoff ? 'handoff' : message.role
+  const links = displayLinks && files.length ? checkpointLinks(message) : []
   return {id: 'm:' + row.id, at: row.at, kind, text, files:files.length ? files : undefined,
+    ...(links.length ? {links} : {}),
     speaker:message.speaker?.kind === 'worker' ? message.speaker.label : undefined}
 }
 
@@ -98,7 +118,8 @@ function target(host: Runtime, conversation: string, key: string) {
   return {point,row}
 }
 
-export function checkpointPage(host: Runtime, conversation: string, before?: string, inclusive = false, limit = pageSize) {
+export function checkpointPage(host: Runtime, conversation: string, before?: string,
+  {inclusive, limit = pageSize, displayLinks}: {inclusive?:boolean; limit?:number; displayLinks?:boolean} = {}) {
   const bound = before ? target(host, conversation, before).row : undefined
   let at = bound?.at ?? Number.MAX_SAFE_INTEGER, serial = bound?.serial ?? Number.MAX_SAFE_INTEGER
   // Both streams use the same records table. Its rowid breaks millisecond ties on old histories.
@@ -106,12 +127,12 @@ export function checkpointPage(host: Runtime, conversation: string, before?: str
     WHERE json_extract(body,'$.conversationId')=? AND ${eligible}
     AND ${time}<=? AND (${time},rowid)<(?,?) ORDER BY at DESC,serial DESC LIMIT ?`)
   if (inclusive && bound) serial++
-  const points: ChatCheckpoint[] = []
+  const points: ProjectedCheckpoint[] = []
   const batch = limit + 1
   while (points.length <= limit) {
     const rows = query.all(conversation, at, at, serial, batch) as RecordRow[]
     for (const row of rows) {
-      const point = project(host, conversation, row)
+      const point = project(host, conversation, row, displayLinks)
       if (point) points.push(point)
     }
     if (rows.length < batch) break
@@ -140,8 +161,13 @@ function settledAtBoundary(host: Runtime, conversation: string, records: ChatChe
   return records.filter(p => !uncertain.has(p.id))
 }
 
+// Display metadata is outside the durable identity of the record.
+function checkpointDigest({nativeBatch, unmeasured, ...record}: ProjectedCheckpoint) {
+  return stableDigest(record)
+}
+
 export function checkpointForkHistory(host: Runtime, source: ChatConversation, key: string) {
-  const page = checkpointPage(host, source.id, key, true, historySize)
+  const page = checkpointPage(host, source.id, key, {inclusive:true, limit:historySize})
   const selected = page.records.at(-1)
   if (!selected || selected.id !== key) throw missing()
   const records = settledAtBoundary(host, source.id, page.records, selected)
@@ -149,7 +175,7 @@ export function checkpointForkHistory(host: Runtime, source: ChatConversation, k
   const retained = records.length === historySize ? [] : previous.slice(records.length - historySize)
   if (retained.length) resolveRefs(host, source.owner, retained)
   const history = [...retained, ...records.map(p => ({
-    conversation:source.id, point:p.id, digest:stableDigest(p),
+    conversation:source.id, point:p.id, digest:checkpointDigest(p),
   }))]
   const truncated = page.before || source.fork?.truncated || retained.length < previous.length
   return {history, ...(truncated ? {truncated:true as const} : {}), selected}
@@ -160,15 +186,48 @@ export function inheritedCheckpoints(host: Runtime, c: ChatConversation) {
   return resolveRefs(host, c.owner, c.fork?.history ?? [])
 }
 
+// A sidebar line can outlive a stream or a failed turn. Keep user requests and
+// actionable cards, but never let a draft or internal handoff replace the answer.
+export function canPreviewMessage(message: ChatMessage) {
+  if ((message.status && message.status !== 'complete') || message.recipient ||
+      message.speaker?.kind === 'worker' || message.handoff) return false
+  return message.role === 'user' || !!message.fileReview || !!message.decision ||
+    isResultReply(message.status ? message : {...message, status:'complete'})
+}
+
 export function inheritedCheckpointPreview(host: Runtime, c: ChatConversation) {
-  const ref = c.fork?.history?.findLast(item => item.point.startsWith('m:'))
-  if (!ref) return ''
+  const history = c.fork?.history ?? []
   try {
-    return resolveRefs(host, c.owner, [ref])[0]?.text ?? ''
+    for (let i = history.length - 1; i >= 0; i--) {
+      const ref = history[i]!
+      if (!ref.point.startsWith('m:')) continue
+      const point = resolveRefs(host, c.owner, [ref])[0]
+      const message = host.store.get<ChatMessage>('chat-message', ref.point.slice(2))
+      if (point && message && canPreviewMessage(message)) return point.text
+    }
+    return ''
   } catch (error) {
     if (error instanceof ChatError && error.code === 'checkpoint_unavailable') return ''
     throw error
   }
+}
+
+// Approving a Router draft publishes one file on the original message. A branch
+// created before that decision saw only an assistant message with the file name.
+// Reconstruct that one earlier projection only for the exact published review.
+function beforeFileApproval(host: Runtime, row: RecordRow, point: ChatCheckpoint): ChatCheckpoint | undefined {
+  if (point.kind !== 'delivery' || !row.id.startsWith('router-file:')) return
+  const message: ChatMessage = JSON.parse(row.body)
+  const {fileReview, deliveries} = message
+  if (message.id !== row.id || message.role !== 'assistant' || message.status !== 'complete' ||
+      message.handoff || message.attachments?.length || message.fileChanges?.length ||
+      fileReview?.state !== 'approved' || !Number.isSafeInteger(fileReview.resolvedAt) || deliveries?.length !== 1) return
+  const file = deliveries[0]!
+  if (file.id !== fileReview.fileId || file.runId !== message.runId || file.ticketId || file.name !== message.text ||
+      !deliveryRun(host, message.conversationId, message.runId)) return
+  const saved = visibleDelivery(host, message.conversationId, file.id)
+  if (!saved || stableDigest(publicDelivery(saved)) !== stableDigest({...file, published:true})) return
+  return {...point, kind:'assistant', files:undefined}
 }
 
 function resolveRefs(host: Runtime, owner: string, refs: CheckpointRef[]) {
@@ -180,17 +239,34 @@ function resolveRefs(host: Runtime, owner: string, refs: CheckpointRef[]) {
       if (!source || source.owner !== owner || host.memory.cleanup.blocked('chat-conversation',source.id,source)) throw missing()
       sources.set(source.id, source)
     }
-    const {point} = target(host, source.id, ref.point)
-    if (stableDigest(point) !== ref.digest) throw missing()
-    return point
+    const {point, row} = target(host, source.id, ref.point)
+    if (checkpointDigest(point) === ref.digest) return point
+    const earlier = beforeFileApproval(host, row, point)
+    if (!earlier || checkpointDigest(earlier) !== ref.digest) throw missing()
+    return earlier
   })
 }
 
 // Display formatting is intentionally outside the fingerprint. A UI copy edit cannot invalidate a branch.
-export function displayCheckpoint(point: ChatCheckpoint): ChatCheckpoint {
+export function displayCheckpoint({unmeasured, ...point}: ProjectedCheckpoint): ChatCheckpoint {
+  if (unmeasured) delete point.duration
   const text = point.text.length > 6000 ? point.text.slice(0, 5999) + '…' : point.text
   const label = point.kind === 'assistant' ? messageText(text.slice(0, 300)).slice(0, 180) : undefined
   return {...point, text, label}
+}
+
+// Keep file destinations out of durable fork digests and inherited model context.
+function checkpointLinks(message: ChatMessage) {
+  const conversation = message.conversationId
+  return [
+    ...(message.fileChanges ?? []).flatMap(file => file.id ? [{kind:'patch' as const, id:file.id, name:file.path}] : []),
+    ...(message.deliveries ?? []).filter(file => file.conversationId === conversation)
+      .map(file => ({kind:'delivery' as const, id:file.id, name:file.name})),
+    // Shared output images can appear both as deliveries and attachments. Never
+    // trust a message-provided URL or mistake a delivery for an uploaded file.
+    ...(message.attachments ?? []).filter(file => file.url === '/api/chat/conversations/'+conversation+'/attachments/'+file.id)
+      .map(file => ({kind:'attachment' as const, id:file.id, name:file.name})),
+  ]
 }
 
 export function checkpointModelContext(points: ChatCheckpoint[]) {

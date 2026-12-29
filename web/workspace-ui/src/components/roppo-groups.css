@@ -45,4 +45,24 @@
 .room-picker button, .room-picker p { width: 100%; padding: 8px 12px; border-radius: 10px; font-size: 13px; }
 .room-private-option[aria-pressed=true] { color: var(--workspace-info, #174997); background: var(--workspace-info-bg, #eaf1ff); }
 .room-private-option { gap: 4px; font-size: 12px; }
-@media (max-width: 640px) { .room-private-option + small { display: none; } }
+.room-draft-notice {
+  display: flex; align-items: center; gap: 8px; padding: 0 5px 9px;
+  font-size: 12px; color: var(--workspace-subtle, #71717a); line-height: 1.5;
+}
+.room-draft-notice span { max-height: 72px; overflow: auto; overflow-wrap: anywhere; }
+.room-draft-notice button { color: var(--workspace-info, #174997); font-weight: 550; white-space: nowrap; }
+.room-draft-notice button:hover { text-decoration: underline; }
+.room-composer button:focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: 1px; }
+@keyframes room-draft-in { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-settings-reduced-motion], [data-appearance-motion='on']) .room-private-option {
+    transition: color .14s, background-color .14s;
+  }
+  :root:not([data-settings-reduced-motion], [data-appearance-motion='on']) :is(.room-draft-notice, .room-chips button) {
+    animation: room-draft-in .16s ease-out;
+  }
+}
+@media (max-width: 640px) {
+  .room-private-option[aria-pressed=false] + small { display: none; }
+  .room-private-option[aria-pressed=true] + small { min-width: 0; text-wrap: balance; font-size: 11px; }
+}

@@ -1,14 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import Papa from 'papaparse';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Action, useLabels } from './controls';
 
-export default function Preview({ text, table }: { text: string; table: boolean }) {
+export default function Preview({ text, table, position }: {
+  text: string;
+  table: boolean;
+  position: { previewTop?: number };
+}) {
+  const article = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (article.current) article.current.scrollTop = position.previewTop ?? 0;
+  }, [position, table]);
   if (!table)
     return (
-      <article className="wb-markdown">
+      <article ref={article} className="wb-markdown" onScroll={(e) => { position.previewTop = e.currentTarget.scrollTop; }}>
         <Markdown
           remarkPlugins={[remarkGfm]}
           components={{

@@ -68,6 +68,7 @@ export interface Bootstrap {
 export interface RoppoRoom {
   id: string;
   kind: 'group' | 'private';
+  memberRevision?: string;
   title: string;
   members: Array<{ id: string; name: string; title?: string; appearance?: ChatPreferences['appearance']; unavailable: boolean }>;
   updatedAt: number;
@@ -77,6 +78,7 @@ export interface RoppoRoom {
 
 export interface RoomPost {
   text: string;
+  memberRevision?: string;
   mentions?: string[];
   everyone?: boolean;
   privateReply?: true;
@@ -122,6 +124,9 @@ export type Assistant = Omit<TimelineAssistant, 'variant'>;
 export type MethodReceipt = { status: 'saved'; count: number } | { status: 'not_saved' | 'withdrawn' };
 
 export interface Message extends PlanMessage {
+  clientMessageId?: string;
+  remotePeer?: true;
+  steeringState?: 'received' | 'entered';
   methodReceipt?: MethodReceipt;
   runId: string;
   role: 'user' | 'assistant' | 'bot';
@@ -134,14 +139,13 @@ export interface Message extends PlanMessage {
   opening?: boolean;
   imageShare?: string;
   ticketId?: string;
-  quote?: { messageId: string; text?: string; excerpt?: string; role?: 'user' | 'assistant'; label?: string; speaker?: string; speakerId?: string };
+  quote?: { messageId: string; text?: string; excerpt?: string; role?: 'user' | 'assistant'; label?: string; speaker?: string; speakerId?: string; remotePeer?: true; unavailable?: boolean };
   speaker?: { id: string; label: string; kind: string };
   recipient?: { id: string };
   attachments?: Attachment[];
   deliveries?: Delivery[];
   assistants?: Assistant[];
-  fileChanges?: Array<{ id?: string; path: string; added?: number; removed?: number; binary?: boolean;
-    hunks: Array<{ oldStart: number; newStart: number; lines: string[] }> }>;
+  fileChanges?: import('../../../../src/worker-patch.ts').WorkerFilePatch[];
 }
 export interface RunFacts {
   teamTokens?: {
@@ -212,13 +216,20 @@ export interface Snapshot {
   run: Run | null;
   contextActivity?: { id: string; runId: string; usageRevision?: number; compaction?: ContextUsageSnapshot['compaction'] };
   reply?: { runId: string; state: string; steeringTurnId?: string } | null;
+  waitingTurns?: string[];
   calls: Call[];
   processImages?: Array<Attachment & { runId: string }>;
   assistants: Assistant[];
   backgroundRuns?: Array<{ id: string; createdAt: number; jobs: number; assistants: Assistant[] }>;
   systemPermissions?: SystemPermissionCard[];
   harnessCards: HarnessCard[];
-  pendingCards?: Array<{ kind: string; question?: { id: string; question: string; options?: Choice[] }; approval?: Approval }>;
+  pendingCards?: Array<{
+    kind: string;
+    runId?: string;
+    question?: { id: string; runId?: string; question: string; options?: Choice[] };
+    request?: Approval;
+    approval?: Approval;
+  }>;
   approvals: Approval[];
   publicPlans?: TodoPlan[];
   planning?: Planning | null;
@@ -228,6 +239,9 @@ export interface Snapshot {
 }
 export type Usage = Omit<ContextUsageSnapshot, 'capacity'> & { capacity: number | null };
 export interface TeamUsage {
+  startedAt?: number;
+  preflight?: boolean;
+  composition?: ContextUsageSnapshot['composition'] | null;
   agentId: string | null;
   workerId: string | null;
   role: string;
@@ -238,7 +252,18 @@ export interface TeamUsage {
   activity: string;
 }
 export interface Checkpoints {
-  records: Array<Omit<CheckpointRecord, 'kind'> & { kind: CheckpointRecord['kind'] | 'handoff' }>;
+  records: Array<Omit<CheckpointRecord, 'label' | 'branches'> & { label?: string }>;
   branches: Array<{ id: string; title: string; parent: string; at: number }>;
   before?: string;
 }
+
+export interface CheckpointOrigin {
+  conversation: string;
+  title: string;
+  sourceDeleted: boolean;
+  fileSelection?: {point: string; version: string; onto?: {point: string; version: string}; count?: number};
+  truncated: boolean;
+  records: Checkpoints['records'];
+}
+
+export interface CheckpointTarget { conversation: string; point: string }

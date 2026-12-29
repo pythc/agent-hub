@@ -43,6 +43,8 @@ npx tsx tests/acceptance/chat-acceptance.ts workspace .local/contributor-chat
 
 它使用固定模型响应，不调用付费模型。生成的 `browser.json` 含测试登录信息，不能提交。Python 浏览器脚本需要在虚拟环境安装 Playwright 和 Chromium；执行前阅读各脚本参数。截图与报告放入 `.local/`，不要公开账号恢复码页面。
 
+运行 `npm run build:workspace` 后，在已安装 Playwright 和 Chromium 的 Python 3.10 以上环境执行 `python tests/browser/check-workbench.py`。脚本为每项检查启动独立的本机临时服务并模拟模型回复，设备配对会启动两套服务。用 `--list` 查看场景名，`--case remote-lost` 单独复测回执丢失，`--capture` 将私有截图保存至 `.local/`。也可将 `CHROME_PATH` 设为本机 Chrome 可执行文件路径。
+
 界面改动检查黑白主题、窄屏、键盘焦点、减少动效、加载及失败状态和控制台错误。动效必须跟随真实状态。Fixture 截图不是模型或外部平台实测。`native` 示例可能调用本机 CLI、消耗额度或操作外部服务，仅在自己的隔离配置下有意执行；常规回归不应依赖个人凭据。
 
 ## 需要保持的行为

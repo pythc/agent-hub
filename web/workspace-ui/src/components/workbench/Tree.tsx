@@ -102,6 +102,8 @@ export function Tree({ session, base, directory, entries, open }: TreeProps & { 
 type Hit = { path: string; line?: number; snippet?: string };
 type Matches = { files?: Hit[]; results?: Hit[]; truncated: boolean };
 export function QuickOpen({
+  query,
+  setQuery,
   base,
   index,
   refresh,
@@ -110,12 +112,13 @@ export function QuickOpen({
 }: {
   base: string;
   index: string;
+  query: string;
+  setQuery: (value: string) => void;
   refresh: number;
   open: TreeProps['open'];
   close: () => void;
 }) {
   const t = useLabels();
-  const [query, setQuery] = useState('');
   const [debounced, search] = useState('');
   const [content, mode] = useState(false);
   const [selected, choose] = useState(0);

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { statSync } from 'node:fs'
+import { Duplex, Readable, Writable } from 'node:stream'
 import { isIPv6 } from 'node:net'
 import { isAbsolute, win32 } from 'node:path'
 import { z } from 'zod'
@@ -44,7 +45,9 @@ const summaryBytes = 1024
 const fullBytes = 8 * 1024
 export const quoteSshArgument = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'"
 
-export function sshLaunch(address: Omit<z.infer<typeof sshTargetAddress>, 'directory'>, remote: string, password = false, client?: SshClientOptions) {
+type SshAddress = Omit<z.infer<typeof sshTargetAddress>, 'directory'>
+
+function sshBase(address: SshAddress, password: boolean, client?: SshClientOptions) {
   const { hostAlias, configFile, username, port } = sshTargetAddress.omit({ directory: true }).parse(address)
   const windows = process.platform === 'win32'
   const identity = client?.identityFile
@@ -67,9 +70,20 @@ export function sshLaunch(address: Omit<z.infer<typeof sshTargetAddress>, 'direc
     '-oClearAllForwardings=yes', '-oForwardAgent=no', '-oForwardX11=no',
     '-oPermitLocalCommand=no', '-oRemoteCommand=none', '-oControlPath=none',
     '-oConnectTimeout=10', '-oServerAliveInterval=5', '-oServerAliveCountMax=2',
-    '--', hostAlias, remote,
   ]
-  return { command, args }
+  return { command, args, hostAlias }
+}
+
+export function sshLaunch(address: SshAddress, remote: string, password = false, client?: SshClientOptions) {
+  const { command, args, hostAlias } = sshBase(address, password, client)
+  return { command, args: [...args, '--', hostAlias, remote] }
+}
+
+function sshEnvironment(askpass?: Awaited<ReturnType<typeof prepareAskpass>>) {
+  return {
+    PATH: process.env.PATH, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK, LANG: process.env.LANG,
+    SystemRoot: process.env.SystemRoot, USERPROFILE: process.env.USERPROFILE, ...askpass?.env,
+  }
 }
 
 function captureOutput(limit: number, secret?: Buffer) {
@@ -91,13 +105,62 @@ function captureOutput(limit: number, secret?: Buffer) {
 
 type SshEndpoint = z.infer<typeof sshCommandAddress> & Pick<SshConnectionOptions, 'isCurrent' | 'password' | 'client'>
 
+function checkIdentityFile(client?: SshClientOptions) {
+  if (!client?.identityFile) return
+  try {
+    if (!statSync(client.identityFile).isFile()) throw Error()
+  } catch { throw new SshCredentialError('identity') }
+}
+
+// One existing, host-approved SSH destination. Standard I/O is forwarded to its
+// loopback address, with neither a listening socket nor a remote command.
+export async function openSshLoopback(
+  options: SshEndpoint, destination: number, ipv6: boolean, signal: AbortSignal,
+) {
+  const endpoint = (ipv6 ? '[::1]:' : '127.0.0.1:') + z.number().int().min(1024).max(65535).parse(destination)
+  const assertCurrent = () => {
+    signal.throwIfAborted()
+    if (!options.isCurrent()) throw new ToolNotExecutedError('SSH access ended before launch')
+  }
+  assertCurrent()
+  checkIdentityFile(options.client)
+  const askpass = options.password && await prepareAskpass(options.password, signal)
+  try {
+    assertCurrent()
+    const { hostAlias, configFile, username, port } = options
+    // Use the selected key for peers, but only forward to previously trusted SSH hosts.
+    const launch = sshBase({ hostAlias, configFile, username, port }, !!askpass, { identityFile: options.client?.identityFile })
+    const windows = process.platform === 'win32'
+    const child = spawn(launch.command, [...launch.args, '-W', endpoint, '--', hostAlias], {
+      detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: sshEnvironment(askpass),
+    })
+    const pipe = Duplex.fromWeb({ readable: Readable.toWeb(child.stdout), writable: Writable.toWeb(child.stdin) })
+    const terminate = () => {
+      if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
+      try {
+        if (windows) child.kill('SIGKILL')
+        else process.kill(-child.pid, 'SIGKILL')
+      } catch { child.kill('SIGKILL') }
+    }
+    const abort = () => { pipe.destroy() }
+    pipe.on('error', () => { /* forwarded by the request */ })
+    pipe.once('close', terminate)
+    child.once('error', abort)
+    child.once('close', () => {
+      signal.removeEventListener('abort', abort)
+      askpass?.close()
+    })
+    signal.addEventListener('abort', abort, { once: true })
+    return pipe
+  } catch (error) {
+    askpass?.close()
+    throw error
+  }
+}
+
 async function runSsh(options: SshEndpoint, command: string, timeoutMs: number, outputBytes: number, signal: AbortSignal) {
   if (signal.aborted || !options.isCurrent()) throw new ToolNotExecutedError('SSH access ended before launch')
-  if (options.client?.identityFile) {
-    try {
-      if (!statSync(options.client.identityFile).isFile()) throw Error()
-    } catch { throw new SshCredentialError('identity') }
-  }
+  checkIdentityFile(options.client)
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
   const askpass = options.password && await prepareAskpass(options.password, deadline)
   try {
@@ -118,14 +181,7 @@ function executeSsh(options: SshEndpoint, command: string, outputBytes: number, 
       detached: !windows,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        PATH: process.env.PATH,
-        SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK,
-        LANG: process.env.LANG,
-        SystemRoot: process.env.SystemRoot,
-        USERPROFILE: process.env.USERPROFILE,
-        ...askpass?.env,
-      },
+      env: sshEnvironment(askpass),
     })
     const stdout = captureOutput(outputBytes, askpass?.bytes)
     const stderr = captureOutput(outputBytes, askpass?.bytes)

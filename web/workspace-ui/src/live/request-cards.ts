@@ -1,3 +1,4 @@
+import { editPreview, type EditApproval } from './edit-approval.ts';
 import type { FormView } from '../../../../packages/harness/src/runtime/form.ts';
 
 export interface Choice { id?: string; label?: string; detail?: string; description?: string }
@@ -20,6 +21,7 @@ export interface QuestionField {
 }
 export interface Approval {
   id: string;
+  runId?: string;
   state?: string;
   status?: string;
   method?: string;
@@ -74,7 +76,7 @@ const factLabels: Record<string, string> = {
   command: '命令', cwd: '工作目录', connection: '连接', permissions: '权限', access: '访问权限',
   server: '服务', scope: '作用范围', tools: '授权工具', transport: '连接方式', readOnly: '全部只读',
   delegable: '可委派的只读工具', origin: '服务来源', team: '团队', project: '项目', label: '名称', version: '版本',
-  reason: '原因', revision: '文件版本', oldLines: '原文行数', newLines: '新内容行数',
+  reason: '原因', revision: '版本标识', oldLines: '原文行数', newLines: '新内容行数',
 };
 
 export function approvalMessage(approval: Approval) {
@@ -89,6 +91,7 @@ export function approvalMessage(approval: Approval) {
   let title = methodTitles[method ?? ''] || tool || '审批请求';
   let scope = '仅允许本次操作';
   let incomplete = false;
+  let edit: EditApproval | undefined;
   if (tool === 'mcp_manage') {
     const titles: Record<string,string> = {
       install: '接入 MCP 服务', share: '共享 MCP 服务', disable: '停用 MCP 服务', enable: '启用 MCP 服务', remove: '移除 MCP 授权',
@@ -106,21 +109,36 @@ export function approvalMessage(approval: Approval) {
   }
   if (tool === 'direct_edit' || tool === 'file_patch') {
     title = revision === 'new' ? '新建文件' : '编辑文件';
-    incomplete = !path?.trim() || !change?.trim();
+    const blocks = change && editPreview(change);
+    incomplete = !path?.trim() || !revision?.trim() || !blocks;
+    if (path && revision && change) edit = {
+      id, path, revision, notice, change, blocks: blocks || undefined,
+      details: Object.entries(facts).filter(([key, value]) => value && !['path', 'revision', 'change'].includes(key))
+        .map(([key, value]) => ({ label: factLabels[key] ?? key, value })),
+    };
   } else if (tool === 'file_change') {
     title = action === 'move' ? '移动文件' : action === 'delete' ? '删除文件' : '变更文件';
     incomplete = !path?.trim() || (action === 'move' ? !to?.trim() : action !== 'delete');
   }
+  if (tool === 'roppo_remote') {
+    const sending = action === 'send';
+    title = sending ? '发送到远程 Roppo' : action === 'stop' ? '停止远程任务' : '远程操作';
+    incomplete = !(sending || action === 'stop') || !facts.peer?.trim() || !facts.target?.trim() ||
+      !facts.conversation?.trim() || !facts.fingerprint?.trim() || !(sending ? change : facts.runId)?.trim();
+  }
   const details = Object.entries(facts).filter(([, value]) => value)
     .map(([key, value]) => (factLabels[key] ?? key) + '  ' + value);
-  const command = [notice, ...details].filter(Boolean).join('\n');
+  const command = tool === 'roppo_remote'
+    ? [facts.peer + '  ·  ' + (facts.fingerprint || '—'), (facts.target || '—') + '  ·  ' + (facts.conversation || '—'),
+        '', action === 'send' ? change : facts.runId].join('\n')
+    : [notice, ...details].filter(Boolean).join('\n');
   return { id: 'approval:' + id, role: 'bot' as const, approvalCard: {
     id, title, scope, status: 'pending' as const, command,
-    blocked: incomplete || !command.trim(),
+    ...(edit && { edit }), blocked: incomplete || !command.trim(),
   } };
 }
 
-export interface Planning { id: string; messageId?: string; state: string }
+export interface Planning { id: string; runId?: string; messageId?: string; state: string }
 export interface PlanMessage {
   id: string;
   planProposal?: 'proposed' | 'confirmed';

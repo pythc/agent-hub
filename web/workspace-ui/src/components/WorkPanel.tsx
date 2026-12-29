@@ -107,11 +107,13 @@ export function WorkSetting({ label, description, checked, disabled, onChange }:
   </label>;
 }
 
-export function useModalFocus() {
+export function useModalFocus(returnTo?: HTMLElement) {
+  // Keep the initial destination even if the review history is trimmed.
+  const origin = useRef(returnTo);
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current!;
-    const opener = document.activeElement;
+    const opener = origin.current ?? document.activeElement;
     dialog.showModal();
     return () => {
       dialog.close();

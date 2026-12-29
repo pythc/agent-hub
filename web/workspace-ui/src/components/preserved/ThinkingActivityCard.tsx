@@ -1,3 +1,7 @@
+import { toolActionTitle } from '../../live/call-labels';
+import { CallLink, CallSummary } from './CallLink';
+import { useUiText } from '../../live/interfaceText';
+import { durationText, type ProcessDuration } from '../../live/call-summary';
 import { useInterfacePreferences } from '../../live/interfacePreferences';
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -46,7 +50,13 @@ export interface PreservedToolCall {
   id: string;
   name: string;
   kind?: 'tool' | 'status';
-  state: 'running' | 'completed' | 'failed';
+  state: 'running' | 'completed' | 'failed' | 'interrupted';
+  permission?: 'pending' | 'denied' | 'uncertain' | 'cancelled';
+  reported?: true;
+  nativeBatch?: import('../../live/call-details').CallDetail['nativeBatch'];
+  startedAt?: number;
+  endedAt?: number;
+  runId?: string;
   action?: string;
   target?: string;
   workerName?: string;
@@ -103,8 +113,8 @@ export function SiteMark({ host }: { host: string }) {
 function SiteMarks({ sites }: { sites: string[] }) {
   return (
     <span className="process-marks process-sites" aria-hidden="true">
-      {sites.slice(0, 4).map((host) => (
-        <SiteMark key={host} host={host} />
+      {sites.slice(0, 4).map((host, index) => (
+        <SiteMark key={host + index} host={host} />
       ))}
     </span>
   );
@@ -115,6 +125,7 @@ function AgentCreation({
 }: {
   agents: Array<{ id: string; name: string; skinIndex?: number }>;
 }) {
+  const t = useUiText();
   const names = agents.map((a) => a.name);
   return (
     <div className="process-line process-created">
@@ -126,7 +137,7 @@ function AgentCreation({
       <span className="process-names" title={names.join('、')}>
         {names.join('、')}
       </span>
-      <span>智能体已创建</span>
+      <span>{t('智能体已创建')}</span>
     </div>
   );
 }
@@ -164,23 +175,26 @@ export function WebActivityStep({
   open,
   toggle,
   group,
+  callLink,
 }: {
   activity: WebActivity;
   actor?: string;
   open: boolean;
   toggle: () => void;
   group?: GroupDisclosure;
+  callLink?: React.ReactNode;
 }) {
   const id = useId();
+  const t = useUiText();
   const searching = activity.kind === 'search';
   const count = activity.sources.length;
   const hidden = count - visibleSources;
-  const label = searching ? `找到 ${count} 个网站` : '读取网页';
+  const label = searching ? t('找到 {n} 个网站').replace('{n}', String(count)) : t('读取网页');
   const Icon = searching ? Search : BookOpen;
   const detail = [
     actor,
     searching && activity.queryCount
-      ? `搜索了 ${activity.queryCount} 次`
+      ? t('搜索了 {n} 次').replace('{n}', String(activity.queryCount))
       : null,
   ]
     .filter(Boolean)
@@ -189,9 +203,9 @@ export function WebActivityStep({
   const controlled = [count > 0 ? id : undefined, group?.id].filter(Boolean).join(' ');
   const sources = (
     searching && !open ? activity.sources.slice(0, visibleSources) : activity.sources
-  ).map((source) => (
+  ).map((source, index) => (
     <a
-      key={source.host + source.url}
+      key={source.host + source.url + index}
       className="process-source"
       href={source.url}
       target="_blank"
@@ -217,19 +231,22 @@ export function WebActivityStep({
 
   return (
     <div className="process-web" data-operation={activity.kind}>
-      {canExpand ? (
-        <button
-          className="process-line"
-          type="button"
-          onClick={group?.toggle ?? toggle}
-          aria-expanded={group?.open ?? open}
-          aria-controls={controlled}
-        >
-          {summary}
-        </button>
-      ) : (
-        <div className="process-line">{summary}</div>
-      )}
+      <div className="process-call">
+        {canExpand ? (
+          <button
+            className="process-line"
+            type="button"
+            onClick={group?.toggle ?? toggle}
+            aria-expanded={group?.open ?? open}
+            aria-controls={controlled}
+          >
+            {summary}
+          </button>
+        ) : (
+          <div className="process-line">{summary}</div>
+        )}
+        {callLink}
+      </div>
 
       {searching && count > 0 && (
         <ProcessFold id={id} open={group?.open ?? true}>
@@ -243,7 +260,7 @@ export function WebActivityStep({
                 aria-controls={id}
                 onClick={toggle}
               >
-                {open ? '收起网站' : `还有 ${hidden} 个`}
+                {open ? t('收起网站') : t('还有 {n} 个').replace('{n}', String(hidden))}
               </button>
             )}
           </div>
@@ -282,89 +299,21 @@ function operationIcon(call: PreservedToolCall) {
   return call.kind === 'status' ? ListChecks : Wrench;
 }
 
-const TOOL_ZH_NAMES: Record<string, string> = {
-  direct_read: '读取项目文件',
-  direct_search: '搜索项目文件',
-  direct_edit: '编辑文件',
-  direct_list: '列出项目文件',
-  direct_propose: '提出文件修改',
-  direct_deliver: '交付文件',
-  file_patch: '编辑文件',
-  file_change: '修改文件',
-  resource_read: '读取工具资源',
-  workspace_shell: '运行命令',
-  workspace_terminal: '运行终端命令',
-  browser_capture: '查看截图',
-  chat_send_images: '发送图片',
-  direct_attachment: '读取附件',
-  view_image: '查看图片',
-  chat_skill_load: '加载技能',
-  chat_team_template: '加载团队模板',
-  tool_search: '查找工具',
-  tool_describe: '查看工具参数',
-  tool_result: '读取工具结果',
-  code_mode: '批量调用工具',
-  connector_tool_search: '查找连接器工具',
-  direct_delegate: '分派子任务',
-  assistant_message: '向助手发消息',
-  team_status: '查看协作进度',
-  team_review: '验收阶段报告',
-  todo_read: '查看任务清单',
-  todo_write: '更新任务清单',
-  read_artifact: '读取助手提案',
-  apply_artifact: '应用助手提案',
-  team_memory: '访问 Meko 团队记忆',
-  router_memory: '读取记忆',
-  router_skill: '查看可用技能',
-  connector_tool_call: '调用连接工具',
-  'opencode/websearch': '搜索网页',
-  'opencode/webfetch': '读取网页',
-  agent_spawn: '分派子任务',
-};
-
-const actionTitles: Record<string, Record<string, string>> = {
-  browser_control: { open: '打开网页', navigate: '打开网页', screenshot: '截取网页画面', snapshot: '查看网页', click: '点击网页控件' },
-  workspace_browser: { open: '打开网页', navigate: '打开网页', screenshot: '截取网页画面', snapshot: '查看网页' },
-  desktop_control: { get_desktop_state: '查看桌面', get_window_state: '查看窗口', click: '点击桌面控件' },
-  workspace_terminal: { open: '打开终端', run: '运行终端命令', interrupt: '中断终端命令', close: '关闭终端' },
-  team_memory: { search: '检索 Meko 团队记忆', save: '保存到 Meko 团队记忆' },
-  router_memory: { query: '检索记忆', inspect: '读取记忆', propose: '提出记忆条目' },
-  router_skill: { list: '查找技能', read: '读取技能' },
-  job_control: { report: '读取助手报告', integrate: '合并助手工作', workspace: '查看助手工作区', stop: '停止任务' },
-  roppo_goal: { create: '登记长期委托', inspect: '核对委托', list: '查看长期委托', update: '更新委托进度' },
-  roppo_manage: {
-    take_goal: '接下群内委托', create: '新建助理', update_roppo: '修改助理', delete_roppo: '删除助理',
-    create_group: '创建群聊', group_info: '查看群成员', invite: '邀请成员',
-    remove_members: '移除成员', set_members: '更新群成员', leave_group: '退出群聊',
-    rename_group: '修改群名', delete_group: '删除群聊', send_group: '发送群消息',
-    send_private: '发送私信', history: '读取聊天历史', list: '查看助理与群聊',
-  },
-};
-
-function toolActionTitle(call: PreservedToolCall) {
-  const kind = call.trace?.kind;
-  const action = call.action && actionTitles[call.name]?.[call.action];
-  if (action) return action;
-  if (kind === 'website') return '打开';
-  if (kind === 'command') return '运行';
-  if (kind === 'read') return '读取';
-  if (kind === 'search') return '搜索';
-  if (kind === 'edit') return '编辑';
-  return TOOL_ZH_NAMES[call.name] ?? '调用工具';
-}
-
 function ToolStep({
   call,
   open,
   toggle,
   group,
+  callLink,
 }: {
   call: PreservedToolCall;
   open: boolean;
   toggle: () => void;
   group?: GroupDisclosure;
+  callLink?: React.ReactNode;
 }) {
   const id = useId();
+  const t = useUiText();
   const working = call.state === 'running';
   const [visited, setVisited] = useState(false);
   const sites = call.trace?.sites;
@@ -372,10 +321,10 @@ function ToolStep({
   const action = toolActionTitle(call);
   const target = sites?.join('、') || call.trace?.label || call.target;
   const readableTarget = call.name === 'connector_tool_call' ? target?.replace(/ · /g, ' ') : target;
-  let label = [action, readableTarget || (action === '调用工具' ? call.action || call.name : undefined)].filter(Boolean).join(' ');
+  let label = [t(action), readableTarget || (action === '调用工具' ? call.action || call.name : undefined)].filter(Boolean).join(' ');
   if (command) label = command.replace(/\r\n?|\n/g, ' ');
-  else if (call.name === 'chat_skill_load' && readableTarget) label = `加载${readableTarget}技能`;
-  else if (call.name === 'connector_tool_call' && call.analysisImages?.length && !sites?.length) label = '读取连接器图片';
+  else if (call.name === 'chat_skill_load' && readableTarget) label = t('加载{skill}技能').replace('{skill}', () => readableTarget);
+  else if (call.name === 'connector_tool_call' && call.analysisImages?.length && !sites?.length) label = t('读取连接器图片');
   const Icon = operationIcon(call);
 
   const details: [string, string][] = [['工具', call.name]];
@@ -392,35 +341,38 @@ function ToolStep({
 
   return (
     <>
-      <button
-        className="ah-rv-row process-line"
-        type="button"
-        aria-expanded={group?.open ?? open}
-        aria-controls={group ? `${id} ${group.id}` : id}
-        onClick={() => {
-          if (!open) setVisited(true);
-          (group?.toggle ?? toggle)();
-        }}
-        title={command || label}
-      >
-        {sites?.length ? (
-          <SiteMarks sites={sites} />
-        ) : (
-          <Icon size={15} aria-hidden="true" />
-        )}
-        <span className={'process-label' + (command ? ' process-command' : '') + (working ? ' process-sheen' : '')}>
-          {label}
-        </span>
-      </button>
+      <div className="process-call">
+        <button
+          className="ah-rv-row process-line"
+          type="button"
+          aria-expanded={group?.open ?? open}
+          aria-controls={group ? `${id} ${group.id}` : id}
+          onClick={() => {
+            if (!open) setVisited(true);
+            (group?.toggle ?? toggle)();
+          }}
+          title={command || label}
+        >
+          {sites?.length ? (
+            <SiteMarks sites={sites} />
+          ) : (
+            <Icon size={15} aria-hidden="true" />
+          )}
+          <span className={'process-label' + (command ? ' process-command' : '') + (working ? ' process-sheen' : '')}>
+            {label}
+          </span>
+        </button>
+        {callLink}
+      </div>
       <ProcessFold id={id} open={open}>
         {(visited || open) && (
           <div className="process-detail">
             <dl>
               {details.map(([name, value]) => (
                 <div key={name}>
-                  <dt>{name}</dt>
+                  <dt>{t(name)}</dt>
                   <dd>{value}</dd>
-                  <CopyButton value={value} label={`复制${name}`} />
+                  <CopyButton value={value} label={t('复制{field}').replace('{field}', t(name))} />
                 </div>
               ))}
             </dl>
@@ -432,11 +384,13 @@ function ToolStep({
 }
 
 function ToolGroupRow({
+  conversationId,
   item,
   openStepKey,
   selectStep,
   openImage,
 }: {
+  conversationId?: string;
   item: ProcessToolGroup;
   openStepKey?: string;
   selectStep: (key: string | undefined) => void;
@@ -467,6 +421,8 @@ function ToolGroupRow({
       open: open && openStepKey === entry.key,
       toggle: () => selectStep(openStepKey === entry.key ? undefined : entry.key),
       group: disclosure,
+      callLink: <CallLink conversationId={conversationId} calls={disclosure && !disclosure.open
+        ? [entry.call, ...item.secondary.map(value => value.call)] : [entry.call]} />,
     };
     const web = entry.call.trace?.webActivity;
     return (
@@ -501,15 +457,19 @@ function ToolGroupRow({
 }
 
 export function ThinkingActivityCard({
+  conversationId,
   entries,
   running = false,
-  elapsedSeconds = 5,
+  elapsedSeconds,
+  duration,
   openReference,
   openImage,
 }: {
   entries: PreservedProcessEntry[];
   running?: boolean;
   elapsedSeconds?: number;
+  duration?: ProcessDuration;
+  conversationId?: string;
   openReference?: OpenWorkspaceReference;
   openImage?: (file: ChatMessageAttachment) => void;
 }) {
@@ -521,6 +481,7 @@ export function ThinkingActivityCard({
   const id = useId();
   const items = useMemo(() => groupProcessEntries(entries), [entries]);
 
+  const t = useUiText();
   const { detailed } = useInterfacePreferences();
   const expanded = choice?.running === running ? choice.open : running || detailed;
 
@@ -531,40 +492,42 @@ export function ThinkingActivityCard({
   if (!entries.length) {
     return running ? (
       <div className="turn-process">
-        <span className="process-sheen">正在思考</span>
+        <span className="process-sheen">{t('正在思考')}</span>
       </div>
     ) : null;
   }
 
-  const elapsed =
-    elapsedSeconds >= 60
-      ? `${Math.floor(elapsedSeconds / 60)} 分 ${elapsedSeconds % 60} 秒`
-      : `${elapsedSeconds} 秒`;
-  const title = running ? '执行过程' : `用时 ${elapsed}`;
+  const calls = entries.flatMap(entry => entry.kind === 'tool' ? [entry.call] : []);
+  const ms = duration?.ms ?? (elapsedSeconds === undefined ? undefined : elapsedSeconds * 1000);
+  const scope = duration?.scope === 'tools' ? '工具跨度' : duration?.scope === 'foreground' ? '前台用时' : '本轮用时';
+  const title = running || ms === undefined ? t('执行过程') : t(scope) + ' ' + durationText(ms, t);
 
   return (
     <section className="turn-process ah-thinking-compact">
-      <button
-        type="button"
-        className="process-heading ah-thinking-head"
-        aria-expanded={expanded}
-        aria-controls={id}
-        onClick={() => setChoice({ running, open: !expanded })}
-      >
-        <span className={running ? 'process-sheen' : undefined}>{title}</span>
-        <ChevronRight
-          size={13}
-          className="process-chevron"
-          aria-hidden="true"
-        />
-      </button>
+      <div className="process-headline">
+        <button
+          type="button"
+          className="process-heading ah-thinking-head"
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => setChoice({ running, open: !expanded })}
+        >
+          <span className={running ? 'process-sheen' : undefined}>{title}</span>
+          <ChevronRight
+            size={13}
+            className="process-chevron"
+            aria-hidden="true"
+          />
+        </button>
+        <CallSummary conversationId={conversationId} calls={calls} />
+      </div>
 
       <ProcessFold id={id} overview open={expanded}>
         {(expanded || visited) && (
           <ol className="process-list">
             {items.map((entry) => {
               if (entry.kind === 'tools') {
-                return <ToolGroupRow key={entry.key} item={entry} openStepKey={openStepKey} selectStep={setOpenStepKey} openImage={openImage} />;
+                return <ToolGroupRow key={entry.key} conversationId={conversationId} item={entry} openStepKey={openStepKey} selectStep={setOpenStepKey} openImage={openImage} />;
               }
 
               if (entry.kind === 'agents') {

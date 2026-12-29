@@ -1,0 +1,83 @@
+.review-window .work-surface {
+  width: min(940px, 100vw - 40px);
+  height: min(700px, 100dvh - 48px);
+}
+.review-header.work-header {
+  grid-template-columns: 1fr auto;
+  padding: 12px 18px 12px 24px;
+}
+.review-header .work-tools { grid-area: 1 / 2; }
+.review-header .work-identity > button { margin-inline-start: -8px; }
+.review-header h2 { font: inherit; }
+.work-dialog.review-window .review-header h2:focus-visible { outline: 1px solid var(--work-focus); outline-offset: 4px; border-radius: 2px; }
+.review-window .review-page:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.review-placeholder, .workspace-panel-notice {
+  margin: auto;
+  padding: var(--work-pad, 16px);
+  color: var(--work-muted, var(--text-secondary));
+  font-size: calc(13px + var(--workspace-font-delta, 0px));
+  text-align: center;
+}
+@media (max-width: 700px) {
+  .review-window .work-surface {
+    width: 100vw;
+    height: 100dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .review-header.work-header { padding: max(8px, env(safe-area-inset-top)) 12px 8px 20px; }
+  .review-header button { min-height: 40px; min-width: 40px; }
+}
+
+.conversation-gap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: .4rem 1rem;
+  padding-block: 10px;
+  margin-block: 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  border-block: 1px solid var(--border-hairline);
+}
+.conversation-gap button { color: var(--text-primary); font-weight: 550; padding-block: 4px; }
+.conversation-gap button:hover { text-decoration: underline; }
+/* Review links focus the exact source, including taps where :focus-visible
+   and reduced-motion users would otherwise get no persistent marker. */
+[data-workspace-anchor]:focus:not(:has(> .user-bubble)),
+[data-workspace-anchor]:focus > .user-bubble {
+  outline: 2px solid var(--workspace-focus, var(--accent-blue));
+  outline-offset: 3px;
+}
+[data-workspace-anchor]:focus:has(> .user-bubble) { outline: 0; }
+.conversation-stage .peer-sender {
+  max-width: 76%;
+  margin: 0 5px 5px 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.review-header .review-compare {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--work-muted);
+  font-size: 13px;
+  min-height: 34px;
+  padding: 0 8px;
+}
+.review-header .review-compare:hover { color: var(--text-primary); }
+@media (max-width: 410px) {
+  .review-header .review-compare span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+}

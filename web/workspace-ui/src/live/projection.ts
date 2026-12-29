@@ -7,6 +7,7 @@ import type { PreservedProcessEntry } from '../components/preserved/ThinkingActi
 import type { CheckpointRecord, ContextUsageSnapshot, ModelConnection, ScheduledTaskItem } from '../data/harness';
 import type { Assistant, Attachment, Bootstrap, Call, Checkpoints, Conversation, HarnessCard, Message, Schedule, Snapshot, TeamUsage, Usage } from './contracts';
 import { threadPath } from './api';
+import { processDuration, receiptMetadata } from './call-summary';
 import { imageReplyGroups } from './image-replies';
 
 export const emptyUsage: ContextUsageSnapshot = { model: '', inputTokens: null, cachedInputTokens: null, capacity: 0 };
@@ -35,7 +36,7 @@ export function timelineAssistants(items: readonly Assistant[], team?: readonly 
 export function timelineCalls(calls: Call[] = []): LeadCall[] {
   return calls.flatMap(call => {
     if (call.kind !== 'tool' && call.kind !== 'status') return [];
-    return [{ ...call, kind: call.kind, action: call.action ?? call.target ?? call.trace?.label ?? call.name }];
+    return [{ ...call, ...receiptMetadata(call), kind: call.kind, action: call.action ?? call.target ?? call.trace?.label ?? call.name }];
   });
 }
 
@@ -44,7 +45,8 @@ function toolEntry(call: Call): PreservedProcessEntry {
   return {
     key: call.id, kind: 'tool', actorLabel: workerName, at: call.timelineAt ?? call.startedAt,
     call: { id: call.id, name: call.name, kind: call.kind === 'status' ? 'status' : 'tool',
-      state: call.state === 'running' || call.state === 'completed' ? call.state : 'failed',
+      ...receiptMetadata(call), state: call.state, permission: call.permission, runId: call.runId,
+      startedAt: call.startedAt, endedAt: call.endedAt,
       target: call.target || call.trace?.label, action: call.action, trace: call.trace, workerName, shellCommand: call.shellCommand,
       analysisImages: call.analysisImages?.map(projectAttachment) },
   };
@@ -65,9 +67,14 @@ function projectAttachment(file: Attachment) {
 function messageAttachments(value: Message, id: string) {
   const files: ChatMessageAttachment[] = (value.attachments ?? []).map(projectAttachment);
   for (const file of value.deliveries ?? []) {
-    if (files.some(item => item.id === file.id)) continue;
+    const delivery = { conversationId: id, deliveryId: file.id };
+    const attachment = files.find(item => item.id === file.id);
+    if (attachment) {
+      attachment.delivery = delivery;
+      continue;
+    }
     const url = threadPath(id, '/deliveries/' + encodeURIComponent(file.id));
-    files.push({ id: file.id, name: file.name, sizeLabel: sizeLabel(file.size), url,
+    files.push({ id: file.id, name: file.name, sizeLabel: sizeLabel(file.size), url, delivery,
       previewUrl: file.preview === 'image' ? url + '?preview=1' : undefined, isImage: file.preview === 'image' });
   }
   return files;
@@ -79,8 +86,14 @@ function message(value: Message, id: string): ChatMessageItem {
     id: value.id, role: value.role === 'user' ? 'user' : 'bot',
     text: value.text, createdAt: value.createdAt, streamStatus: value.status,
     ...(value.methodReceipt && { methodReceipt: value.methodReceipt }),
+    ...(value.role === 'user' && value.remotePeer && { remotePeer: true as const }),
+    ...(value.fileChanges?.length && { diffCard: { runId: value.runId,
+      scope: value.ticketId ?? value.speaker?.id ?? 'direct', changes: [...value.fileChanges] } }),
     senderName: value.speaker?.kind === 'worker' ? value.speaker.label : undefined,
     quote: value.quote && {
+      messageId: value.quote.unavailable ? undefined : value.quote.messageId,
+      origin: value.quote.unavailable ? 'unavailable' : value.quote.remotePeer ? 'remote'
+        : value.quote.role === 'user' ? 'self' : undefined,
       speaker: value.quote.speakerId === 'direct' ? agentDisplayName : value.quote.label || value.quote.speaker
         || (value.quote.role === 'assistant' ? agentDisplayName : ''),
       text: value.quote.excerpt ?? value.quote.text ?? '',
@@ -99,10 +112,29 @@ function cardMessage(card: HarnessCard): ChatMessageItem | undefined {
   return { id: 'question:' + card.id, role: 'bot', questionCard: harnessQuestion(card) };
 }
 
+// Waiting Direct jobs keep their reply lease (and Stop) while the user
+// decides. Only the generic typing placeholder depends on this predicate.
+export function hasActiveReply(view: Snapshot) {
+  const { run, reply, planning } = view;
+  const awaitingInput = (id: string) => {
+    // Earlier snapshots lack some run IDs. Only associate those with the
+    // current turn, so another turn can continue to report independent work.
+    const matches = (owner?: string) => (owner ?? run?.id) === id;
+    return (run?.id === id && (!working(run.state) || run.state === 'cancel_requested')) ||
+      view.systemPermissions?.some(card => matches(card.runId)) ||
+      view.harnessCards.some(card => matches(card.runId)) ||
+      view.pendingCards?.some(card => matches(card.runId ?? card.request?.runId ?? card.approval?.runId ?? card.question?.runId)) ||
+      view.approvals.some(card => matches(card.runId) && (card.state ?? card.status ?? 'pending') === 'pending') ||
+      (planning && matches(planning.runId) && (planning.state === 'question' || planning.state === 'review'));
+  };
+  return (reply?.state === 'running' && !awaitingInput(reply.runId)) ||
+    (!!run && working(run.state) && !awaitingInput(run.id));
+}
+
 export function transcript(snapshot: Snapshot) {
   const calls = new Map<string, Call[]>();
   for (const call of snapshot.calls ?? []) {
-    if (call.kind !== 'tool' && call.kind !== 'status') continue;
+    if (call.kind !== 'tool' && call.kind !== 'status' && call.kind !== 'direct') continue;
     const items = calls.get(call.runId) ?? [];
     items.push(call);
     calls.set(call.runId, items);
@@ -126,7 +158,8 @@ export function transcript(snapshot: Snapshot) {
   const emitted = new Set<string>();
   const appendActivity = (id: string) => {
     if (emitted.has(id)) return;
-    const entries = [...(activity.get(id) ?? []), ...(calls.get(id) ?? []).map(toolEntry)];
+    const recorded = calls.get(id) ?? [];
+    const entries = [...(activity.get(id) ?? []), ...recorded.filter(call => call.kind !== 'direct').map(toolEntry)];
     const images = earlierImages.get(id);
     if (!entries.length && !images?.length) return;
     entries.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
@@ -138,13 +171,18 @@ export function transcript(snapshot: Snapshot) {
       })));
     }
     emitted.add(id);
-    const active = snapshot.run?.id === id && working(snapshot.run.state);
-    const lastActivity = entries.at(-1)?.at ?? 0;
+    const run = snapshot.run?.id === id ? snapshot.run : undefined;
+    const duration = processDuration(recorded, run);
+    const active = duration.scope !== 'foreground' && working(run?.state);
     result.push({ id: 'activity:' + id, role: 'bot', processActivity: {
-      entries, running: active, elapsedSeconds: Math.max(0, Math.round(((active ? Date.now() : lastActivity) - (entries[0]?.at ?? lastActivity)) / 1000)),
+      entries, running: active, duration,
+      elapsedSeconds: duration.ms === undefined ? undefined : Math.round(duration.ms / 1000),
     } });
   };
   const messages = snapshot.messages.filter(value => !value.commentary && !value.opening);
+  // Queue membership must come from the fresh snapshot, even if the
+  // message itself is from a previous transcript page.
+  const waiting = new Set(snapshot.waitingTurns);
   const deliveredNames = new Map<string, Set<string>>();
   for (const value of messages) {
     if (!value.deliveries?.length) continue;
@@ -155,7 +193,19 @@ export function transcript(snapshot: Snapshot) {
   for (const { key, message: value, shares } of imageReplyGroups(messages)) {
     if (value.role !== 'user') appendActivity(value.runId);
     const item = message(value, snapshot.conversation.id);
-    if (value.role === 'assistant' && value.speaker?.kind !== 'worker' && !value.recipient) {
+    if (snapshot.conversation.executionMode === 'direct' && value.role === 'user' && !value.remotePeer) {
+      const state = value.steeringState ?? (waiting.has(value.runId) ? 'queued' : undefined);
+      if (state) item.turnInput = { runId: value.runId, state };
+    }
+    // Keep adjacent patch receipts compact. Preserve the exact versions, actor
+    // and message order instead of collapsing the same path into its last edit.
+    const previous = result.at(-1);
+    if (item.diffCard && previous?.diffCard && !item.text && !item.attachments && !previous.text && !previous.attachments &&
+        item.diffCard.runId === previous.diffCard.runId && item.diffCard.scope === previous.diffCard.scope) {
+      previous.diffCard.changes.push(...item.diffCard.changes);
+      continue;
+    }
+    if (value.role === 'assistant' && value.speaker?.kind !== 'worker' && !value.recipient && !item.diffCard) {
       item.workflowPreviews = snapshot.workflowPreviews?.[value.runId];
       item.workflowResults = snapshot.workflowResults?.[value.id]?.map(result => ({
         ...result,
@@ -181,7 +231,12 @@ export function transcript(snapshot: Snapshot) {
     }
     result.push(item);
   }
-  if (snapshot.run) appendActivity(snapshot.run.id);
+  // The host keeps the latest run for context even when newer messages
+  // have pushed that completed turn outside the loaded history window.
+  const latest = snapshot.run;
+  if (latest && (!snapshot.hasMore || working(latest.state) || snapshot.messages.some(item => item.runId === latest.id))) {
+    appendActivity(latest.id);
+  }
   for (const card of snapshot.harnessCards ?? []) {
     const item = cardMessage(card);
     if (item) result.push(item);
@@ -243,28 +298,25 @@ export function contextUsage(usage: Usage | undefined, team: TeamUsage[] | undef
     compaction: state === 'running' && !working(snapshot?.run?.state) ? undefined : state,
     composition: usage?.composition ? { ...usage.composition, toolOutput: usage.composition.toolOutput ?? 0, reasoning: usage.composition.reasoning ?? 0 } : undefined,
     teamActors: team?.flatMap(row => {
-      if (row.inputTokens === null) return [];
+      if (row.inputTokens === null || row.activity === usage?.activity) return [];
       const assistant = snapshot?.assistants?.find(a => a.id === row.agentId || a.assistantId === row.agentId);
       return [{ id: row.activity, name: row.role === 'router' ? agentDisplayName : assistantName(assistant) || row.workerId || '子智能体',
         role: row.role, model: row.model ?? '', inputTokens: row.inputTokens,
-        cachedInputTokens: row.cachedInputTokens ?? 0, capacity: row.capacity ?? 0, taskLabel: assistant?.shortTitle ?? '' }];
+        cachedInputTokens: row.cachedInputTokens, capacity: row.capacity ?? 0,
+        startedAt: row.startedAt, preflight: row.preflight, composition: row.composition ?? undefined, taskLabel: assistant?.shortTitle ?? '' }];
     }),
   };
 }
 
-export function checkpoints(page: Checkpoints | undefined, conversations: readonly Conversation[]): CheckpointRecord[] {
-  const byId = new Map(conversations.map(row => [row.id, row]));
+export function checkpoints(page?: Checkpoints): CheckpointRecord[] {
   const byPoint = new Map<string, NonNullable<CheckpointRecord['branches']>>();
   for (const branch of page?.branches ?? []) {
-    const row = byId.get(branch.id);
-    if (!row) continue;
     const siblings = byPoint.get(branch.parent) ?? [];
-    siblings.push({ threadId: row.id, title: title(row.title), at: branch.at });
+    siblings.push({ threadId: branch.id, title: title(branch.title), at: branch.at });
     byPoint.set(branch.parent, siblings);
   }
   return (page?.records ?? []).map(point => ({
-    ...point, kind: point.kind === 'handoff' ? 'assistant' : point.kind,
-    label: point.label || point.text.slice(0, 80), branches: byPoint.get(point.id),
+    ...point, label: point.label || point.text.slice(0, 120), branches: byPoint.get(point.id),
   }));
 }
 

@@ -182,7 +182,39 @@
   height: 100%;
   background: var(--lum-canvas, var(--c-bg));
   color: var(--lum-ink, var(--c-text));
+  --wf-map-mask: color-mix(in srgb, var(--lum-rim) 55%, transparent);
 }
+
+/* The embedded workbench uses data-settings-theme, while the standalone
+   Lumina defaults use data-theme. Keep this bridge local to the canvas. */
+:root[data-settings-theme='dark'] .wf-studio {
+  --lum-canvas: var(--bg-sidebar);
+  --lum-code-bg: var(--bg-sidebar);
+  --lum-blue-soft: var(--workspace-info-bg);
+  --lum-blue-border: color-mix(in srgb, var(--lum-blue) 35%, var(--lum-blue-soft));
+  --lum-emerald-soft: var(--workspace-success-bg);
+  --lum-amber-soft: var(--workspace-warning-bg);
+  --lum-amber-border: color-mix(in srgb, var(--lum-amber) 24%, var(--lum-amber-soft));
+  --lum-rose-soft: var(--workspace-danger-bg);
+  --lum-specular: transparent;
+  --lum-shadow-card: 0 2px 6px rgb(0 0 0 / 20%);
+  --lum-shadow-elevated: 0 0 0 1px var(--lum-rim), var(--shadow-popover);
+  --lum-shadow-pill: 0 0 0 1px var(--lum-rim);
+  --lum-cta-bg: var(--roppo-active);
+  --lum-cta-ink: var(--roppo-on-active);
+  --wf-map-mask: color-mix(in srgb, var(--lum-canvas) 70%, transparent);
+}
+:root[data-settings-theme='dark'] .wf-canvas-shell :is(.wf-terminal-node, .wf-node) {
+  background: var(--lum-surface-elevated);
+}
+
+.wf-canvas-shell .react-flow {
+  --xy-background-color: var(--lum-canvas);
+  --xy-attribution-background-color: transparent;
+  --xy-selection-background-color: color-mix(in srgb, var(--lum-blue) 12%, transparent);
+  --xy-selection-border: 1px solid var(--lum-blue);
+}
+.wf-canvas-shell .react-flow__attribution a { color: var(--lum-ink-tertiary); }
 
 .wf-studio-bar {
   display: flex;
@@ -212,13 +244,32 @@
   white-space: nowrap;
 }
 
-@container workflow-studio (max-width: 460px) {
-  .wf-studio-bar { padding-inline: 12px; }
-  .wf-bar-actions { gap: 6px; }
+.wf-bar-left { min-width: 0; flex: 1 1 88px; }
+.wf-title-block { max-width: 100%; }
+.wf-title-block .wf-description,
+.wf-studio-title-row strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-studio-title-row > .ui-tooltip-wrap { flex: none; }
+.wf-bar-left .wf-inline-rename-input { min-width: 0; max-width: 100%; }
+
+@container workflow-studio (min-width: 511px) and (max-width: 635px) {
+  .wf-studio-bar { padding-inline: 12px; gap: 8px; }
+  .wf-bar-actions > .wf-bar-command[aria-pressed]:lang(en) { inline-size: 34px; padding-inline: 0; }
+  .wf-bar-command[aria-pressed]:lang(en) .wf-bar-command-label { display: none; }
+}
+@container workflow-studio (max-width: 510px) {
+  .wf-studio-bar { padding: 6px 10px 8px; gap: 5px; }
+  .wf-bar-actions { gap: 5px; }
   .wf-bar-actions > .wf-bar-command {
-    inline-size: 30px;
+    inline-size: 34px;
+    block-size: 34px;
     padding-inline: 0;
   }
+  .wf-bar-actions .ui-icon-btn--sm { width: 34px; height: 34px; }
   .wf-bar-command-label { display: none; }
   .wf-bar-command[data-unsaved]::after {
     content: '';
@@ -230,6 +281,11 @@
     border-radius: 50%;
     background: var(--lum-blue);
   }
+}
+@container workflow-studio (max-width: 420px) {
+  .wf-bar-left { flex-basis: 100%; }
+  .wf-bar-actions { flex: 1; }
+  .wf-bar-actions .gate-risk-badge { margin-inline-end: auto; }
 }
 
 .wf-btn-row-end {
@@ -306,6 +362,7 @@
   width: 100%;
   height: 100%;
   min-height: 480px;
+  container: workflow-board / inline-size;
 }
 .wf-canvas-viewport { position: relative; flex: 1; min-height: 0; }
 
@@ -434,25 +491,85 @@
   color: var(--lum-rose) !important;
 }
 
-/* Bottom floating canvas dock */
-.wf-bottom-dock {
+/* One continuous tool rail. Size it against the drawing area, which also
+   shrinks when a node inspector opens beside a wide canvas. */
+.wf-tool-rail {
   position: absolute;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
   z-index: 6;
-  display: inline-flex;
+  display: grid;
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--lum-rim-strong);
-  box-shadow: var(--lum-shadow-elevated);
+  gap: 1px;
+  padding: 3px;
+  width: 42px;
+  border-radius: 12px;
+  background: var(--lum-surface-elevated);
+  border: 1px solid var(--lum-rim);
+  box-shadow: var(--lum-shadow-card);
 }
-
-.wf-bottom-dock .lg-pill-btn.is-active {
+.wf-tool-rail .ui-tooltip-wrap { min-width: 0; display: flex; }
+.wf-tool-rail .lg-pill-btn {
+  width: 100%;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--lum-ink-secondary);
+  background: transparent;
+  box-shadow: none;
+  transition: background-color 150ms ease, color 150ms ease, transform 150ms var(--lum-spring);
+}
+.wf-tool-rail .lg-pill-btn svg { width: 16px; height: 16px; }
+.wf-tool-rail .lg-pill-btn[aria-pressed=true] {
   background: var(--lum-blue-soft);
   color: var(--lum-blue);
+}
+.wf-tool-rail .lg-pill-btn:hover:not(:disabled) { transform: none; }
+.wf-tool-rail .lg-pill-btn:active:not(:disabled) { transform: scale(.93); }
+.wf-studio button:focus-visible {
+  outline: 2px solid var(--workspace-focus, var(--lum-blue));
+  outline-offset: -2px;
+}
+@container workflow-board (min-width: 721px) {
+  .wf-tool-rail .ui-tooltip-wrap[data-pos] .ui-tooltip-bubble {
+    top: 50%;
+    left: calc(100% + 10px);
+    transform: translateY(-50%);
+  }
+}
+@container workflow-board (max-width: 720px) {
+  .wf-tool-rail {
+    top: 8px;
+    left: 8px;
+    transform: none;
+    width: min(284px, calc(100% - 16px));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .wf-tool-rail .ui-tooltip-wrap:first-child .ui-tooltip-bubble { left: 0; transform: none; }
+  .wf-tool-rail .ui-tooltip-wrap:last-child .ui-tooltip-bubble { left: auto; right: 0; transform: none; }
+  .wf-canvas-overlay-bar { top: 60px; left: 8px; right: 8px; }
+  .wf-canvas-overlay-bar .wf-checklist { max-width: 100%; max-height: min(200px, 25dvh); }
+}
+@container workflow-board (max-width: 420px) {
+  .wf-tool-rail .lg-pill-btn { height: 37px; }
+  .wf-canvas-shell .wf-terminal-node { min-height: 68px; }
+  .wf-canvas-shell .wf-terminal-icon { width: 34px; height: 34px; }
+  .wf-terminal-icon svg { width: 21px; height: 21px; }
+  .wf-canvas-shell .wf-terminal-meta strong { font-size: 20px; }
+  .wf-canvas-shell .wf-node-kind { font-size: 17px; overflow-wrap: anywhere; }
+  .wf-canvas-shell .wf-node-actions { top: -30px; gap: 7px; }
+  .wf-node-actions .wf-node-mini-btn { width: 38px; height: 38px; border-radius: 9px; }
+  .wf-node-actions .wf-node-mini-btn svg { width: 16px; height: 16px; }
+  .wf-canvas-shell .wf-edge-add-btn { width: 34px; height: 34px; }
+  .wf-edge-add-btn svg { width: 18px; height: 18px; }
+}
+@media (hover: none) {
+  /* A synthetic hover should not leave a label over the drawing after a tap. */
+  .wf-studio .ui-tooltip-wrap:not(:has(:focus-visible)) .ui-tooltip-bubble { opacity: 0; }
+  .wf-tool-rail .lg-pill-btn:hover:not([aria-pressed=true]) { background: transparent; }
+  .wf-tool-rail button { -webkit-tap-highlight-color: transparent; }
+  .wf-tool-rail .lg-pill-btn:active:not([aria-pressed=true]) { background: var(--lum-surface-inset-hover); }
 }
 
 /* Terminal Start/End & Step Nodes (Top-to-Bottom Flowchart) */
@@ -659,12 +776,17 @@
   display: flex;
   gap: 4px;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.14s ease;
 }
 
-.wf-node:hover .wf-node-actions,
+@media (hover: hover) {
+  .wf-node:hover .wf-node-actions { opacity: 1; pointer-events: auto; }
+}
+.wf-node-actions:focus-within,
 .wf-node-selected .wf-node-actions {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .wf-node-mini-btn {
@@ -799,73 +921,71 @@
   position: absolute;
   inset: 0;
   z-index: 20;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  background: rgba(15, 23, 42, 0.22);
-  backdrop-filter: blur(2px);
 }
-
 .wf-step-picker {
-  width: min(540px, 100%);
-  max-height: min(82vh, 520px);
+  position: absolute;
+  width: min(374px, calc(100% - 12px));
+  max-height: min(500px, calc(100% - 16px));
   overflow: auto;
-  border-radius: 18px;
-  padding: 16px;
-  border: 1px solid var(--lum-rim-strong);
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-
-.wf-picker-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.wf-picker-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 8px;
-}
-
-.wf-picker-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 11px;
-  border-radius: 12px;
   border: 1px solid var(--lum-rim);
-  background: var(--lum-surface-inset);
-  color: var(--lum-ink);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--lum-surface);
+  box-shadow: var(--lum-shadow-elevated);
+  overscroll-behavior: contain;
 }
-
-.wf-picker-item:hover {
-  border-color: var(--lum-blue);
-  background: var(--lum-surface-elevated);
-}
-
-.wf-picker-item div {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.wf-picker-item strong {
-  font-size: 13px;
-  font-weight: 620;
-}
-
-.wf-picker-item span {
-  font-size: 11.5px;
-  line-height: 1.4;
+.wf-step-picker .wf-card-row { font-size: 14px; }
+.wf-step-picker .wf-node-mini-btn,
+.wf-step-picker .lg-pill-btn {
+  min-width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
   color: var(--lum-ink-secondary);
 }
+.wf-step-picker .lg-pill-btn[aria-pressed=true] {
+  color: var(--lum-blue);
+  background: var(--lum-blue-soft);
+}
+.wf-step-picker .rp-input {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex: none;
+  min-height: 36px;
+  padding-inline: 4px;
+  color: var(--lum-ink-secondary);
+  border-bottom: 1px solid var(--lum-rim);
+}
+.wf-step-picker .rp-input:focus-within { border-color: var(--lum-blue); }
+.wf-step-picker .rp-input input { flex: 1; min-width: 0; color: var(--lum-ink); }
+.wf-picker-group { display: flex; flex-direction: column; gap: 2px; }
+.wf-step-picker .wf-kicker { padding: 6px 2px 2px; }
+.wf-picker-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+.wf-picker-item {
+  display: flex;
+  text-align: start;
+  gap: 10px;
+  color: var(--lum-ink);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+  min-height: 36px;
+  padding: 5px 4px;
+  align-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.wf-step-picker :is(.wf-picker-item,.wf-node-mini-btn):is(:hover,:focus-visible) {
+  background: var(--lum-surface-inset);
+}
+.wf-picker-item strong { font-size: 13px; font-weight: 620; }
 
 /* React Flow Light & Dark Theme Sync */
 .wf-canvas-shell .react-flow__controls {
@@ -880,6 +1000,12 @@
   border-color: var(--lum-rim);
   color: var(--lum-ink);
   fill: currentColor;
+  width: 32px;
+  height: 32px;
+  transition: background-color 150ms ease;
+}
+@container workflow-board (max-width: 420px) {
+  .wf-canvas-shell .react-flow__controls-button { width: 36px; height: 36px; }
 }
 
 .wf-canvas-shell .react-flow__controls-button:hover {
@@ -892,6 +1018,19 @@
   border-radius: 12px;
   overflow: hidden;
 }
+
+@keyframes wf-reveal {
+  from { opacity: 0; translate: 0 3px; }
+  to { opacity: 1; translate: 0 0; }
+}
+.wf-canvas-shell :is(.react-flow__minimap, .wf-step-picker, .wf-checklist) {
+  animation: wf-reveal 160ms ease-out;
+}
+:root:is([data-settings-reduced-motion], [data-appearance-motion='on']) .wf-studio :is(button, .ui-tooltip-bubble, .lg-glass, .react-flow__minimap, .wf-checklist, .wf-node-actions) {
+  animation: none;
+  transition: none;
+}
+:root:is([data-settings-reduced-motion], [data-appearance-motion='on']) .wf-tool-rail .lg-pill-btn:active { transform: none; }
 
 /* Right Side Inspector & Pipeline Timeline */
 .wf-side-rail {
@@ -1349,8 +1488,6 @@
   }
 }
 
-.wf-bottom-dock { max-width: 95%; flex-wrap: wrap; justify-content:center; width:max-content; }
-.wf-bottom-dock [aria-pressed=true] { background:var(--lum-blue-soft); color:var(--lum-blue); }
 .wf-checklist { max-width:320px; max-height:220px; overflow:auto; padding:8px; background:var(--lum-surface,Canvas); border-radius:10px; box-shadow:var(--lum-shadow-elevated); }
 .wf-sticky { position:absolute; width:190px; background:#fff1b6; color:#40351b; border-radius:8px; box-shadow:0 3px 10px #30200020; padding:8px; }
 .wf-sticky header { display:flex; justify-content:space-between; align-items:center; touch-action:none; cursor:move; font-weight:600; }
@@ -1377,13 +1514,8 @@
 .wf-note-menu button[data-color] {width:20px;height:20px;border-radius:50%;background:var(--wf-note-color);border:1px solid #0002}
 .wf-note-resize {position:absolute;bottom:0;right:0;cursor:nwse-resize;touch-action:none}
 .wf-run-tabs {padding:8px}.wf-run-tabs [aria-pressed=true]{background:var(--lum-blue-soft);color:var(--lum-blue)}
-.wf-tool-rail {left:12px;top:50%;bottom:auto;transform:translateY(-50%);width:auto;max-height:85%;flex-direction:column;align-items:stretch;border-radius:14px}
-.wf-tool-rail button {min-height:30px;justify-content:center}
 .wf-port-tag-tb {left:auto;right:6px;bottom:auto;transform:translateY(-50%);background:var(--lum-surface-elevated)}
 
-.wf-tool-rail .lg-pill-btn { width:32px; height:32px; min-width:32px; padding:0; border-radius:50%; }
-.wf-tool-rail .ui-tooltip-wrap { display:flex; }
-.wf-tool-rail .ui-tooltip-bubble { top:50%; left:calc(100% + 8px); bottom:auto; transform:translateY(-50%); }
 .wf-studio { position:relative; container:workflow-studio / inline-size; }
 .wf-wiring-chip code:first-child {flex:none;max-width:40%}
 .wf-wiring-chip code:nth-of-type(2) {flex:1;min-width:0}
@@ -1421,7 +1553,6 @@
   .wf-studio-split {flex-direction:column}
   .wf-card-layer {width:100%;max-width:none;height:48%;padding:4px 8px}
   .wf-floating-card {width:100%}
-  .wf-canvas-shell .wf-tool-rail {flex-direction:row;top:6px;left:6px;transform:none;max-width:calc(100% - 12px)}
 }
 
 .wf-description {
@@ -1445,7 +1576,6 @@
 .wf-node,.wf-terminal-node,.wf-node-region { width:240px; border-radius:12px; padding:10px 12px; }
 .wf-node[data-kind] { border-left-width:1.5px; border-left-color:var(--lum-rim-strong); }
 .wf-terminal-icon,.wf-node-icon { width:22px;height:22px;border-radius:6px; }
-.wf-picker-grid { grid-template-columns:1fr; }
 .wf-detail-tabs { display:flex;gap:18px;border-bottom:1px solid var(--lum-rim) }
 .wf-detail-tabs button { border:0;border-bottom:2px solid transparent;padding:7px 0;background:transparent;color:var(--lum-ink-secondary);font:inherit;cursor:pointer }
 .wf-detail-tabs button[aria-pressed=true] { color:var(--lum-ink);border-color:var(--lum-blue) }
@@ -1490,10 +1620,6 @@
 .wf-note-menu button.wf-note-delete {color:#df4141}
 .wf-handle-source:hover,.react-flow__node:hover .wf-handle-source {width:18px!important;height:18px!important;background:var(--lum-blue)!important;color:white;cursor:crosshair}
 .react-flow__node:hover .wf-handle-source::after {content:'+';position:absolute;inset:0;display:grid;place-items:center;font:14px/1 system-ui;pointer-events:none}
-.wf-step-picker-backdrop {padding:0;background:transparent;backdrop-filter:none;display:block}
-.wf-step-picker {position:absolute;width:min(374px,calc(100% - 12px));max-height:min(500px,calc(100% - 16px));gap:5px;padding:8px;border-radius:10px;background:var(--lum-surface);box-shadow:var(--lum-shadow-elevated)}
-.wf-step-picker .wf-picker-grid {gap:0}
-.wf-step-picker .wf-picker-item {min-height:32px;padding:5px 8px;border:0;box-shadow:none;justify-content:flex-start}
 .wf-agent-entry,.wf-agent-resource {display:flex;align-items:center;gap:10px}
 .wf-agent-entry {width:100%;padding:12px;text-align:start;color:inherit;background:var(--c-surface,Canvas);border:1px solid var(--lum-rim-strong);border-radius:10px;cursor:pointer}
 .wf-agent-entry span,.wf-agent-response {flex:1}

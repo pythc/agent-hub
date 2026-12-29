@@ -1,8 +1,10 @@
 import type { WorkspaceReference } from './preserved/InlineLink';
+import { useOpenDiff } from '../live/diff-navigation';
 import { useUiText } from '../live/interfaceText';
 import { useInterfacePreferences } from '../live/interfacePreferences';
 import React, { useMemo } from 'react';
 import { useWorkspaceData } from '../live/WorkspaceData';
+import { hasActiveReply } from '../live/projection';
 import { motion } from 'framer-motion';
 import {
   FileCode2,
@@ -157,9 +159,13 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onConfirmPlan,
 }) => {
   const live = useWorkspaceData();
+  const openDiff = useOpenDiff();
 
   const t = useUiText();
   const {language} = useInterfacePreferences();
+  const gapAfter = live?.gapAfter;
+  const gapRow = gapAfter && messages.find(message =>
+    message.id === gapAfter || message.imageShares?.some(share => share.id === gapAfter));
   const isEmpty = messages.length === 0 && !isTyping;
   const isGroupChat = mascotVariant === 'grassroots-team';
   const referenceCandidates = useMemo<QuotedMessageRef[]>(() => {
@@ -192,7 +198,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       onOpenContextDetails={() => onOpenInspectorTab('context')}
       onOpenCommits={() => onOpenInspectorTab('commits')}
       onOpenCheckpoints={() => onOpenInspectorTab('checkpoints')}
-      onOpenDiff={() => onOpenInspectorTab('diff')}
+      onOpenDiff={() => openDiff()}
       activeSkill={activeSkill}
       onChangeSkill={onChangeSkill}
       planMode={planMode}
@@ -395,11 +401,21 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       empty={empty}
       composer={composerElement}
       messages={messages}
-      isTyping={isTyping}
+      isTyping={isTyping && (!live?.current || live.isSending || hasActiveReply(live.current))}
       privateNotices={onOpenPrivateChat && {
         open: onOpenPrivateChat,
         variant: peerId => live?.bots.find(item => item.id === peerId)?.variant,
       }}
+      afterMessage={live && gapRow ? id => id === gapRow.id && <div className="conversation-gap">
+        <span>{t('中间还有消息')}</span>
+        <button type="button" disabled={live.loadingEarlier} onClick={() => void live.loadGap().catch(error => live.report(error.message))}>
+          {live.loadingEarlier ? t('正在加载…') : t('继续加载')}
+        </button>
+        <button type="button" onClick={event => {
+          const pane = event.currentTarget.closest<HTMLElement>('[data-chat-scroll]');
+          if (pane) pane.scrollTop = pane.scrollHeight;
+        }}>{t('回到最新')}</button>
+      </div> : undefined}
       history={live ? {
         canLoad: live.canLoadOlder,
         loading: live.loadingEarlier,

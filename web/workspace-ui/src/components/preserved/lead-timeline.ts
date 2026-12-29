@@ -1,4 +1,5 @@
 import type { LeadCall, TimelineAssistant } from './timeline-types';
+import { visibleCall } from '../../live/call-summary';
 import { delegatedByLead } from './assistant-lanes';
 
 type Period = { id: string; start: number; end?: number };
@@ -31,12 +32,9 @@ export function leadTimeline(
   for (const call of calls) {
     if (
       call.runId === runId &&
-      call.kind === 'tool' &&
+      visibleCall(call) &&
       !call.agentId &&
-      call.name !== 'chat_status_update' &&
-      call.name !== 'task_progress_update' &&
-      call.name !== 'todo_read' &&
-      call.name !== 'todo_write'
+      call.name !== 'task_progress_update'
     ) {
       events.push({ kind: 'tool', at: call.startedAt, call });
     }
@@ -63,8 +61,11 @@ export function leadTimeline(
     closePhase(event.at);
     if (event.kind === 'tool') {
       const { call } = event;
-      const callEnd =
-        end === undefined ? call.endedAt : Math.min(call.endedAt ?? end, end);
+      // Unknown and receipt-only durations are points on the ruler. Extending
+      // one to the end of the turn would create fictitious parallel calls.
+      const observed = call.reported || call.state === 'interrupted' ? undefined : call.endedAt;
+      const stop = call.state === 'running' ? end : Math.max(call.startedAt, observed ?? call.startedAt);
+      const callEnd = end === undefined ? stop : Math.min(stop ?? end, end);
       const dispatch = call.name === 'direct_delegate' || call.name === 'agent_spawn';
       if (!dispatch) {
         // Keep simultaneous tool calls readable in the single lead lane.
