@@ -1,0 +1,4 @@
+interface:
+  display_name: "顶会论文写作与修订"
+  short_description: "一次请求完成中英文论文起草、跨章节论证复审、篇幅核对和定稿"
+  default_prompt: "请用 $topconf-writing 根据研究材料完成论文，自动复审章节顺序、证据边界和篇幅，只交付定稿。"

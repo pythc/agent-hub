@@ -1,0 +1,220 @@
+{
+  "ICML": {
+    "url": "https://icml.cc/static/virtual/data/icml-2025-abstracts.json",
+    "sha256": "1e2ff498f2559b2a0e34504e84b5e6d41906dcd4a7fe868122514adaaba06c7b",
+    "source": "https://openreview.net/group?id=ICML.cc/2025/Conference",
+    "before_dedup": 3366,
+    "N": 3258,
+    "numeric_mentions": {
+      "median": 0.0,
+      "buckets_0_1_2_3_4_5plus": [
+        1971,
+        334,
+        343,
+        199,
+        166,
+        245
+      ],
+      "four_or_more": 411,
+      "eight_or_more": 67
+    },
+    "rate_or_factor_mentions": {
+      "median": 0.0,
+      "buckets_0_1_2_3_4_5plus": [
+        2667,
+        275,
+        174,
+        71,
+        46,
+        25
+      ],
+      "four_or_more": 71,
+      "eight_or_more": 1
+    }
+  },
+  "ICLR": {
+    "url": "https://iclr.cc/static/virtual/data/iclr-2025-abstracts.json",
+    "sha256": "ebd6fa23d9ca54628eb715885756bf7e5addf72db134648dc683251678f86a70",
+    "source": "https://openreview.net/group?id=ICLR.cc/2025/Conference",
+    "before_dedup": 3918,
+    "N": 3708,
+    "numeric_mentions": {
+      "median": 0.0,
+      "buckets_0_1_2_3_4_5plus": [
+        2019,
+        418,
+        416,
+        277,
+        212,
+        366
+      ],
+      "four_or_more": 578,
+      "eight_or_more": 115
+    },
+    "rate_or_factor_mentions": {
+      "median": 0.0,
+      "buckets_0_1_2_3_4_5plus": [
+        2894,
+        377,
+        241,
+        91,
+        65,
+        40
+      ],
+      "four_or_more": 105,
+      "eight_or_more": 4
+    }
+  },
+  "NeurIPS": {
+    "url": "https://neurips.cc/static/virtual/data/neurips-2025-abstracts.json",
+    "sha256": "73bbfc7fb9fbf4f52eae00cebe9cbc085f27493ee2294f2e29f326ef403986f8",
+    "source": "https://openreview.net/group?id=NeurIPS.cc/2025/Conference",
+    "before_dedup": 5364,
+    "N": 5287,
+    "numeric_mentions": {
+      "median": 0,
+      "buckets_0_1_2_3_4_5plus": [
+        2931,
+        579,
+        679,
+        373,
+        233,
+        492
+      ],
+      "four_or_more": 725,
+      "eight_or_more": 140
+    },
+    "rate_or_factor_mentions": {
+      "median": 0,
+      "buckets_0_1_2_3_4_5plus": [
+        4104,
+        512,
+        393,
+        152,
+        72,
+        54
+      ],
+      "four_or_more": 126,
+      "eight_or_more": 6
+    }
+  },
+  "pooled": {
+    "N": 12253,
+    "numeric_mentions": {
+      "median": 0,
+      "buckets_0_1_2_3_4_5plus": [
+        6921,
+        1331,
+        1438,
+        849,
+        611,
+        1103
+      ],
+      "four_or_more": 1714,
+      "eight_or_more": 322
+    },
+    "rate_or_factor_mentions": {
+      "median": 0,
+      "buckets_0_1_2_3_4_5plus": [
+        9665,
+        1164,
+        808,
+        314,
+        183,
+        119
+      ],
+      "four_or_more": 302,
+      "eight_or_more": 11
+    }
+  },
+  "performance": {
+    "regex": "\\b(?:latency|throughput|speedup|memory footprint|memory consumption|inference speed)\\b",
+    "N": 610,
+    "numeric_mentions": {
+      "median": 2.0,
+      "buckets_0_1_2_3_4_5plus": [
+        137,
+        71,
+        113,
+        57,
+        67,
+        165
+      ],
+      "four_or_more": 232,
+      "eight_or_more": 55
+    },
+    "rate_or_factor_mentions": {
+      "median": 1.0,
+      "buckets_0_1_2_3_4_5plus": [
+        210,
+        144,
+        130,
+        62,
+        37,
+        27
+      ],
+      "four_or_more": 64,
+      "eight_or_more": 2
+    }
+  },
+  "benchmark": {
+    "regex": "\\b(?:benchmarks?|datasets?)\\b",
+    "N": 5825,
+    "numeric_mentions": {
+      "median": 0,
+      "buckets_0_1_2_3_4_5plus": [
+        2965,
+        716,
+        742,
+        462,
+        355,
+        585
+      ],
+      "four_or_more": 940,
+      "eight_or_more": 163
+    },
+    "rate_or_factor_mentions": {
+      "median": 0,
+      "buckets_0_1_2_3_4_5plus": [
+        4347,
+        682,
+        450,
+        183,
+        96,
+        67
+      ],
+      "four_or_more": 163,
+      "eight_or_more": 6
+    }
+  },
+  "theory": {
+    "regex": "\\b(?:theorems?|regret|convergence rate|lower bound)\\b",
+    "N": 698,
+    "numeric_mentions": {
+      "median": 0.0,
+      "buckets_0_1_2_3_4_5plus": [
+        375,
+        71,
+        92,
+        39,
+        36,
+        85
+      ],
+      "four_or_more": 121,
+      "eight_or_more": 33
+    },
+    "rate_or_factor_mentions": {
+      "median": 0.0,
+      "buckets_0_1_2_3_4_5plus": [
+        640,
+        22,
+        20,
+        4,
+        7,
+        5
+      ],
+      "four_or_more": 12,
+      "eight_or_more": 0
+    }
+  }
+}

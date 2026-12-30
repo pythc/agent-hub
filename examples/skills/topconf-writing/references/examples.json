@@ -1,0 +1,206 @@
+[
+  {
+    "id": "locomo",
+    "paper": "LoCoMo",
+    "venue": "ACL 2024",
+    "location": "Tables 1 and 3",
+    "page": 7,
+    "url": "https://aclanthology.org/2024.acl-long.747.pdf#page=7",
+    "kind": "benchmark",
+    "sections": [
+      "results",
+      "discussion"
+    ],
+    "topics": "tradeoff retrieval recall answer metrics benchmark 检索 召回率 回答 指标冲突 权衡 基准",
+    "move": "Read the two outcome columns for one retrieval setting together. Make the disagreement visible before interpreting it.",
+    "limit": "A retrieved supporting turn and a correct answer are different events.",
+    "pdf_sha256": "b258c5436f778e05686646a745f270f0b33e31eb7c8268d8c3c651b217667b3a"
+  },
+  {
+    "id": "lme",
+    "paper": "LongMemEval",
+    "venue": "ICLR 2025",
+    "location": "end of introduction",
+    "page": 2,
+    "url": "https://proceedings.iclr.cc/paper_files/paper/2025/file/d813d324dbf0598bbdc9c8e79740ed01-Paper-Conference.pdf#page=2",
+    "kind": "benchmark",
+    "sections": [
+      "introduction",
+      "abstract"
+    ],
+    "topics": "benchmark design evaluation roadmap promise contribution 评测 基准 贡献 导读 研究问题",
+    "move": "Separate abilities being measured from stages the system designer can change. Point each promise to its analysis.",
+    "limit": "Use a roadmap if the tests actually resolve different questions.",
+    "pdf_sha256": "c6c6d75072d316d7b040dbbbb9caf7607821e6dd34d986e6f6c7e3e1721179f7"
+  },
+  {
+    "id": "op",
+    "paper": "OP-Bench",
+    "venue": "EMNLP 2026",
+    "location": "Figure 1",
+    "page": 1,
+    "url": "https://aclanthology.org/2026.emnlp-main.1168.pdf#page=1",
+    "kind": "benchmark",
+    "sections": [
+      "introduction",
+      "motivation"
+    ],
+    "topics": "opening ambiguity contrast counterexample personalization 开篇 动机 个性化 反例 概念",
+    "move": "Let distinct replies to a concrete user situation reveal why a single label hides several failure modes.",
+    "limit": "An illustration establishes meaning. Frequency needs a sample.",
+    "pdf_sha256": "7a36e2a963a48db03bd53a312c97720c9a9c0d99abc0ef83e97205c256eb8295"
+  },
+  {
+    "id": "trust",
+    "paper": "Trust but Verify",
+    "venue": "ICCV 2025",
+    "location": "Figure 5 and §4.3",
+    "page": 7,
+    "url": "https://openaccess.thecvf.com/content/ICCV2025/papers/Prabhu_Trust_but_Verify_Programmatic_VLM_Evaluation_in_the_Wild_ICCV_2025_paper.pdf#page=7",
+    "kind": "benchmark",
+    "sections": [
+      "results",
+      "discussion"
+    ],
+    "topics": "human judgment tradeoff validity metrics 人工评估 效度 质量 权衡 指标冲突",
+    "move": "After separating helpfulness from truthfulness, test whether the measures track human judgments.",
+    "limit": "Report the scope of the human sample before generalizing.",
+    "pdf_sha256": "fdd8e67584de1c62f228dcf8f8371fb03b1cc4b38993eeea3f80440dbc31d15b"
+  },
+  {
+    "id": "amem",
+    "paper": "A-Mem",
+    "venue": "NeurIPS 2025",
+    "location": "§4.4 and Table 3",
+    "page": 7,
+    "url": "https://proceedings.neurips.cc/paper_files/paper/2025/file/19909c36f51abc4856b4560aff3d36d6-Paper-Conference.pdf#page=7",
+    "kind": "method",
+    "sections": [
+      "results",
+      "method"
+    ],
+    "topics": "ablation interaction memory components partial controls 消融 记忆 交互作用 对照 缺失组合",
+    "move": "Revisit the write and update operations in a component table. Compare only pairs with the other operation fixed.",
+    "limit": "A missing combination leaves an interaction unidentified.",
+    "pdf_sha256": "c3a1ab47a15868d91ecbcfb10e0e2dde41342f79939a23a405f54e60ca7c9b52"
+  },
+  {
+    "id": "vggt",
+    "paper": "VGGT",
+    "venue": "CVPR 2025",
+    "location": "Figure 1 and Table 1",
+    "page": 5,
+    "url": "https://openaccess.thecvf.com/content/CVPR2025/papers/Wang_VGGT_Visual_Geometry_Grounded_Transformer_CVPR_2025_paper.pdf#page=5",
+    "kind": "system",
+    "sections": [
+      "results",
+      "method"
+    ],
+    "topics": "efficiency configuration cost runtime speed quality performance latency 效率 配置 延迟 速度 成本 精度",
+    "move": "Separate direct prediction from post-optimization. Read accuracy and time along one row, with hardware attached.",
+    "limit": "Mixing the fastest row with the strongest score describes a fictitious system.",
+    "pdf_sha256": "b2e33f1040badf274373ad810c6ac0c272597195427ac6a0f171d5933b639a0e"
+  },
+  {
+    "id": "distill",
+    "paper": "Distill Gold from Massive Ores",
+    "venue": "ECCV 2024",
+    "location": "§§3.2–4.1",
+    "page": 5,
+    "url": "https://www.ecva.net/papers/eccv_2024/papers_ECCV/papers/03030.pdf#page=5",
+    "kind": "method",
+    "sections": [
+      "motivation",
+      "method"
+    ],
+    "topics": "pruning empirical design choice rationale distillation method 动机 设计 数据 剪枝 蒸馏 方法",
+    "move": "Show how much data can be removed before asking which samples to retain.",
+    "limit": "Feasibility alone cannot select the best rule.",
+    "pdf_sha256": "ad0504da10086ad3ee06cae8e0f904dcbceb9b139e2cc8834be3b71a673d3823"
+  },
+  {
+    "id": "corr",
+    "paper": "Intrinsic self-correction",
+    "venue": "ICLR 2024",
+    "location": "Table 1",
+    "page": 3,
+    "url": "https://proceedings.iclr.cc/paper_files/paper/2024/file/8b4add8b0aa8749d80a34ca5d941c355-Paper-Conference.pdf#page=3",
+    "kind": "analysis",
+    "sections": [
+      "related-work",
+      "method"
+    ],
+    "topics": "feedback protocol prompting conflicting evidence self correction 协议 分歧 反馈 自我纠正 相关工作",
+    "move": "Classify prior evaluations by the extra information available for a retry. Name the comparison that remains.",
+    "limit": "External feedback changes the question. Contrast with SCoRe when training also changes.",
+    "pdf_sha256": "d172f0b3e933544f5165250338e3e989036e8d826fea34093e6aed4adb5b042a"
+  },
+  {
+    "id": "score",
+    "paper": "SCoRe",
+    "venue": "ICLR 2025",
+    "location": "§§3–5",
+    "page": 4,
+    "url": "https://proceedings.iclr.cc/paper_files/paper/2025/file/871ac99fdc5282d0301934d23945ebaa-Paper-Conference.pdf#page=4",
+    "kind": "method",
+    "sections": [
+      "related-work",
+      "results"
+    ],
+    "topics": "training feedback protocol self correction alternative baseline 训练 反馈 分歧 自我纠正 基线 相关工作",
+    "move": "Identify how the second attempt was trained, then compare the first and revised outcomes.",
+    "limit": "Keep training signals distinct from hints available during inference.",
+    "pdf_sha256": "64c9f1a83df829092e318edf0cb46e9f6820a008da22514b222575c372559db3"
+  },
+  {
+    "id": "ts",
+    "paper": "Language models for time series",
+    "venue": "NeurIPS 2024",
+    "location": "§4",
+    "page": 5,
+    "url": "https://proceedings.neurips.cc/paper_files/paper/2024/file/6ed5bf446f59e2c6646d23058c86424b-Paper-Conference.pdf#page=5",
+    "kind": "analysis",
+    "sections": [
+      "results",
+      "discussion"
+    ],
+    "topics": "ablation attribution rival explanation negative finding time series 负结果 归因 消融 替代解释 时间序列",
+    "move": "Use replacement and removal tests to ask what an apparent gain requires. Name a case where the pattern changes.",
+    "limit": "Retaining performance on these tests does not rule out a role on other tasks.",
+    "pdf_sha256": "3a989e2458cc98463bc84ee3aedd838f4363ce2b05d610166effe82c9f2c08e2"
+  },
+  {
+    "id": "depth",
+    "paper": "Varying transformer depth",
+    "venue": "ICML 2024",
+    "location": "Theorems 5.2–5.3",
+    "page": 6,
+    "url": "https://proceedings.mlr.press/v235/chen24bp.html",
+    "kind": "theory",
+    "sections": [
+      "theory",
+      "results"
+    ],
+    "topics": "construction bound limitation quantifier depth proof assumption 理论 证明 构造 下界 假设 量词",
+    "move": "Put the impossibility and construction under a common task definition. Spell out which resources differ.",
+    "limit": "Keep each theorem’s assumptions and quantifier order when translating to prose.",
+    "pdf_sha256": "6302e90e90244b3c924c0bfc16d6c0e014e66d2bbce0a038ae8da581daa4f199"
+  },
+  {
+    "id": "how",
+    "paper": "How much can language models memorize?",
+    "venue": "ICML 2026",
+    "location": "Figures 1–2",
+    "page": 2,
+    "url": "https://proceedings.mlr.press/v306/morris26a.html",
+    "kind": "theory",
+    "sections": [
+      "introduction",
+      "theory"
+    ],
+    "topics": "definition ambiguity measurement memorization capacity definitions 记忆 定义 歧义 测量 容量",
+    "move": "Separate senses of memorization by asking what the measurement means on random data and on text.",
+    "limit": "A finding under one operational definition need not answer another.",
+    "pdf_sha256": "f2a64da2ec5b964e578a18dc95433fd72b830c75dad989900a35cf23ec30ac20"
+  }
+]
