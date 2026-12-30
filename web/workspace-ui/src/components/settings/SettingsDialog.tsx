@@ -32,7 +32,7 @@ const groups = [
   { id: 'memory', title: '记忆与规则', description: '长期偏好记忆与对所有助理生效的全局行为规则', terms: '记忆 学习 提示词 规则 markdown', Icon: Brain },
   { id: 'connectors', title: '连接器', description: '内置浏览器、网页检索与外部应用和会话渠道授权', terms: '浏览器 网页 检索 github gitlab slack 飞书 钉钉 企业微信 微信 wechat qq notion linear huggingface hugging face hf 数据集 论文 spaces kaggle 竞赛 比赛 notebook 排行榜', Icon: Plug },
   { id: 'devices', title: '设备连接', description: '连接其他设备上的 Roppo，或管理 SSH 设备', terms: '设备 远程 主机 配对 授权 共享 会话 互联 服务器 用户名 端口 ssh gpu remote server tags pair invite roppo', Icon: Server },
-  { id: 'mcp', title: 'MCP 服务', description: 'Model Context Protocol 扩展服务器管理与单工具授权', terms: 'mcp stdio http sse 插件 服务 授权 工具', Icon: Blocks },
+  { id: 'mcp', title: 'MCP 服务', description: '管理外部工具及其在会话中的使用权限', terms: 'mcp stdio http sse 插件 服务 授权 工具', Icon: Blocks },
   { id: 'workflows', title: '工作流', description: '管理已保存的工作流和历史版本', terms: '画布 workflow 流程 自动化 版本 验证', Icon: Workflow },
   { id: 'usage', title: '用量', description: 'Token 活动热力图、连续活跃统计、调用趋势与模型分布', terms: 'token 缓存 统计 消耗 调用 用量', Icon: BarChart3 },
   { id: 'account', title: '账号与数据', description: '账号信息与本地数据重置', terms: '账户 账号 登录 退出 清空 重置 数据 昵称', Icon: UserRound },

@@ -99,7 +99,7 @@ import type { ConnectorAccess } from './direct-mcp.ts'
 import { visibleWorkbenchPath } from './chat-workbench-files.ts'
 import { writePrivateMaterial } from './delegated-workspace.ts'
 import { isHostPrivateFile } from './private-files.ts'
-import { chatDownloadMaxBytes } from './execution-limits.ts'
+import { chatDownloadMaxBytes, defaultSubagentDepth } from './execution-limits.ts'
 import {
   fileDigest, prepareEdit,
   versionedEditCommand,
@@ -2376,7 +2376,7 @@ export class DirectHarness {
     return entries
   }
   private canSpawn(owner: WorkOwner) {
-    const limit=Math.min(this.host.config.execution.direct?.assistantMaxDepth ?? 3,this.host.config.work.maxDepth)
+    const limit=Math.min(this.host.config.execution.direct?.assistantMaxDepth ?? defaultSubagentDepth,this.host.config.work.maxDepth)
     return owner.depth < limit && this.toolAllowed(owner,'direct_delegate')
   }
   private assistantBinding(owner:WorkOwner) {
@@ -3034,7 +3034,7 @@ export class DirectHarness {
         ...(input.inheritExecution && this.desktopAvailable(owner)?[directDesktopTool]:[]),
         ...(input.proposeEdits || writable ? [writable ? patchTool : stagePatchTool,proposeTool].filter(tool=>this.toolAllowed(owner,tool.name)) : []),
         ...(nested ? [delegateTool(this.sessions.roles(member),!!reads.length,{
-          nested:true,project:!!input.project,localFileAccess:!!input.localFileAccess,writable,
+          maxAgents:this.host.config.work.maxAgents,nested:true,project:!!input.project,localFileAccess:!!input.localFileAccess,writable,
           proposals:(writable || input.proposeEdits) && this.toolAllowed(owner,stagePatchTool.name) && (!input.toolLimit || input.toolLimit.includes(stagePatchTool.name)),
           commands:commands && processTools.some(t=>t.name===shellTool.name) && (!input.toolLimit || input.toolLimit.includes(shellTool.name)),
           web:[...named.keys()],
@@ -5089,7 +5089,7 @@ export class DirectHarness {
         tools.push(
           ...(canDelegate ? [delegateTool([...(active.template?.root.children ?? []),...templates],
             canDelegateReads && (!!active.connectors?.github || !!appSession?.size || mcpConnections.length > 0 || catalog.length > 0),{
-              project:delegateProject,localFileAccess:delegateProject,writable:delegateWrites,
+              maxAgents:this.host.config.work.maxAgents,project:delegateProject,localFileAccess:delegateProject,writable:delegateWrites,
               snapshots:active.template?.artifactReports && this.toolAllowed(owner,'direct_read') && this.toolAllowed(owner,'job_control'),
               commands:delegateCommands,proposals:workspace.sandbox==='workspace-write' && this.toolAllowed(owner,stagePatchTool.name),web:webRequirements,
             },run.startPlan,canDelegateReads && !!this.host.config.officeCliPath && delegateProject,
@@ -5357,7 +5357,7 @@ export class DirectHarness {
             : undefined,
           'Use short public commentary in the user’s language for meaningful progress between tool groups. Deliver the complete answer or report in your final response.',
           suggestedRead ? 'For the referenced object, call connector_tool_call with suggestedRead and a requestId.'+
-            (canDelegate && !stages ? ' To assign N independent app readers use direct_delegate({readers:N,tasks:[{task:"Read and verify the requested facts",inputs:[],snapshotOnly:true,connectorReads:[suggestedRead]}]}). Replace suggestedRead with its object from the input.' : '') : undefined,
+            (canDelegateReads && !stages && this.host.config.work.maxAgents > 1 ? ' To assign N independent app readers use direct_delegate({readers:N,tasks:[{task:"Read and verify the requested facts",inputs:[],snapshotOnly:true,connectorReads:[suggestedRead]}]}). Replace suggestedRead with its object from the input.' : '') : undefined,
           webRequirements.length
             ? 'For web research, omit connectorReads to let assistants choose among '+JSON.stringify(webRequirements)+'. files=[] only excludes files. Set connectorReads=[] only to intentionally disable all connector reads. For mandatory tools use tasks[i].requires. Ask for source links and what was actually checked.'
             : undefined,

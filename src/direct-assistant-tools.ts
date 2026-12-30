@@ -153,6 +153,7 @@ export const reportCheckpointTool=spec('report_checkpoint',checkpointDescription
 export const noInputsHint = 'Use "inputs": [], "snapshotOnly": true if the task needs no workspace files.'
 export const delegateFilesHint = 'Use "files": [] if the task needs no workspace files.'
 interface DelegationGrant {
+  maxAgents?: number
   nested?: boolean
   project: boolean
   localFileAccess: boolean
@@ -163,7 +164,8 @@ interface DelegationGrant {
   web: readonly (typeof webReadTools[number])[]
 }
 export function delegateTool(templates: readonly { id: string }[], connectors=false, grant?:DelegationGrant, planning=false, sharedWordAvailable=false, assistantReads=false, team:boolean|'staged'=false, egoBrowser=false) {
-  const allowReaders = connectors && !planning
+  const batchLimit = Math.min(grant?.maxAgents ?? maxSubagents,maxSubagents)
+  const allowReaders = connectors && !planning && batchLimit > 1
   const project = grant?.project ?? true
   const commands = !planning && project && (grant?.commands ?? true)
   const web = grant?.web ?? webReadTools
@@ -197,9 +199,9 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
   const canWake=!grant?.nested && !planning
   const advertised=delegateInput.omit({background:true,yieldMs:true,wakeOnCompletion:true})
     .extend({wait:delegationWait(canWake)})
-  const envelope=allowReaders ? advertised.extend({readers:z.number().int().min(2).max(maxSubagents).optional()}) : advertised.omit({readers:true})
+  const envelope=allowReaders ? advertised.extend({readers:z.number().int().min(2).max(batchLimit).optional()}) : advertised.omit({readers:true})
   const description = [
-    'Start up to '+maxSubagents+' assistants. Use continueFrom to reuse evidence and budget.',
+    'Start up to '+batchLimit+' assistants. Use continueFrom to reuse evidence and budget.',
     'Omit wait to join. wait="background" returns now. wait=30 (1-300 seconds) returns on first completion, checkpoint, low budget, steering or timeout. Pending jobs continue.',
     canWake && 'wait="wake" also returns now and wakes you on completion.',
     project ? 'Use inputs for project-relative paths only. Omit external mounts. Set snapshotOnly=true to restrict to exact inputs without shell. '+noInputsHint : delegateFilesHint,
@@ -230,12 +232,12 @@ export function delegateTool(templates: readonly { id: string }[], connectors=fa
       template: Buffer.byteLength(JSON.stringify(roleIds)) <= 256 ? z.enum(roleIds).optional() : task.template,
     }),
   })
-  const { $schema, ...modelInputSchema } = z.toJSONSchema(envelope.extend({tasks:z.array(modelTask).min(1).max(maxSubagents)}), {
+  const { $schema, ...modelInputSchema } = z.toJSONSchema(envelope.extend({tasks:z.array(modelTask).min(1).max(batchLimit)}), {
     target:'draft-7',io:'input',
     override({jsonSchema}) { delete jsonSchema.description },
   })
   return {
-    ...spec('direct_delegate',description,envelope.extend({tasks:z.array(selected).min(1).max(maxSubagents)})),
+    ...spec('direct_delegate',description,envelope.extend({tasks:z.array(selected).min(1).max(batchLimit)})),
     modelInputSchema: modelInputSchema as JsonObject,
   }
 }

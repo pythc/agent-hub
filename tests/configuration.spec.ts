@@ -46,6 +46,21 @@ it('returns an authenticated configuration inventory without testing providers o
   expect(JSON.stringify(data)).not.toContain('synthetic-do-not-expose-provider-key');expect(data.current.config.backends.responses.apiKeyEnv).toBe('ROPPO_CONFIGURATION_TEST_KEY')
  }finally{if(previous===undefined)delete process.env.ROPPO_CONFIGURATION_TEST_KEY;else process.env.ROPPO_CONFIGURATION_TEST_KEY=previous}
 })
+it('saves the parallel and nested agent limits together and restores them after restart',async()=>{
+ const f=await fixture()
+ const {work,execution}=f.runtime.config
+ expect(work).toMatchObject({maxAgents:8,maxDepth:3})
+ const result=await f.post(0,{
+  work:{...work,maxAgents:16,maxDepth:5},
+  execution:{...execution,direct:{...execution.direct,assistantMaxDepth:5}},
+ })
+ expect(result.status).toBe(200)
+ const limits={work:{maxAgents:16,maxDepth:5},execution:{direct:{assistantMaxDepth:5}}}
+ expect(await result.json()).toMatchObject({revision:1,config:limits})
+ await f.close()
+ const restored=await fixture(f.root)
+ expect(restored.runtime.config).toMatchObject(limits)
+})
 it('persists real settings, preserves unknown nested values and returns a conflict without overwriting the newer revision',async()=>{
  const f=await fixture(),initial=(await(await fetch(f.host.url+'/configuration',{headers:f.headers})).json()).current
  const sources=initial.config.sources.map((s:any)=>({...s,allowedActors:[...s.allowedActors,'confirmed-user']}))

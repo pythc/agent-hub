@@ -28,14 +28,14 @@ const featureDefaults = (config: Config): Config => {
   }
   return {
     ...config, backends,
-    work: {...config.work, maxAgents: Math.min(config.work.maxAgents, 8)},
+    work: {...config.work, maxAgents: Math.min(config.work.maxAgents, 16), maxDepth: Math.min(config.work.maxDepth, 5)},
     backendPlugins: config.backendPlugins ?? [],
     viewPlugins: [],
     decision: decisionConfigSchema.parse({}),
     watchdog: Object.assign({enabled:true,reviewIntervalMs:600000,modelTimeoutMs:60000,maxReviewsPerHour:12,maxRecoveries:3}, config.watchdog),
   }
 }
-const workDefaults={backgroundTimeoutMs:7_200_000,maxAgents:8,maxDepth:5,maxOutputBytes:8*1024*1024}
+const workDefaults={backgroundTimeoutMs:7_200_000,maxAgents:8,maxDepth:3,maxOutputBytes:8*1024*1024}
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
@@ -44,7 +44,7 @@ it.each(baseline.cases)('preserves the $name Zod 3 configuration and serialized 
   if (!input.delivery?.commitName) delete fresh.delivery.commitName
   if (!input.delivery?.commitEmail) delete fresh.delivery.commitEmail
   fresh.turnTimeoutMs=input.turnTimeoutMs??1_800_000
-  fresh.work={...fresh.work,...workDefaults,...input.work,maxAgents:Math.min(input.work?.maxAgents??8,8)}
+  fresh.work={...fresh.work,...workDefaults,...input.work,maxAgents:Math.min(input.work?.maxAgents??8,16),maxDepth:Math.min(input.work?.maxDepth??3,5)}
   fresh.browser={...fresh.browser,maxSessions:16,timeoutMs:45_000,...input.browser}
   for(const [id,backend] of Object.entries(fresh.backends)){
     if(backend.kind==='openai-chat'||backend.kind==='openai-responses'||backend.kind==='anthropic'){

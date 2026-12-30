@@ -7,14 +7,14 @@ import {Store} from '../src/store.ts'
 import {WorkManager,type WorkOwner} from '../src/work.ts'
 const roots:string[]=[],managers:WorkManager[]=[],stores:Store[]=[]
 afterEach(async()=>{for(const m of managers.splice(0))await m.close();for(const s of stores.splice(0))s.close();for(const r of roots.splice(0))rmSync(r,{recursive:true,force:true})})
-function fixture(timeout=2000,capture=false){
+function fixture(timeout=2000,capture=false,limits: {maxAgents?:number;maxDepth?:number}={}){
  const root=mkdtempSync(join(tmpdir(),'managed-work-'));roots.push(root);const cwd=join(root,'project');mkdirSync(cwd)
- const config=configSchema.parse({stateDir:join(root,'state'),codex:process.env.CODEX_BINARY??'codex',work:{backgroundTimeoutMs:timeout,sandboxDriver:process.env.CODEX_BINARY?'codex':process.platform==='darwin'?'seatbelt':'bubblewrap'},sources:[{id:'local',kind:'local',allowedActors:['operator'],cwd}]})
+ const config=configSchema.parse({stateDir:join(root,'state'),codex:process.env.CODEX_BINARY??'codex',work:{...limits,backgroundTimeoutMs:timeout,sandboxDriver:process.env.CODEX_BINARY?'codex':process.platform==='darwin'?'seatbelt':'bubblewrap'},sources:[{id:'local',kind:'local',allowedActors:['operator'],cwd}]})
  const store=new Store(join(config.stateDir,'state.sqlite'));stores.push(store);writeFileSync(join(config.stateDir,'host.lock'),String(process.pid))
  const wakes:any[]=[],owner:WorkOwner={ticketId:'task',assignmentId:'a',cwd,sandbox:'workspace-write',depth:0}
  const patches:{job:string;raw:string}[]=[]
  const manager=new WorkManager(store,config,{valid:()=>true,capturePatches:()=>capture,recordPatch:(item,_root,raw)=>patches.push({job:item.id,raw}),wake:w=>wakes.push(w),agent:async(item,signal)=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('cancelled')),{once:true}))});managers.push(manager)
- return {manager,store,owner,wakes,cwd,root,patches}
+ return {manager,store,owner,wakes,cwd,root,patches,config}
 }
 async function settle(f:ReturnType<typeof fixture>,id:string){for(let i=0;i<200;i++){await f.manager.tick();const item=f.store.get<any>('work',id);if(!['running','starting'].includes(item.state))return item;await new Promise(r=>setTimeout(r,25))}throw Error('Managed process did not finish')}
 it('releases grouped waits on cancellation and denies jobs belonging to another owner', async () => {
@@ -136,6 +136,14 @@ it('does not let sandboxed work read the host capability or access token',async(
  const done=await settle(f,item.id)
  expect(done.state).toBe('failed')
  expect(f.manager.read(f.owner,item.id).output).not.toContain('synthetic-private-token')
+})
+
+it.each([[undefined,3,8],[5,5,16],[16,5,16]] as const)('enforces the configured child depth and normalizes legacy limits (%s)',async(input,depth,count)=>{
+ const {manager,owner,config}=fixture(2000,false,input ? {maxAgents:input===16?128:16,maxDepth:input} : {})
+ expect(config.work).toMatchObject({maxDepth:depth,maxAgents:count})
+ await manager.agent({...owner,depth:depth-1},'last child','last')
+ await expect(manager.agent({...owner,depth},'too deep','overflow')).rejects.toThrow('depth limit')
+ expect(manager.list(owner.ticketId)).toHaveLength(1)
 })
 
 it('returns the same subagent for a duplicate request even at concurrency limits',async()=>{

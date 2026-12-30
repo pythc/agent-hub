@@ -8,7 +8,7 @@ import { useWorkspaceData } from '../../live/WorkspaceData';
 import { command } from '../../live/api';
 import { ROPPO_SPRING_GLIDE, RollingStepper, TagTokenInput } from '../ui/RoppoPrimitives';
 import { SettingsButton, SettingsDisclosure, SettingsField, SettingsInput, SettingsNotice, SettingsRow, SettingsSection, SettingsSegments, SettingsSelect, SettingsSwitch } from './SettingsControls';
-import { type DeliverySettings, type MemoryView, type WorkSettings, saveConfiguration, useConfiguration, useSettingsAction, useSettingsResource } from './settings-data';
+import { type ConfigurationRevision, type DeliverySettings, type MemoryView, type WorkSettings, saveConfiguration, useConfiguration, useSettingsAction, useSettingsResource } from './settings-data';
 
 export function SafetySettings() {
   const t = useUiText();
@@ -16,17 +16,24 @@ export function SafetySettings() {
   const config = useConfiguration();
   const action = useSettingsAction();
   const reduced = useReducedMotion();
-  const current = config.value?.current;
+  const [saved, setSaved] = useState<ConfigurationRevision>();
+  const [pending, setPending] = useState<Partial<WorkSettings>>();
+  const loaded = config.value?.current;
+  const current = saved && loaded && saved.revision > loaded.revision ? saved : loaded;
   const saveWork = (changes: Partial<WorkSettings>, patch: object = {}) => {
     if (!current) return;
     void action.run(async () => {
-      await saveConfiguration(current.revision, { ...patch, work: { ...current.config.work, ...changes } });
-      config.reload();
+      setPending(changes);
+      try {
+        setSaved(await saveConfiguration(current.revision, { ...patch, work: { ...current.config.work, ...changes } }));
+      } finally {
+        setPending(undefined);
+      }
     }, config.reload);
   };
   const work = current?.config.work;
   return (
-    <>
+    <div className="settings-safety" aria-busy={action.busy}>
       <SettingsSection title="默认审批策略（与对话输入框审批胶囊实时同步）">
         <div className="settings-approval" role="group" aria-label={t('审批策略')}>
           {approvalOptions.map(({ value, label, description }) => {
@@ -54,13 +61,13 @@ export function SafetySettings() {
             <SettingsSwitch label={t('允许任务联网')} checked={work.network} disabled={action.busy}
               onChange={network => saveWork({ network })} />
           </SettingsRow>
-          <SettingsRow title="并行子代理上限" description="单次任务允许同时运行的最大子代理数量">
-            <fieldset disabled={action.busy}><RollingStepper min={1} max={8} value={work.maxAgents} suffix=" 个"
+          <SettingsRow title="并行子代理上限" description="同一任务下所有层级合计，默认 8 个，最多 16 个">
+            <fieldset disabled={action.busy}><RollingStepper min={1} max={16} value={pending?.maxAgents ?? work.maxAgents} suffix=" 个"
               onChange={maxAgents => saveWork({ maxAgents })} /></fieldset>
           </SettingsRow>
-          <SettingsRow title="子代理层级上限" description="限制任务可继续向下委派的层数">
-            <fieldset disabled={action.busy}><RollingStepper min={1} max={16} suffix=" 层"
-              value={Math.min(work.maxDepth, current.config.execution.direct?.assistantMaxDepth ?? 3)}
+          <SettingsRow title="子代理层级上限" description="从主代理向下计算，默认 3 层，最多 5 层">
+            <fieldset disabled={action.busy}><RollingStepper min={1} max={5} suffix=" 层"
+              value={pending?.maxDepth ?? Math.min(work.maxDepth, current.config.execution.direct?.assistantMaxDepth ?? 3)}
               onChange={maxDepth => saveWork({ maxDepth }, { execution: { ...current.config.execution,
                 direct: { ...current.config.execution.direct, assistantMaxDepth: maxDepth } } })} /></fieldset>
           </SettingsRow>
@@ -84,7 +91,7 @@ export function SafetySettings() {
         </>}
       </SettingsSection>
       <SettingsNotice error={action.error} />
-    </>
+    </div>
   );
 }
 

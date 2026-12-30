@@ -1,26 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import {
-  ChevronDown,
-  Plus,
-  RefreshCw,
-  Server,
-  Terminal,
-  Trash2,
-  X,
-} from 'lucide-react';
-import {
-  ROPPO_SPRING_SNAPPY,
-  RoppoBadge,
-  RoppoButton,
-  RoppoInput,
-  RoppoSelect,
-  RoppoSwitch,
-} from '../ui/RoppoPrimitives';
-
+import { useState, type FormEvent } from 'react';
+import { Check, Cloud, Plus, RefreshCw, Server, Terminal, Trash2, Unplug } from 'lucide-react';
+import { useUiText } from '../../live/interfaceText';
 import { command } from '../../live/api';
 import { TagTokenInput } from '../ui/RoppoPrimitives';
-import { SettingsButton, SettingsDisclosure, SettingsField, SettingsInput, SettingsNotice, SettingsRow, SettingsSwitch } from './SettingsControls';
+import { SettingsButton, SettingsDisclosure, SettingsField, SettingsInput, SettingsNotice, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from './SettingsControls';
 import { type ConnectionSettings, useConfiguration, useSettingsAction } from './settings-data';
 
 // Parse argv literally. No shell, interpolation, globbing or command substitution.
@@ -42,6 +25,7 @@ export function splitMcpCommand(value:string) {
 }
 
 export function McpSettings({addSearch}: {addSearch: boolean}) {
+  const t = useUiText();
   const config=useConfiguration();
   const action=useSettingsAction();
   const snapshot=config.value?.current;
@@ -69,14 +53,12 @@ export function McpSettings({addSearch}: {addSearch: boolean}) {
   const [newName, setNewName] = useState(addSearch ? 'web-search' : '');
   const [newTransport, setNewTransport] = useState<'stdio' | 'http'>('stdio');
   const [newEndpoint, setNewEndpoint] = useState('');
-  const [expandedId, setExpandedId] = useState<string | null>(
-    servers[0]?.id ?? null
-  );
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [reloadingId, setReloadingId] = useState<string | null>(null);
 
   const revision=snapshot?.revision;
   const reset=()=>{setCatalog([]);setGrants([]);setReceipt('');};
-  const handleAdd=(event:React.FormEvent)=>{
+  const handleAdd=(event:FormEvent)=>{
     event.preventDefault();
     if(!newEndpoint.trim()||!newName.trim()||!revision && revision!==0)return;
     void action.run(async()=>{
@@ -121,435 +103,108 @@ export function McpSettings({addSearch}: {addSearch: boolean}) {
     if(removing!==id){setRemoving(id);return;}
     void action.run(async()=>{await command('/api/settings/mcp/remove',{revision,id});setRemoving('');setExpandedId(null);config.reload();},config.reload);
   };
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* Summary Header Bar */}
-      <div
-        style={{
-          padding: '12px 15px',
-          borderRadius: 15,
-          border: '1px solid var(--settings-line)',
-          background: 'var(--settings-alt)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <div>
-            <div style={{ fontSize: 11.2, color: 'var(--settings-muted)' }}>已启用服务</div>
-            <div
-              style={{
-                fontSize: 16,
-                fontWeight: 650,
-                color: 'var(--settings-ink)',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              {enabledCount} / {servers.length}
-            </div>
-          </div>
-          <span
-            style={{ width: 1, height: 26, background: 'var(--settings-line)', display: 'block' }}
-          />
-          <div>
-            <div style={{ fontSize: 11.2, color: 'var(--settings-muted)' }}>已授权工具数</div>
-            <div
-              style={{
-                fontSize: 16,
-                fontWeight: 650,
-                color: 'var(--settings-ink)',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              {activeToolCount} 个
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <RoppoButton
-            variant="outline"
-            size="sm"
-            icon={
-              <RefreshCw
-                size={12}
-                className={reloadingId === 'all' ? 'animate-spin' : undefined}
-              />
-            }
-            disabled={action.busy} onClick={()=>reconnect('all')}
-          >
-            全部刷新
-          </RoppoButton>
-          <RoppoButton
-            variant="primary"
-            size="sm"
-            icon={adding ? <X size={12.5} /> : <Plus size={12.5} />}
-            aria-expanded={adding} disabled={action.busy || !snapshot} onClick={() => {reset();setWebSearch(false);setNewName('');setNewEndpoint('');setAdding(v=>!v);}}
-          >
-            {adding ? '收起' : '添加 MCP'}
-          </RoppoButton>
-        </div>
+  const toggleAdd = () => {
+    reset();
+    action.clearError();
+    setWebSearch(false);
+    setNewName('');
+    setNewEndpoint('');
+    setRemoving('');
+    setExpandedId(null);
+    setAdding(!adding);
+  };
+  if (!snapshot) return <SettingsNotice error={config.error} reload={config.reload} loading />;
+  const add = <SettingsButton variant="primary" size={servers.length ? 'sm' : 'md'}
+    icon={<Plus size={15} />} disabled={action.busy || config.refreshing} onClick={toggleAdd}>添加 MCP</SettingsButton>;
+  const busy = action.busy || config.refreshing;
+  const local = newTransport === 'stdio';
+  return <>
+    {!servers.length && !adding && !config.refreshing && <div className="settings-mcp-empty">
+      <div className="settings-mcp-diagram" aria-hidden="true">
+        <Terminal size={21} /><i /><Unplug size={36} strokeWidth={1.5} /><i /><Cloud size={22} />
       </div>
-
-      {/* Add MCP Form */}
-      <AnimatePresence initial={false}>
-        {adding && (
-          <motion.form
-            onSubmit={handleAdd}
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            style={{ overflow: 'hidden' }}
-          >
-            <div
-              style={{
-                padding: 15,
-                borderRadius: 16,
-                border: '1px solid var(--settings-line)',
-                background: 'var(--settings-alt)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-              }}
-            >
-              <div style={{ fontSize: 12.8, fontWeight: 600, color: 'var(--settings-ink)' }}>
-                {webSearch ? '配置网页检索服务（请选择 web_search，保存后到连接器中启用）' : '新增 MCP 服务器（连接并读取工具后，选择授权范围）'}
-              </div>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1.1fr 1fr',
-                  gap: 8,
-                }}
-              >
-                <RoppoInput
-                  inputProps={{'aria-label':'MCP 服务名称',disabled:action.busy,maxLength:100}} value={newName}
-                  onChange={setNewName}
-                  placeholder="服务名称（如 github-mcp）"
-                />
-                <RoppoSelect
-                  fitDialog disabled={action.busy} ariaLabel="MCP 传输方式" value={newTransport}
-                  onChange={(v) => {reset();setNewEndpoint('');setNewTransport(v as 'stdio' | 'http');}}
-                  options={[
-                    { value: 'stdio', label: '本地命令 (stdio)' },
-                    { value: 'http', label: '远程端点 (HTTP)' },
-                  ]}
-                />
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <div style={{ flex: 1 }}>
-                  <RoppoInput
-                    inputProps={{'aria-label':newTransport==='stdio'?'MCP 启动命令':'MCP 服务地址',disabled:action.busy}} value={newEndpoint}
-                    onChange={value=>{reset();setNewEndpoint(value);}}
-                    placeholder={
-                      newTransport === 'stdio'
-                        ? '启动命令（如 npx -y @org/mcp-server）'
-                        : '远程地址（https://...）'
-                    }
-                  />
-                </div>
-                <RoppoButton type="submit" variant="primary" size="md" disabled={action.busy||!newName.trim()||!newEndpoint.trim()||!!catalog.length&&!grants.length}>
-                  {action.busy?'处理中…':catalog.length?'确认添加':'连接并加载'}
-                </RoppoButton>
-              </div>
-
-              {catalog.length>0 && <div className="settings-tool-chips">{catalog.map(name=><button key={name} type="button"
-                aria-pressed={grants.includes(name)} onClick={()=>setGrants(old=>old.includes(name)?old.filter(t=>t!==name):[...old,name])}>{name}</button>)}</div>}
+      <h3>{t('连接第一个 MCP 服务')}</h3>
+      <p>{t('通过本地命令或远程地址连接服务，再选择允许 Roppo 调用的工具。')}</p>
+      {add}
+    </div>}
+    {adding && <SettingsSection title={webSearch ? '配置网页检索服务' : '添加 MCP 服务'}>
+      <form className="settings-form settings-pad settings-mcp-form" onSubmit={handleAdd}>
+        <div className="settings-mcp-fields">
+          <SettingsField label={t('服务名称')}>
+            <SettingsInput label="MCP 服务名称" disabled={busy} maxLength={100} value={newName}
+              onChange={setNewName} placeholder={t('例如 github-mcp')} />
+          </SettingsField>
+          <SettingsField label={t('连接方式')}>
+            <SettingsSelect disabled={busy} ariaLabel="MCP 传输方式" value={newTransport}
+              onChange={v => { if (v !== newTransport) { reset(); setNewEndpoint(''); setNewTransport(v as 'stdio' | 'http'); } }}
+              options={[{value:'stdio',label:t('本地命令 (stdio)')},{value:'http',label:t('远程端点 (HTTP)')}]} />
+          </SettingsField>
+        </div>
+        <SettingsField label={t(local ? '启动命令' : '服务地址')}>
+          <SettingsInput label={local ? 'MCP 启动命令' : 'MCP 服务地址'} disabled={busy} value={newEndpoint}
+            onChange={value => {reset(); setNewEndpoint(value);}}
+            placeholder={local ? 'npx -y @org/mcp-server' : 'https://example.com/mcp'} />
+        </SettingsField>
+        {webSearch && <p className="settings-drawer-note">请选择 web_search，保存后到连接器中启用。</p>}
+        {receipt && <p className="settings-drawer-note" role="status">{receipt}</p>}
+        {catalog.length > 0 && <div className="settings-tool-chips">{catalog.map(name =>
+          <button key={name} type="button" disabled={busy} aria-pressed={grants.includes(name)}
+            onClick={() => setGrants(old => old.includes(name) ? old.filter(t => t !== name) : [...old,name])}>
+            {grants.includes(name) && <Check size={12} />}{name}
+          </button>)}</div>}
+        <div className="settings-form-footer">
+          <SettingsButton variant="ghost" disabled={busy} onClick={toggleAdd}>取消</SettingsButton>
+          <SettingsButton type="submit" variant="primary"
+            disabled={busy || !newName.trim() || !newEndpoint.trim() || (!!catalog.length && !grants.length)}>
+            {action.busy ? '处理中…' : catalog.length ? '确认添加' : '连接并加载'}
+          </SettingsButton>
+        </div>
+      </form>
+    </SettingsSection>}
+    <SettingsNotice error={action.error} />
+    {!adding && receipt && <p className="settings-drawer-note" role="status">{receipt}</p>}
+    {servers.length > 0 && <SettingsSection title={`已启用 ${enabledCount} / ${servers.length} 个服务 · 已授权 ${activeToolCount} 个工具`}
+      actions={!adding && <>
+        {enabledCount > 0 && <SettingsButton variant="ghost" icon={<RefreshCw size={13} />}
+          disabled={busy} onClick={() => reconnect('all')}>{reloadingId === 'all' ? '刷新中…' : '全部刷新'}</SettingsButton>}
+        {add}
+      </>}>
+      {servers.map(m => {
+        const expanded = expandedId === m.id;
+        return <div key={m.id} className="settings-mcp-service">
+          <SettingsRow title={m.name} icon={m.transport === 'stdio' ? <Terminal size={17} /> : <Server size={17} />}
+            description={m.transport === 'http' ? m.endpoint : m.transport+' · '+m.endpoint}>
+            <SettingsButton variant={expanded ? 'secondary' : 'ghost'} aria-expanded={expanded} disabled={adding}
+              onClick={() => {setRemoving(''); setExpandedId(expanded ? null : m.id);}}>
+              {t('工具')} {m.allowedTools.length}/{m.tools.length}
+            </SettingsButton>
+            <SettingsButton variant="ghost" size="icon" title="重新连接并刷新工具" icon={<RefreshCw size={14} />}
+              disabled={!m.enabled || busy || adding} onClick={() => reconnect(m.id)} />
+            <SettingsSwitch checked={m.enabled} label={'启用 '+m.name} disabled={busy || adding} onChange={val => edit(m,val)} />
+          </SettingsRow>
+          {expanded && <div className="settings-mcp-details">
+            <div className="settings-compact-row">
+              <span className="settings-drawer-note">{m.enabled ? '已启用' : '已停用'} · {m.direct ? '已授权普通会话' : '未授权普通会话'}</span>
+              {m.editable && <div className="settings-form-footer">
+                {removing === m.id && <SettingsButton onClick={() => setRemoving('')}>取消</SettingsButton>}
+                <SettingsButton variant={removing === m.id ? 'danger' : 'ghost'} icon={<Trash2 size={13} />}
+                  disabled={busy || adding} onClick={() => remove(m.id)}>{removing === m.id ? '确认移除' : '移除服务'}</SettingsButton>
+              </div>}
             </div>
-          </motion.form>
-        )}
-      </AnimatePresence>
-
-
-      <SettingsNotice error={config.error??action.error} reload={config.error?config.reload:undefined} loading={!snapshot} />
-      {receipt && <p className="settings-loading" role="status">{receipt}</p>}
-      {/* Server List */}
-      <div>
-        <div
-          style={{
-            fontSize: 12,
-            fontWeight: 600,
-            color: 'var(--settings-muted)',
-            marginBottom: 8,
-            padding: '0 2px',
-          }}
-        >
-          已配置 MCP 服务器
-        </div>
-        <div
-          style={{
-            background: 'var(--settings-paper)',
-            border: '1px solid var(--settings-line)',
-            borderRadius: 16,
-            boxShadow: '0 1px 3px rgba(0, 0, 0, 0.018)',
-          }}
-        >
-          {servers.map((m, idx) => {
-            const isExpanded = expandedId === m.id;
-            const isReloading = reloadingId === m.id;
-            const tools = m.tools ?? [];
-            const enabledTools = tools.filter((t) => t.enabled).length;
-
-            return (
-              <div
-                key={m.id}
-                style={{
-                  borderTop: idx > 0 ? '1px solid var(--settings-line)' : undefined,
-                }}
-              >
-                <div
-                  style={{
-                    padding: '13px 16px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 11,
-                      minWidth: 0,
-                      flex: 1,
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: 10,
-                        background: 'var(--settings-alt)',
-                        border: '1px solid var(--settings-line)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: 'var(--settings-ink)',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {m.transport === 'stdio' ? (
-                        <Terminal size={15} />
-                      ) : (
-                        <Server size={15} />
-                      )}
-                    </span>
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 7,
-                          flexWrap: 'wrap',
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontSize: 13,
-                            fontWeight: 600,
-                            color: 'var(--settings-ink)',
-                            fontFamily: 'SF Mono, ui-monospace, monospace',
-                          }}
-                        >
-                          {m.name}
-                        </span>
-                        <RoppoBadge tone={m.enabled ? 'running' : 'neutral'} dot={m.enabled}>
-                          {m.enabled ? '已启用' : '已停用'}
-                        </RoppoBadge>
-                        <span
-                          style={{
-                            fontSize: 11,
-                            padding: '1.5px 7px',
-                            borderRadius: 999,
-                            background: 'var(--settings-track)',
-                            color: 'var(--settings-muted)',
-                          }}
-                        >
-                          {m.transport} · {tools.length ? `${enabledTools}/${tools.length}` : m.allowedTools.length} 工具
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          fontSize: 11.4,
-                          color: 'var(--settings-muted)',
-                          marginTop: 3,
-                          fontFamily: 'SF Mono, ui-monospace, monospace',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {m.endpoint}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      flexShrink: 0,
-                    }}
-                  >
-                    {tools.length > 0 && (
-                      <RoppoButton
-                        variant={isExpanded ? 'secondary' : 'ghost'} aria-expanded={isExpanded}
-                        size="sm"
-                        onClick={() =>
-                          setExpandedId((cur) => (cur === m.id ? null : m.id))
-                        }
-                      >
-                        <span>工具</span>
-                        <motion.span
-                          animate={{ rotate: isExpanded ? 180 : 0 }}
-                          transition={ROPPO_SPRING_SNAPPY}
-                          style={{ display: 'inline-flex' }}
-                        >
-                          <ChevronDown size={12.5} />
-                        </motion.span>
-                      </RoppoButton>
-                    )}
-                    <RoppoButton
-                      variant="outline"
-                      size="icon"
-                      title="重新连接并刷新工具"
-                      disabled={!m.enabled || action.busy} onClick={()=>reconnect(m.id)}
-                      style={{ width: 28, height: 28 }}
-                    >
-                      <RefreshCw
-                        size={12}
-                        className={isReloading ? 'animate-spin' : undefined}
-                      />
-                    </RoppoButton>
-                    <RoppoSwitch
-                      checked={m.enabled}
-                      ariaLabel={'启用 '+m.name} disabled={action.busy} onChange={val=>edit(m,val)}
-                    />
-                  </div>
-                </div>
-
-                {/* Expandable Tool Permissions Drawer */}
-                <AnimatePresence initial={false}>
-                  {isExpanded && tools.length > 0 && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      style={{
-                        overflow: 'hidden',
-                        borderTop: '1px solid var(--settings-line)',
-                        background: 'var(--settings-alt)',
-                      }}
-                    >
-                      <div
-                        style={{
-                          padding: '11px 16px 13px',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 8,
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                          }}
-                        >
-                          <span
-                            style={{
-                              fontSize: 11.5,
-                              fontWeight: 550,
-                              color: 'var(--settings-muted)',
-                            }}
-                          >
-                            单工具启停授权（点击胶囊快速开关）
-                          </span>
-                          {m.editable && <RoppoButton variant="ghost" size="sm" icon={<Trash2 size={11.5} />}
-                            disabled={action.busy} onClick={()=>remove(m.id)}>{removing===m.id?'确认移除':'移除服务'}</RoppoButton>}
-                          {removing===m.id && <SettingsButton onClick={()=>setRemoving('')}>取消</SettingsButton>}
-                        </div>
-
-                        <div
-                          style={{
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            gap: 6,
-                          }}
-                        >
-                          {tools.map((tool) => (
-                            <motion.button
-                              key={tool.name}
-                              type="button"
-                              whileTap={{ scale: 0.96 }}
-                              aria-pressed={tool.enabled} disabled={action.busy}
-                              onClick={()=>edit(m,m.enabled,tool.enabled?m.allowedTools.filter(t=>t!==tool.name):[...m.allowedTools,tool.name])}
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 5,
-                                padding: '4.5px 10px',
-                                borderRadius: 999,
-                                border: tool.enabled
-                                  ? '1px solid var(--settings-ink)'
-                                  : '1px solid var(--settings-line)',
-                                background: tool.enabled ? 'var(--settings-paper)' : 'var(--settings-track)',
-                                color: tool.enabled ? 'var(--settings-ink)' : 'var(--settings-muted)',
-                                fontSize: 11.6,
-                                fontFamily: 'SF Mono, ui-monospace, monospace',
-                              }}
-                            >
-                              <span
-                                style={{
-                                  width: 6,
-                                  height: 6,
-                                  borderRadius: 999,
-                                  background: tool.enabled
-                                    ? 'var(--settings-ink)'
-                                    : 'var(--settings-muted)',
-                                }}
-                              />
-                              <span>{tool.name}</span>
-                              {tool.readOnly === false && (
-                                <span
-                                  style={{
-                                    fontSize: 10,
-                                    padding: '0 5px',
-                                    borderRadius: 999,
-                                    background: 'var(--settings-track)',
-                                    color: 'var(--settings-muted)',
-                                    fontFamily: 'inherit',
-                                  }}
-                                >
-                                  写
-                                </span>
-                              )}
-                            </motion.button>
-                          ))}
-                        </div>
-
-                        <SettingsDisclosure title="服务与委派权限">
-                          <McpEditor key={revision} id={m.id} definition={m.def} direct={m.direct} revision={snapshot!.revision} reload={config.reload}/>
-                        </SettingsDisclosure>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            );
-          })}
-
-          {snapshot && !servers.length && <p className="settings-loading">还没有配置 MCP 服务</p>}
-        </div>
-      </div>
-    </div>
-  );
-};
+            <div className="settings-tool-chips">{m.tools.map(tool =>
+              <button key={tool.name} type="button" aria-pressed={tool.enabled} disabled={busy || adding}
+                onClick={() => edit(m,m.enabled,tool.enabled ? m.allowedTools.filter(t => t !== tool.name) : [...m.allowedTools,tool.name])}>
+                {tool.enabled && <Check size={12} />}{tool.name}<small>{tool.readOnly ? '只读' : '非只读'}</small>
+              </button>)}</div>
+            <SettingsDisclosure title="服务与委派权限">
+              <McpEditor key={snapshot.revision} id={m.id} definition={m.def} direct={m.direct} revision={snapshot.revision} reload={config.reload}/>
+            </SettingsDisclosure>
+          </div>}
+        </div>;
+      })}
+    </SettingsSection>}
+  </>;
+}
 
 function McpEditor({ id, definition, direct = false, revision, reload }: {
   id: string; definition: ConnectionSettings; direct?: boolean; revision: number; reload: () => void;

@@ -1,6 +1,6 @@
 import {defaultStateDirectory} from './product-paths.ts'
 import {memoryPolicySchema} from './memory-policy.ts'
-import {maxSubagents,maxTurnMs,shellOutputBytes} from './execution-limits.ts'
+import {defaultSubagents,defaultSubagentDepth,maxSubagentDepth,maxSubagents,maxTurnMs,shellOutputBytes} from './execution-limits.ts'
 import {httpDeploymentSchema} from './http-deployment.ts'
 import {backendPackageReferences} from './backends/plugin-contract.ts'
 import {delegationConfigSchema} from './delegation/contract.ts'
@@ -137,8 +137,8 @@ export const configSchema = z.object({
   turnTimeoutMs: z.number().int().min(1000).default(1_800_000),
   directTurnTimeoutMs: z.union([z.literal(0),z.number().int().min(1000).max(maxTurnMs)]).optional()
     .describe('Direct chat turn deadline in milliseconds. Zero disables the deadline.'),
-  // Older installations persisted work.maxAgents up to 128. Normalize those values on load.
-  work:z.object({sandboxDriver:z.enum(['codex','seatbelt','bubblewrap','disabled']).default('codex'),backgroundTimeoutMs:z.number().int().min(100).default(7_200_000),maxAgents:z.number().int().min(1).max(128).overwrite(limit=>Math.min(limit,maxSubagents)).default(maxSubagents),maxDepth:z.number().int().min(1).max(16).default(5),maxOutputBytes:z.number().int().min(1024).max(shellOutputBytes.max).default(shellOutputBytes.default),autoRecover:z.boolean().default(true),network:z.boolean().default(true)}).strict().prefault({}),
+  // Older installations persisted work.maxAgents up to 128 and work.maxDepth up to 16. Normalize those values on load.
+  work:z.object({sandboxDriver:z.enum(['codex','seatbelt','bubblewrap','disabled']).default('codex'),backgroundTimeoutMs:z.number().int().min(100).default(7_200_000),maxAgents:z.number().int().min(1).max(128).overwrite(limit=>Math.min(limit,maxSubagents)).default(defaultSubagents),maxDepth:z.number().int().min(1).max(16).overwrite(limit=>Math.min(limit,maxSubagentDepth)).default(defaultSubagentDepth),maxOutputBytes:z.number().int().min(1024).max(shellOutputBytes.max).default(shellOutputBytes.default),autoRecover:z.boolean().default(true),network:z.boolean().default(true)}).strict().prefault({}),
   delivery:z.object({
     branchPrefix:z.string().regex(/^[a-z][a-z0-9_-]{0,31}\/$/).optional(),
     protectedBranches:z.array(z.string().regex(/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\/\*)?$/).max(100)).max(64).optional(),

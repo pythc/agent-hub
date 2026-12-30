@@ -32,7 +32,7 @@ export function DesktopAccessSettings() {
   }>
     <SettingsNotice loading={!value && !error} error={error || action.error} />
     {value && <SettingsRow title="Cua Driver" description={unavailable ? '仅可在本机桌面会话中设置' :
-      ready ? '桌面驱动已就绪，操作仍遵循审批策略' : value.state === 'preparing' ? '正在准备驱动' :
+      ready ? '驱动已就绪。获准的本地会话可查看窗口、截屏和操作鼠标键盘，仍遵循审批策略。' : value.state === 'preparing' ? '正在准备驱动' :
       '授权向导会按需安装驱动并验证桌面访问，验证时可能会截屏。'}>
       {!ready && !unavailable && <SettingsButton disabled={action.busy || value.state === 'preparing'} onClick={guide}>启动授权向导</SettingsButton>}
     </SettingsRow>}

@@ -479,6 +479,9 @@
 .settings-approval strong { display: block; font-size: 13px; font-weight: 500; }
 .settings-approval small { margin-top: 5px; display: block; color: var(--settings-muted); font-size: 11.8px; line-height: 1.45; }
 .settings-dialog fieldset { border: none; }
+.settings-safety { display: contents; }
+/* Keep the native submit lock without dimming every row (and nested buttons) on each step. */
+.settings-safety[aria-busy="true"] :disabled:not(fieldset button[disabled]) { opacity: 1; cursor: progress; }
 .settings-row-icon:has(.settings-avatar), .settings-row-icon .settings-avatar { width: 40px; height: 40px; font-size: 14px; border-radius: 50%; }
 .settings-row:has(.settings-avatar) { gap: 12px; }
 .settings-row:has(.settings-avatar) button.settings-avatar:hover { opacity: .8; }
@@ -492,6 +495,33 @@
 .settings-section-head h3 { margin: 0; flex: 1; display: flex; align-items: center; justify-content: space-between; padding: 0; font-weight: 500; }
 .settings-section-head h3 small { font-size: 11px; color: var(--settings-muted); font-weight: normal; }
 .settings-pad { padding: 14px; }
+.settings-mcp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: clamp(38px, 12vh, 108px) 16px 28px;
+}
+.settings-mcp-diagram { display: flex; gap: 10px; align-items: center; color: var(--settings-muted); }
+.settings-mcp-diagram svg:nth-child(3) { color: var(--settings-ink); }
+.settings-mcp-diagram i { width: 32px; border-top: 2px dotted var(--settings-line); }
+.settings-mcp-empty h3 { margin: 24px 0 8px; font-size: 17px; font-weight: 600; }
+.settings-mcp-empty p { max-width: 24em; margin: 0 0 22px; color: var(--settings-muted); font-size: 13px; line-height: 1.65; text-wrap: balance; }
+.settings-mcp-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+.settings-mcp-form .settings-form-footer { justify-content: flex-end; }
+.settings-mcp-service .settings-row-description { overflow-wrap: anywhere; }
+.settings-mcp-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 0 16px 12px; }
+:is(.settings-mcp-form, .settings-mcp-details) .settings-tool-chips button {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; overflow-wrap: anywhere;
+  padding: 6px 9px; border-radius: 8px; font-size: 12px;
+}
+.settings-mcp-details .settings-tool-chips small { flex: none; opacity: .8; }
+@media (max-width: 520px) {
+  .settings-mcp-fields { grid-template-columns: minmax(0, 1fr); }
+  .settings-section:has(.settings-mcp-service) .settings-section-head h3 { flex-basis: 100%; }
+  .settings-section:has(.settings-mcp-service) .settings-section-head { justify-content: flex-end; }
+  .settings-mcp-service .settings-row-actions { flex-basis: 100%; justify-content: flex-end; }
+}
 .settings-creator .settings-form-footer { padding-top: 6px; border-top: 1px solid var(--settings-line); }
 .settings-compact-row { justify-content: space-between; flex-wrap: wrap; }
 .settings-card > .settings-compact-row { padding: 10px 16px; }

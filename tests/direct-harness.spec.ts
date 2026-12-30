@@ -1473,7 +1473,9 @@ it('steers a running child exactly once when a tool delivery is retried',async()
   expect(f.h.work.list().filter(j=>j.kind==='agent')).toHaveLength(1)
 })
 
-it('retains the original delegation depth when the user directly selects a third-level child',async()=>{
+it.each([3,5,16])('retains the original delegation depth for selected children (configured %i)',async configured=>{
+  const depth=Math.min(configured,5)
+  const extra=configured===3 ? {} : {work:{maxDepth:configured},execution:{router:{mode:'assessment'},workers:[],direct:{assistantMaxDepth:configured}}}
   let deepest=''
   const f=fixture(async req=>{
     const input=JSON.parse(req.input)
@@ -1482,11 +1484,15 @@ it('retains the original delegation depth when the user directly selects a third
       return 'still at maximum depth'
     }
     const level=Number(input.task ?? 0)
-    if(level===3)return 'found'
+    if(level===depth){
+      expect(req.tools?.some(tool=>tool.name==='direct_delegate')).toBe(false)
+      return 'found'
+    }
     const [child]=await use(req,'direct_delegate',{tasks:[{task:String(level+1),files:[]}]})
-    if(level===2)deepest=child.id
+    if(level===depth-1)deepest=child.id
     return child.result.report
-  })
+  },extra)
+  expect(f.h.config.execution.direct?.assistantMaxDepth ?? 3).toBe(depth)
   await f.settle(f.send('nested'))
   const other=f.h.chat.create('owner',undefined,'direct')
   expect(()=>f.h.chat.send(other.id,'owner',{text:'test',clientMessageId:randomUUID(),resumeAssistantId:deepest})).toThrow('Assistant not found')
@@ -1825,7 +1831,7 @@ it('delivers ordinary siblings once, and certifies exact quotes against their gr
   expect(f.calls.filter(r => r.role !== 'subagent')).toHaveLength(1)
 })
 
-it('runs eight assistants in one batch and rejects a ninth while they are active',async()=>{
+it.each([8,16])('runs %i assistants in one batch and rejects overflow while active',async limit=>{
   const finish=gateForSibling()
   const running=new Set<string>()
   const f=fixture(async request=>{
@@ -1835,25 +1841,25 @@ it('runs eight assistants in one batch and rejects a ninth while they are active
       await finish.promise
       return input.task
     }
-    if(input.completed)return 'All eight completed'
-    const tasks=Array.from({length:9},(_,i)=>({task:'assistant '+(i+1),files:[]}))
+    if(input.completed)return 'All completed'
+    const tasks=Array.from({length:limit+1},(_,i)=>({task:'assistant '+(i+1),files:[]}))
     const schema=request.tools!.find(tool=>tool.name==='direct_delegate')!.inputSchema as any
-    expect(schema.properties.tasks.maxItems).toBe(8)
+    expect(schema.properties.tasks.maxItems).toBe(limit)
     expect((await request.onTool!('direct_delegate',{tasks,background:true},randomUUID())).success).toBe(false)
     expect(f.h.work.list('direct:'+request.activity!.triggerId)).toHaveLength(0)
-    const accepted=await use(request,'direct_delegate',{tasks:tasks.slice(0,8),background:true})
-    expect(accepted).toHaveLength(8)
-    await expect(use(request,'direct_delegate',{tasks:tasks.slice(8),background:true})).rejects.toThrow('concurrency limit')
-    expect(f.h.work.list('direct:'+request.activity!.triggerId)).toHaveLength(8)
-    return 'Eight started'
-  })
-  const run=f.send('Start eight independent background assistants',true)
+    const accepted=await use(request,'direct_delegate',{tasks:tasks.slice(0,limit),background:true})
+    expect(accepted).toHaveLength(limit)
+    await expect(use(request,'direct_delegate',{tasks:tasks.slice(limit),background:true})).rejects.toThrow('concurrency limit')
+    expect(f.h.work.list('direct:'+request.activity!.triggerId)).toHaveLength(limit)
+    return 'Started'
+  },limit===8 ? {} : {work:{maxAgents:limit}})
+  const run=f.send('Start '+limit+' independent background assistants',true)
   try{
-    await f.wait(()=>running.size===8)
-    expect(f.h.work.list('direct:'+run).filter(job=>job.state==='running')).toHaveLength(8)
+    await f.wait(()=>running.size===limit)
+    expect(f.h.work.list('direct:'+run).filter(job=>job.state==='running')).toHaveLength(limit)
   }finally{finish.resolve()}
   await f.settle(run)
-  expect(f.h.work.list('direct:'+run).filter(job=>job.state==='completed')).toHaveLength(8)
+  expect(f.h.work.list('direct:'+run).filter(job=>job.state==='completed')).toHaveLength(limit)
 })
 it('admits a Direct batch in full, including a replayed child when the remaining slots are limited', async () => {
   const gate = gateForSibling(), started: string[] = []
@@ -5540,6 +5546,20 @@ it('seeds only a single unambiguous authorized resource and can discover and des
   },{work:{sandboxDriver:'disabled',network:true}})
   await bindTestGithub(f.h)
   await f.settle(f.send('查看 https://github.com/fixture/project/pull/12'))
+  expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('ok')
+})
+
+it.each([1, 4])('keeps app reader hints and tool limits aligned with %i available slots',async maxAgents=>{
+  const f=fixture(async r=>{
+    expect(JSON.parse(r.input).suggestedRead).toBeDefined()
+    const schema=r.tools!.find(tool=>tool.name==='direct_delegate')!.inputSchema as any
+    expect(schema.properties.tasks.maxItems).toBe(maxAgents)
+    expect(schema.properties.readers?.maximum).toBe(maxAgents>1 ? maxAgents : undefined)
+    expect(r.instructions.includes('readers:N')).toBe(maxAgents>1)
+    return 'ok'
+  },{work:{sandboxDriver:'disabled',network:true,maxAgents}})
+  await bindTestGithub(f.h)
+  await f.settle(f.send('查看 https://github.com/fixture/project/pull/12',true))
   expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('ok')
 })
 

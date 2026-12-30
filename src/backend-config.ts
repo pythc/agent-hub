@@ -1,7 +1,7 @@
 import {localOpenCode} from './backends/opencode.ts'
 import {contextWindowSize} from './usage-contract.ts'
 import { currentToolName } from './tool-names.ts'
-import {modelSteps,modelToolCalls,maxOutputTokens,maxTurnMs,maxWireBytes,workerPoolDefault,messageCharacters} from './execution-limits.ts'
+import {maxSubagentDepth,modelSteps,modelToolCalls,maxOutputTokens,maxTurnMs,maxWireBytes,workerPoolDefault,messageCharacters} from './execution-limits.ts'
 import {nativeToolFor} from './cli-native-tools.ts'
 import {z} from 'zod'
 import {teamTargetSchema} from './delegation/contract.ts'
@@ -104,7 +104,7 @@ export const executionSchema=z.object({suppliedEvidence:z.enum(['gather','fold']
    toolDiscovery:z.enum(['off','codex']).optional(),
    largeToolResults:z.enum(['off','deepagents']).optional(),
    teamRecovery:z.enum(['off','read-only','review','reconcile']).optional(),
-   assistantScheduling:z.enum(['manual','adaptive']).optional(),assistantMaxDepth:z.number().int().min(1).max(16).optional(),assistantMaxTasks:z.number().int().min(1).max(1024).optional(),
+   assistantScheduling:z.enum(['manual','adaptive']).optional(),assistantMaxDepth:z.number().int().min(1).max(16).overwrite(limit=>Math.min(limit,maxSubagentDepth)).optional(),assistantMaxTasks:z.number().int().min(1).max(1024).optional(),
    assistantIdleTimeoutMs:z.number().int().min(100).max(7_200_000).optional()}).strict().optional(),
  router:z.preprocess(dropLegacyHarness,agentOptionsSchema.extend({nativeTool,label:z.string().trim().min(1).max(100).optional(),backend:name.optional(),model:z.string().min(1).optional(),mode:z.enum(['assessment','host','client']).optional()})).optional(),
  management:z.object({enabled:z.boolean().default(false),maxWorkers:z.number().int().min(1).default(workerPoolDefault),backends:z.array(name).optional()}).strict().optional(),
