@@ -2008,3 +2008,19 @@ it.each(kinds)('%s projects one current observation without replaying it or drop
  expect(wire[2]).not.toContain('sample-observation-')
  expect(wire[2]).toContain('test-receipt')
 })
+
+it.each(kinds)('%s Direct injects transient runtime evidence once and preserves acceptance feedback',async kind=>{
+ const wire=await server(()=>output(kind,'draft'))
+ const model=new ApiModel('test',definition(kind,wire.url),memory(),10000)
+ let reviews=0
+ const result=await model.run(request({schema:{},directTurn:true,runtimeFeedback:{extensions:[{
+  id:'host-observer',version:'1',
+  beforeModel:()=>[{key:'check',revision:'1',summary:'OBSERVATION_A6'}],
+  beforeAcceptance:()=>++reviews===1?{objective:'partial',verification:'failed',repair:'REPAIR_A6'}:{objective:'complete',verification:'verified'}
+ }]}}))
+ expect(result.outcome).toEqual({objective:'complete',verification:'verified',stop:'returned'})
+ expect(wire.requests).toHaveLength(2)
+ expect(JSON.stringify(wire.requests[0].body)).toContain('OBSERVATION_A6')
+ expect(JSON.stringify(wire.requests[1].body)).not.toContain('OBSERVATION_A6')
+ expect(JSON.stringify(wire.requests[1].body)).toContain('REPAIR_A6')
+})

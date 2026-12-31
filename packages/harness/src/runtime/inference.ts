@@ -1,3 +1,4 @@
+import type { RunFeedback } from './feedback.js'
 import { setTimeout as wait } from 'node:timers/promises'
 import type {
   Json,
@@ -22,6 +23,7 @@ interface InferenceContext {
   turn: number
   provider: ModelProvider
   signal: AbortSignal
+  contextBytes?: number
   reserveParent: boolean
   taskLimit?: number
   project: Project
@@ -60,6 +62,7 @@ export function inferenceRunner(
   attemptId: (id: string) => string,
   retry: RetryPolicy,
   options: Pick<RunOptions, 'onText' | 'onTextReset' | 'loopDetection' | 'objective' | 'requestId'>,
+  feedback?: RunFeedback,
 ) {
   return async (ctx: InferenceContext): Promise<ModelStepResult> => {
     const { taskId, turn, provider, signal, key, saved } = ctx
@@ -68,6 +71,7 @@ export function inferenceRunner(
       ctx.expose(ctx.project(saved.targetBytes as number | undefined))
       const reply = saved.reply as unknown as ModelStepResult
       checkCalls(reply.calls, ctx.seen, maxInput)
+      feedback?.delivered(taskId,saved.delivered as {key:string;digest:string}[]|undefined)
       return reply
     }
     const epoch = attemptId(taskId),
@@ -104,9 +108,26 @@ export function inferenceRunner(
         // The shared allowance and currently readable evidence can change between attempts.
         prepared = undefined
       }
+      const update=feedback && !reportOnly ? feedback.prepare(taskId,turn) : undefined
+      let included=false
+      if(feedback)prepared=undefined
+      if(update){
+        const original=project
+        project=targetBytes=>{
+          const view=original(targetBytes)
+          const messages=[...view.messages,{role:'user' as const,content:update.text}]
+          const bytes=Buffer.byteLength(JSON.stringify({messages,tools:view.tools}))
+          included=bytes <= Math.min(targetBytes ?? Infinity,ctx.contextBytes || Infinity)
+          if(!included)return view
+          update.check()
+          return view.receipt ? {...view,messages,receipt:{...view.receipt,afterBytes:bytes}}
+            : {...view,messages,serializedBytes:bytes}
+        }
+      }
       if (!prepared) {
         // A host counter can transmit the candidate. Cached retry measurements need only the dispatch check.
         if (provider.measure) await ctx.authorize()
+        update?.check()
         try {
           prepared = await fitModelContext(provider, project, signal, target, rejectedInput)
         } catch (error) {
@@ -147,7 +168,7 @@ export function inferenceRunner(
           continue
         }
       }
-      const { view, measurement, targetBytes, bytes } = prepared
+      let { view, measurement, targetBytes, bytes, inputSize } = prepared
       const plan: JsonObject = { epoch, attempt, ...(targetBytes !== undefined && { targetBytes }) }
       let emitted = false
       let step = 0
@@ -155,16 +176,32 @@ export function inferenceRunner(
         const response = await slots.run(true, async () => {
           await ctx.authorize()
           signal.throwIfAborted()
-          const {messages,tools} = view
-          const held = meter.admit(
-            provider,
-            messages,
-            tools,
-            ctx.reserveParent,
-            taskId,
-            ctx.taskLimit,
-            measurement,
+          if(included)update?.check()
+          const admit = () => meter.admit(
+            provider, view.messages, view.tools, ctx.reserveParent, taskId, ctx.taskLimit, measurement,
           )
+          let held: ReturnType<typeof admit>
+          try {
+            held = admit()
+          } catch (error) {
+            // Optional facts must not prevent a request that fits without them.
+            // A rejected quote hasn't reserved a step. Measure the plain request afresh.
+            if (!included || !(error instanceof ModelBudgetError) ||
+                (error.reason !== 'token_budget' && error.reason !== 'cost_budget')) throw error
+            included = false
+            const plain = await fitModelContext(provider, ctx.project, signal, target, rejectedInput)
+            await ctx.authorize()
+            signal.throwIfAborted()
+            view = plain.view
+            measurement = plain.measurement
+            bytes = plain.bytes
+            inputSize = plain.inputSize
+            targetBytes = plain.targetBytes
+            if (targetBytes !== undefined) plan.targetBytes = targetBytes
+            else delete plan.targetBytes
+            held = admit()
+          }
+          const { messages, tools } = view
           step = held.step
           const inference = {
             startedAtMs: Date.now(),
@@ -186,6 +223,7 @@ export function inferenceRunner(
             const chunks: string[] | undefined = options.loopDetection === 'gemini' ? [] : undefined
             const reply = await provider.step({
               messages, tools,
+              ...(included && update && {runtimeObservation:update.text}),
               ...(reportOnly && {reportOnly:true}),
               signal,
               onText:
@@ -215,6 +253,7 @@ export function inferenceRunner(
               key,
               {
                 reply: JSON.parse(JSON.stringify(reply)),
+                ...(included && update && {delivered:update.marks}),
                 ...(chunks?.length && chunks.join('') === reply.text && {textChunks: chunks.map(s => s.length)}),
                 notes: ctx.notes as unknown as Json,
                 ...(targetBytes !== undefined && { targetBytes }),
@@ -225,12 +264,15 @@ export function inferenceRunner(
                 data: {
                   ...inference,
                   calls: reply.calls.length,
+                  ...(included && update && {feedbackItems:update.marks.length}),
                   durationMs: Math.round(performance.now() - started),
                   ...(ctx.notes.length && { consumedCommands: ctx.notes.map((note) => note.id) }),
                   ...(usage && { usage }),
                 },
               },
             )
+            feedback?.delivered(taskId,included ? update?.marks : undefined)
+            feedback?.observe(taskId,'afterModel',{turn,calls:reply.calls.length,usage})
             return reply
           } catch (error) {
             if (error instanceof ModelProviderError && error.details.usage) {
@@ -280,7 +322,7 @@ export function inferenceRunner(
         }
         nextAt = Date.now() + delay
         target = compact ? Math.max(1, Math.floor(bytes / 2)) : targetBytes
-        rejectedInput = compact ? prepared.inputSize : undefined
+        rejectedInput = compact ? inputSize : undefined
         if (compact) prepared = undefined
         log.commit(
           retryKey,

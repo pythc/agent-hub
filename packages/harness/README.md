@@ -305,3 +305,36 @@ A child can cite a local passage such as `m3.0` or a tool receipt that produced 
 `PeerTeam.send` 可携带宿主已授权的 `fileOffer`，包含 `sourceJob`、`targetJob`、`snapshot` 和 `version`。`peerInput` 仅提供来源任务 ID 和序号。`receivedFileVersion` 在接收方确认后解析精确的发送实例、接收实例和版本，换实例后失效。宿主仍须在发送、送达和读取时独立核对源授权、版本和权限。请在输入实际进入接收者上下文后再确认。
 
 这些接口只管理版本和传递。使用者可自由决定何时委派、复验、停止或交付。Direct 的工具参数和权限边界见[团队交接](../../docs/guides/teams.md#提前交付一个可用版本)。
+
+## 增量反馈和验收
+
+独立 SDK 默认关闭反馈。宿主可以按运行传入可信扩展。下面的代码假设宿主已有按任务授权的证据快照和验收函数。
+
+```ts
+import { runHarness, type HarnessExtension } from '@roppo/harness'
+
+const evidence: HarnessExtension = {
+  id: 'local-evidence', version: '1', priority: 10,
+  beforeModel({ taskId }) {
+    const row = latestAuthorizedEvidence(taskId)
+    if (!row) return []
+    return [{
+      key: row.id, revision: row.revision, summary: row.shortText,
+      current: () => canStillReadThisRevision(taskId, row.id, row.revision),
+    }]
+  },
+  beforeAcceptance({ taskId, output }) {
+    return assessFromHostReceipts(taskId, output)
+  },
+}
+const result = await runHarness({
+  ...options, feedback: { extensions: [evidence], team: true, maxBytes: 1536 },
+})
+```
+
+- 优先级高的扩展先运行，同优先级按注册顺序。修改扩展语义或授权范围时更新版本或运行作用域，避免旧检查点与新策略混用。
+- `beforeModel` 和 `beforeAcceptance` 同步返回。应先在宿主后台收集数据，在回调内读取当前快照。两者报错时停止该任务。其余四个通知 `afterModel`、`beforeTool`、`afterTool`、`onFinish` 只观察，异常隔离，不能修改授权或要求重试。通知不保证跨进程恰好一次，外部记账应使用持久事件。工具被提前拒绝也可能产生结束通知。
+- 同一任务按扩展和键比较版本及内容。只有成功提交模型回复才确认送达。反馈用临时用户消息传递，原生历史适配器可用 `runtimeObservation` 标记识别最后一条，不能再次拼接。摘要可能含不可信数据，宿主应只传已授权的短文本，提供 `current` 复查版本与权限。反馈默认最多 1536 字节，单项超限时跳过。如果报价超预算，会去掉可选反馈重新计量一次。仅汇报模式不插入反馈。
+- `team` 开启后，重复的只读工具请求及相同回执会产生一次提示。写入使读取记录失效。直属子任务状态变化时提供累计报告数、正文完全不同的报告数、产物数、已知 Token 和缺少完整用量的任务数。第二次送达起可包含 `sinceLast`。Token 缺失时不估算增量，团队预算仍以原有计量器为准。文本差异不代表贡献质量。模型自行决定是否继续、委派、等待或重复读。
+- 运行的 `status` 描述执行过程。启用反馈后的 `outcome` 分列 `stop`、`objective` 和 `verification`。无验收证据默认 `unknown/unchecked`。多份评估按保守顺序合并，存在冲突时保留较弱的结论。仅显式返回非空 `repair` 才请求修正，共用 `maxOutputRepairs`，旧有验收仍需通过。预算中止不会自动获得完成认定。
+- Roppo Direct 在至少两个可见直属任务时提供团队摘要。API 子任务默认开启重复读取提示。宿主可在排队期间用 `observeRun` 绑定分角色的 `feedback` 工厂和可选 `diagnostics`。诊断源负责核验当前文件版本与读取权限并提供 LSP 诊断数据。工作区内的 `direct_edit` 或 `file_patch` 成功后异步请求，单文件最多 10 项、每次最多 30 项，再受字节上限限制。不会主动启动语言服务器，也不会为未挂载诊断源的运行扫描目录。外部命令、绝对路径与其他写入方式未接入此触发器。

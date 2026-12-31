@@ -4594,7 +4594,12 @@ it('binds a real API session to consecutive chat runs and every assistant to its
     let raw = ''
     for await (const chunk of req) raw += chunk
     const {messages} = JSON.parse(raw)
-    const last = messages.at(-1)
+    const observation = messages.at(-1)
+    const status = observation.role === 'user' && observation.content.startsWith('{"runtimeStatus":')
+      ? JSON.parse(observation.content).runtimeStatus : undefined
+    // A multi-child result now has one transient observation after the tool group.
+    // Keep requiring the original tool receipt, and verify the observation independently.
+    const last = messages.at(status ? -2 : -1)
     const child = messages[0].content.includes('You are a temporary assistant')
     let content = 'ordinary answer'
     let call
@@ -4602,7 +4607,9 @@ it('binds a real API session to consecutive chat runs and every assistant to its
     else if (child) content = 'saw the note'
     else if (last.role === 'user' && last.content.includes('use both assistants'))
       call = {name:'direct_delegate', args:{tasks:[{task:'left',files:['note.txt']},{task:'right',files:['note.txt']}]}}
-    else if (last.role === 'tool') content = 'received both reports'
+    else if (last.role === 'tool' && status?.origin === 'host' && status.taskChanged === false &&
+      status.directChildren?.reports === 2 && status.directChildren.distinctReports === 1)
+      content = 'received both reports'
     res.setHeader('content-type','application/json')
     res.end(JSON.stringify({choices:[{finish_reason:call?'tool_calls':'stop', message:call ? {
       role:'assistant', content:null, tool_calls:[{id:'same-provider-call-id', type:'function',
@@ -10782,3 +10789,55 @@ it('distinguishes a conflicting connector task allowlist from a role restriction
   await f.settle(f.h.chat.send(f.c.id,'owner',{localUi:true,text:'Read evidence',allowSubagents:true,clientMessageId:randomUUID()}).runId,15000)
   expect(activations).toBe(1)
 },20000)
+
+it('summarizes only direct children and acknowledges a contribution snapshot on delivery',async()=>{
+ const f=fixture(async r=>{
+  if(r.role==='subagent')return 'same report'
+  const tasks=[{task:'source A',files:[]},{task:'source B',files:[]}]
+  await use(r,'direct_delegate',{tasks})
+  const first=await r.runUpdates!()
+  expect(JSON.parse(first!.text).runtimeStatus.directChildren).toMatchObject({reports:2,distinctReports:1,pending:0})
+  expect((await r.runUpdates!())?.text).toBe(first?.text)
+  first!.ack()
+  expect(await r.runUpdates!()).toBeUndefined()
+  return 'observed'
+ })
+ await f.settle(f.send('compare sources',true))
+ expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('observed')
+})
+
+it('connects a successful workspace edit to the actor-scoped diagnostics source',async()=>{
+  const text='const x: number = "bad"'
+  let pulled=0
+  const f=projectFixture(async r=>{
+    await use(r,'file_patch',{path:'diagnostic.ts',revision:'new',edits:[{oldText:'',newText:text}]})
+    await new Promise<void>(resolve=>setImmediate(resolve))
+    const observer=r.runtimeFeedback?.extensions?.find(x=>x.id==='direct-diagnostics')
+    const facts=observer?.beforeModel?.({taskId:'root',attemptId:'a1',runId:'r',root:true,turn:1})
+    expect(facts).toMatchObject([{key:'diagnostic.ts#0',revision:fileDigest(text),summary:expect.stringContaining('2322')}])
+    return 'edit observed'
+  })
+  f.h.chat.setApprovalMode('owner','full')
+  const id=f.send('edit a file')
+  f.h.direct.observeRun(id,{diagnostics:{
+    current:doc=>!doc.agentId && doc.path==='diagnostic.ts' && doc.revision===fileDigest(text),
+    async pull(doc){
+      pulled++
+      return {revision:doc.revision,items:[{range:{start:{line:0,character:6}},code:2322,message:'type mismatch'}]}
+    },
+  }})
+  await f.settle(id)
+  expect(pulled).toBe(1)
+  expect(f.h.chat.view(f.c.id,'owner').messages.at(-1)?.text).toBe('edit observed')
+})
+
+it('isolates usage by run and direct child and marks incomplete costs',async()=>{
+  const f=fixture()
+  const {directContributions}=await import('../src/direct-contributions.ts')
+  for(const [triggerId,agentId,n] of [['r','a',5],['r','b',7],['s','a',200],['r','c',300]] as const)
+    f.h.store.put('model-usage',triggerId+agentId,{id:triggerId+agentId,triggerId,agentId,state:'completed',steps:{s:{totalTokens:n}}})
+  const rows=new Map([['a',{state:'completed'}],['b',{state:'completed'}]])
+  expect(directContributions(f.h.store,'r',rows)).toMatchObject({reportedTokens:12,missingUsage:0})
+  f.h.store.put('model-usage','another',{id:'another',triggerId:'r',agentId:'a',state:'interrupted',steps:{}})
+  expect(directContributions(f.h.store,'r',rows)).toMatchObject({reportedTokens:7,missingUsage:1})
+})

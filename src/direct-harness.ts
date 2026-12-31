@@ -1,3 +1,5 @@
+import {contributionChange,type Contribution, type ContributionTotals} from '#roppo-harness'
+import {directContributions} from './direct-contributions.ts'
 import {DirectRunFacts, type RunContract} from './direct-run-facts.ts'
 import {executionProfile, type ExecutionProfile} from './execution-profile.ts'
 import { CommandFailures, interpreterHint, checkCommand, combineLimits, commandDiagnostic, confined, requestLimits, restrictedTool, type Restriction } from './direct-execution-policy.ts'
@@ -397,7 +399,7 @@ function assistantResultPage(result: unknown, id: string, full: boolean, offset:
   // Only the model's wake copy can use a different presentation. Keep full
   // JSON, stored reports, stage/checkpoint receipts and raw offsets intact.
   const plainWake = wake && reader && !result.partialRecovery && !checkpoints?.length &&
-    !result.proposedEdits.length && !workspace && !result.artifacts?.length && !result.evidence?.length && !result.attention
+    !result.outcome && !result.proposedEdits.length && !workspace && !result.artifacts?.length && !result.evidence?.length && !result.attention
   const folded = plainWake && preview.nextReportOffset !== null ? foldedReport(result.report) : undefined
   if (folded && Buffer.byteLength(JSON.stringify(folded)) < Buffer.byteLength(JSON.stringify(preview))) {
     return { ...folded, proposedEditCount: 0, readResult }
@@ -410,6 +412,7 @@ function assistantResultPage(result: unknown, id: string, full: boolean, offset:
     ...fields,
     proposedEditCount: result.proposedEdits.length,
     ...('workspace' in projected && {workspace:projected.workspace}),
+    ...(result.outcome && {outcome:result.outcome}),
     ...(result.attention && { attention: result.attention }),
     ...(result.partialRecovery && { partialRecovery: true }),
     ...(result.evidence?.length && { evidence: result.evidence }),
@@ -516,7 +519,11 @@ export class DirectHarness {
       throw Error('Expected a queued direct run without a monitor')
     const facts=new DirectRunFacts(contract)
     this.observations.set(id,facts)
-    return {facts,dispose:()=>{if(this.observations.get(id)===facts)this.observations.delete(id)}}
+    return {facts,dispose:()=>{if(this.observations.get(id)===facts)this.dropObservations(id)}}
+  }
+  private dropObservations(id:string){
+    this.observations.get(id)?.diagnostics?.close()
+    this.observations.delete(id)
   }
   runFacts(id:string){return this.observations.get(id)?.snapshot()}
   private childMounts = new Map<string, {owner:WorkOwner; mount:{cwd:string}; sandbox:WorkOwner['sandbox']; commands:boolean;localFileAccess:boolean}>()
@@ -1144,13 +1151,13 @@ export class DirectHarness {
     this.approvalGate.decide(id)
   }
   close() {
-    this.observations.clear()
+    for(const id of this.observations.keys())this.dropObservations(id)
     this.skillCatalog.close(this.host)
     for (const preparation of this.preparing.values()) preparation.controller.abort(Error('Host stopped during workspace setup'))
     for (const active of this.active.values()) active.controller.abort(Error('Host stopped during this turn'))
   }
   async cancel(id: string) {
-    this.observations.delete(id)
+    this.dropObservations(id)
     const active = this.active.get(id)
     active?.controller.abort(Error('Stopped by user'))
     if (active) await active.finished
@@ -1747,6 +1754,8 @@ export class DirectHarness {
     const parent=owner.agentId??runId
     const active=this.active.get(runId)!
     let previous=''
+    let deliveredTeam=''
+    let latest:ContributionTotals|undefined
     return async()=>{
       const facts=this.observations.get(runId)?.snapshot(!owner.agentId,owner.agentId)
       const snapshot=facts && (facts.delivery || facts.teamTokens || facts.outputs)?JSON.stringify(facts):''
@@ -1794,6 +1803,7 @@ export class DirectHarness {
           const head=readReportText(report,0,320)
           const entry={id,source:active.assignments.get(id),report:head.text,
             ...(head.nextOffset===null ? {reportComplete:true} : {resource:'job/'+id+'/report'}),
+            ...(job.result.outcome && {outcome:job.result.outcome}),
             ...(job.result.attention && {attention:job.result.attention})}
           const bytes=Buffer.byteLength(JSON.stringify(entry))
           if(bytes>remaining)continue
@@ -1805,13 +1815,37 @@ export class DirectHarness {
       const evidence=active.evidence.preview(evidenceCursor,row=>
         !owner.agentId && pending.includes(row.source) && !announced.has(row.source) &&
         !reports.some(r=>r.id===row.source && r.report.includes(row.text)) && this.visibleRead(owner,row),remaining)
-      if(!reports.length && !evidence.items.length && !decisions && !partial.length && (!snapshot || snapshot===previous))return
+      // Do not expose peer-only reports or turn a preview into a join. Only summarize
+      // outcomes already visible to this actor, and recheck grants before comparing text.
+      const children=new Map<string,Contribution>()
+      if(active.assignments.size>=2 && this.toolAllowed(owner,'resource_read')){
+        for(const id of active.assignments.keys()){
+          const job=this.host.store.get<WorkItem>('work',id)
+          if(!job || job.assignmentId!==runId || job.agentId!==owner.agentId || job.ticketId!==owner.ticketId ||
+             job.userStopped || this.host.memory.cleanup.blocked('work',id,job))continue
+          if(job.state==='completed'){
+            if(this.peerOnlyReceipt(active,id) || !isAssistantResult(job.result) || job.result.partialRecovery ||
+               !(active.team.wasObserved(parent,id) || reports.some(r=>r.id===id) || announced.has(id)))continue
+            try{await this.authorizeAssistantOutput(owner,job)}catch{signal.throwIfAborted();continue}
+            const live=this.host.store.get<WorkItem>('work',id)
+            if(!live || live.userStopped || live.state!=='completed' || !this.toolAllowed(owner,'resource_read') ||
+               this.host.memory.cleanup.blocked('work',id,live) || this.peerOnlyReceipt(active,id) ||
+               !isAssistantResult(live.result) || live.result.partialRecovery || live.result.report!==job.result.report)continue
+            children.set(id,{state:job.state,report:live.result.report,artifacts:live.result.artifacts?.length})
+          }else children.set(id,{state:job.state})
+        }
+      }
+      const teamVersion=children.size>=2 ? stableDigest([...children].map(([id,r])=>[id,r.state,r.report && stableDigest(r.report),r.artifacts])) : ''
+      const contributions=teamVersion && teamVersion!==deliveredTeam ? directContributions(this.host.store,runId,children) : undefined
+      const delta=contributions && contributionChange(contributions,latest)
+      if(!contributions && !reports.length && !evidence.items.length && !decisions && !partial.length && (!snapshot || snapshot===previous))return
       this.assert(owner,signal)
       return {
         // Provider adapters may use a user-role envelope for data. Avoid imperative
         // phrases that can be mistaken for an operator changing the task.
         text:JSON.stringify({runtimeStatus:{
           origin:'host',taskChanged:false,permissionsChanged:false,
+          ...(contributions && {directChildren:{...contributions,...(delta && {sinceLast:delta})}}),
           ...(snapshot!==previous && facts && {...facts,
             ...(facts.teamTokens?.atCurrentReserve && {reserveEstimateIncludesCurrentRequest:true})}),
           ...(decisions && {childDecisions:{
@@ -1825,6 +1859,7 @@ export class DirectHarness {
         ack:()=>{
           decisions?.ack()
           previous=snapshot
+          if(contributions){deliveredTeam=teamVersion;latest=contributions}
           evidenceCursor=Math.max(evidenceCursor,evidence.cursor)
           for(const report of reports)announced.add(report.id)
           for(const [id,revision] of revisions)shown.set(id,revision)
@@ -3123,6 +3158,7 @@ export class DirectHarness {
       for(const skill of input.template?.loadedSkills??[])
         this.host.chat.preparationActivity(run.id,'chat_skill_load',skill,item.id)
       const request:ModelRequest={
+        runtimeFeedback:this.observations.get(run.id)?.feedback(run.id,item.id) ?? {team:true},
         runUpdates:this.runUpdates(processOwner,signal),
         directTurn: true,
         directCodeMode: codeMode,
@@ -3439,6 +3475,7 @@ export class DirectHarness {
         if(available.length)throw new AssistantPartialFailure(
           error instanceof Error ? error : idle!.signal.reason,
           {report:savedReportsText(available,run.locale?.startsWith('zh') ?? run.openingLocale==='zh-CN'),
+            ...(error instanceof ObjectiveBudgetExhausted && {outcome:{stop:'budget' as const,objective:'partial' as const,verification:'unchecked' as const}}),
             partialRecovery:true, sourceReports:reports.map(report=>report.id), attention:'blocked', proposedEdits:[]})
         if(idle?.signal.aborted)throw idle.signal.reason
       }
@@ -3471,7 +3508,8 @@ export class DirectHarness {
       artifacts.push({id:item.id+'.'+proposals.length,path})
     }
     return { threadId: result.threadId, fileProposals: proposals,
-      result: { ...(input.adaptive ? assistantReport(result.text, input.materials) : { report: result.text }),
+      result: { ...(result.outcome && (result.outcome.objective!=='unknown' || result.outcome.verification!=='unchecked' || result.outcome.stop!=='returned') &&
+          {outcome:result.outcome}), ...(input.adaptive ? assistantReport(result.text, input.materials) : { report: result.text }),
         ...(peerBlocked && {attention:'blocked'}),
         proposedEdits: edits, ...(writable && {workspace:{path:taskRoot,taskId:item.id,...(changeSet && delivery(changeSet)),readWith:'job_control(action=workspace)'}}), ...(artifacts.length ? { artifacts } : {}) } }
   }
@@ -4486,7 +4524,12 @@ export class DirectHarness {
           return await this.effect(owner,name,input,editFacts(input),signal,async id=>{
             if(beforePatch)await beforePatch()
             const result=await this.runEdit(owner,prepared.command,id,signal)
-            if(tracked&&result.success)this.host.chat.personalGoals.written(run,join(owner.cwd,input.path),input.revision,fileDigest(prepared.output()))
+            const diagnostics=this.observations.get(owner.assignmentId)?.diagnostics
+            if(result.success && (tracked || diagnostics)){
+              const revision=fileDigest(prepared.output())
+              if(tracked)this.host.chat.personalGoals.written(run,join(owner.cwd,input.path),input.revision,revision)
+              if(this.toolAllowed(owner,'direct_read'))diagnostics?.changed(owner.agentId,input.path,revision)
+            }
             return result
           })
         }
@@ -5263,6 +5306,7 @@ export class DirectHarness {
       const ledger = this.ledger(owner)
       const stages = ledger?.publishesReports ? ledger : undefined
       const request: ModelRequest = {
+        runtimeFeedback:this.observations.get(run.id)?.feedback(run.id),
         runUpdates:this.runUpdates(owner,signal),
         directTurn: true,
         ...this.taskBinding(conversationId, id),
@@ -5766,7 +5810,7 @@ export class DirectHarness {
         this.peers.detach(id)
         this.systemAccess.requests.close(id)
         this.active.delete(id)
-        this.observations.delete(id)
+        this.dropObservations(id)
         this.host.chat.assistantTimelineChanged(id)
         finish()
       }

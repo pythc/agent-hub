@@ -914,7 +914,7 @@ export class ApiModel implements Model {
             }
           })
         }),
-        step: async ({ messages, tools: offered, signal: activeSignal, reportOnly, onText }) => {
+        step: async ({ messages, tools: offered, signal: activeSignal, reportOnly, runtimeObservation, onText }) => {
           try {
             settle(messages)
             if (providerError) throw providerError
@@ -951,7 +951,7 @@ export class ApiModel implements Model {
               if(waited)r.onContextCompaction?.(adopted?'completed':'unchanged')
             }
             // Steering received during a wait still goes into this foreground request.
-            const last = messages.at(-1)
+            const last = messages.at(runtimeObservation ? -2 : -1)
             if ((step > 0 || reportOnly) && last?.role === 'user') appendUser(last.content)
             // Pull ordinary peer data only after the previous tool batch has settled.
             // Steering and revocation retain their independent, immediate semantics.
@@ -985,7 +985,8 @@ export class ApiModel implements Model {
             const projectedObservation=fresh
               ? [observation?.text,'Source input within the existing mandate: '+fresh].filter(Boolean).join('\n')
               : observation?.text
-            const request = projectedObservation ? {...baseRequest,runObservation:projectedObservation} : baseRequest
+            const observed=[projectedObservation,runtimeObservation].filter(Boolean).join('\n')
+            const request = observed ? {...baseRequest,runObservation:observed} : baseRequest
             wireRequest = request
             const guidance = closing ? instructions + '\n' + reportInstruction : instructions
             // Project at the wire boundary, including on recovery or fork. Tool
@@ -1243,6 +1244,7 @@ export class ApiModel implements Model {
       const checkStop = stopHandler(r,t.id,turn.id,t.model)
       let stopHookActive = false
       const run = await runHarness({
+        feedback:r.runtimeFeedback,
         loopDetection: r.loopDetection,
         // The host owns streaming. Observe boundaries without publishing deltas twice.
         ...(r.loopDetection === 'gemini' && r.onOutput && { onText: () => {}, onTextReset: () => {} }),
@@ -1335,6 +1337,7 @@ export class ApiModel implements Model {
       return {
         threadId: t.id,
         turnId: turn.id,
+        ...(run.outcome && {outcome:run.outcome}),
         text: r.directTurn ? text : r.suppliedText ? text.trim() : JSON.stringify(JSON.parse(text)),
       }
     } catch (error) {

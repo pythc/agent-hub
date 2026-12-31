@@ -73,6 +73,7 @@ export class Store implements Repositories {
       CREATE INDEX IF NOT EXISTS office_chat_messages ON records(json_extract(body,'$.source'),json_extract(body,'$.meta.chat')) WHERE kind='trigger';
       CREATE INDEX IF NOT EXISTS chat_native_approval_page ON records(json_extract(body,'$.chat.conversationId'),json_extract(body,'$.createdAt') DESC,id DESC) WHERE kind='approval';
       CREATE INDEX IF NOT EXISTS chat_model_receipt_activity ON records(json_extract(body,'$.activity')) WHERE kind='model-tool-receipt';
+      CREATE INDEX IF NOT EXISTS direct_child_usage ON records(json_extract(body,'$.triggerId'),json_extract(body,'$.agentId')) WHERE kind='model-usage';
       CREATE INDEX IF NOT EXISTS direct_web_handoff ON records(
         json_extract(body,'$.ticketId'),json_extract(body,'$.agentId'),json_extract(body,'$.tool'))
         WHERE kind='tool-receipt' AND json_extract(body,'$.connection')='web-search' AND json_extract(body,'$.state')='complete';

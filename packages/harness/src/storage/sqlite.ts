@@ -25,7 +25,7 @@ import type {
 const applicationId = 0x52484152 // RHAR
 const schemaVersion = 7
 const terminalStatuses = new Set<RunStatus>(['completed', 'failed', 'cancelled'])
-type RunRow = Omit<RunRecord, 'output'> & { terminal: string | null }
+type RunRow = Omit<RunRecord, 'output' | 'outcome'> & { terminal: string | null }
 // The terminal event is JSON-escaped. node:sqlite on Node 22 truncates raw TEXT at an
 // embedded NUL and UTF-8 encoding replaces unpaired surrogates in a model response.
 const runFields = `id AS runId, principal, request_id AS requestId, status,
@@ -36,9 +36,9 @@ const runFields = `id AS runId, principal, request_id AS requestId, status,
 
 function decodeRun({ runId, principal, requestId, status, terminal, sessionId }: RunRow): RunRecord {
   if (status === 'running') return { runId, principal, requestId, status, output: null, ...(sessionId && {sessionId}) }
-  const output: unknown = terminal && JSON.parse(terminal).output
+  const {output,outcome} = terminal ? JSON.parse(terminal) : {}
   if (typeof output !== 'string') throw new Error('Terminal run receipt is missing')
-  return { runId, principal, requestId, status, output, ...(sessionId && {sessionId}) }
+  return { runId, principal, requestId, status, output, ...(outcome && {outcome}), ...(sessionId && {sessionId}) }
 }
 
 function nonempty(value: string, field: string): void {
@@ -576,7 +576,8 @@ export class SqliteRunStore implements RunStore {
           .prepare('UPDATE sessions SET revision=?,active=NULL WHERE principal=? AND id=?')
           .run(rev, principal, session.id!)
       }
-      this.insertEvent(runId, { type: `run.${status}`, taskId: runId, data: { output } })
+      const outcome=this.db.prepare("SELECT value FROM checkpoints WHERE run_id=? AND key='root-outcome'").get(runId)
+      this.insertEvent(runId, { type: `run.${status}`, taskId: runId, data: { output,...(outcome && {outcome:JSON.parse(String(outcome.value))}) } })
       return { runId, principal, requestId: String(row.request_id), status, output, ...(session && {sessionId:String(session.id)}) }
     })
   }

@@ -1,3 +1,4 @@
+import {bindFeedback, RunFeedback, stopReason, AcceptanceRejected, type Outcome} from './feedback.js'
 import { readTodos, replayTodos, todoGuidance, todoReceipt, todoTools, writeTodos, type TodoBoard } from './todos.js'
 import { SdkPeers, peerTools } from './sdk-peers.js'
 import { peerInstructions } from './peer-team.js'
@@ -39,7 +40,7 @@ import { awaitApproval } from './approval.js'
 import { awaitQuestion } from './question.js'
 import { parseAskUser, questionGuidance, questionTools } from './questions.js'
 import { GeminiLoopDetector } from './gemini-loop.js'
-import { budget } from './budget.js'
+import { budget, ModelBudgetError } from './budget.js'
 import { handoffs, inlineDelegation, reportPage, reportReader } from './handoff.js'
 import { TaskTeam, teamDefinitions } from './team.js'
 import { TaskControls } from './control.js'
@@ -113,9 +114,11 @@ function boundedResult(value: Json) {
 }
 
 export async function runHarness(options: RunOptions): Promise<RunRecord> {
+  const policy=options.feedback && bindFeedback(options.feedback)
   // Bind host policy before invoking callbacks. Signal and provider/service instances stay live.
   options = {
     ...options,
+    feedback:policy,
     toolExposure: options.toolExposure && { ...options.toolExposure, rootActions:options.toolExposure.rootActions && [...options.toolExposure.rootActions], inline:[...(options.toolExposure.inline??[])] },
     limits: options.limits && { ...options.limits },
     resultRetention: options.resultRetention && { ...options.resultRetention },
@@ -200,7 +203,10 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
   try {
     void Promise.resolve(options.onClaimed?.({ ...claim.run })).catch(() => {})
   } catch {}
-  if (!claim.fresh) return claim.run
+  if (!claim.fresh) {
+    const outcome=policy && claim.run.status!=='running' && store.journal?.(principal,claim.run.runId)?.read('root-outcome')
+    return outcome ? {...claim.run,outcome:outcome as Outcome} : claim.run
+  }
   const runId = claim.run.runId
   const grantDigest = stableId(
     scopeKey,
@@ -257,7 +263,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
   const rootSignal = controls.attach(rootTaskId, runSignal)
   const io = new ToolDispatch(runSignal, concurrency),
     inferenceSlots = new ToolDispatch(runSignal, concurrency)
-  const meter = budget(log, { ...options.limits, maxSteps, maxToolCalls, maxChildren, maxTokens, maxCostMicros })
+  const meter = budget(log, { ...options.limits, maxSteps, maxToolCalls, maxChildren, maxTokens, maxCostMicros }, policy?.team)
   function emit(taskId: string, type: string, data: JsonObject) {
     try {
       store.append(principal, runId, { taskId, type, data: { ...data, attemptId: attemptId(taskId) } })
@@ -267,7 +273,8 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
       throw error
     }
   }
-  const infer = inferenceRunner(log, meter, inferenceSlots, maxInput, emit, attemptId, modelRetry, options)
+  const feedbackRuntime=policy && new RunFeedback(policy,log,runId,rootTaskId,attemptId,options.limits)
+  const infer = inferenceRunner(log, meter, inferenceSlots, maxInput, emit, attemptId, modelRetry, options,feedbackRuntime)
   function canDelegate(task: Task) {
     return task.allowDelegation && task.depth < maxDepth
   }
@@ -309,6 +316,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
     }
     const reports = await schedule(plans, concurrency, parent.signal, async (plan, index, deps) => {
       const id = stableId(runId, owner.operationId, index)
+      feedbackRuntime?.child(parent.id,id)
       const finished = log.read('task/' + id)
       const planDigest = stableId(
         plan.prompt,
@@ -345,6 +353,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
         )
       const signal = controls.attach(id, parent.signal)
       let report: JsonObject
+      let reason:Outcome['stop']='returned'
       try {
         signal.throwIfAborted()
         if (plan.role && !role) throw new Error('Unknown task role')
@@ -440,11 +449,18 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
         })
         report = { taskId: id, status: 'completed', output, ...(artifacts.length && { artifacts }) }
       } catch (error) {
+        reason=stopReason(error,signal.aborted,!!deadline?.aborted)
         report = { taskId: id, status: signal.aborted ? 'cancelled' : 'failed', error: taskErrorMessage(error) }
       } finally {
         controls.abort(id)
         await team.settle(id)
         controls.detach(id)
+      }
+      if(feedbackRuntime){
+        const outcome=feedbackRuntime.finish(id,reason)
+        if(outcome.stop!=='returned'||outcome.objective!=='unknown'||outcome.verification!=='unchecked')report.outcome=outcome
+        const tokens=meter.taskUsage(id)
+        if(tokens!==undefined)report.reportedTokens=tokens
       }
       log.commit(
         'task/' + id,
@@ -558,6 +574,10 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
           Array.isArray(previous.changes) ? previous.changes as JsonObject[] : undefined
         if (changes) task.workspace.restore(changes)
       }
+      if(feedbackRuntime && delegating && previous.outcome==='tool.completed'){
+        const plans=parseDelegation(parseArgs(call))
+        for(const index of plans.keys())feedbackRuntime.child(task.id,stableId(runId,op,index))
+      }
       // Successful spawn receipts contain task IDs. A rejected batch has no work to restore.
       if (coordination?.name === 'spawn_tasks' && Array.isArray(JSON.parse(String(previous.content)))) spawn()
       if (!task.depth && typeof previous.sessionContent === 'string') sessionToolText.set(call.id, previous.sessionContent)
@@ -601,6 +621,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
       if (sessionContent !== undefined) sessionToolText.set(call.id, sessionContent)
       if (observed) team.observed(task.id, observed)
       observeTest(content, false)
+      feedbackRuntime?.observe(task.id,'afterTool',{name:call.name,operationId:op,outcome:type})
       return { content, outcome: type, checkFailure }
     }
     const unknown = (message: string): never => {
@@ -686,6 +707,9 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
           )
         : undefined
     const execute = async () => {
+      signal.throwIfAborted()
+      // An observer can take time. Revalidate grants and expiry after it runs.
+      feedbackRuntime?.observe(task.id,'beforeTool',{name:call.name,operationId:op})
       signal.throwIfAborted()
       if (readPlan) {
         const current = planRead(task, call, tool!)
@@ -833,7 +857,10 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
 
   async function appendResults(task: Task, calls: ToolCall[], messages: Message[], progress: TaskProgress, withheld?: string) {
     function append(call: ToolCall, receipt: ToolReceipt) {
-      const operation = task.tools.get(call.name)?.fileOperation
+      const registered=task.tools.get(call.name)
+      if(registered && receipt.outcome==='tool.completed')
+        feedbackRuntime?.receipt(task.id,call.name,call.arguments,receipt.content,registered.effect)
+      const operation = registered?.fileOperation
       let hint = progress.observe(call, receipt, operation === 'file-patch' || operation === 'whole-file-edit')
       let content = receipt.content
       if (task.canPageReports && receipt.outcome === 'tool.completed' && (call.name === 'delegate' || call.name === 'wait_tasks'))
@@ -1053,7 +1080,7 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
       const byteWindow = task.contextBytes ?? contextBytes
       const reply = await infer({
         taskId: task.id, turn, provider: task.provider, signal: task.signal,
-        reserveParent: task.depth > 0, taskLimit: task.roleLimit, notes, seen, key, saved,
+        contextBytes:byteWindow, reserveParent: task.depth > 0, taskLimit: task.roleLimit, notes, seen, key, saved,
         async authorize() {
           task.connectors?.assertCurrent()
           for (const check of task.evidenceChecks?.values() ?? []) await check()
@@ -1131,13 +1158,14 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
         messages.push(message)
         continue
       }
-      const feedback = await acceptance.check(
+      const review=feedbackRuntime?.assess(task.id,turn,reply.text)
+      const feedback = review || await acceptance.check(
         { id: task.id, root: !task.depth, validate: task.validate, signal: task.signal, testFeedback: task.publicTestGate?.feedback },
         turn,
         reply.text,
       )
       if (feedback) {
-        if (++repairs > maxRepairs) throw new Error('Output acceptance failed: ' + excerpt(feedback, 2048))
+        if (++repairs > maxRepairs) throw new AcceptanceRejected('Output acceptance failed: ' + excerpt(feedback, 2048))
         messages.push({ role: 'user', content: excerpt(feedback, 8192) })
         continue
       }
@@ -1170,8 +1198,9 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
       }
       return reply.text
     }
-    throw new Error('Task model step budget exhausted')
+    throw new ModelBudgetError('role_step_limit','Task model step budget exhausted')
   }
+  let ending:Outcome['stop']='returned'
   let status: Exclude<RunRecord['status'], 'running'>, output: string
   try {
     if (options.sessionId) {
@@ -1259,12 +1288,16 @@ export async function runHarness(options: RunOptions): Promise<RunRecord> {
   } catch (error) {
     status =
       rootSignal.aborted && !ledgerFailure.signal.aborted && !deadline?.aborted ? 'cancelled' : 'failed'
+    ending=stopReason(error,status==='cancelled',!!deadline?.aborted)
     output = deadline?.aborted && !ledgerFailure.signal.aborted ? 'Run deadline expired' : taskErrorMessage(error)
   } finally {
     lifecycle.abort()
     await team.settle()
     controls.close()
   }
-  emit(rootTaskId, 'task.' + status, { output })
-  return store.finish(principal, runId, status, output)
+  const outcome=feedbackRuntime?.finish(rootTaskId,ending)
+  if(outcome)log.commit('root-outcome',outcome)
+  emit(rootTaskId, 'task.' + status, { output,...(outcome && {outcome}) })
+  const record=store.finish(principal, runId, status, output)
+  return outcome ? {...record,outcome} : record
 }

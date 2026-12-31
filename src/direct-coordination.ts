@@ -18,6 +18,7 @@ const envelope = z.object({
 
 export interface AssistantEvidence { path: string; revision: string; quote: string }
 export interface AssistantReport {
+  outcome?: import('#roppo-harness').Outcome
   report: string
   highlight?: string
   partialRecovery?: true

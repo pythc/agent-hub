@@ -121,6 +121,10 @@ export function configure(options: RunOptions) {
     }
   }
   const extra: JsonObject = {}
+  if(options.feedback)extra.feedback={
+    team:!!options.feedback.team,maxBytes:options.feedback.maxBytes ?? 1536,
+    extensions:(options.feedback.extensions ?? []).map(({id,version,priority})=>({id,version,priority:priority ?? 0}))
+  }
   if (options.connectors) extra.connectorScope = options.connectors.key
   if (options.toolExposure)
     extra.toolExposure = {

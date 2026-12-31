@@ -46,6 +46,7 @@ export function handoffs(reports: JsonObject[], batchBytes = maxResultBytes): Js
     const receipt: JsonObject = { taskId: report.taskId!, status: report.status!, truncated: true,
       receipt: 'task.' + report.status, preview: '', characters: page.characters, nextOffset: 0 }
     if (Array.isArray(report.artifacts)) receipt.artifactCount = report.artifacts.length
+    if(report.outcome && jsonBytes({...receipt,outcome:report.outcome})<=perReport)receipt.outcome=report.outcome
     let lo = 0, hi = chars.length
     while (lo < hi) {
       const mid = Math.ceil((lo + hi) / 2)

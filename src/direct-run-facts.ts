@@ -1,3 +1,4 @@
+import { DirectDiagnostics, type DiagnosticSource } from './direct-diagnostics.ts'
 /** Host observations only. Neither the model nor a tool's prose can certify a revision. */
 export type RunMeter = {
   spent: number
@@ -10,6 +11,9 @@ export type RunMeter = {
   requestReserve?: number
 }
 export type RunContract = {
+  diagnostics?: DiagnosticSource
+  /** Bind a separate set of trusted observers for each Direct actor. */
+  feedback?: (actor:{runId:string;agentId?:string})=>import('#roppo-harness').RuntimeFeedback|undefined
   meter?: (agentId?:string) => RunMeter
   // Caller-supplied, opaque output identifiers. Presence never counts as verification.
   outputs?: () => readonly {id:string; present:boolean|null}[]
@@ -73,7 +77,15 @@ type RunSnapshot = {
 }
 export class DirectRunFacts {
   private last?:Verified
-  constructor(private contract:RunContract) {}
+  readonly diagnostics?:DirectDiagnostics
+  constructor(private contract:RunContract) {
+    if(contract.diagnostics)this.diagnostics=new DirectDiagnostics(contract.diagnostics)
+  }
+  feedback(runId:string,agentId?:string){
+    const config=this.contract.feedback?.({runId,agentId})
+    if(!this.diagnostics)return config
+    return {team:!!agentId,...config,extensions:[...(config?.extensions??[]),this.diagnostics.extension(agentId)]}
+  }
   private current(){
     try{
       const state=this.contract.delivery?.()

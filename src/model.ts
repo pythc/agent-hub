@@ -55,6 +55,7 @@ export interface ModelRequest {
   stopHooks?:import('./backends/stop-hooks.ts').StopHooks
   stopAgent?:{id:string;type:string}
   /** Ephemeral observations, separate from instructions and durable conversation history. */
+  runtimeFeedback?: import('#roppo-harness').RuntimeFeedback
   runUpdates?:()=>Promise<{text:string;ack:()=>void}|undefined>
   runObservation?:string
   /** Trusted host projections. Model and user text cannot initiate eviction. */
@@ -173,6 +174,6 @@ export interface ModelRequest {
   onOutput?: (event:ModelOutput)=>void
   onThread?: (id: string) => void; onTurn?: (id: string) => void
 }
-export interface ModelResult { threadId: string; turnId: string; text: string }
+export interface ModelResult { outcome?:import('#roppo-harness').Outcome; threadId: string; turnId: string; text: string }
 export interface BackendDescription { id:string;kind:string;nativeTakeover:boolean;images:boolean;resume:boolean;tools:boolean;steering:boolean;promptRefresh:boolean;model?:string }
 export interface Model { describe?(threadId?:string,role?:'router'|'worker'|'subagent'):BackendDescription; run(request: ModelRequest): Promise<ModelResult>; expose?(threadId:string,cwd:string):Promise<void>;history?(threadId:string,cwd:string):Promise<any>;purge?(threadId:string,cwd:string):Promise<{local:'verified';provider:'not_managed'}>;catalog?(provider?:string):Promise<any> }

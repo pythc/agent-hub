@@ -77,6 +77,8 @@ export interface ModelProvider {
     messages: readonly Message[]
     tools: readonly ToolDefinition[]
     reportOnly?: true
+    /** Also present as the last user message. Native-history adapters project it once. */
+    runtimeObservation?: string
     signal: AbortSignal
     onText?: (delta: string) => void
   }): Promise<ModelStepResult>
@@ -119,6 +121,7 @@ export interface HarnessTaskRef {
 }
 
 export interface RunRecord {
+  outcome?: import('../runtime/feedback.js').Outcome
   /** Set by a host store that binds this provider turn to an existing task. */
   taskId?: string
   sessionId?: string
@@ -233,6 +236,7 @@ export interface RepositoryRepairPolicy {
 }
 
 export interface RunOptions {
+  feedback?: import('../runtime/feedback.js').RuntimeFeedback
   /** Opt in to Gemini CLI's repeated tool and text detection for each task. */
   loopDetection?: 'off' | 'gemini'
   /** A durable work budget shared by replacement executors and child runs. */

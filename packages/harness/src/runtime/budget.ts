@@ -24,11 +24,16 @@ export interface RunCaps {
 }
 
 /** Reserve synchronously before admitting concurrent inference; a missing usage receipt consumes the reservation. */
-export function budget(log: ExecutionLog, caps: RunCaps) {
+export function budget(log: ExecutionLog, caps: RunCaps, trackChildren = false) {
   const state = log.read('budget') ?? { steps: 0, calls: 0, children: 0, tokens: 0, cost: 0 }
   const get = (key: string) => Number(state[key] ?? 0)
   const save = () => log.commit('budget', state)
   return {
+    taskUsage(id: string) {
+      // An interrupted request or missing provider receipt makes this task's cost incomplete.
+      const key = 'usage/' + id
+      return get(key + '/pending') || state[key] === undefined ? undefined : get(key)
+    },
     admit(
       provider: ModelProvider,
       messages: Message[],
@@ -61,10 +66,12 @@ export function budget(log: ExecutionLog, caps: RunCaps) {
       if (!reserveParent && limited) Object.assign(state, { rootTokens: tokens, rootCost: cost })
       if (taskLimit !== undefined) state[taskKey] = get(taskKey) + 1
       Object.assign(state, { steps: step, tokens: get('tokens') + tokens, cost: get('cost') + cost })
+      const usageKey = trackChildren && reserveParent ? 'usage/' + taskId : undefined
+      if (usageKey) state[usageKey + '/pending'] = get(usageKey + '/pending') + 1
       save()
-      return { step, tokens, cost }
+      return { step, tokens, cost, usageKey }
     },
-    settle(held: { tokens: number; cost: number }, usage: ModelUsage | undefined, calls: number) {
+    settle(held: { tokens: number; cost: number; usageKey?: string }, usage: ModelUsage | undefined, calls: number) {
       if (caps.maxTokens !== undefined && usage) {
         const actual = Math.max(usage.totalTokens ?? 0, usage.inputTokens + usage.outputTokens)
         if (actual > held.tokens) throw new Error('Provider exceeded its guaranteed token estimate')
@@ -75,6 +82,11 @@ export function budget(log: ExecutionLog, caps: RunCaps) {
         state.cost = get('cost') - held.cost + usage.costMicros
       }
       if (calls > caps.maxToolCalls - get('calls')) throw new Error('Tool call budget exceeded')
+      if (held.usageKey && usage) {
+        const key = held.usageKey
+        state[key] = get(key) + Math.max(usage.totalTokens ?? 0, usage.inputTokens + usage.outputTokens)
+        state[key + '/pending'] = get(key + '/pending') - 1
+      }
       state.calls = get('calls') + calls
       save()
     },

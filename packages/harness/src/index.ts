@@ -1,4 +1,5 @@
 export type * from './contracts/index.js'
+export {contributionSummary, contributionChange, type ContributionTotals, type Contribution, type RuntimeFeedback, type RuntimeFact, type HarnessExtension, type Outcome, type Assessment} from './runtime/feedback.js'
 export { ToolNotExecutedError, ToolArgumentError, ToolOutcomeUnknownError } from './contracts/errors.js'
 export { EvidenceIndex, evidenceTerms, passages, type EvidencePassage, type SessionEvidence } from './context/evidence.js'
 export * from './runtime/shared-tasks.js'
