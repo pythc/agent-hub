@@ -92,6 +92,14 @@ async function until(predicate:()=>boolean,timeout=3000){
 }
 function outbound(h:Runtime){return h.store.list<OutboundTask>('delegation-outbound')[0]!}
 
+async function waitForAcceptance(parent:Runtime){
+ // Submission, remote work and parent review run on separate scheduler ticks.
+ // Give each durable milestone its own deadline, even after a lost submit ACK.
+ await until(()=>outbound(parent)?.state==='acknowledged')
+ await until(()=>outbound(parent)?.remote?.state==='ready')
+ await until(()=>outbound(parent)?.acceptance==='passed')
+}
+
 it('does not create an identity, new listener or schema gate when disabled; sparse patches stay empty',async()=>{
  const h=await start(config(false))
  expect(h.delegation.snapshot().enabled).toBe(false)
@@ -106,7 +114,7 @@ it('runs Router A → independent Router B → Worker → evidence → parent re
  const a=await start(config(),fixture('parent',parentCalls)),b=await start(config(),fixture('child',childCalls))
  await pair(a,b)
  const root=a.receive('local','operator',{id:'root',thread:'request',text:'Delegate this bounded test and verify the result',addressed:true}) as any
- await until(()=>outbound(a)?.acceptance==='passed')
+ await waitForAcceptance(a)
  expect(outbound(a).remote?.state).toBe('ready')
  expect(outbound(a).remote?.artifacts[0]?.sha256).toBe(createHash('sha256').update('2\n').digest('hex'))
  expect(outbound(a).remote?.workerReports?.[0]?.summary).toBe(report.summary)
@@ -133,7 +141,7 @@ it('requires an explicit artifact list and preserves paired targets when an olde
 it('does not finish from a reply created before report inspection or reopen a completed delegation',async()=>{
  const calls:ModelRequest[]=[],a=await start(config(),fixture('parent')),b=await start(config(),fixture('child',calls))
  await pair(a,b);a.receive('local','operator',{id:'read-fence',thread:'request',text:'Delegate and inspect',addressed:true})
- await until(()=>outbound(a)?.acceptance==='passed')
+ await waitForAcceptance(a)
  const task=b.store.list<RemoteTask>('delegation-inbound')[0]!,final=task.replies.at(-1)!
  b.store.put('delegation-inbound',task.id,{...task,state:'running',artifacts:[],workerReports:[],replies:[]})
  const channel=b.store.triggers.get(task.triggerId)!.channel!
@@ -148,7 +156,7 @@ it('allows the same actor to inspect a delegation in a followup while denying a 
  const c=config();c.sources[0]!.allowedActors.push('other')
  const a=await start(c,fixture('parent')),b=await start()
  await pair(a,b);a.receive('local','operator',{id:'root-followup',thread:'request',text:'Delegate and inspect',addressed:true})
- await until(()=>outbound(a)?.acceptance==='passed')
+ await waitForAcceptance(a)
  a.pause(true)
  a.receive('local','operator',{id:'followup',thread:'request',text:'Inspect the original delegated work',addressed:true})
  const trigger=a.store.triggers.get('local:followup')!,context={trigger,discussion:'local:request'}
@@ -228,7 +236,8 @@ it('shows the delegated Router only exported Worker profiles and its own task re
   return base.run(r)
  }})
  await pair(a,b);a.receive('local','operator',{id:'worker-filter',thread:'request',text:'Use the exported Worker only',addressed:true})
- await until(()=>checked&&outbound(a)?.acceptance==='passed')
+ await waitForAcceptance(a)
+ expect(checked).toBe(true)
 })
 
 it('runs within an explicitly exported child management scope',async()=>{
@@ -237,7 +246,7 @@ it('runs within an explicitly exported child management scope',async()=>{
  const ticket=b.delegation.pairing({expectedRevision:b.settings.current().revision,policy:{workerIds:['one'],scopeId:'exported'}})
  await a.delegation.connect({ticket,label:'Scoped child',expectedRevision:a.settings.current().revision})
  a.receive('local','operator',{id:'scoped-child',thread:'request',text:'Delegate only within the exported scope',addressed:true})
- await until(()=>outbound(a)?.acceptance==='passed')
+ await waitForAcceptance(a)
  const remote=b.store.list<RemoteTask>('delegation-inbound')[0]!,trigger=b.store.triggers.get(remote.triggerId)!
  expect(b.scopes.context(trigger,remote.discussion)?.route.scopeId).toBe('exported')
  expect(b.delegation.snapshot().exportScopes?.[0]?.id).toBe('exported')
@@ -254,7 +263,7 @@ it('reconciles a lost submit ACK without a duplicate task or Worker activation',
   return result
  }
  a.receive('local','operator',{id:'root',thread:'request',text:'Delegate and verify',addressed:true})
- await until(()=>outbound(a)?.acceptance==='passed')
+ await waitForAcceptance(a)
  expect(lost).toBe(true);expect(b.store.list('delegation-inbound')).toHaveLength(1)
  expect(calls.filter(r=>r.role==='worker')).toHaveLength(1)
 })
