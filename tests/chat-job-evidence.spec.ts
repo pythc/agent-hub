@@ -139,7 +139,8 @@ it.skipIf(process.platform === 'win32')('counts a parked command and a detached 
     }
   }
   await expect.poll(cycle,{timeout:10000,interval:15}).toBe('done')
-  await expect.poll(() => f.summary().commands).toMatchObject([
+  // The detached shell can finish after the turn. Keep ticking to collect its result.
+  await expect.poll(async () => { await cycle(); return f.summary().commands },{timeout:10000,interval:15}).toMatchObject([
     {state:'completed',exitCode:0},{state:'completed',exitCode:0},
   ])
   expect(f.summary().background).toBeFalsy()
