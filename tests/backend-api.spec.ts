@@ -1063,18 +1063,26 @@ it.each(kinds)('%s runs the actual Runtime routing/file/result/follow-up path wi
 })
 it.skipIf(!['darwin','linux'].includes(process.platform)).each(kinds)('%s direct image-capable connection executes a real managed shell through the platform sandbox with no Codex binary',async kind=>{
  const root=mkdtempSync(join(tmpdir(),'api-shell-'));roots.push(root);const cwd=join(root,'files');mkdirSync(cwd);writeFileSync(join(cwd,'input.txt'),'shell-api-marker')
+ let shellCalls=0
  const f=await server(b=>{
   const instructions=kind==='anthropic'?b.system:kind==='openai-responses'?b.instructions:b.messages[0].content
   if(instructions.includes('"targetTicketId"'))return output(kind,JSON.stringify({action:'accept',title:'Command',scope:'Write and read result.txt with a sandboxed command',rules:[],ruleAssessments:[],reason:'Synthetic request',targetTicketId:null}))
-  const receipts=results(kind,b)
-  const latest=receipts.at(-1)
+  const latest=results(kind,b).at(-1)
   if(latest){
     const job=JSON.parse(kind==='openai-chat'?latest.content:(kind==='anthropic'?latest.content:latest.output)[0].text)
-    if(job.state==='starting'||job.state==='running')return output(kind,'',[{id:'wait-'+receipts.length,name:'job_control',args:{action:'wait',id:job.id,yieldMs:1000}}])
+    if(job.state==='starting'||job.state==='running'){
+      // Completion can supersede a pending wait tool call. Let the worker wake
+      // on the completion input, then read the original job's receipt.
+      const input=JSON.stringify((kind==='openai-responses'?b.input:b.messages).at(-1))
+      if(input.includes('work_completed')&&input.includes(job.id))
+        return output(kind,'',[{id:'read',name:'job_control',args:{action:'read',id:job.id}}])
+      return output(kind,JSON.stringify({state:'waiting',summary:'Waiting for shell completion',reply:'',question:null,askedBy:null,handbacks:[],decision:null}))
+    }
     if(job.state!=='completed'||job.exitCode!==0||!job.output.includes('shell-api-marker'))throw Error('Shell did not return the expected output')
     return output(kind,JSON.stringify({state:'ready',summary:'Command verified',reply:'shell-api-marker',question:null,askedBy:null,handbacks:[],decision:null}))
   }
-  return output(kind,'',[{id:'shell',name:'workspace_shell',args:{command:'printf shell-api-marker > result.txt; cat result.txt',requestId:'one',yieldMs:1000}}])
+  shellCalls++
+  return output(kind,'',[{id:'shell',name:'workspace_shell',args:{command:'printf shell-api-marker > result.txt; cat result.txt',requestId:'one',yieldMs:0}}])
  })
  const config=configSchema.parse({stateDir:join(root,'state'),codex:'/missing/codex',execution:{backend:'api'},backends:{api:{...definition(kind,f.url),images:true}},work:{sandboxDriver:process.platform==='linux'?'bubblewrap':'seatbelt',network:false},sources:[{id:'local',kind:'local',cwd,sandbox:'workspace-write',allowedActors:['operator']}]})
  const host=new Runtime(config);hosts.push(host);host.receive('local','operator',{id:'one',thread:'shell',addressed:true,text:'Write and read result.txt with a sandboxed command'})
@@ -1083,6 +1091,7 @@ it.skipIf(!['darwin','linux'].includes(process.platform)).each(kinds)('%s direct
   await host.flush()
   return host.store.deliveries().filter(d=>d.kind==='reply')
  },{timeout:10000,interval:25}).toContainEqual(expect.objectContaining({text:'shell-api-marker',status:'sent'}))
+ expect(shellCalls).toBe(1)
  expect(host.work.list()).toEqual([expect.objectContaining({kind:'shell',state:'completed',exitCode:0})])
  expect(host.work.list()[0]!.cwd.startsWith(join(config.stateDir,'work'))).toBe(true)
 },15000)
