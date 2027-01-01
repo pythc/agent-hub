@@ -1396,7 +1396,7 @@ it.each(['before waiting','during background','two clarifications','after natura
   },true,true,true)
   const {h}=f,store=h.store
   const saved=()=>store.get<any>('chat-run',followId)
-  if(scenario==='deadline')h.config.turnTimeoutMs=1000
+  if(scenario==='deadline')h.config.turnTimeoutMs=30_000
   const original=f.send(main),finished=()=>writeFileSync(join(f.root,'finish'),'done')
   try{
     await settle(h,()=>activations===1&&!!store.get('router-result','router:'+original.runId))
@@ -1433,6 +1433,21 @@ it.each(['before waiting','during background','two clarifications','after natura
       if(!late){
         expect(activations).toBe(1)
         expect(store.tickets.get(ticketId)!.inputs).toEqual(baseInputs)
+        if(scenario==='deadline'){
+          // Start the real shell first, then cross the original turn deadline
+          // with the clarification already offered, independent of runner load.
+          const attempt=store.get<{startedAt:number}>('async-worker-attempt',shell.reviewBasis!.attemptId)!
+          const deadline=attempt.startedAt+h.config.turnTimeoutMs
+          vi.useFakeTimers({toFake:['Date']})
+          try{
+            vi.setSystemTime(deadline-1)
+            h.chatSteering.revalidatePending()
+            expect(saved().workerReceipt.state).toBe('offered')
+            vi.setSystemTime(deadline)
+            h.chatSteering.revalidatePending()
+            expect(saved().workerReceipt.state).toBe('missed')
+          }finally{vi.useRealTimers()}
+        }
         if(scenario==='revoked')store.put('async-worker-revoked',shell.reviewBasis!.attemptId,{reason:'revoked'})
         if(scenario==='different input')h.engine.note(ticketId,'Independently supplied new task input')
         if(scenario==='permission changed')store.put('chat-run',followId,{...saved(),permissionEpoch:123})
