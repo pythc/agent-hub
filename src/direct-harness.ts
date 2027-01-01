@@ -8,7 +8,8 @@ import { MacPermissions } from './macos-permissions.ts'
 import { inspectImage, viewImage, viewImageTool } from './direct-images.ts'
 import type { StageSelection } from './team-confirmation-types.ts'
 import { executionRestriction, experimentMachines, experimentTimeMs, StageQuestion, stagePrompt } from './team-confirmation.ts'
-import { initialTeam, TeamSession, teamScope, progressDigest, type PreparedReply, type TeamCheckpoint } from './direct-team-recovery.ts'
+import { DirectTurnRecovery, directTicket as ticket, type TurnRef } from './direct-turn-recovery.ts'
+import { initialTeam, TeamSession, teamScope, type PreparedReply, type TeamCheckpoint } from './direct-team-recovery.ts'
 import { replyMismatch, replyRequirements, revisionTask, revisionLiterals, numericFacts, usableRevision } from './direct-team-delivery.ts'
 import { StageLedger, reviewInput, reviewTool, userReviewTool } from './direct-team-stages.ts'
 import { teamValidator } from './team-validators.ts'
@@ -270,42 +271,6 @@ const attachmentTool = spec(
   'Open a sent chat attachment by ID. Read images using a direct tool call. Continue text and Office pages with nextOffset.',
   attachmentInput
 )
-type TurnRef = Pick<ModelResult, 'threadId' | 'turnId'>
-type RetainedAnswer = { state: 'unknown' | 'retry' } | { state: 'complete'; text: string }
-
-const threadHistory = z.object({ id: z.string(), turns: z.array(z.unknown()) })
-const turnHistory = z.object({
-  status: z.string().optional(),
-  state: z.string().optional(),
-  error: z.unknown().optional(),
-  items: z.array(z.object({ type: z.string(), phase: z.string().nullish(), text: z.unknown().optional() }))
-})
-
-/** Resolve a persisted protocol or Codex response without advancing the model session. */
-function retainedTurnAnswer(history: unknown, ref: TurnRef): RetainedAnswer {
-  const thread = threadHistory.safeParse(history)
-  if (!thread.success || thread.data.id !== ref.threadId) return { state: 'unknown' }
-
-  const turns = thread.data.turns.filter(turn =>
-    turn && typeof turn === 'object' && 'id' in turn && turn.id === ref.turnId)
-  if (turns.length !== 1) return { state: 'unknown' }
-  const result = turnHistory.safeParse(turns[0])
-  if (!result.success) return { state: 'unknown' }
-
-  const turn = result.data
-  const state = turn.status ?? turn.state
-  if (state !== 'completed') {
-    const latest = thread.data.turns.at(-1) === turns[0]
-    return { state: latest && ['interrupted', 'inProgress', 'running'].includes(state ?? '') ? 'retry' : 'unknown' }
-  }
-  if (turn.error != null) return { state: 'unknown' }
-  // Codex can append commentary after the final answer. A tool-call preamble isn't a final answer.
-  const last = turn.items.findLast(item => item.type !== 'agentMessage' || item.phase !== 'commentary')
-  if (last?.type !== 'agentMessage' || (last.phase != null && last.phase !== 'final_answer' && last.phase !== 'answer') ||
-      typeof last.text !== 'string' || !last.text.trim()) return { state: 'unknown' }
-  return { state: 'complete', text: last.text }
-}
-
 const report = (error: unknown) => (error instanceof Error ? error.message : String(error))
 type Materials = (Awaited<ReturnType<typeof sourceText>> & {executable?:number})[]
 // A tiny already-granted source can avoid a separate model/tool round trip.
@@ -503,7 +468,6 @@ export interface DirectAssistant {
   error?: string
 }
 
-const ticket = (id: string) => 'direct:' + id
 const replyJob = (id: string, index = 0) => index ? ticket(id) + ':reply:' + index : ticket(id)
 
 export class DirectHarness {
@@ -532,6 +496,7 @@ export class DirectHarness {
   readonly workspaces: DirectWorkspaces
   private readonly sessions: DirectAssistantSessions
   private readonly objectives: DirectObjectives
+  private readonly recovery: DirectTurnRecovery
   skillCatalog = new CapabilityLibrary()
   private actors = new Map<string,{resources:DirectSkillResources; input:ChildInput; owner:WorkOwner; tools:string[]; reads:PinnedRead[]; instructions:string; threadId?:string; material:(path:string)=>Materials[number]; progress:()=>void; control?:Parameters<NonNullable<ModelRequest['onActive']>>[0]}>()
   readonly systemAccess: MacPermissions
@@ -549,7 +514,15 @@ export class DirectHarness {
     this.systemAccess=new MacPermissions(()=>host.desktop.runtime,id=>host.chat.harnessCardsChanged(id))
     this.sessions=new DirectAssistantSessions(host.store)
     this.objectives=new DirectObjectives(host.store)
-    this.workspaces=new DirectWorkspaces(host.config) }
+    this.workspaces=new DirectWorkspaces(host.config)
+    this.recovery = new DirectTurnRecovery(host, {
+      context: id => this.context(id),
+      checkWorkspace: (conversation, workspace) => this.workspace(conversation, workspace),
+      team: id => this.sessions.team(id),
+      checkpointBinding: (conversation, source, run) => this.checkpointBinding(conversation, source, run),
+      settle: (id, text) => this.settle(id, text),
+    })
+  }
   // As in Codex turn/steer, never redirect stale input to the next turn.
   steeringTurn(conversationId: string, runId: string) {
     const active = this.active.get(runId)
@@ -958,109 +931,8 @@ export class DirectHarness {
       })
     })
   }
-  private beforeTeamEffect(runId:string,active:Active,name:string,args:unknown){
-    const session=active.session
-    if(session){
-      if(['direct_delegate','assistant_message','team_review','team_status','assistant_progress','report_checkpoint'].includes(name))return
-      if(name==='job_control' && ['read','wait','report','workspace'].includes(String((args as {action?:string})?.action)))return
-      // Only permission-backed operations with durable receipts can be reconciled.
-      if(session.data.mode==='reconcile' && ['connector_tool_call','workspace_shell'].includes(name))return
-    }
-    const store=this.host.store
-    const run=store.get<ChatRun>('chat-run',runId)!
-    const checkpoint=run.directCheckpoint
-    if(checkpoint && !checkpoint.effect)
-      store.put('chat-run',runId,{...run,directCheckpoint:{...checkpoint,effect:name}})
-  }
-  private canRecover(run: ChatRun) {
-    if (run.remotePeer) return false
-    const checkpoint = run.directCheckpoint
-    if (!checkpoint || run.backgroundWork || checkpoint.effect || run.recovery?.state === 'held') return false
-    if(checkpoint.retried && !checkpoint.team)return false
-    try {
-      const { conversation, source, workspace } = this.context(run.id)
-      const team=checkpoint.team
-      if(team){
-        if(checkpoint.retried && !team.decision && !team.prepared && team.lastResume===progressDigest(team))return false
-        if(team.format!==1 || !['read-only','review','reconcile'].includes(team.mode) ||
-            !conversation.team || !run.allowSubagents || run.startPlan || run.resumeAssistantId ||
-            team.scope!==teamScope(conversation.owner,run,this.sessions.team(conversation.id)) ||
-            team.ledgers.some(l=>l.snapshot.state.stopped))return false
-        if(team.mode==='read-only' && (team.decision || team.ledgers.some(l=>l.snapshot.state.entries.some(([,e])=>e.selection))))return false
-        const effects=this.host.permissions.forChat(conversation.id).filter(a=>a.actor.runId===run.id)
-        if(effects.some(a=>!a.effectId || ['pending','approved'].includes(a.phase)) ||
-           (effects.length && team.mode!=='reconcile'))return false
-        // Reservations that have no durable process outcome cannot be treated as successful commands.
-        const shells=this.host.store.db.prepare("SELECT body FROM records WHERE kind='work' AND body->>'$.assignmentId'=? AND body->>'$.kind'='shell'").all(run.id)
-        for(const row of shells){
-          const job=JSON.parse(String(row.body)) as WorkItem
-          if(team.mode!=='reconcile' || !['completed','failed'].includes(job.state) || !Number.isInteger(job.exitCode) ||
-              (team.experiment && !team.experiment.jobs.includes(job.id)))return false
-        }
-      }
-      // Retained text alone cannot reconstruct a legacy team.
-      if (!team && conversation.team && this.host.store.db.prepare(
-        "SELECT 1 FROM records WHERE kind='work' AND body->>'$.assignmentId'=? AND body->>'$.stageReview' IS NOT NULL LIMIT 1"
-      ).get(run.id)) return false
-      this.workspace(conversation, workspace)
-      if (!this.host.chat.canContinueDirectApproval(conversation.owner, run) ||
-          checkpoint.binding !== this.checkpointBinding(conversation, source, run)) return false
-      // A later user turn may already have advanced the very same model thread.
-      const later = this.host.store.db.prepare(
-        "SELECT 1 FROM jobs WHERE kind='direct' AND json_extract(payload,'$.conversationId')=? " +
-        "AND rowid>(SELECT rowid FROM jobs WHERE id=?) AND state!='pending' LIMIT 1"
-      ).get(conversation.id, ticket(run.id))
-      return !later
-    } catch {
-      return false
-    }
-  }
-  private hold(run: ChatRun, holdQueued = true) {
-    const store = this.host.store
-    store.atomic(() => {
-      if (store.get<ChatRun>('chat-run', run.id)?.recovery?.state === 'held') return
-      this.host.chat.recovery(run.id, { state: 'held', tool: run.directCheckpoint?.effect })
-      if(!holdQueued)return
-      // Capture dependants once. A new message sent after the hold is the user's
-      // decision to continue, even if the host restarts before picking it up.
-      const queued = store.db.prepare(
-        "SELECT id,json_extract(payload,'$.triggerId') AS run FROM jobs WHERE kind='direct' AND state='pending' " +
-        "AND json_extract(payload,'$.conversationId')=? AND rowid>(SELECT rowid FROM jobs WHERE id=?)"
-      ).all(run.conversationId, ticket(run.id))
-      for (const row of queued) {
-        store.jobState(String(row.id), 'blocked', 'A preceding direct turn was interrupted before this queued message could start.')
-        this.host.chat.recovery(String(row.run), { state: 'held', blockedByRunId: run.id })
-      }
-    })
-  }
   recover() {
-    const store = this.host.store
-    for (const row of store.db.prepare(
-      "SELECT id,json_extract(payload,'$.triggerId') AS run,json_extract(payload,'$.conversationId') AS conversation FROM jobs WHERE kind='direct' AND state='uncertain'"
-    ).all()) {
-      const run = store.get<ChatRun>('chat-run', String(row.run))
-      if (!run || row.id !== ticket(run.id) || row.conversation !== run.conversationId) continue
-      store.atomic(() => {
-        if (run.harnessTurns?.some(turn => turn.status === 'running')) {
-          run.harnessTurns = run.harnessTurns.map(turn => turn.status === 'running' ? {...turn, status:'interrupted'} : turn)
-          store.put('chat-run', run.id, run)
-        }
-        if (run.cancelRequested || run.cancelled) {
-          store.jobState(String(row.id), 'cancelled')
-        } else if (this.canRecover(run)) {
-          const checkpoint=run.directCheckpoint!
-          const team=checkpoint.team
-          store.put('chat-run', run.id, { ...run, directCheckpoint: { ...checkpoint, retried: true,
-            ...(team && {team:{...team,lastResume:progressDigest(team)}}) } })
-          this.host.chat.recovery(run.id, { state: 'rebuilding' })
-          store.jobState(String(row.id), 'pending')
-        } else if (run.recovery?.state !== 'held') {
-          this.hold(run)
-        }
-        for (const action of this.host.permissions.forChat(run.conversationId))
-          if (action.actor.runId === run.id) this.host.permissions.cancel(action.id)
-      })
-    }
+    this.recovery.recover()
   }
   assistants(runId: string) {
     return this.assistantsByRun(new Set([runId])).get(runId) ?? []
@@ -3244,7 +3116,7 @@ export class DirectHarness {
         tools,
         beforeToolEffect:(name,args)=>{
           const active=this.active.get(run.id)
-          if(active?.session)this.beforeTeamEffect(run.id,active,name,args)
+          if (active?.session) this.recovery.beforeEffect(run.id, active.session.data.mode, name, args)
         },
         onTool: async (name, args,id) => {
           const callSignal=directCallSignal(signal)
@@ -4720,7 +4592,7 @@ export class DirectHarness {
             'Progress only. External work remains unconfirmed. This draft has not been released.'
           this.host.chat.reply(replyJob(id,settled.directReplyIndex),id,notice+'\n\n'+reply.body)
           store.jobState(job,'uncertain','An external operation is awaiting reconciliation')
-          this.hold(run,false)
+          this.recovery.hold(run, { includeQueued: false })
           return
         }
         settled.teamDelivery={id:reply.id,manifest:reply.manifest,reports:session.evidence().map(job=>[job.id,stableDigest(job.result)])}
@@ -4742,47 +4614,6 @@ export class DirectHarness {
       if(!settled.goalWake?.quiet)this.host.chat.roppos.memory.recordWork(settled)
       store.jobState(job, 'done')
     })
-  }
-  private async recoverAnswer(run: ChatRun, cwd: string, signal: AbortSignal) {
-    const checkpoint = run.directCheckpoint!, ref = checkpoint.turn, model = this.host.model
-    // Hosts that recorded no backend turn identity keep their existing read-only retry path.
-    if (!ref) return false
-    let recovery: RetainedAnswer = { state: 'unknown' }
-    try {
-      if (this.context(run.id).conversation.directSession?.threadId === ref.threadId && model.history) {
-        const history = await abortable(model.history(ref.threadId, cwd), signal)
-        recovery = retainedTurnAnswer(history, ref)
-      }
-    } catch {
-      signal.throwIfAborted()
-    }
-    signal.throwIfAborted()
-    const current = this.host.store.get<ChatRun>('chat-run', run.id)
-    try {
-      const { conversation, source } = this.context(run.id)
-      const saved = current?.directCheckpoint
-      if (!current || saved?.effect || saved?.turn?.threadId !== ref.threadId || saved.turn.turnId !== ref.turnId ||
-          conversation.directSession?.threadId !== ref.threadId || this.checkpointBinding(conversation, source, current) !== checkpoint.binding ||
-          !this.host.chat.canContinueDirectApproval(conversation.owner, current)) recovery = { state: 'unknown' }
-    } catch {
-      recovery = { state: 'unknown' }
-    }
-    if (recovery.state === 'retry') return false
-    if (recovery.state === 'complete') {
-      if(await this.host.chat.personalGoals.confirmObservation(run))this.settle(run.id, recovery.text)
-      else {
-        this.host.chat.roppos.memory.experience.discard(run.id)
-        this.host.store.jobState(ticket(run.id),'done')
-      }
-    }
-    else {
-      this.host.store.atomic(() => {
-        if (current && !current.cancelled && !current.cancelRequested) this.hold(current)
-        this.host.store.jobState(ticket(run.id), current?.cancelled || current?.cancelRequested ? 'cancelled' : 'uncertain',
-          'The interrupted model turn could not be verified')
-      })
-    }
-    return true
   }
   /** A remote send creates a fresh managed activation. It cannot resume the
    * owner's model thread, load personal knowledge, or delegate the turn. */
@@ -4939,7 +4770,7 @@ export class DirectHarness {
         !this.host.chat.canContinueDirectApproval(conversation.owner, run) ||
         run.directCheckpoint.binding !== this.checkpointBinding(conversation, source, run)
       )) {
-        this.hold(run)
+        this.recovery.hold(run)
         store.jobState(job, 'uncertain', 'The interrupted turn no longer has its original authorization or session')
         return
       }
@@ -5044,7 +4875,7 @@ export class DirectHarness {
           return
         }
         // Never replay a provider turn that might contain a partially assembled team reply.
-      }else if (run.directCheckpoint?.retried && await this.recoverAnswer(run,binding.modelCwd??cwd,signal)) return
+      }else if (run.directCheckpoint?.retried && await this.recovery.recoverAnswer(run, binding.modelCwd ?? cwd, signal)) return
       for (const file of message.attachments ?? []) active.attachments.add(file.id)
       const workflowAnnotations=readWorkflowAnnotations(this.host.chat.uploads,message.attachments,id)
       const trigger = store.triggers.get(id)!,
@@ -5529,7 +5360,7 @@ export class DirectHarness {
         },
         beforeToolEffect: (name,args) => {
           grant()
-          this.beforeTeamEffect(id,active,name,args)
+          this.recovery.beforeEffect(id, active.session?.data.mode, name, args)
         },
         onOutput: event => {
           if(run.goalWake?.quiet)return
@@ -5683,7 +5514,7 @@ export class DirectHarness {
              appSession && !(wasRetired?await appSession.thread.resumeDetached(result.threadId,verify):
                await appSession.thread.resume(conversationId,result.threadId,verify,
                  this.host.config.execution.direct?.githubIssues?.owner===latest.conversation.owner))){
-            this.hold(latest.run,!wasRetired)
+            this.recovery.hold(latest.run, { includeQueued: !wasRetired })
             store.jobState(job,'uncertain','Background results were retained, but their original model or permission binding changed.')
             return
           }
@@ -5765,7 +5596,7 @@ export class DirectHarness {
       if (run?.remotePeer) return
       if (run?.recovery?.state === 'rebuilding' && !run.cancelRequested && !run.cancelled) {
         if(controller.signal.aborted && run.directCheckpoint?.team)return
-        this.hold(run)
+        this.recovery.hold(run)
         if(run.directCheckpoint?.team){
           store.jobState(job,'uncertain','Team recovery needs verified records before it can continue')
           return
