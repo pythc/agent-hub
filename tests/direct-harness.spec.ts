@@ -3847,7 +3847,8 @@ it('publishes the exact completed API turn after restart without another inferen
   } finally { await next.close() }
 })
 
-it.each(['Codex final', 'commentary only', 'other turn', 'other thread', 'later completed', 'history unavailable', 'new epoch during read', 'unknown effect'] as const)(
+it.each(['Codex final', 'commentary only', 'other turn', 'other thread', 'later completed', 'history unavailable',
+  'new epoch during read', 'unknown effect', 'duplicate turn', 'turn error', 'tool after answer'] as const)(
   'reconciles only the matching completed Direct answer (%s)', async scenario => {
     const turnId = randomUUID()
     let ready = false
@@ -3880,8 +3881,11 @@ it.each(['Codex final', 'commentary only', 'other turn', 'other thread', 'later 
           {type:'agentMessage',phase:'final_answer',text:'Final text'},
           {type:'agentMessage',phase:'commentary',text:'Closing progress'}
         )
-        return {id:scenario === 'other thread'?randomUUID():threadId,
-          turns:[{id:scenario === 'other turn'?randomUUID():turnId,status:'completed',items}]}
+        const turn = {id:scenario === 'other turn'?randomUUID():turnId,status:'completed',items}
+        if (scenario === 'duplicate turn') return {id:threadId,turns:[turn,turn]}
+        if (scenario === 'turn error') return {id:threadId,turns:[{...turn,error:{message:'Failed'}}]}
+        if (scenario === 'tool after answer') return {id:threadId,turns:[{...turn,items:[...items,{type:'commandExecution'}]}]}
+        return {id:scenario === 'other thread'?randomUUID():threadId,turns:[turn]}
       },
       async run() { inferences++; return {threadId:randomUUID(),turnId:randomUUID(),text:'unexpected replay'} }
     }})
@@ -3892,7 +3896,10 @@ it.each(['Codex final', 'commentary only', 'other turn', 'other thread', 'later 
       await expect.poll(() => next.store.db.prepare('SELECT state FROM jobs WHERE id=?').get('direct:'+id)?.state).toBe(expected)
       const view = next.chat.view(first.c.id,'owner')
       if (expected === 'done') expect(view.messages.at(-1)?.text).toBe('Final text')
-      else expect(view.run?.recovery?.state).toBe('held')
+      else {
+        expect(view.run?.recovery?.state).toBe('held')
+        expect(view.messages.filter(m => m.role === 'assistant').map(m => m.text)).not.toContain('Final text')
+      }
       if (queued) {
         expect(next.store.db.prepare('SELECT state FROM jobs WHERE id=?').get('direct:'+queued)?.state).toBe('blocked')
         expect(view.run?.recovery?.blockedByRunId).toBe(id)

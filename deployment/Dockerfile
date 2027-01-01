@@ -37,6 +37,7 @@ WORKDIR /opt/roppo
 COPY --from=build /opt/roppo/package*.json ./
 COPY --from=build /opt/roppo/node_modules ./node_modules
 COPY --from=build /opt/roppo/src ./src
+COPY --from=build /opt/roppo/web/shared ./web/shared
 COPY --from=build /opt/roppo/packages/harness/dist ./packages/harness/dist
 COPY --from=build /opt/roppo/plugins ./plugins
 COPY --from=build /opt/roppo/dist ./dist
@@ -50,7 +51,7 @@ COPY docs/THIRD_PARTY_CHAT.md docs/THIRD_PARTY_BROWSER.md ./docs/
 COPY docs/licenses ./docs/licenses
 # Local build contexts may contain owner-only source files. Keep code owned
 # by root and readable, but never writable, by the runtime user.
-RUN chmod -R go+rX,go-w src plugins bin deployment package*.json \
+RUN chmod -R go+rX,go-w src web/shared plugins bin deployment package*.json \
     && mkdir -p /data && chown node:node /data
 USER node:node
 ENV NODE_ENV=production NODE_OPTIONS=--conditions=roppo-production HOME=/data/state/home PLAYWRIGHT_BROWSERS_PATH=/opt/roppo/browser-runtime ROPPO_BUNDLED_CHROMIUM=/usr/bin/chromium
