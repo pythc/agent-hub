@@ -2,8 +2,9 @@ import {parseTree, type Node, type ParseError} from 'jsonc-parser'
 import {z} from 'zod'
 import {stableDigest} from './sources.ts'
 import {criterionSchema} from './goal-contract.ts'
+import {MAX_FLOW_BYTES} from './flow-graph-shared.ts'
 
-export const MAX_FLOW_BYTES = 512_000
+export {MAX_FLOW_BYTES}
 export const FLOW_MAX_NESTING = 24
 const id = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/)
 const text = z.string().min(1)

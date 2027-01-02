@@ -9,7 +9,6 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
-  Code2,
   FlaskConical,
   Loader2,
   Play,
@@ -18,7 +17,6 @@ import {
   ShieldCheck,
   Sparkles,
   StepForward,
-  Trash2,
   Wrench,
   X,
 } from 'lucide-react'
@@ -924,7 +922,6 @@ export function WorkflowVerifyPanel({
   onInputChange,
   run,
   runningVerify,
-  selectedNodeId,
   onSelectNode,
   onVerifyRun,
   onRunStep,
@@ -938,7 +935,6 @@ export function WorkflowVerifyPanel({
   onInputChange: (v: string) => void
   run?: FlowRunDetail
   runningVerify?: boolean
-  selectedNodeId: string
   onSelectNode: (id: string) => void
   onVerifyRun: () => void
   onRunStep: () => void

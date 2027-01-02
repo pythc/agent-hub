@@ -347,6 +347,12 @@
   .workspace-workflows .settings-section-head h3 { gap: 6px; }
   .workspace-workflows .workflow-search { padding: 10px 12px; }
 }
+.workflow-library-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.settings-section-head:has(.workflow-library-actions) h3 { min-width: max-content; gap: 8px; }
+@container (max-width: 300px) {
+  .workspace-workflows .workflow-library-actions .settings-button:not(.workflow-icon) { padding-inline: 7px; }
+  .workspace-workflows .workflow-library-actions .settings-button:not(.workflow-icon) svg { display: none; }
+}
 .workflow-search { padding: 12px 16px; }
 .workflow-search .settings-search { margin: 0; }
 .workflow-summary {
@@ -379,6 +385,21 @@
 }
 .workflow-create-actions { justify-content: space-between; flex-wrap: wrap; }
 .workflow-create-actions .workflow-primary { min-height: 32px; }
+.workflow-import { overflow-wrap: anywhere; }
+.workflow-import fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.workflow-import .wf-binding-grid, .workflow-import .wf-binding-group { display: grid; gap: 10px; min-width: 0; }
+.workflow-import h4 { margin: 0; font-size: 13px; }
+.workflow-import .wf-field { display: grid; gap: 5px; min-width: 0; }
+.workflow-import select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px;
+  color: var(--settings-ink);
+  background: var(--settings-control);
+  border: 1px solid var(--settings-line);
+  border-radius: 8px;
+  font: inherit;
+}
 .settings-break { overflow-wrap: anywhere; }
 .settings-receipt {
   max-height: 190px;

@@ -422,41 +422,6 @@
   gap: 11px;
 }
 
-.ah-option-list {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-
-.ah-option-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--lum-surface-inset);
-  border: 1px solid var(--lum-rim);
-  cursor: pointer;
-  transition: background-color 0.16s ease, border-color 0.18s ease, transform 0.2s var(--lum-spring);
-}
-
-.ah-option-row:hover {
-  background: var(--lum-surface-inset-hover);
-}
-
-.ah-option-row.is-selected {
-  background: var(--lum-blue-soft);
-  border-color: var(--lum-blue);
-}
-
-.ah-option-row input[type='radio'] {
-  margin-top: 2px;
-  accent-color: var(--lum-blue);
-}
-
 /* ---------- 3. WorkerFileDiffCard ---------- */
 .ah-diff-card {
   width: 100%;

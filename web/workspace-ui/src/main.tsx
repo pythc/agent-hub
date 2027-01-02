@@ -14,7 +14,7 @@ if (params.get('view') === 'workflow-canvas' && frame && workflow) {
   const Canvas = React.lazy(() => import('../../chat/workflows/FlowsWorkspace'));
   root.render(<main className="bench-pane" style={{height: '100dvh'}}>
     <React.Suspense fallback={<p role="status">正在加载画布…</p>}>
-      <Canvas embedded selected={workflow} fresh={params.has('new')} L={(_en, zh) => zh}
+      <Canvas selected={workflow} fresh={params.has('new')}
         onBuild={(text, file) => frame.proposeChange(text, file)} onSaved={id => frame.workflowSaved(id)} />
     </React.Suspense>
   </main>);
