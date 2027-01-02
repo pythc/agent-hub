@@ -4,10 +4,21 @@ import { z } from 'zod'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { ConnectorAccess } from './direct-mcp.ts'
 
+export const report = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
 export const response = (value: unknown, success = true): ToolResult => ({
   success,
   contentItems: [{ type: 'inputText', text: typeof value === 'string' ? value : JSON.stringify(value) }]
 })
+
+export function rejectionDetails(name:string,error:ToolNotExecutedError) {
+  const terminal = name==='direct_delegate' && error.details?.retryable===false
+  return {
+    error:error.message,
+    ...(terminal && {executed:false,nextAction:'Do not retry or redelegate to gain access. Use another granted capability or report the blocker and partial results.'}),
+    ...error.details,
+  }
+}
 
 const access = new AsyncLocalStorage<Map<string, ConnectorAccess>>()
 export const directAccess = () => [...(access.getStore()?.values() ?? [])]

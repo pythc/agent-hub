@@ -845,7 +845,7 @@ it('routes approved local desktop input to Cua Driver and withholds it from othe
       return 'No desktop grant.'
     }
     expect(request.tools?.some(tool=>tool.name==='desktop_control')).toBe(true)
-    await use(request,'desktop_control',{action:'click',arguments:{pid:123,window_id:456,x:25,y:30},requestId:'click-fixture'})
+    await use(request,'desktop_control',{action:'click',arguments:{pid:123,window_id:456,x:25,y:30},requestId:'click-'+request.activity!.triggerId})
     return 'Cua Driver click completed.'
   })
   vi.spyOn(f.h.desktop.runtime,'access').mockResolvedValue({state:'ready',accessibility:true,screenRecording:true})
@@ -854,14 +854,17 @@ it('routes approved local desktop input to Cua Driver and withholds it from othe
   })
   await f.settle(f.send('Remote turn'))
   f.h.chat.setApprovalMode('owner','ask')
-  const {runId}=f.h.chat.send(f.c.id,'owner',{text:'Local click',clientMessageId:randomUUID(),localUi:true})
   const pending=()=>f.h.permissions.forChat(f.c.id).find(action=>action.tool==='desktop_control'&&action.phase==='pending')
-  await f.wait(()=>!!pending())
-  expect(native).not.toHaveBeenCalled()
-  expect(pending()?.facts).toMatchObject({action:'click',pid:'123',window_id:'456'})
-  await f.h.chat.answerApproval(f.c.id,'owner',pending()!.id,'accept')
-  await f.settle(runId)
-  expect(native).toHaveBeenCalledTimes(1)
+  // Finishing a turn must release the desktop for the next approved caller.
+  for (const index of [0, 1]) {
+    const {runId}=f.h.chat.send(f.c.id,'owner',{text:'Local click',clientMessageId:randomUUID(),localUi:true})
+    await f.wait(()=>!!pending())
+    expect(native).toHaveBeenCalledTimes(index)
+    expect(pending()?.facts).toMatchObject({action:'click',pid:'123',window_id:'456'})
+    await f.h.chat.answerApproval(f.c.id,'owner',pending()!.id,'accept')
+    await f.settle(runId)
+    expect(native).toHaveBeenCalledTimes(index+1)
+  }
   expect(native.mock.calls[0]![1]).toMatchObject({action:'click',arguments:{pid:123,window_id:456,x:25,y:30}})
 })
 

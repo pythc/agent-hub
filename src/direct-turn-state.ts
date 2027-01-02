@@ -181,3 +181,13 @@ export interface DirectEffects {
     output?: string
   }>
 }
+
+export interface DirectToolCall {
+  owner: WorkOwner
+  name: string
+  args: unknown
+  signal: AbortSignal
+  callId: string
+  limits?: Restriction[]
+  beforePatch?: () => Promise<void>
+}

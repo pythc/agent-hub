@@ -14,6 +14,14 @@
 
 普通会话内的临时助手沿用父级的实际权限上限。旧的 Router、Worker 和跨实例委派仍服务不同的触发入口。排查外部消息时按来源、触发记录、目标和投递回执核对，避免将某个任务完成误判为对方已收到。
 
+## 普通会话的代码入口
+
+[DirectHarness](../../src/direct-harness.ts) 管理每轮会话和助手的生命周期，负责核对实时权限、执行审批和收集回执。各模块通过[共享接口](../../src/direct-turn-state.ts)读取当前状态。
+
+- [子助手调度](../../src/direct-assistant-scheduler.ts) 先校验整批任务并采集输入，再统一预留任务。排查重复执行时，先核对请求标识和上游依赖，再检查启动与等待逻辑。
+- [工具分发](../../src/direct-tool-dispatch.ts) 统一检查执行限制、选择处理函数并转换错误。具体操作分为[文件](../../src/direct-file-tools.ts)、[命令与任务](../../src/direct-command-tools.ts)和[连接器](../../src/direct-connector-tools.ts)。
+- [工作区集成](../../src/direct-workspace-integration.ts) 管理共享快照、变更验证、发布与中断恢复。验证命令成功后，还要检查待发布的工作树是否发生变化。
+
 ## 修改边界
 
 涉及行为变更时，同时验证单助手和有子任务的会话。调整数据格式前演练[备份与恢复](../operations/maintenance.md)。独立库不得导入产品账号或界面类型。上游核心的来源与本地改动见[第三方声明](../../THIRD_PARTY.md#deepseek-domain-core)。
