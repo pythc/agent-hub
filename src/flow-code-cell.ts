@@ -1,12 +1,10 @@
 import { Ajv } from 'ajv'
 import { getQuickJS, type QuickJSDeferredPromise, type QuickJSHandle } from 'quickjs-emscripten'
 import { ContextBudgetExceeded, protocolBytes, receiptReference } from './context-budget.ts'
-import { modelToolCalls } from './execution-limits.ts'
 import type { ModelRequest, ToolSpec } from './model.ts'
 import {WorkerToolNotDispatched,workerToolChildren} from './worker-tool-dispatch.ts'
 import { failedRead, isParallelRead, isReadOnlyOperation, ToolDispatch } from './tool-dispatch.ts'
 
-const maxSource = 16_000
 const maxOutput = 128 * 1024
 const maxCellCalls = 128
 const maxWallMs = 60_000

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Quote, RefreshCw } from 'lucide-react';
 import { request, threadPath } from '../../live/api';
 import { Action, quote, useLabels } from './controls';

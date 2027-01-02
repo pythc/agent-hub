@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { RoppoBotState } from '../engine/roppo-player.js';
+import type { RoppoBotState } from '../data/roppo-bot-state.ts';
 import type { Call, Snapshot } from './contracts';
 
 type Activity = Pick<Snapshot, 'run' | 'calls' | 'approvals' | 'pendingCards' | 'planning' | 'harnessCards' | 'systemPermissions'>;

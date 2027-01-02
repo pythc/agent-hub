@@ -2680,7 +2680,6 @@ export class Runtime {
         persist()
       }
       controller.signal.throwIfAborted()
-      const contextSource=this.sources.get(ticket.mandate.actor.source)!
       const origin=this.store.triggers.get(ticket.origin.triggerId)
       const sourceContext=origin?{triggerId:origin.id,triggerResource:'trigger/'+origin.id,source:origin.source,resources:'catalog',thread:origin.threads[0]&&'thread/'+origin.source+':'+origin.threads[0].id}:undefined
       const delegated=this.store.get<Delegation>('worker-assignment',ticket.id)

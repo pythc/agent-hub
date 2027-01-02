@@ -34,7 +34,7 @@ function codexIssue(error:any,willRetry:boolean):BackendIssue|undefined {
 }
 export {nativeProtocolHistory} from './context.ts'
 
-import type {Model,ModelRequest,ModelResult,ToolContent} from '../../src/model.ts'
+import type {Model,ModelRequest,ModelResult} from '../../src/model.ts'
 export type {Model,ModelRequest,ModelResult,NativeControl,NativeRequest,ToolSpec,ToolContent} from '../../src/model.ts'
 interface RpcMessage { id?: number | string; method?: string; params?: any; result?: any; error?: { code: number; message: string } }
 

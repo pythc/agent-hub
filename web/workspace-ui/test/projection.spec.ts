@@ -137,3 +137,19 @@ it('shows only local receipt evidence and uses live queue membership for older m
   state.conversation.executionMode = 'team'
   expect(read().every(item=>!item.turnInput)).toBe(true)
 })
+
+it('links each delivered file by conversation and delivery ID even when names match', () => {
+  const state: Snapshot = {
+    conversation: { id: 'chat/a', title: 'Files', executionMode: 'direct', sequence: 1, createdAt: 100, updatedAt: 150 },
+    messages: [{
+      id: 'answer', sequence: 1, createdAt: 150, role: 'assistant', text: 'Two reports',
+      deliveries: [{ id: 'v/1', name: 'report.png', size: 10, preview: 'image' }, { id: 'v/2', name: 'report.png', size: 20 }],
+    }],
+    calls: [], hasMore: false, assistants: [], harnessCards: [], approvals: [], schedules: [], deliveries: [],
+  }
+  const base = '/api/chat/conversations/chat%2Fa/deliveries/'
+  expect(transcript(state)[0].attachments).toMatchObject([
+    { url: base + 'v%2F1', previewUrl: base + 'v%2F1?preview=1', delivery: { conversationId: 'chat/a', deliveryId: 'v/1' } },
+    { url: base + 'v%2F2', previewUrl: undefined, delivery: { conversationId: 'chat/a', deliveryId: 'v/2' } },
+  ])
+})

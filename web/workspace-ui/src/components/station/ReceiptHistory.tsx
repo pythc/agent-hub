@@ -4,7 +4,7 @@ import { ReceiptLine, ReceiptSwitch } from './ReceiptLine';
 import { OfflineReceipts } from './OfflineReceipts';
 import { useUiText } from '../../live/interfaceText';
 import {
-  peerChatName, peerProblem, peerState, receiptStates, reconcileDraft,
+  peerChatName, peerProblem, peerState, reconcileDraft,
   type PeerConversation, type PeerDevice, type PeerGrant, type PeerInventory, type PeerReceipt, type StationDrafts,
 } from '../../live/station';
 import { deviceReceipts, needsCheck, sameReceipt, validOperationId } from '../../live/station-receipts';

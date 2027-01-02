@@ -18,7 +18,7 @@ retired = (
     '/memory-workbench', '/webhook-workbench?skill=sample', '/api-usage/view',
     '/chat?view=classic', '/?view=classic', '/chat-assets/index.js',
 )
-groups = ('通用', '模型与推理', '安全与边界', 'Git 与交付', '记忆与规则', '连接器', '设备连接', 'MCP 服务', '用量', '账号与数据')
+groups = ('通用', '模型与推理', '安全与边界', 'Git 与交付', '记忆与规则', '连接器', '网络连接', '设备连接', 'MCP 服务', '工作流', '用量', '账号与数据')
 
 with sync_playwright() as p:
     browser = p.chromium.launch(channel=os.getenv('PLAYWRIGHT_CHANNEL'))

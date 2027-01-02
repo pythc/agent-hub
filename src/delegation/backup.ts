@@ -1,6 +1,5 @@
 import {existsSync,readFileSync} from 'node:fs'
 import {createHash} from 'node:crypto'
-import {join} from 'node:path'
 import type {DatabaseSync} from 'node:sqlite'
 import {atomicPrivateFile} from '../managed-config.ts'
 import {identityFile,readIdentity,publicIdentity,quarantineRestore} from './identity.ts'
