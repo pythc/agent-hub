@@ -1,7 +1,5 @@
-import {Check} from 'lucide-react'
+import type {ComponentType, SelectHTMLAttributes} from 'react'
 import type {FlowDocument} from '../../../src/flow-contract.ts'
-import {SelectField} from '../../ui/controls.tsx'
-import {GlassButton, GlassModal} from '../lumina/LuminaPrimitives.tsx'
 import type {Labels} from './FlowCanvas.tsx'
 
 export interface ImportSuggestions {
@@ -22,12 +20,35 @@ export type BindingChoices = {
   connectorBindings: Record<string, string>
 }
 
-export function FlowImportWizard({
+export function prefillBindings(preview: ImportPreviewPayload, mode: 'first' | 'unique'): BindingChoices {
+  const match = (list: string[]) => list.length === 1 || (mode === 'first' && list.length > 0)
+  return {
+    modelBindings: Object.fromEntries(
+      Object.entries(preview.suggestions.models).flatMap(([slot, list]) => (match(list) ? [[slot, {backendId: list[0]}]] : [])),
+    ),
+    toolBindings: Object.fromEntries(
+      Object.entries(preview.suggestions.tools).flatMap(([slot, list]) => (match(list) ? [[slot, {connection: list[0]}]] : [])),
+    ),
+    connectorBindings: Object.fromEntries(
+      Object.entries(preview.suggestions.connectors).flatMap(([slot, list]) => (match(list) ? [[slot, list[0]]] : [])),
+    ),
+  }
+}
+
+export function bindingsComplete({models, tools, connectors}: ImportSuggestions, bindings: BindingChoices) {
+  return Object.entries(models).every(([key, ids]) => ids.includes(bindings.modelBindings[key]?.backendId)) &&
+    Object.entries(tools).every(([key, ids]) => ids.includes(bindings.toolBindings[key]?.connection)) &&
+    Object.entries(connectors).every(([key, ids]) => ids.includes(bindings.connectorBindings[key]))
+}
+
+export function FlowBindingFields({
+  Select = 'select',
   suggestions,
   value,
   change,
   L,
 }: {
+  Select?: 'select' | ComponentType<SelectHTMLAttributes<HTMLSelectElement>>
   suggestions: ImportSuggestions
   value: BindingChoices
   change: (v: BindingChoices) => void
@@ -57,8 +78,9 @@ export function FlowImportWizard({
               return (
                 <label key={group + slot} className="wf-field">
                   <span>{slot}</span>
-                  <SelectField
+                  <Select
                     value={selected ?? ''}
+                    disabled={!items.length}
                     onChange={(e) => {
                       const id = e.target.value
                       if (group === 'models') change({...value, modelBindings: {...value.modelBindings, [slot]: {backendId: id}}})
@@ -74,7 +96,7 @@ export function FlowImportWizard({
                         {item}
                       </option>
                     ))}
-                  </SelectField>
+                  </Select>
                 </label>
               )
             })}
@@ -82,64 +104,5 @@ export function FlowImportWizard({
         )
       })}
     </div>
-  )
-}
-
-export function FlowImportDialog({
-  open,
-  onClose,
-  preview,
-  bindings,
-  onBindingsChange,
-  busy,
-  onConfirm,
-  L,
-}: {
-  open: boolean
-  onClose: () => void
-  preview?: ImportPreviewPayload
-  bindings: BindingChoices
-  onBindingsChange: (next: BindingChoices) => void
-  busy: boolean
-  onConfirm: () => void
-  L: Labels
-}) {
-  const allMapped = preview
-    ? Object.keys(preview.suggestions.models).every((k) => !!bindings.modelBindings[k]?.backendId) &&
-      Object.keys(preview.suggestions.tools).every((k) => !!bindings.toolBindings[k]?.connection) &&
-      Object.keys(preview.suggestions.connectors).every((k) => !!bindings.connectorBindings[k])
-    : false
-
-  return (
-    <GlassModal
-      open={open}
-      onClose={onClose}
-      closeLabel={L('Close capability setup', '关闭能力配置')}
-      title={L('Configure missing workflow capabilities', '补充本机执行能力以完成导入')}
-      width="lg"
-    >
-      <div className="wf-dialog-stack">
-        {preview && (
-          <p className="wf-muted-text">
-            {L(
-              `Workflow "${preview.document.name}" references capabilities that need a local match before running.`,
-              `工作流「${preview.document.name}」引用的部分外部模型或工具未在本机自动匹配，请确认替代项后完成启用：`,
-            )}
-          </p>
-        )}
-
-
-        {preview && <FlowImportWizard suggestions={preview.suggestions} value={bindings} change={onBindingsChange} L={L} />}
-
-        <div className="wf-btn-row wf-btn-row-end">
-          <GlassButton tone="secondary" onClick={onClose} disabled={busy}>
-            {L('Cancel', '取消')}
-          </GlassButton>
-          <GlassButton tone="primary" disabled={!allMapped} busy={busy} icon={<Check size={14} />} onClick={onConfirm}>
-            <span>{L('Complete import', '完成导入')}</span>
-          </GlassButton>
-        </div>
-      </div>
-    </GlassModal>
   )
 }

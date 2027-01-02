@@ -214,7 +214,7 @@ export class ApiModel implements Model {
   if(t.summary && r.backgroundCompaction==='opencode' && r.directHistory!=='full') {
     const {through,text}=t.summary
     // Retain the canonical timeline for recall. Only the provider's copy has a new origin.
-    const turns=t.turns.filter((turn,i)=>i===t.turns.length-1 || t.turns[i+1]?.wireStart>through)
+    const turns=t.turns.filter((_turn,i)=>i===t.turns.length-1 || t.turns[i+1]?.wireStart>through)
       .map(turn=>({...turn,wireStart:turn.wireStart<=through?0:turn.wireStart-through+1,
         responseStarts:turn.responseStarts?.filter((n:number)=>n>=through).map((n:number)=>n-through+1)}))
     t={...t,turns,messages:[{role:'user',content:text},...t.messages.slice(through)]}
@@ -489,13 +489,13 @@ export class ApiModel implements Model {
       : await this.http(path, signal, wire, r.onOutput, onUsage, undefined, undefined, arrivals)
     if (typeof response.model === 'string') r.onModel?.(response.model)
     return {
-      ...this.accept(response, t),
+      ...this.accept(response),
       arrivals,
       usage,
       providerModel: typeof response.model === 'string' ? response.model : undefined,
     }
   }
- private accept(response:any,t:ApiThread):{calls:Call[];text:string;wire:any[]}{
+ private accept(response:any):{calls:Call[];text:string;wire:any[]}{
   const kind=this.definition.kind
   if(kind==='openai-chat'){
    const choice=response.choices?.[0],m=choice?.message

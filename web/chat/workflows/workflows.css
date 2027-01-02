@@ -3,46 +3,6 @@
  * Integrates Roppo monochrome + Lumina Porcelain/Obsidian tokens cleanly with React Flow
  * ========================================================================== */
 
-.wf-page {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 32px clamp(18px, 3.6vw, 48px) 48px;
-  background: var(--lum-canvas, var(--c-bg));
-  color: var(--lum-ink, var(--c-text));
-}
-
-.wf-sr-file {
-  position: fixed;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.wf-shell-narrow {
-  max-width: 1120px;
-  margin-inline: auto;
-  display: grid;
-  gap: 20px;
-}
-
-.wf-hero {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  flex-wrap: wrap;
-}
-
-.wf-hero h1 {
-  margin: 0 0 6px;
-  font-size: var(--roppo-font-page, 26px);
-  font-weight: 650;
-  letter-spacing: -0.02em;
-}
-
-.wf-hero p,
 .wf-muted-text {
   margin: 0;
   font-size: 13px;
@@ -53,51 +13,6 @@
 .wf-muted-inline {
   font-weight: 400;
   color: var(--lum-ink-tertiary, var(--c-muted));
-}
-
-.wf-filter-bar {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-
-.wf-filter-bar > .rp-select-custom {
-  flex: none;
-  width: auto;
-}
-
-.wf-filter-bar .rp-select-trigger {
-  min-height: 32px;
-  height: 32px;
-  border-radius: 999px;
-}
-
-.wf-search-box {
-  flex: 1;
-  min-width: 0;
-  max-width: 420px;
-}
-
-.wf-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
-  gap: 16px;
-}
-
-.wf-card {
-  border-radius: 16px;
-  padding: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.wf-card-title {
-  margin: 4px 0 0;
-  font-size: 16px;
-  font-weight: 620;
-  line-height: 1.35;
-  cursor: text;
 }
 
 .wf-inline-rename-form {
@@ -121,57 +36,6 @@
   outline: none;
   box-shadow: 0 0 0 3px var(--lum-blue-soft, rgba(37, 99, 235, 0.14));
 }
-
-.wf-inline-rename-studio {
-  margin-top: 0;
-  font-size: 15px;
-  min-width: 180px;
-  max-width: 300px;
-}
-
-.wf-card-foot {
-  margin-top: auto;
-  padding-top: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.wf-empty-card {
-  border-radius: 18px;
-  padding: 44px 24px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 12px;
-  color: var(--lum-ink-secondary, var(--c-muted));
-}
-
-.wf-page:has(.wf-directory-empty) {
-  min-height: 100%;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-}
-
-.wf-shell-narrow:has(.wf-directory-empty) {
-  width: 100%;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-}
-
-.wf-directory-empty {
-  margin-top: clamp(24px, 6vh, 72px);
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-  color: var(--lum-ink-secondary, var(--c-muted));
-}
-
-/* Native file input stays screen-accessible */
 
 /* Studio Canvas Layout */
 .wf-studio {
@@ -1317,13 +1181,6 @@
   gap: 10px;
 }
 
-.wf-build-requirement.rp-textarea {
-  font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 22px;
-}
-
 .wf-fieldset legend {
   padding: 0 6px;
   font-size: 12px;
@@ -1429,46 +1286,6 @@
   margin: 6px 0;
   font-size: 12.5px;
   color: var(--lum-ink-secondary);
-}
-
-/* Centered Confirm Delete Dialog */
-.rp-dialog.wf-confirm-dialog {
-  inset: 0;
-  margin: auto;
-  width: min(440px, calc(100% - 32px));
-}
-
-.wf-confirm-hero {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.wf-confirm-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  background: var(--lum-rose-soft);
-  color: var(--lum-rose);
-}
-
-.wf-confirm-hero strong {
-  display: block;
-  margin-bottom: 4px;
-  font-size: 15px;
-}
-
-.wf-btn-danger {
-  background: var(--lum-rose, #dc2626) !important;
-  border-color: var(--lum-rose, #dc2626) !important;
-  color: #fff !important;
-}
-
-.wf-dialog-wide {
-  width: min(620px, calc(100% - 32px));
 }
 
 @media (max-width: 900px) {

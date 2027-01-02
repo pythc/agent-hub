@@ -69,7 +69,7 @@ export class Webhooks {
   const previous=host.routerIngress.scheduledAuthority
   host.routerIngress.scheduledAuthority=triggerId=>this.authority(triggerId)??previous?.(triggerId)
   host.routerIngress.automationRevalidate=mandate=>this.revalidate(mandate)
-  for(const kind of ['router-goal','goal-verification','goal-replan'])host.store.recordObservers.set(kind,(id,value,old)=>this.observe(kind,id,value,old))
+  for(const kind of ['router-goal','goal-verification','goal-replan'])host.store.recordObservers.set(kind,(_id,value,old)=>this.observe(kind,value,old))
  }
  grant(id:string){const g=this.host.store.get<WebhookGrant>('webhook-grant',id);if(!g)throw new WebhookError(404,'unknown_endpoint');return g}
  private policyHash(c:ScopeContext,v2=false){
@@ -309,7 +309,7 @@ export class Webhooks {
    })}catch(error){r.state='held';delete r.goalId;delete r.triggerId;r.error=error instanceof WebhookError?error.code:'dispatch_failed';this.saveReceipt(r);this.host.store.audit({type:'webhook.dispatch_held',receiptId:r.id,code:r.error})}
   }
  }
- private observe(kind:string,id:string,value:any,old:any){
+ private observe(kind:string,value:any,old:any){
   if(value?.deleted||kind!=='router-goal'&&typeof value?.goalId!=='string')return
   const goal:RouterGoal|undefined=kind==='router-goal'?value:this.host.goals?.get(value.goalId)
   if(!goal)return

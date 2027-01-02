@@ -225,7 +225,7 @@ it('provides human-readable port labels, auto-layout, safe JSON parsing, and rej
   expect(rebuilt.required).toEqual(['value'])
 })
 
-it('completes the full Flows UI HTTP lifecycle: save, export, import unbound, fixture dry-run, bind, debug step and edit', async () => {
+async function uiFixture() {
   const root = mkdtempSync(join(tmpdir(), 'roppo-flow-ui-http-'))
   roots.push(root)
   const cfg = configSchema.parse({
@@ -236,7 +236,8 @@ it('completes the full Flows UI HTTP lifecycle: save, export, import unbound, fi
     execution: {router: {mode: 'host'}},
     sources: [{id: 'local', kind: 'local', cwd: root, allowedActors: ['alice']}],
   })
-  const host = await serve(new Runtime(cfg))
+  const runtime = new Runtime(cfg)
+  const host = await serve(runtime)
   servers.push(host)
   const headers = {
     authorization: 'Bearer ' + readFileSync(host.tokenPath, 'utf8').trim(),
@@ -250,6 +251,53 @@ it('completes the full Flows UI HTTP lifecycle: save, export, import unbound, fi
     return {status: res.status, data: (await res.json()) as T}
   }
 
+  return {req, runtime}
+}
+
+it('creates and binds a library import exactly once without overwriting an existing ID', async () => {
+  const {req} = await uiFixture()
+  const blank = doubleExample('ui-e2e', 'UI E2E Flow')
+  const saved = await req('/save', {raw: JSON.stringify(blank)})
+  const exported = await req<string>('/ui-e2e/export')
+  const create = {raw: exported.data, requestId: 'create-1', bindings: {modelBindings: {}, toolBindings: {}, connectorBindings: {}}}
+  const collision = await req('/import/create', create)
+  expect(collision).toEqual({status: 409, data: {code: 'flow_already_exists'}})
+  expect((await req('/ui-e2e')).data).toEqual(saved.data)
+
+  const copy = doubleExample('ui-copy', blank.name)
+  const draft = {...create, raw: JSON.stringify(copy)}
+  // A preflight cannot rule out another window creating the same ID before confirmation.
+  const results = await Promise.all(['left', 'right'].map(requestId => req('/import/create', {...draft, requestId})))
+  expect(results.map(r => r.status).sort()).toEqual([200, 409])
+  const winner = results[0]!.status === 200 ? 'left' : 'right'
+  expect(await req('/import/create', {...draft, requestId: winner})).toEqual({
+    status: 200, data: {flowId: copy.id, bindingState: 'active'},
+  })
+  expect((await req<{id: string; bindingState: string}[]>('')).data.filter(flow => flow.id === copy.id))
+    .toMatchObject([{bindingState: 'active'}])
+})
+
+it('leaves no partial import after an invalid binding or failed write and permits retry', async () => {
+  const {req, runtime} = await uiFixture()
+  const doc = doubleExample()
+  const bindings = {modelBindings: {}, toolBindings: {}, connectorBindings: {}}
+  const data = {raw: JSON.stringify(doc), bindings, requestId: 'retry-create'}
+  const invalid = {...data, bindings: {...bindings, connectorBindings: {missing: 'local'}}}
+  expect((await req('/import/create', invalid)).status).toBe(400)
+  expect((await req('')).data).toEqual([])
+
+  const {store} = runtime
+  store.db.exec("CREATE TEMP TRIGGER fail_binding BEFORE INSERT ON records WHEN NEW.kind='flow-binding' BEGIN SELECT RAISE(ABORT,'binding write failed'); END")
+  expect((await req<{error: string}>('/import/create', data)).data.error).toContain('binding write failed')
+  expect(store.get('flow-definition', doc.id)).toBeUndefined()
+  expect(store.get('flow-binding', doc.id)).toBeUndefined()
+  expect(store.get('flow-command', 'portability:' + data.requestId)).toBeUndefined()
+  store.db.exec('DROP TRIGGER fail_binding')
+  expect(await req('/import/create', data)).toEqual({status: 200, data: {flowId: doc.id, bindingState: 'active'}})
+})
+
+it('completes the full Flows UI HTTP lifecycle: save, export, import unbound, fixture dry-run, bind, debug step and edit', async () => {
+  const {req} = await uiFixture()
   const readRevision = async () => (await req<{revision: number}>('/revision')).data.revision
   const revision = await readRevision()
   const blank = doubleExample('ui-e2e', 'UI E2E Flow')

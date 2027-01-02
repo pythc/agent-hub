@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { leadTimeline, type LeadCall } from '../web/shared/lumina/lead-timeline.ts'
-import { assistantLanes, branchPoints, timelinePeerLinks } from '../web/shared/lumina/assistant-lanes.ts'
-import type { DirectAssistant } from '../src/direct-harness.ts'
-import { assistantLanes as workspaceLanes, timelinePeerLinks as workspacePeerLinks, visibleAssistantLanes } from '../web/workspace-ui/src/components/preserved/assistant-lanes.ts'
-import type { TimelineAssistant } from '../web/workspace-ui/src/components/preserved/timeline-types.ts'
+import { leadTimeline } from '../web/workspace-ui/src/components/preserved/lead-timeline.ts'
+import { assistantLanes, branchPoints, timelinePeerLinks, visibleAssistantLanes } from '../web/workspace-ui/src/components/preserved/assistant-lanes.ts'
+import type { TimelineAssistant, LeadCall } from '../web/workspace-ui/src/components/preserved/timeline-types.ts'
 
 const call = (name: string, startedAt: number, endedAt?: number, scope?: Partial<LeadCall>): LeadCall => ({
-  id: name + ':' + startedAt, kind: 'tool', name, runId: 'run', startedAt, endedAt,
+  id: name + ':' + startedAt, kind: 'tool', name, action: '', runId: 'run', startedAt, endedAt,
   state: endedAt === undefined ? 'running' : 'completed', ...scope,
 })
-const assistant = (createdAt: number, collectedAt?: number) => ({ runId: 'run', createdAt, collectedAt })
+const assistant = (createdAt: number, collectedAt?: number): TimelineAssistant => ({
+  id: String(createdAt), task: 'test', variant: 'alex', state: 'completed', runId: 'run', createdAt, collectedAt,
+})
 const intervals = (periods: ReturnType<typeof leadTimeline>) =>
   periods.map(({ kind, start, end }) => [kind, start, end])
 
@@ -62,8 +62,8 @@ describe('lead agent timeline', () => {
   })
 })
 
-const lane = (id: string, parentTaskId: string, extra: Partial<DirectAssistant> = {}): DirectAssistant => ({
-  id, taskId: id, parentTaskId, runId: 'run', createdAt: 10, collectedAt: 30, state: 'completed', task: id, ...extra,
+const lane = (id: string, parentTaskId: string, extra: Partial<TimelineAssistant> = {}): TimelineAssistant => ({
+  id, variant: 'alex', parentTaskId, runId: 'run', createdAt: 10, collectedAt: 30, state: 'completed', task: id, ...extra,
 })
 
 it('groups three delegation depths and same-millisecond forks and returns under each actual parent', () => {
@@ -104,12 +104,12 @@ it('folds an individual branch and removes failed lanes after exit without hidin
   const peer = member('peer','run')
   peer.peerEvents = [{ id:'letter', sequence:0, kind:'message', state:'entered',
     sourceActivation:'peer', targetActivation:'leaf', to:'leaf' }]
-  const lanes = workspaceLanes([member('parent','run'), member('middle','parent','failed'), leaf, peer])
+  const lanes = assistantLanes([member('parent','run'), member('middle','parent','failed'), leaf, peer])
   const exiting = visibleAssistantLanes(lanes, new Set(), new Set(['middle']), true).rows
   expect(exiting.map(row=>[row.id,row.exiting])).toEqual([['parent',false],['middle',true],['leaf',false],['peer',false]])
   const compact = visibleAssistantLanes(lanes,new Set(),new Set(),true).rows
   expect(compact.map(row=>[row.id,row.parentIndex,row.groupParentIndex])).toEqual([['parent',-1,-1],['leaf',undefined,0],['peer',-1,-1]])
   const folded = visibleAssistantLanes(lanes,new Set(['parent']),new Set(),true).rows
   expect(folded.map(row=>[row.id,row.childCount])).toEqual([['parent',1],['peer',0]])
-  expect(workspacePeerLinks(folded,lanes.filter(row=>!folded.some(visible=>visible.id===row.id)))).toEqual([])
+  expect(timelinePeerLinks(folded,lanes.filter(row=>!folded.some(visible=>visible.id===row.id)))).toEqual([])
 })

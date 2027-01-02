@@ -338,7 +338,7 @@ export class AgentMemory {
   return next
  }
  private async process(c:ScopeContext,first:MemoryObservation,signal:AbortSignal){
-  const policy=this.policy(c)
+  this.policy(c)
   let size=0
   const batch=this.observations().filter(r=>r.space===first.space&&r.session===first.session&&r.kind===first.kind&&r.state==='pending'&&r.nextAt<=this.now()&&r.generation===first.generation&&r.epoch===first.epoch).sort((a,b)=>a.sequence-b.sequence).slice(0,20).filter(r=>{const length=(r.end??this.host.memory.evidence(r.sourceId)!.text.length)-(r.start??0);if(size+length>24000)return false;size+=length;return true})
   const lease=randomUUID(),capture=this.host.memory.capture(c,[...new Set(batch.flatMap(r=>[r.sourceId,...(r.parentSourceId?[r.parentSourceId]:[])]))]),revision=this.policyRevision(c)

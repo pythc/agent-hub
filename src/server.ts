@@ -566,6 +566,7 @@ async function serveHost(runtime:Runtime,options:ServeOptions,network:HostNetwor
       try{send(res,200,await flowHttp(runtime,req.method??'',path,req.method==='POST'?await operatorBody(req,/^\/api\/flows\/[^/]+\/(?:verify|run)$/.test(path)?64:4):undefined,account.status(req).user?.id??'local-operator'))}
       catch(e){
         if(e instanceof FlowCompileError)send(res,400,{code:e.message,diagnostics:e.diagnostics})
+        else if(e instanceof Error && e.message==='flow_already_exists')send(res,409,{code:e.message})
         else if(e instanceof Error && e.message==='binding_required')send(res,403,{code:e.message})
         else throw e
       }

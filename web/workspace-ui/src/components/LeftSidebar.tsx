@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BotProfile } from '../data/bots';
-import { RoppoBotState } from '../engine/roppo-player.js';
+import type { RoppoBotState } from '../data/roppo-bot-state.ts';
 import { BlobMascot, RoppoAvatarGroup, roppoVariantFor } from './BlobMascot';
 import { RoppoRequestAvatar } from './RoppoRequestAvatar';
 import { LEFT_SIDEBAR_MIN_WIDTH as MIN_WIDTH } from '../workspace-layout';
