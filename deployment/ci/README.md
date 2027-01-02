@@ -17,9 +17,14 @@ and [bind mounts](https://github.com/containers/bubblewrap/blob/v0.8.0/bind-moun
 
 - root rslave propagation only at `/`, and rprivate only at `/oldroot/`;
 - new tmpfs at `/tmp/` or `/newroot/**`; new proc/devpts only below `/newroot/`;
-- exact recursive binds `/tmp/newroot/` to itself and `/oldroot/` to `/newroot/`, plus exact bind/rbind option sets, with explicit silent variants, only below `/tmp/newroot/` or `/newroot/`;
+- exact recursive binds `/tmp/newroot/` to itself, `/oldroot/proc/` to `/proc/` and `/oldroot/` to `/newroot/`, plus exact bind/rbind option sets, with explicit silent variants, only below `/tmp/newroot/` or `/newroot/`;
 - remount of existing mounts only at `/newroot/` or below it;
 - the two specific Bubblewrap pivots: `/tmp/` with old root `/tmp/oldroot/`, then `/newroot/` with the same old-root path.
+
+After the first pivot, [Bubblewrap 0.12.0](https://github.com/containers/bubblewrap/blob/v0.12.0/bubblewrap.c#L3060-L3071)
+binds the existing proc tree into its temporary root to resolve `/proc/self/fd`
+during setup. The CI comparison reports a denial here as `bootstrap_proc_bind_failed`.
+The later `--proc` operation still creates procfs only under `/newroot/`.
 
 ## Verification and cleanup
 
