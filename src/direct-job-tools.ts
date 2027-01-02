@@ -1,3 +1,4 @@
+import { shellInput } from '#roppo-harness'
 import { commandOutputMode } from './command-receipt.ts'
 import { spec, pathInput } from './direct-assistant-tools.ts'
 import { listInput } from './direct-files.ts'
@@ -42,3 +43,13 @@ export const snapshotJobTool = spec(assistantJobTool.name,assistantJobTool.descr
   ' Use snapshot from a published report for workspace or single-file integrate even while running. With snapshot omit sourceRevision.',assistantJobInput)
 export const attachedJobTool=spec(assistantJobTool.name,assistantJobTool.description+
   ' A sibling’s private workspace is unavailable. With a snapshot explicitly shared with you, use workspace with its id, snapshot and optional path for read-only access.',assistantJobInput)
+
+export const directShellInput = shellInput.extend({
+  network:z.literal(true).optional(),
+  wakeOnCompletion:z.literal(true).optional().describe('With background=true, resume this conversation when the command exits.')
+})
+export const shellTool = spec(
+  'workspace_shell',
+  'Run a command in the workspace under the current request policy. Set inputMode=pipe or terminal for interactive input. Use yieldMs to get a job ID while it runs. Interactive jobs in the main chat can stay open after the reply. Set background=true to return immediately, and add wakeOnCompletion=true to automatically report the exit result. Use job_control to read, send input, or stop a job. Use outputMode=summary for a log preview or full for its first page.',
+  directShellInput
+)

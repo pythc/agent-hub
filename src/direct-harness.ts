@@ -27,7 +27,7 @@ import { DirectPeers, assertPeerGrants } from './direct-peers.ts'
 import { PeerInbox, peerInput, peerInstructions, type PeerTeam, type PeerLetter } from '#roppo-harness'
 import { spec, pathInput, delegateInput, delegateTool, noInputsHint, delegateFilesHint, messageTool, peerTool, teamMessageTool, snapshotMessageTool, teamPeerTool, filePeerTool, boardTool, boardInput, messageInput, planReads } from './direct-assistant-tools.ts'
 import { currentToolName } from './tool-names.ts'
-import { mkdirSync, realpathSync, rmSync, lstatSync, existsSync } from 'node:fs'
+import { mkdirSync, realpathSync, rmSync, existsSync } from 'node:fs'
 import type { ToolConnection } from './connector-config.ts'
 import { projectTeamForTurn, projectTeamGrant, projectTeamTool, useProjectTeam } from './project-team.ts'
 import { DirectProjectChanges, projectChangesTool } from './direct-project-changes.ts'
@@ -43,17 +43,17 @@ import { hfConnection, hfReadGuidance } from './huggingface-mcp.ts'
 import { isPersonalMcp } from './connected-apps/visibility.ts'
 import { kaggleConnection, kaggleReadGuidance } from './kaggle-mcp.ts'
 import { webEvidence, type WebEvidence } from './direct-web-evidence.ts'
-import { allowedConnectorRead, isWebReadTool, namedWebRead, type PinnedRead, type WebReadTool } from './connector-read-grants.ts'
+import { allowedConnectorRead, isWebReadTool, namedWebRead, type WebReadTool } from './connector-read-grants.ts'
 import { directInstructions, directAssistantInstructions } from './direct-instructions.ts'
 import { mekoRevision, teamMemory, teamMemoryInput, teamMemoryTool } from './meko-memory.ts'
 import { bodyDigest, stableDigest } from './sources.ts'
 import { reconcileTeamReceipts } from './direct-team-receipts.ts'
 import { basename, extname, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
-import { AssistantPatches, privateWorkspaceProposal, applyArtifactInput, directArtifactReader, reviewDirectProposal, type DirectFileProposal } from './direct-proposals.ts'
+import { proposalLookup, AssistantPatches, privateWorkspaceProposal, applyArtifactInput, directArtifactReader, reviewDirectProposal } from './direct-proposals.ts'
 import { anchoredPatch, ReadAnchors } from './read-anchors.ts'
 import { isWorkspaceFileTool } from './workspace-file-issues.ts'
-import { TeamEvidence, type TeamRead, HostedApprovalGate, TaskTeam, parseDelegation, scheduleDelegation, withDependencyProposals, InFlight, changeSchema, parseFileChange, fileChangeCommand, type JsonObject, applyTextReplacements, readReportText, ToolNotExecutedError } from '#roppo-harness'
+import { TeamEvidence, type TeamRead, HostedApprovalGate, TaskTeam, parseDelegation, InFlight, changeSchema, parseFileChange, fileChangeCommand, type JsonObject, applyTextReplacements, readReportText, ToolNotExecutedError } from '#roppo-harness'
 import type { Runtime } from './runtime.ts'
 import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
 import type { ModelRequest, ModelResult, ToolSpec } from './model.ts'
@@ -61,7 +61,7 @@ import type { SourceConfig } from './config.ts'
 import { AssistantPartialFailure, directHostCommandsAllowed, type WorkItem, type WorkOwner } from './work.ts'
 import { pendingWake, publishWake, recordWake, runWake } from './direct-wake.ts'
 import { ParentDecisions } from './direct-parent-decisions.ts'
-import { assignmentSource, consumeReports, completionGuidance, wakeReceipt, assistantReport, dispatchGuidance, needsParent, reportGuidance, reportPreview, foldedReport, savedReportsText, type AssistantReport } from './direct-coordination.ts'
+import { isAssistantResult, assignmentSource, consumeReports, completionGuidance, wakeReceipt, assistantReport, dispatchGuidance, needsParent, reportGuidance, reportPreview, foldedReport, savedReportsText } from './direct-coordination.ts'
 import { ApiFailure, ApiNetworkFailure } from './backends/api-failure.ts'
 import { assistantActivity, shortAssistantTitle, type AssistantPeerEvent, type AssistantStage } from './assistant-timeline.ts'
 import { ownedCommandReceipt, type CommandOutputMode } from './command-receipt.ts'
@@ -69,9 +69,7 @@ import { DirectAssistantSessions, assistantIdentity, intersectTools, teamNode, t
 import { DirectObjectives, savedWorkReport, runNativeObjective } from './direct-objectives.ts'
 import { reportCheckpointInput, reportCheckpointTool } from './direct-assistant-tools.ts'
 import { ObjectiveBudgetExhausted, artifactCheckpointInput, checkpointReport, jobProgressPosition } from '#roppo-harness'
-import { isOpenRouter } from './agent-options.ts'
 import { isApiBackend } from './backend-config.ts'
-import { preferredTeamEffort } from './model-capabilities.ts'
 import { CapabilityLibrary } from './capability-library.ts'
 import type { TemplateEntry } from './worker-templates.ts'
 import type { ToolResult } from './chat-permissions.ts'
@@ -87,7 +85,7 @@ import { roppoReadOnly, roppoTool, roppoTurnTool } from './chat-roppos.ts'
 import { terminalFacts, terminalInput, terminalRead, workspaceTerminalTool as terminalDefinition } from './terminal-contract.ts'
 import { abortable } from './abortable.ts'
 import { textPage } from './context-budget.ts'
-import { createSnapshotMount, shellInput, executeWorkspaceShell, workspaceReadDefinitions } from '#roppo-harness'
+import { createSnapshotMount, executeWorkspaceShell, workspaceReadDefinitions } from '#roppo-harness'
 import { peerFileArguments } from './roppo-peers/files.ts'
 import { DirectWorkspaces, type DirectWorkspaceBinding } from './direct-workspaces.ts'
 import type { ContextManifest } from './router-memory.ts'
@@ -96,13 +94,13 @@ import { BrowserError } from './browser-contract.ts'
 import { directBrowserInput, directBrowserTool, directDesktopInput, directDesktopTool } from './direct-ui-tools.ts'
 import { actionFacts, permissionActionId, workerRisk } from './chat-permissions.ts'
 import { connectorToolDefinitions, directConnectionCatalogInput, connectionCallInput } from './connector-tool-contract.ts'
-import { collectDirectAccess, directAccess, directCallSignal, directResourceInput, checkDirectMcpRead, receiptInput, runDetachedDirectWork } from './direct-tool-results.ts'
+import { collectDirectAccess, directAccess, directCallSignal, directResourceInput, checkDirectMcpRead, receiptInput } from './direct-tool-results.ts'
 import type { connectorJournal } from './connector-records.ts'
 import type { ConnectorAccess } from './direct-mcp.ts'
 import { visibleWorkbenchPath } from './chat-workbench-files.ts'
 import { writePrivateMaterial } from './delegated-workspace.ts'
 import { isHostPrivateFile } from './private-files.ts'
-import { chatDownloadMaxBytes, defaultSubagentDepth } from './execution-limits.ts'
+import { chatDownloadMaxBytes } from './execution-limits.ts'
 import {
   fileDigest, prepareEdit,
   versionedEditCommand,
@@ -127,9 +125,10 @@ import { changeLocalFile, localFilePath, localFiles, localMutationTarget, parseL
 import { sharedWord } from './connected-apps/shared-word.ts'
 import { verifyAppProofs } from './connected-apps/thread-evidence.ts'
 import { isOfficeConnection, officeExtensions, officeKinds } from './connected-apps/office-operations.ts'
-import { directJobInput, assistantJobInput, jobImageTool, receivedFile, jobTool, assistantJobTool, snapshotJobTool, attachedJobTool } from './direct-job-tools.ts'
+import { directShellInput, shellTool, directJobInput, assistantJobInput, jobImageTool, receivedFile, jobTool, assistantJobTool, snapshotJobTool, attachedJobTool } from './direct-job-tools.ts'
 import { response } from './direct-tool-results.ts'
 import { delivery, type Active, type Actor, type ChildInput, type ChildMount, type Materials, type DirectTurnAccess, type DirectEffects } from './direct-turn-state.ts'
+import { DirectAssistantScheduler } from './direct-assistant-scheduler.ts'
 import { DirectWorkspaceIntegration } from './direct-workspace-integration.ts'
 
 const oneFile = z.object({ path: pathInput }).strict()
@@ -198,18 +197,9 @@ const receivingPatchTool=spec('file_patch',
 const stagePatchTool = { ...snapshotPatchTool, description: snapshotPatchTool.description + ' This edits your private snapshot. Your parent receives a proposal ID when you finish.' }
 const readArtifactTool: ToolSpec = { type: 'function', ...directArtifactReader.definition }
 const applyArtifactTool = spec('apply_artifact', 'Apply a reviewed assistant proposal by ID to its original file version. Only the ID is needed.', applyArtifactInput)
-const directShellInput = shellInput.extend({
-  network:z.literal(true).optional(),
-  wakeOnCompletion:z.literal(true).optional().describe('With background=true, resume this conversation when the command exits.')
-})
 const workspaceTerminalTool = {...terminalDefinition, description:
   'List and read terminals for this chat, or open an agent shell under the current request policy. ' +
   'Run, interrupt and close only your own session. Use the returned cursor as after to read new output.'}
-const shellTool = spec(
-  'workspace_shell',
-  'Run a command in the workspace under the current request policy. Set inputMode=pipe or terminal for interactive input. Use yieldMs to get a job ID while it runs. Interactive jobs in the main chat can stay open after the reply. Set background=true to return immediately, and add wakeOnCompletion=true to automatically report the exit result. Use job_control to read, send input, or stop a job. Use outputMode=summary for a log preview or full for its first page.',
-  directShellInput
-)
 const receiptTool = spec(
   'resource_read',
   'Read saved tool results or completed child reports. Follow readResult and nextOffset to open the original before requesting new work. For older receipts use job/<job id>/report.',
@@ -252,10 +242,6 @@ function assistantFileManifest(files: Materials, inlineSmallFiles: boolean) {
   })
 }
 
-function isAssistantResult(result: unknown): result is AssistantReport & { proposedEdits: unknown[]; artifacts?: { id: string; path: string }[] } {
-  return !!result && typeof result === 'object' && 'report' in result && typeof result.report === 'string'
-    && 'proposedEdits' in result && Array.isArray(result.proposedEdits)
-}
 function retainedAssistantReport(job: Pick<WorkItem,'state'|'result'>) {
   const result = job.result
   return isAssistantResult(result) && (job.state==='completed' || job.state==='failed' && result.partialRecovery)
@@ -367,6 +353,7 @@ export class DirectHarness {
   readonly systemAccess: MacPermissions
   private desktopTurn?:string
   private desktopAgent?:string
+  private readonly scheduler: DirectAssistantScheduler
   private readonly integration: DirectWorkspaceIntegration
   private readonly approvalGate = new HostedApprovalGate()
   private preparing = new Map<string, { task: Promise<string>; controller: AbortController; users: number }>()
@@ -397,6 +384,21 @@ export class DirectHarness {
     this.integration = new DirectWorkspaceIntegration(host, this.workspaces, {
       ...turn, ...effects,
       checkPeerGrant: this.checkPeerGrant.bind(this),
+    })
+    this.scheduler = new DirectAssistantScheduler(host, {
+      ...turn,
+      workspaces: this.workspaces,
+      integration: this.integration,
+      sessions: this.sessions,
+      objectives: this.objectives,
+      observations: this.observations,
+      ledger: owner => this.ledger(owner),
+      browserAvailable: owner => this.browserAvailable(owner),
+      bindAssistantWorkspace: this.bindAssistantWorkspace.bind(this),
+      role: this.role.bind(this),
+      teamChange: this.teamChange.bind(this),
+      collectAssistants: this.collectAssistants.bind(this),
+      takeDecisions: this.takeDecisions.bind(this),
     })
     this.recovery = new DirectTurnRecovery(host, {
       context: id => this.context(id),
@@ -441,14 +443,6 @@ export class DirectHarness {
   private setExecutionState(id:string,state:'running'|'background'){
     this.host.store.jobState(ticket(id),state)
     this.host.chat.assistantTimelineChanged(id)
-  }
-  private admitBackgroundWake(owner:WorkOwner,background:boolean,enabled:boolean|undefined) {
-    if(!enabled)return
-    if(!background || owner.agentId || this.context(owner.assignmentId).run.startPlan)
-      throw Error('wakeOnCompletion requires background=true in the main conversation turn. To wait here, remove only wakeOnCompletion and keep the tasks unchanged.')
-    const own=this.active.get(owner.assignmentId)!
-    if(!own.wakeJobs.size && [...this.active.values()].filter(turn=>turn.wakeJobs.size).length>=this.host.config.work.maxAgents)
-      throw Error('The host already has the maximum number of wakeable background turns.')
   }
   private context(id: string) {
     const run = this.host.store.get<ChatRun>('chat-run', id)
@@ -1237,7 +1231,7 @@ export class DirectHarness {
         this.host.memory.cleanup.blocked('work',reader.id,reader) || this.host.memory.cleanup.blocked('chat-run',run.id,run))
       throw Error('Dependency report changed or is unavailable')
     const input=JSON.parse(reader.executionPrompt!) as ChildInput
-    if(input.binding!==this.assistantBinding(owner) || input.afterReports!=='paged' ||
+    if(input.binding!==this.scheduler.assistantBinding(owner) || input.afterReports!=='paged' ||
         !input.upstream?.some(row=>row.taskId===source.id && row.revision===revision))
       throw Error('Dependency report is outside this assignment')
     assertPeerGrants(source,reader,'resource_read')
@@ -1276,7 +1270,7 @@ export class DirectHarness {
           !origin || origin.conversationId!==this.context(owner.assignmentId).conversation.id ||
           origin.cancelled || origin.cancelRequested || job.userStopped || reader.userStopped ||
           this.host.memory.cleanup.blocked('chat-run',origin.id,origin) || this.host.memory.cleanup.blocked('work',job.id,job) ||
-          (JSON.parse(job.prompt!) as ChildInput).binding!==this.assistantBinding(owner))
+          (JSON.parse(job.prompt!) as ChildInput).binding!==this.scheduler.assistantBinding(owner))
         throw Error('Assistant report grant is unavailable')
       assertPeerGrants(job,reader,'resource_read')
     }
@@ -1494,13 +1488,6 @@ export class DirectHarness {
     const reports=await active.team.waitGroups(parent,[pending],signal,undefined,()=>active.decisions.pending(parent).length>0)
     active.team.observed(parent,reports.filter(report=>this.peerOnlyReceipt(active,String(report.taskId))))
   }
-  private partialVersion(owner:WorkOwner,id:string) {
-    const job=this.host.store.get<WorkItem>('work',id)
-    if(!job || job.kind!=='agent' || job.assignmentId!==owner.assignmentId || job.agentId!==owner.agentId ||
-      job.ticketId!==owner.ticketId || job.state!=='running' || job.userStopped ||
-      this.host.memory.cleanup.blocked('work',id,job))return 0
-    return job.reportCheckpoints?.length??0
-  }
   private runUpdates(owner:WorkOwner,signal:AbortSignal){
     const shown=new Map<string,number>()
     const announced=new Set<string>()
@@ -1519,11 +1506,11 @@ export class DirectHarness {
       const pending=active.team.pending(parent)
       if(pending.length && this.toolAllowed(owner,'resource_read')){
         for(const id of pending){
-          const revision=this.partialVersion(owner,id)
+          const revision=this.scheduler.partialVersion(owner,id)
           if(!revision || revision===shown.get(id) || revision===active.progressReports?.get(id))continue
           try{await this.authorizeAssistantOutput(owner,this.host.work.agentItem(owner,id))}
           catch{signal.throwIfAborted();continue}
-          if(this.partialVersion(owner,id)!==revision || !this.toolAllowed(owner,'resource_read'))continue
+          if(this.scheduler.partialVersion(owner,id)!==revision || !this.toolAllowed(owner,'resource_read'))continue
           const checkpoints=this.host.store.get<WorkItem>('work',id)?.reportCheckpoints
           // Coalesce updates, but preserve the latest usable snapshot even if a
           // subsequent progress-only note arrived before the next model step.
@@ -1721,7 +1708,7 @@ export class DirectHarness {
     const verify=()=>{
       const sender=this.host.store.get<WorkItem>('work',from.id),recipient=this.host.store.get<WorkItem>('work',to.id)
       if(!sender || !recipient || sender.userStopped || recipient.userStopped ||
-        JSON.parse(sender.prompt!).binding!==this.assistantBinding(owner))throw Error('Peer authorization changed')
+        JSON.parse(sender.prompt!).binding!==this.scheduler.assistantBinding(owner))throw Error('Peer authorization changed')
       if(room.member(letter.to)?.activation!==to.id || !letter.sourceActivation && room.member(letter.from)?.activation!==from.id)
         throw Error('Peer activation changed during authorization')
       assertPeerGrants(sender,recipient)
@@ -1863,7 +1850,7 @@ export class DirectHarness {
       if (run.cancelled || run.cancelRequested || !run.allowSubagents ||
           (owner.agentId && !this.actors.get(owner.agentId)?.tools.includes('assistant_message')) ||
           !active.team.owns(owner.agentId??owner.assignmentId,id) || !actor ||
-          job.state!=='running' || job.userStopped || actor.input.binding!==this.assistantBinding(owner) ||
+          job.state!=='running' || job.userStopped || actor.input.binding!==this.scheduler.assistantBinding(owner) ||
           !actor.tools.includes('assistant_message') || !this.toolAllowed(owner,'assistant_message') ||
           !this.toolAllowed(actor.owner,'assistant_message') ||
           this.host.memory.cleanup.blocked('work',job.id,job))
@@ -1971,7 +1958,7 @@ export class DirectHarness {
         const unbound=!parent && owner.cwd===this.workspaces.modelDirectory() && run.delegationGrant?.scope!=='files'
         if(!parent && !unbound && this.workspaceFenced(conversation.id))throw Error('Workspace integration is in progress')
         const task={template:role.id,task:message,parentTodoId,...(unbound && {files:[]})}
-        return this.delegate(owner,{tasks:[task]},signal,callId,slot.id)
+        return this.scheduler.delegate(owner,{tasks:[task]},signal,callId,slot.id)
       }
       id=slot.assistantId
     }
@@ -1989,7 +1976,7 @@ export class DirectHarness {
       throw new ToolNotExecutedError('This child’s saved connector grants exceed the current parent grant.', {
         status:'connector_grant_missing',retryable:false,
       })
-    if(previous.binding && previous.binding!==this.assistantBinding(owner))throw Error('The original assistant grant has changed')
+    if(previous.binding && previous.binding!==this.scheduler.assistantBinding(owner))throw Error('The original assistant grant has changed')
     if(!previous.binding && (origin.permissionEpoch!==run.permissionEpoch ||
       stableDigest([origin.router?.options?.tools,origin.delegationGrant])!==stableDigest([run.router?.options?.tools,run.delegationGrant])))throw Error('The original assistant grant has changed')
     if(run.startPlan && (previous.sharedWord || previous.workspaceTask || previous.localFileAccess || previous.proposeEdits || previous.connectorReads?.length || !origin.startPlan))throw Error('This assistant history was not created under the current read-only plan')
@@ -2060,7 +2047,7 @@ export class DirectHarness {
     }
     if (input.delivery && !explicitResume) return response({id:identity,delivered:false,state:'not_running_or_replaced',check:'team_status'})
     if(!item.threadId || !['completed','failed','interrupted','cancelled'].includes(item.state))throw Error('Assistant has no available conversation to resume')
-    const next:ChildInput={...previous,updatedWorkspace:undefined,task:message,resumeOf:item.id,resumeFingerprint:explicitResume?fingerprint:undefined,peerWake:peerWake?true:undefined,history:input.history,binding:this.assistantBinding(owner),
+    const next:ChildInput={...previous,updatedWorkspace:undefined,task:message,resumeOf:item.id,resumeFingerprint:explicitResume?fingerprint:undefined,peerWake:peerWake?true:undefined,history:input.history,binding:this.scheduler.assistantBinding(owner),
       toolLimit:intersectTools(actor && [...actor.tools, ...(actor.reads.length ? [readAssigned.name] : [])],previous.toolLimit)}
     next.restrictions=combineLimits(previous.restrictions,this.limits(owner))
     if(restrictedTool('connector_tool_call',next.restrictions) && next.connectorReads?.length)
@@ -2129,7 +2116,7 @@ export class DirectHarness {
       ledger?.checkBatch([stageRole])
       const latest=this.sessions.latest(conversation.id,identity)
       if(latest?.id!==item.id || latest.userStopped && run.resumeAssistantId!==identity)throw Error('Another assistant activation began')
-      const entries=this.reserve(owner,[{requestId:key,prompt:JSON.stringify(next),connectorReads:next.connectorReads,assistantId:identity,assistantParentId:this.sessions.parent(item),assistantName:item.assistantName,timelineTitle:item.timelineTitle}])
+      const entries=this.scheduler.reserve(owner,[{requestId:key,prompt:JSON.stringify(next),connectorReads:next.connectorReads,assistantId:identity,assistantParentId:this.sessions.parent(item),assistantName:item.assistantName,timelineTitle:item.timelineTitle}])
       const entry=entries[0]!
       if(parentTodoId)linkDirectTodos(this.host.store,owner,[{todoId:parentTodoId,assistantId:entry.item.id}])
       if(entry.fresh){
@@ -2148,7 +2135,9 @@ export class DirectHarness {
       if (fresh) activeRun.assignments.set(child.id,assignmentSource(child,peerWake ? '' : message))
     }
     const plans=parseDelegation({tasks:[{prompt:message,files:[]}]})
-    return this.launch(owner,reserved,plans,[next],peerWake || !!input.background,signal,peerWake || undefined)
+    return this.scheduler.launch(owner, signal, {
+      reserved, plans, captured: [next], background: peerWake || !!input.background, wakeOnCompletion: peerWake || undefined,
+    })
   }
   // Reservations persist the owner's cwd. Even a connector-only job must
   // survive the lead's first file tool without relaxing WorkManager.valid.
@@ -2157,23 +2146,6 @@ export class DirectHarness {
     const {conversation,source}=this.context(owner.assignmentId)
     await this.prepare(conversation,source,owner.assignmentId,signal)
     this.assert(owner,signal)
-  }
-  private reserve(owner:WorkOwner,requests:Parameters<Runtime['work']['reserveAgents']>[1]) {
-    const entries=this.host.work.reserveAgents(owner,requests)
-    const limit=this.host.config.execution.direct?.assistantMaxTasks ?? 64
-    if(entries.some(entry=>entry.fresh) && this.host.work.countAgents(owner.ticketId)>limit)
-      throw Error('The shared assistant task budget for this turn is exhausted')
-    return entries
-  }
-  private canSpawn(owner: WorkOwner) {
-    const limit=Math.min(this.host.config.execution.direct?.assistantMaxDepth ?? defaultSubagentDepth,this.host.config.work.maxDepth)
-    return owner.depth < limit && this.toolAllowed(owner,'direct_delegate')
-  }
-  private assistantBinding(owner:WorkOwner) {
-    const {run,conversation,workspace}=this.context(owner.assignmentId)
-    return stableDigest([conversation.owner,conversation.sourceId,conversation.project,workspace.sandbox,
-      run.permissionEpoch,run.delegationGrant,run.router?.options?.tools,this.host.config.execution.direct?.tools,
-      this.host.config.work.network])
   }
   private async roleSkills(conversation:ChatConversation,skills?:string[]) {
     return skills && Promise.all(skills.map(async key=>{
@@ -2192,501 +2164,6 @@ export class DirectHarness {
     const loadedSkills=await this.roleSkills(conversation,skills)
     const preferredEffort='manifest' in entry ? undefined : entry.preferredEffort
     return {id,digest,instructions,backendId,model,effort,preferredEffort,tools,skills,loadedSkills}
-  }
-  private async delegate(owner: WorkOwner, args: unknown, signal: AbortSignal, callId:string, standbyId?:string) {
-    const { run,conversation } = this.context(owner.assignmentId)
-    const actor = owner.agentId ? this.actors.get(owner.agentId) : undefined
-    if (!run.allowSubagents || !this.canSpawn(owner) || owner.agentId && !actor)
-      throw Error('Delegation is unavailable for this agent or turn')
-    const input=delegateInput.parse(args)
-    const {wait,readers}=input,active=this.active.get(owner.assignmentId)!
-    if(wait!==undefined && (input.background!==undefined || input.yieldMs!==undefined || input.wakeOnCompletion!==undefined)
-      || input.yieldMs && input.background)
-      throw new ToolNotExecutedError('Use wait alone. Omit it to join, set "background" to return now or give 1-300 seconds.')
-    const background=wait==='background' || wait==='wake' || input.background===true
-    const wakeOnCompletion=wait==='wake' ? true : input.wakeOnCompletion
-    const yieldMs=typeof wait==='number' ? wait*1000 : input.yieldMs
-    const ledger = this.ledger(owner)
-    if (actor && active.ledgers.size) {
-      const current = this.host.store.get<WorkItem>('work',owner.agentId!)
-      const missing = current && this.ledger(current)?.missingInput(current.id)
-      if (missing) throw new ToolNotExecutedError(missing)
-    }
-    ledger?.bindBatch(input.tasks,readers)
-    for (const task of input.tasks) {
-      // Additional collaborators can research, check and propose files. Run
-      // commands through the logged runner so helpers cannot skip its budget.
-      if (active.template?.commandLogs==='task-plan' && (task.commands ||
-          task.connectorReads?.some(r=>r.connection.startsWith('ssh:') || r.connection.startsWith('app:ssh:'))))
-        throw new ToolNotExecutedError('Run experiment commands through the lead with a logged task ID.')
-    }
-    this.admitBackgroundWake(owner,background,wakeOnCompletion)
-    const legacyFiles = actor && !actor.input.project ? actor.input.materials.map(file=>file.path) :
-      run.delegationGrant?.scope === 'files' ? run.delegationGrant.paths : undefined
-    const parentReads = actor?.reads ?? []
-    let tasks = input.tasks.map(task => {
-      if(task.inputs!==undefined || task.snapshotOnly!==undefined) {
-        if(task.files!==undefined || task.startingPaths!==undefined || legacyFiles)
-          throw new ToolNotExecutedError('Use inputs alone with optional snapshotOnly, or the assigned files on snapshot tasks.',{
-            status:'conflicting_workspace_scope',executed:false,retryable:false})
-        if(task.snapshotOnly)task.files=task.inputs ?? []
-        else task.startingPaths=task.inputs ?? []
-      }
-      const restrictions=combineLimits(this.limits(owner),task.restrictions)
-      const remote=!restrictedTool('connector_tool_call',restrictions)
-      if (!remote && (task.connectorReads?.length || task.requires?.length || task.browser))
-        throw new ToolNotExecutedError('Remote access is disabled for this task.',{status:'remote_access_denied',retryable:false})
-      if(task.browser&&!this.browserAvailable(owner))
-        throw new ToolNotExecutedError('Ego Lite is unavailable to this parent.',{status:'browser_grant_missing',retryable:false})
-      if (run.startPlan && task.requires?.length)
-        throw new ToolNotExecutedError('Planning assistants can only investigate read-only project material.')
-      // Only an omitted grant inherits. Nested calls stay inside their actual
-      // pinned reads, even when the root has more tools available.
-      const required = new Set(task.requires)
-      const implicitWeb = task.connectorReads === undefined && !required.size
-      const reads = !remote ? [] : task.connectorReads ?? (actor
-        ? parentReads.filter(read=>!required.size || required.has(namedWebRead(read)!))
-        : implicitWeb ? active.readDefaults ?? [] : [...required]
-          .map(tool=>({connection:'web-search',tool,arguments:'assistant' as const})))
-      if (task.requires?.some(tool => !reads.some(read=>namedWebRead(read)===tool)))
-        throw new ToolNotExecutedError('The parent did not grant the required web tools.',{status:'connector_grant_missing',retryable:false})
-      const pinnedReads = actor ? reads.map(read => {
-        const grant = parentReads.find(candidate => candidate.connection === read.connection &&
-          candidate.tool === read.tool && stableDigest(candidate.arguments) === stableDigest(read.arguments))
-        if (!grant) throw Error('Connector read exceeds the parent grant')
-        return grant
-      }) : undefined
-      if (task.startingPaths !== undefined && (task.files !== undefined || legacyFiles))
-        throw new ToolNotExecutedError('Project startingPaths cannot be used with a file snapshot grant.',{
-          status:'conflicting_workspace_scope',executed:false,retryable:false,
-          nextAction:legacyFiles ? 'Use only assigned files. Report any need for project access to the parent.'
-            : 'Choose startingPaths for project inputs or files for exact snapshots, never both.',
-        })
-      if (run.startPlan && (task.proposeEdits||task.commands||task.createFiles?.length||task.localFileAccess||task.connectorReads?.length||task.sharedWord))
-        throw new ToolNotExecutedError('Planning assistants can only investigate read-only project material.')
-      if (task.sharedWord) {
-        if (actor || !this.host.config.officeCliPath || run.delegationGrant?.scope === 'files' ||
-            !this.toolAllowed(owner,'connector_tool_call') || !sharedWord(this.host,conversation.id,task.sharedWord))
-          throw new ToolNotExecutedError('Use a shared Word copy created in this conversation by the primary agent.')
-      }
-      if (actor && task.localFileAccess && !actor.input.localFileAccess) throw Error('Local file access exceeds the parent grant')
-      if (actor && task.proposeEdits && !actor.input.proposeEdits && !actor.input.workspaceTask) throw Error('Parent cannot propose edits')
-      if (task.fork && (actor?.input.forkThread || task.template)) throw Error('Fork uses its parent role and cannot fork again')
-      if(task.localFileAccess && (legacyFiles || task.files!==undefined))
-        throw new ToolNotExecutedError('Local file access cannot be combined with a fixed file snapshot.')
-      // Ambient web tools must not turn a project or file task into a connector-only task.
-      const connectorOnly = ((reads.length && (!implicitWeb || readers)) || task.sharedWord) && task.startingPaths === undefined &&
-        !task.commands && !task.proposeEdits
-      const project = task.files === undefined && !legacyFiles && !connectorOnly
-      if(task.fromSnapshot && (!project || actor || readers || task.after?.length || run.startPlan ||
-        !active.template?.artifactReports || owner.sandbox!=='workspace-write' || !this.toolAllowed(owner,'job_control') ||
-        !this.toolAllowed(owner,'direct_read')))
-        throw new ToolNotExecutedError('fromSnapshot requires a project task in the parent with snapshot access. Use it without after or snapshotOnly.')
-      const legacyCommandAlias = project && task.commands === true && !task.proposeEdits
-      const files = task.files ?? (connectorOnly ? [] : (legacyFiles ?? []).filter(path => !task.createFiles?.includes(path)))
-      const localFileAccess=project && !run.startPlan && (task.localFileAccess ?? (!actor || !!actor.input.localFileAccess))
-      const browser=task.browser ?? (project && !run.startPlan && remote && this.browserAvailable(owner))
-      return {...task, restrictions, localFileAccess, browser, requireBrowser:task.browser===true, connectorReads: reads, explicitConnectorReads: !!task.connectorReads?.length, implicitWeb, pinnedReads, project, files, legacyCommandAlias}
-    })
-    if(readers){
-      const [task]=tasks
-      if(tasks.length!==1 || !task?.connectorReads?.length || task.browser || task.project || task.files.length || task.proposeEdits || task.commands || task.localFileAccess || task.sharedWord || task.after?.length || task.createFiles?.length || task.key)
-        throw new ToolNotExecutedError('For readers=N supply one connector-only read task to repeat N times. For different tasks omit readers.',{
-          status:'invalid_reader_batch',executed:false,retryable:false,nextAction:'Omit readers for distinct assignments. It cannot supply missing permissions.',
-        })
-      tasks=Array.from({length:readers},()=>task)
-    }
-    if (tasks.length > this.host.config.work.maxAgents)
-      throw Error('Too many concurrent assistants for this host')
-    const plans = parseDelegation({ tasks: tasks.map(task => ({
-      prompt: task.task, files: task.files, key: task.key, after: task.after
-    })) } as JsonObject)
-    await this.bindAssistantWorkspace(owner,signal)
-    // Capture all material before starting any child, including uncommitted workspace edits.
-    const parentPath=actor ? actor.input.teamPath : []
-    const parentNode=teamNode(active.template,parentPath)
-    const captured: ChildInput[] = []
-    const sources = new Map<string, Materials[number]>()
-    // Share discovery across the batch. A broken optional catalog must not
-    // take down unrelated local work. Explicit reads always take the strict path.
-    const optionalPins = new Map<string, PinnedRead | undefined>()
-    let discovery: AbortSignal | undefined
-    for (const task of tasks) {
-      const materials: Materials = []
-      let bytes = 0
-      const {project, files} = task
-      const commandsRequested = task.commands === true
-      if (commandsRequested && !project) {
-        const canUseProject = !legacyFiles && !run.startPlan && owner.sandbox==='workspace-write' &&
-          this.toolAllowed(owner,shellTool.name) && directHostCommandsAllowed(this.host.config.work,owner.sandbox) &&
-          (!actor || actor.tools.includes(shellTool.name))
-        throw new ToolNotExecutedError('A fixed file snapshot has no shell.',{
-          status:'workspace_command_unavailable',executed:false,retryable:false,
-          nextAction:canUseProject
-            ? 'Use inputs without snapshotOnly for project execution if the full project is authorized.'
-            : 'Do not redelegate. Return the missing shell requirement to the parent.',
-        })
-      }
-      // Only the host selects the worktree mode. A file-only grant gets a
-      // private copy of its exact inputs, never a checkout or a shell.
-      const inheritedWrite = !run.startPlan && owner.sandbox==='workspace-write' &&
-        active.template?.commandLogs!=='task-plan' && (!actor || actor.input.workspaceTask==='execute')
-      const privateCopy = project || (files.length > 0 && !task.proposeEdits)
-      const stagedCopy = task.proposeEdits && (project || !!legacyFiles && (!actor || actor.input.workspaceTask === 'execute'))
-      const execute = (inheritedWrite && privateCopy) || stagedCopy
-      if (execute && owner.sandbox!=='workspace-write')
-        throw new ToolNotExecutedError('The primary workspace does not allow writes')
-      if (legacyFiles && [...files, ...(task.createFiles ?? [])].some(path => !legacyFiles.includes(path)))
-        throw new ToolNotExecutedError('Path is outside the saved file grant for this turn.')
-      const creates = new Set(task.createFiles ?? [])
-      if (creates.size && !task.proposeEdits) throw Error('createFiles requires proposeEdits=true. Omit createFiles for a private writable copy.')
-      if (task.files.some(path => creates.has(path))) throw Error('Put new paths only in createFiles')
-      const assigned = new Set([...(project ? [] : files), ...creates])
-      if (assigned.size > 24) throw Error('Grant up to 24 paths per assistant')
-      for (const path of assigned) {
-        this.assert(owner, signal)
-        const file = sources.get(path) ?? (actor && !actor.input.project && !actor.input.workspaceTask
-          ? actor.material(path) : creates.has(path) ? await newFileSnapshot(owner.cwd,path) : await sourceText(owner.cwd,path))
-        if ((file.revision === 'new') !== creates.has(path)) throw Error('Conflicting grants for ' + path)
-        sources.set(path, file)
-        bytes += Buffer.byteLength(file.text)
-        if (bytes > 512 * 1024)
-          throw Error('Selected material exceeds 512 KiB; narrow the files for this assistant')
-        const executable=execute && !creates.has(path) ? lstatSync(join(owner.cwd,path)).mode & 0o111 : 0
-        materials.push(executable ? {...file,executable} : file)
-      }
-      const childNode=parentNode?.children.find(child=>child.id===task.template)
-      const entry = task.template
-        ? childNode ?? this.host.store.get<TemplateEntry>('worker-template', task.template)
-        : undefined
-      if (task.template && (!entry || 'removedAt' in entry && entry.removedAt))
-        throw Error('unknown_template: Omit template for the default assistant, or use an installed ID from assistantTemplates.')
-      const template = entry ? await this.role(conversation,task.template!,entry) : undefined
-      // Responses can spell the public tool name with its namespace. Normalize the
-      // request before intersecting it with the actual parent and role permissions.
-      const requestedTools=task.tools?.map(name=>/^roppo\.(mcp_search|mcp_manage|connector_tool_search|connector_tool_call|direct_connector_read)$/.test(name)
-        ? name.slice('roppo.'.length) : name)
-      const toolLimit = intersectTools(intersectTools(actor && [...actor.tools, ...(actor.reads.length ? [readAssigned.name] : [])],template?.tools),requestedTools)
-      const commands = project && execute && task.commands!==false && active.template?.commandLogs!=='task-plan' &&
-        directHostCommandsAllowed(this.host.config.work,owner.sandbox) && this.toolAllowed(owner,shellTool.name) &&
-        (!toolLimit || toolLimit.includes(shellTool.name))
-      if (commandsRequested && !commands)
-        throw new ToolNotExecutedError('Shell commands are unavailable under this workspace or assistant grant.', {
-          status:'workspace_command_unavailable',executed:false,retryable:false,
-          nextAction:'Do not retry this grant or delegate it again. Use an authorized tool yourself or report the missing shell.',
-        })
-      if(task.requireBrowser&&toolLimit&&!toolLimit.includes(directBrowserTool.name))
-        throw new ToolNotExecutedError('Ego Lite is disabled for this assistant role.',{status:'browser_grant_missing',retryable:false})
-      const parentBackend=actor?.input.backendId ?? conversation.directSession?.backendId ?? run.router?.backendId
-      // Explicit role bindings and forks must keep their own model/provider pairing.
-      const useDefault = !task.fork && !template?.backendId && !template?.model && !!(this.host.config.execution.roles?.subagent || this.host.config.models?.subagent)
-      const defaultBackend = useDefault ? this.host.config.execution.roles.subagent : undefined
-      const backendId=template?.backendId ?? defaultBackend ?? parentBackend
-      const parentModel=actor?.input.model ?? conversation.directSession?.model ?? run.router?.model
-      const model=template?.model ?? (useDefault ? this.host.config.models.subagent : undefined) ?? (backendId && backendId!==parentBackend
-        ? this.host.config.backends[backendId]?.model ?? this.host.config.model : parentModel)
-      const sameModel = backendId === parentBackend && model === parentModel
-      const definition = backendId ? this.host.config.backends[backendId] : undefined
-      const router = isOpenRouter(definition) || isOpenRouter(parentBackend ? this.host.config.backends[parentBackend] : undefined)
-      const explicit = template?.effort ?? preferredTeamEffort(definition,model,template?.preferredEffort)
-      const effort = explicit ?? (sameModel || (!router && !useDefault)
-        ? actor ? actor.input.effort : run.router?.options?.effort : undefined)
-      const reasoningControl = sameModel && explicit == null && isOpenRouter(definition)
-        ? actor ? actor.input.reasoningControl : run.router?.options?.reasoningControl : undefined
-      const forkThread = task.fork ? actor?.threadId ?? (!actor ? conversation.directSession?.threadId : undefined) : undefined
-      if (task.fork && !forkThread) throw Error('No active parent conversation to fork')
-      // Distinguish an inconsistent request from a role that cannot be widened.
-      const allowedReads = task.connectorReads.filter(read=>allowedConnectorRead(toolLimit,read))
-      if (task.explicitConnectorReads && task.tools && allowedReads.length !== task.connectorReads.length &&
-          task.connectorReads.every(read=>allowedConnectorRead(template?.tools,read)) &&
-          (!actor || actor.tools.includes(readAssigned.name)))
-        throw new ToolNotExecutedError('task.tools excludes direct_connector_read required by connectorReads.',{
-          status:'inconsistent_task_tools',executed:false,retryable:true,
-          nextAction:'Use direct_connector_read in task.tools for assigned reads, or omit the optional allowlist. Existing role and parent limits still apply.',
-        })
-      if (allowedReads.length !== task.connectorReads.length && (task.explicitConnectorReads || task.requires?.length))
-        throw new ToolNotExecutedError('Connector reads are disabled for this assistant role.',{status:'connector_grant_missing',retryable:false})
-      const connectorReads: PinnedRead[] = (task.pinnedReads ?? []).filter(read=>allowedConnectorRead(toolLimit,read))
-      for (const read of task.pinnedReads ? [] : allowedReads) {
-        if (!active.connectors) throw Error('No connector read granted')
-        if (!task.implicitWeb) {
-          connectorReads.push(await active.connectors.pin(read, signal))
-          continue
-        }
-        const pinKey=JSON.stringify([read.connection,read.tool])
-        if (!optionalPins.has(pinKey)) {
-          discovery ??= AbortSignal.any([signal,AbortSignal.timeout(3000)])
-          try {
-            optionalPins.set(pinKey,await active.connectors.pin(read,discovery))
-          } catch {
-            this.assert(owner,signal)
-            optionalPins.set(pinKey,undefined)
-          }
-        }
-        const pin=optionalPins.get(pinKey)
-        if (pin) connectorReads.push(pin)
-      }
-      if (readers && !connectorReads.length)
-        throw new ToolNotExecutedError('Independent readers need an available connector read.',{status:'connector_grant_missing',retryable:false})
-      captured.push({
-        ...(connectorReads.length && { connectorReads }),
-        ...(connectorReads.length && task.implicitWeb && {implicitWeb:true as const}),
-        ...((!task.implicitWeb || actor?.input.pinnedConnectorsOnly) && {pinnedConnectorsOnly:true as const}),
-        ...(task.restrictions && {restrictions:task.restrictions}),
-        ...(task.browser && (!toolLimit || toolLimit.includes(directBrowserTool.name)) && {browser:true as const}),
-        task: task.task, toolLimit, backendId, model, effort, reasoningControl,
-        ...(task.afterReports && task.after?.length && {afterReports:task.afterReports}),
-        ...(task.continueFrom && {handoffFrom:task.continueFrom}),
-        ...(childNode && parentPath && {teamPath:[...parentPath,childNode.id]}),
-        binding:this.assistantBinding(owner),
-        ...(forkThread && {forkThread,forkInstructions:actor?.instructions ?? active.instructions}),
-        ...(task.localFileAccess && {localFileAccess:true as const}),
-        ...(task.sharedWord && {sharedWord:task.sharedWord}),
-        materials,
-        proposeEdits: task.proposeEdits,
-        ...(project && {project:true as const,startingPaths:task.startingPaths ?? []}),
-        ...(execute && {workspaceTask:'execute' as const}),
-        ...(commands && {commands:true as const}),
-        ...(project && (!actor || actor.input.inheritExecution) && {inheritExecution:true as const}),
-        ...(commands && task.localFileAccess && {
-          runtimeHint:active.runtimes.get(owner.agentId ?? '') ?? actor?.input.runtimeHint,
-          profile:active.profiles.get(owner.agentId ?? '') ?? actor?.input.profile,
-        }),
-        template,
-        ...(active.adaptive && { adaptive: true }),
-      })
-    }
-    this.assert(owner, signal)
-    if(captured.some(task=>task.project)){
-      const session=this.context(owner.assignmentId).conversation.id
-      const checkpoint=actor && !actor.input.workspaceTask ? actor.input.checkpointId :
-        (await this.workspaces.manager.checkpoint(owner.agentId ?? session,signal,owner.assignmentId+'/'+callId)).id
-      if (!checkpoint) throw Error('Parent workspace checkpoint unavailable')
-      for(const [i,task] of captured.entries())if(task.project){
-        task.checkpointId=checkpoint
-        const source=tasks[i]?.fromSnapshot
-        if(source){
-          const snapshot=await this.integration.sharedSnapshot(owner,source.id,source.snapshot)
-          task.checkpointId=await this.workspaces.manager.seedFromSnapshot(session,session,checkpoint,
-            source.id,snapshot.version,source.folder,signal)
-          task.fromSnapshot={...source,version:snapshot.version}
-          await this.integration.sharedSnapshot(owner,source.id,source.snapshot)
-        }
-      }
-    }
-    const requests = captured.map((child, index) => ({
-      creationGroup: stableDigest(callId),
-      prompt: JSON.stringify(child),
-      connectorReads: child.connectorReads,
-      assistantName: tasks[index]?.name?.replace(/\s+/g, ' '),
-      timelineTitle: shortAssistantTitle(tasks[index]?.title ?? '') || undefined,
-      requestId: standbyId ? stableDigest(['resume',callId]) : stableDigest(
-        JSON.stringify([
-          index,
-          ...(active.template ? ['team',callId] : []),
-          child.task,
-          ...(tasks[index]?.continueFrom || tasks[index]?.workKey || tasks[index]?.stepBudget || tasks[index]?.reserveForHandoff ? [tasks[index]?.continueFrom,tasks[index]?.workKey,tasks[index]?.stepBudget,...(tasks[index]?.reserveForHandoff ? [tasks[index]?.reserveForHandoff] : [])] : []),
-          child.proposeEdits,
-          ...(child.project ? ['project',callId,child.startingPaths] : []),
-          ...(child.workspaceTask && !tasks[index]?.legacyCommandAlias ? [child.workspaceTask] : []),
-          ...(child.commands || tasks[index]?.commands ? ['snapshot-commands'] : []),
-          ...(child.restrictions ? ['restrictions',child.restrictions] : []),
-          ...(child.runtimeHint ? [child.runtimeHint] : []),
-          ...(child.profile ? [child.profile.version] : []),
-          ...(child.localFileAccess ? ['local-file-access'] : []),
-          child.template?.digest, child.backendId, child.forkThread, child.model, child.effort, ...(child.reasoningControl===undefined?[]:[child.reasoningControl]), child.toolLimit,
-          ...(child.afterReports ? ['after-reports',child.afterReports] : []),
-          ...(child.browser?['ego-browser']:[]),
-          ...(child.connectorReads ? [child.connectorReads] : []),
-          ...(child.implicitWeb ? ['implicit-web'] : []),
-          ...(child.pinnedConnectorsOnly ? ['pinned-connectors-only'] : []),
-          child.materials.map(f=>f.executable ? [f.path,f.revision,f.executable] : [f.path,f.revision]),
-        ]),
-      ),
-    }))
-    // Old reservations did not distinguish shared copies. Replay an exact match,
-    // but keep separate jobs when the same instructions target another document.
-    const digestBatch = () => stableDigest(requests.map(r => r.requestId).concat(plans.map(p => JSON.stringify([p.key, p.after]))))
-    const legacyBatch = captured.some((child,index) => child.sharedWord && plans[index]!.after.length) ? digestBatch() : undefined
-    for (const [index, request] of requests.entries()) {
-      const copy = captured[index]!.sharedWord
-      if (!copy || standbyId) continue
-      const previousId = plans[index]!.after.length ? stableDigest([request.requestId,legacyBatch]) : request.requestId
-      if (this.host.work.findRequest(owner,previousId)?.prompt !== request.prompt)
-        request.requestId = stableDigest([request.requestId,'shared-word',copy])
-    }
-    // A dependent reservation is reproducible only with the same upstream inputs.
-    const batchDigest = digestBatch()
-    for (const [index, plan] of plans.entries()) {
-      if (plan.after.length) requests[index]!.requestId = stableDigest([requests[index]!.requestId, batchDigest])
-    }
-    const parent = owner.agentId ? this.host.store.get<WorkItem>('work',owner.agentId) : undefined
-    const parentEvidence=parent ? parent.appEvidence ?? [] : active.connectors!.apps.thread.forDelegation()
-    const predecessors = tasks.map(task => {
-      if (!task.continueFrom) return
-      const source = this.host.store.get<WorkItem>('work',task.continueFrom)
-      const origin = source && this.host.store.get<ChatRun>('chat-run',source.assignmentId)
-      if (!source || source.kind!=='agent' || !origin || origin.conversationId!==conversation.id ||
-          this.sessions.parent(source)!==(parent ? assistantIdentity(parent) : undefined) ||
-          origin.cancelled || origin.cancelRequested || source.userStopped ||
-          this.host.memory.cleanup.blocked('chat-run',origin.id,origin) || this.host.memory.cleanup.blocked('work',source.id,source) ||
-          !source.prompt || (JSON.parse(source.prompt) as ChildInput).binding!==this.assistantBinding(owner))
-        throw new ToolNotExecutedError('Previous work is unavailable to this parent.')
-      return source
-    })
-    this.assert(owner,signal)
-    const reserved=this.teamChange(active,checkpoint=>{
-      // An admitted legacy request may already own a read-only job with this key.
-      for (const [index, request] of requests.entries()) {
-        if (!tasks[index]?.legacyCommandAlias) continue
-        const previous = this.host.work.findRequest(owner,request.requestId)
-        if (!previous?.prompt) continue
-        const {workspaceTask: _mode, ...legacy} = captured[index]!
-        if(!(JSON.parse(previous.prompt) as ChildInput).commands)delete legacy.commands
-        if (previous.prompt === JSON.stringify(legacy)) request.prompt = previous.prompt
-      }
-      const entries=this.reserve(owner,requests)
-      ledger?.checkBatch(entries.map(({fresh},index) => fresh ? captured[index]?.teamPath?.at(-1) : undefined))
-      if(standbyId)this.sessions.bindStandby(standbyId,conversation.id,entries[0]!.item)
-      linkDirectTodos(this.host.store,owner,entries.flatMap(({item},index)=>{
-        const todoId=tasks[index]!.parentTodoId ?? tasks[index]!.todoId
-        return todoId ? [{todoId,assistantId:item.id}] : []
-      }))
-      const idsByKey = new Map(plans.map((plan,index) => [plan.key,entries[index]!.item.id]))
-      for (const [index,{item,fresh}] of entries.entries()) {
-        active.connectors!.apps.remember(owner.assignmentId,item.id,parentEvidence)
-        const after = plans[index]!.after
-        if (fresh && after.length) this.host.work.recordAgentDependencies(item,after.map(key => idsByKey.get(key)!))
-        if (fresh) {
-          const task=tasks[index]!
-          const backend=captured[index]!.backendId && this.host.config.backends[captured[index]!.backendId!]
-          const limit=backend && isApiBackend(backend) ? backend.maxSteps : undefined
-          this.objectives.attach(item,parent,{
-            key:task.workKey,todo:task.parentTodoId ?? task.todoId,previous:predecessors[index],reserveForHandoff:task.reserveForHandoff,
-            limit:task.stepBudget ? Math.min(task.stepBudget,limit ?? task.stepBudget) : limit,
-          })
-        }
-      }
-      entries.forEach(({item,fresh},index)=>{
-        if(!fresh)return
-        checkpoint?.jobs.push(item.id)
-        ledger?.start(captured[index]?.teamPath?.at(-1),item.id)
-      })
-      return entries
-    })
-    // Bind labels before launching. Replaying a call must never rename an existing receipt.
-    reserved.forEach(({item,fresh}, index)=>{
-      if (wakeOnCompletion) active.wakeJobs.add(item.id)
-      const task=tasks[index]!
-      if (fresh) active.assignments.set(item.id,assignmentSource(item,task.task,task.key))
-    })
-    return this.launch(owner,reserved,plans,captured,background,signal,wakeOnCompletion,yieldMs)
-  }
-  private async launch(owner:WorkOwner,reserved:ReturnType<Runtime['work']['reserveAgents']>,plans:ReturnType<typeof parseDelegation>,captured:ChildInput[],background:boolean,signal:AbortSignal,wakeOnCompletion?:true,yieldMs?:number) {
-    const active=this.active.get(owner.assignmentId)!
-    const ids=reserved.map(({item})=>item.id)
-    const parent = owner.agentId ?? owner.assignmentId
-    const detached = background && (wakeOnCompletion || !!owner.agentId || !active.joining)
-    const executionSignal = detached || yieldMs ? active.controller.signal : signal
-    const steering=active.steeringRevision
-    const until=Date.now()+(yieldMs??0)
-    let reason:string|undefined
-    const interrupt=()=>{
-      reason??=active.steeringRevision!==steering ? 'steering'
-        : Date.now()>=until ? 'timeout'
-        : this.observations.get(owner.assignmentId)?.meter()?.low ? 'budget'
-        : this.toolAllowed(owner,'resource_read') && ids.some(id=>this.partialVersion(owner,id)) ? 'checkpoint' : undefined
-      return !!reason
-    }
-    const execute = () =>
-      scheduleDelegation(plans, this.host.config.work.maxAgents, executionSignal, async (_plan, index, upstream) => {
-        const { item, fresh } = reserved[index]!
-        if (!fresh) return (await active.team.wait(parent, [item.id], false, executionSignal))[0]!
-        try {
-          this.assert(owner, executionSignal)
-          const prompt = upstream.length ? await collectDirectAccess(async () => {
-            const text=await this.dependentInput(owner,captured[index]!,upstream,executionSignal)
-            active.connectors!.apps.remember(owner.assignmentId,item.id,directAccess())
-            return text
-          }) : undefined
-          await this.host.work.runReservedAgent(item, prompt)
-        } catch (error) {
-          this.host.work.failReservedAgent(item, error)
-        } finally {
-          active.team.changed()
-        }
-        return active.team.result(parent, item.id)
-      })
-    active.team.start(JSON.stringify(ids), parent, ids, detached || yieldMs ? () => runDetachedDirectWork(execute) : execute)
-    const jobs = ids.map(id => ({id, state: this.host.work.agentItem(owner,id).state}))
-    if (detached) return response(jobs)
-    // Wait for a subset without cancelling the remaining group or consuming its receipts.
-    // Run all grant checks in waitGroups, where cancellation and errors are handled.
-    const timer=yieldMs ? setInterval(()=>active.team.changed(),Math.min(yieldMs,500)) : undefined
-    const completed = await this.collectAssistants(owner, yieldMs?ids.map(id=>[id]):[ids], signal, active,
-      false, yieldMs?interrupt:undefined).finally(()=>clearInterval(timer))
-    const decisions=await this.takeDecisions(owner,signal)
-    if(decisions.length){
-      const done=new Set(completed.map(row=>row.id))
-      return response([...completed,...jobs.filter(job=>!done.has(job.id)).map(job=>({...job,pending:true})),
-        ...decisions.map(decision=>({parentDecision:decision,reply:'Use assistant_message with decisionId and message only. The child is waiting.'}))])
-    }
-    if (!active.adaptive && !yieldMs) return response(completed)
-    const byId = new Map(completed.map(job => [job.id, job]))
-    const requested = new Set(ids)
-    return response([
-      ...jobs.map(job => byId.get(job.id) ?? { ...job, pending: true,
-        ...(yieldMs && {state:this.host.work.agentItem(owner,job.id).state,yielded:reason??'completion'}) }),
-      ...completed.filter(job => !requested.has(job.id)).map(job => ({ ...job, fromBackground: true }))
-    ])
-  }
-  private async dependentInput(owner: WorkOwner, input: ChildInput, reports: JsonObject[], signal: AbortSignal) {
-    const lookup = this.proposalLookup(owner)
-    const artifacts = new Map<string, JsonObject>()
-    const upstream: NonNullable<ChildInput['upstream']> = []
-    const initial=new Map(input.materials.map(file=>[file.path,file]))
-    const granted = new Set(initial.keys())
-    const grants = new Set((input.connectorReads ?? []).map(read => stableDigest(read)))
-    const dependencies = []
-    const projectChanges:string[]=[]
-    for (const report of reports) {
-      if (report.status !== 'completed') throw Error('Upstream assistant did not complete')
-      const item = this.host.work.agentItem(owner, String(report.taskId))
-      // Reports and file proposals can both include material from the upstream reads.
-      if (item.connectorReads?.some(read => !grants.has(stableDigest(read))))
-        throw Error('The dependent assistant is missing an upstream connector read grant')
-      await this.authorizeAssistantOutput(owner, item)
-      this.assert(owner, signal)
-      const record=input.project && this.workspaces.manager.get(item.id)
-      if (isAssistantResult(item.result)) upstream.push({taskId: item.id, report: textPage(item.result.report, 0, 2048).text,
-        revision:stableDigest(item.result.report), reportCharacters:item.result.report.length,
-        ...(record && record.submitted && {delivery:delivery(record)})})
-      if(input.project && this.workspaces.manager.get(item.id)?.submitted){
-        projectChanges.push(item.id)
-        continue
-      }
-      const refs = []
-      for (const [index, proposal] of (item.fileProposals ?? []).entries()) {
-        if (!input.project && !granted.has(proposal.path)) continue
-        const id = item.id + '.' + (index + 1)
-        const view = lookup(id)
-        if (!view) throw Error('Upstream proposal is unavailable')
-        if(!initial.has(proposal.path))initial.set(proposal.path,view.source)
-        const ref = {id, taskId: item.id, path: proposal.path, revision: proposal.revision}
-        artifacts.set(id, {...ref, text: proposal.batches.reduce(applyTextReplacements, view.source.text)})
-        refs.push(ref)
-      }
-      dependencies.push({taskId: item.id, artifacts: refs})
-    }
-    const captured = Object.fromEntries(initial)
-    const files = withDependencyProposals(captured, dependencies, id => artifacts.get(id))
-    const materials = [...initial.values()].map(file => ({...file, ...files[file.path]!}))
-    if (materials.reduce((bytes, file) => bytes + Buffer.byteLength(file.text), 0) > 512 * 1024)
-      throw Error('Upstream material exceeds the assistant snapshot limit')
-    const checkpointId=projectChanges.length && input.checkpointId
-      ? await this.workspaces.manager.dependencyBase(this.context(owner.assignmentId).conversation.id,input.checkpointId,projectChanges,signal)
-      : input.checkpointId
-    return JSON.stringify({...input,checkpointId,dependencies:projectChanges,materials,upstream})
   }
   async child(item: WorkItem, signal: AbortSignal) {
     const owner: WorkOwner = {
@@ -2789,7 +2266,7 @@ export class DirectHarness {
         ? (input.resumeOf && ledgers.get(input.resumeOf)) || this.newLedger(member.stages,true)
         : undefined
       if (stages) this.teamChange(this.active.get(run.id)!,()=>ledgers.set(item.id,stages))
-      const nested=this.canSpawn(owner)
+      const nested=this.scheduler.canSpawn(owner)
       const reads = run.startPlan || restrictedTool('connector_tool_call',input.restrictions) ? [] : (input.connectorReads ?? []).filter(read=>allowedConnectorRead(input.toolLimit,read))
       const connectors = this.active.get(owner.assignmentId)!.connectors!
       const assignedReads = await Promise.all(reads.map(read=>connectors.describeRead(read,signal)))
@@ -3026,7 +2503,7 @@ export class DirectHarness {
                 ...(snapshot && {snapshot:number,files:snapshot.files})})
             }
             if(name===reviewTool.name) return await this.reviewStage(processOwner,args,callSignal)
-            if(name==='direct_delegate') return await this.delegate(processOwner,args,callSignal,id)
+            if(name==='direct_delegate') return await this.scheduler.delegate(processOwner,args,callSignal,id)
             if(name==='assistant_message') return await this.messageAssistant(processOwner,args,callSignal,id)
             if (input.upstream?.length && (item.connectorReads?.length || item.appEvidence?.length)) await this.authorizeAssistantOutput(owner, item)
             if(liveCatalog && (catalogTools.some(t=>t.name===name) || mcpSpecs.some(t=>t.name===name) &&
@@ -3273,23 +2750,6 @@ export class DirectHarness {
     const receipt = await this.collect(owner, job, signal)
     return response(receipt, receipt.state === 'completed' && receipt.exitCode === 0)
   }
-  private proposalLookup(owner: WorkOwner) {
-    // Several slots may share the same completed job and its captured source texts.
-    const jobs = new Map<string, { id:string; materials: Materials; proposals: DirectFileProposal[]; connectorReads?: PinnedRead[] } | undefined>()
-    return (id: string) => {
-      const [jobId, slot] = id.split('.') as [string, string]
-      if (!jobs.has(jobId)) {
-        const item = this.host.work.directProposalJob(owner, jobId)
-        jobs.set(jobId, item && { id:jobId, materials: (JSON.parse(item.prompt) as ChildInput).materials, proposals: item.proposals, connectorReads: item.connectorReads })
-      }
-      const job = jobs.get(jobId)
-      const proposal = job?.proposals[Number(slot) - 1]
-      if (!job || !proposal) return undefined
-      const source = proposal.base ?? job.materials.find(file => file.path === proposal.path)
-      if (!source) throw Error('Proposal source is unavailable')
-      return { source, proposal, author: job }
-    }
-  }
   fileConversation(owner: WorkOwner) {
     if (!this.valid(owner)) throw new ToolNotExecutedError('File access expired')
     return this.context(owner.assignmentId).conversation
@@ -3429,7 +2889,7 @@ export class DirectHarness {
         }
         case 'read_artifact': {
           const input = directArtifactReader.parse(args)
-          const lookup = this.proposalLookup(owner)
+          const lookup = proposalLookup(this.host.work, owner)
           const authors = new Set<Pick<WorkItem,'connectorReads'>>()
           for (const id of 'id' in input ? [input.id] : input.ids) {
             if (!applyArtifactInput.safeParse({id}).success) continue
@@ -3446,7 +2906,7 @@ export class DirectHarness {
           const parsed = applyArtifactInput.safeParse(args)
           if (!parsed.success) throw Error('invalid_arguments: apply_artifact takes one proposal id.')
           const input = parsed.data
-          const file = this.proposalLookup(owner)(input.id)
+          const file = proposalLookup(this.host.work, owner)(input.id)
           if (!file) throw Error('Unknown proposal in this Direct turn. Use a returned proposal ID.')
           await this.authorizeAssistantOutput(owner, file.author)
           const { source, proposal } = file
@@ -3815,7 +3275,7 @@ export class DirectHarness {
         case 'todo_read':
         case 'todo_write': {
           if (!this.toolAllowed(owner,name)) throw new ToolNotExecutedError('Todo access ended')
-          const delegate = !owner.agentId && !!this.context(owner.assignmentId).run.allowSubagents && this.canSpawn(owner)
+          const delegate = !owner.agentId && !!this.context(owner.assignmentId).run.allowSubagents && this.scheduler.canSpawn(owner)
           const head=this.active.get(owner.assignmentId)?.todoHeads?.get(owner.agentId ?? owner.assignmentId)
           const result = directTodoCall(this.host.store,owner,name,args,callId,delegate,head)
           if (name==='todo_write' && (head || !owner.agentId)) this.host.chat.assistantTimelineChanged(owner.assignmentId)
@@ -3840,7 +3300,7 @@ export class DirectHarness {
         }
         case 'assistant_message': return await this.messageAssistant(owner,args,signal,callId)
         case 'direct_delegate':
-          return await this.delegate(owner, args, signal, callId)
+          return await this.scheduler.delegate(owner, args, signal, callId)
         case 'direct_deliver': {
           const {path,taskId}=deliverInput.parse(args),
             root=taskId?await this.integration.resultWorkspace(owner,taskId,signal):owner.cwd,
@@ -3912,7 +3372,7 @@ export class DirectHarness {
           if(input.network && confined(limits))throw new ToolNotExecutedError('Network access is disabled for this task.')
           if(input.inputMode && limits?.includes('no_install'))
             throw new ToolNotExecutedError('Use a noninteractive command under the no-install policy.')
-          this.admitBackgroundWake(owner,input.background??false,wakeOnCompletion)
+          this.scheduler.admitBackgroundWake(owner,input.background??false,wakeOnCompletion)
           return await executeWorkspaceShell(input,{cwd:owner.cwd, network:true, background:!owner.agentId},async (action,facts,outputMode) => {
             const backgroundSession = !owner.agentId && (action.background || action.inputMode !== undefined)
               ? this.context(owner.assignmentId).conversation.id : undefined
@@ -4515,7 +3975,7 @@ export class DirectHarness {
         if(this.toolAllowed(owner,'latex_build'))tools.push(latexTool)
         if (run.allowSubagents) tools.push(applyArtifactTool)
       }
-      const canDelegate = !!run.allowSubagents && this.canSpawn(owner)
+      const canDelegate = !!run.allowSubagents && this.scheduler.canSpawn(owner)
       const todos = directTodoTools.filter(tool => this.toolAllowed(owner,tool.name))
       tools.push(...todos)
       const templates=run.allowSubagents ? this.sessions.roles() : []

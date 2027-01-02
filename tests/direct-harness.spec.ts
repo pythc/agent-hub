@@ -1861,6 +1861,34 @@ it.each([8,16])('runs %i assistants in one batch and rejects overflow while acti
   await f.settle(run)
   expect(f.h.work.list('direct:'+run).filter(job=>job.state==='completed')).toHaveLength(limit)
 })
+it('leaves no reservations when capturing a later task fails and reuses the repaired batch on retry', async () => {
+  const started: string[] = []
+  const f = fixture(async r => {
+    if (r.role === 'subagent') {
+      const { task } = JSON.parse(r.input)
+      started.push(task)
+      return task
+    }
+    const callId = randomUUID()
+    const dispatch = () => r.onTool!('direct_delegate', {
+      tasks: [{ task: 'first', files: [] }, { task: 'second', files: ['later.txt'] }],
+    }, callId)
+    const failed = await dispatch()
+    expect(failed.success).toBe(false)
+    expect(f.h.work.list('direct:' + r.activity!.triggerId)).toEqual([])
+    writeFileSync(join(f.cwd, 'later.txt'), 'ready')
+    const accepted = await dispatch()
+    expect(accepted.success, accepted.contentItems[0]?.text).toBe(true)
+    const replay = await dispatch()
+    expect(replay.success, replay.contentItems[0]?.text).toBe(true)
+    const ids = (text: string) => JSON.parse(text).map((job: { id: string }) => job.id)
+    expect(ids(replay.contentItems[0]!.text!)).toEqual(ids(accepted.contentItems[0]!.text!))
+    return 'done'
+  })
+  await f.settle(f.send('Check capture and retry', true))
+  expect(started.sort()).toEqual(['first', 'second'])
+})
+
 it('admits a Direct batch in full, including a replayed child when the remaining slots are limited', async () => {
   const gate = gateForSibling(), started: string[] = []
   const f = fixture(async r => {
