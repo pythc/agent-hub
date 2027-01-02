@@ -1,11 +1,11 @@
 import {contributionChange,type Contribution, type ContributionTotals} from '#roppo-harness'
 import {directContributions} from './direct-contributions.ts'
 import {DirectRunFacts, type RunContract} from './direct-run-facts.ts'
-import {executionProfile, type ExecutionProfile} from './execution-profile.ts'
-import { CommandFailures, interpreterHint, checkCommand, combineLimits, commandDiagnostic, confined, requestLimits, restrictedTool, type Restriction } from './direct-execution-policy.ts'
+import {executionProfile} from './execution-profile.ts'
+import { CommandFailures, interpreterHint, checkCommand, combineLimits, commandDiagnostic, confined, requestLimits, restrictedTool } from './direct-execution-policy.ts'
 import { DirectSkillResources } from './direct-skill-resources.ts'
 import { MacPermissions } from './macos-permissions.ts'
-import { inspectImage, viewImage, viewImageTool } from './direct-images.ts'
+import { viewImage, viewImageTool } from './direct-images.ts'
 import type { StageSelection } from './team-confirmation-types.ts'
 import { executionRestriction, experimentMachines, experimentTimeMs, StageQuestion, stagePrompt } from './team-confirmation.ts'
 import { DirectTurnRecovery, directTicket as ticket, type TurnRef } from './direct-turn-recovery.ts'
@@ -13,23 +13,23 @@ import { initialTeam, TeamSession, teamScope, type PreparedReply, type TeamCheck
 import { replyMismatch, replyRequirements, revisionTask, revisionLiterals, numericFacts, usableRevision } from './direct-team-delivery.ts'
 import { StageLedger, reviewInput, reviewTool, userReviewTool } from './direct-team-stages.ts'
 import { teamValidator } from './team-validators.ts'
-import { loggedCommand, loggedShellTool, type LogAttempt } from './direct-logged-command.ts'
+import { loggedCommand, loggedShellTool } from './direct-logged-command.ts'
 import type { ReportBinding } from './team-checks.ts'
 import { flowSpecs } from './flow-tools.ts'
 import {buildGeneratedTool,buildToolSpec,generatedConnection,generatedTools,findGeneratedTool} from './generated-tools.ts'
 import { chatFlowRunGuidance, executeChatWorkflow } from './flow-triggers.ts'
 import {readWorkflowAnnotations} from './workflow-annotations.ts'
 import {decisionTool} from './chat-workflow.ts'
-import { withTeamPrompt, type TeamNode, type TeamTemplate } from './direct-team-template.ts'
+import { withTeamPrompt, type TeamNode } from './direct-team-template.ts'
 import { activateTeamTodos, currentTodos, directTodoCall, directTodoTools, linkDirectTodos, memberTodoPlans, type DirectTodoPlan } from './direct-todos.ts'
-import { includeReadSpan, readCursor, type ReadSpan, todoGuidance } from '#roppo-harness'
+import { includeReadSpan, readCursor, todoGuidance } from '#roppo-harness'
 import { DirectPeers, assertPeerGrants } from './direct-peers.ts'
 import { PeerInbox, peerInput, peerInstructions, type PeerTeam, type PeerLetter } from '#roppo-harness'
 import { spec, pathInput, delegateInput, delegateTool, noInputsHint, delegateFilesHint, messageTool, peerTool, teamMessageTool, snapshotMessageTool, teamPeerTool, filePeerTool, boardTool, boardInput, messageInput, planReads } from './direct-assistant-tools.ts'
 import { currentToolName } from './tool-names.ts'
 import { mkdirSync, realpathSync, rmSync, lstatSync, existsSync } from 'node:fs'
 import type { ToolConnection } from './connector-config.ts'
-import { projectTeamForTurn, projectTeamGrant, projectTeamTool, useProjectTeam, type ProjectGrant } from './project-team.ts'
+import { projectTeamForTurn, projectTeamGrant, projectTeamTool, useProjectTeam } from './project-team.ts'
 import { DirectProjectChanges, projectChangesTool } from './direct-project-changes.ts'
 import { directGrants, projectConnectionGuide } from './direct-project-connections.ts'
 import { sshWorkspaceConnection, sshWorkspaceTarget } from './ssh-workspaces.ts'
@@ -43,7 +43,7 @@ import { hfConnection, hfReadGuidance } from './huggingface-mcp.ts'
 import { isPersonalMcp } from './connected-apps/visibility.ts'
 import { kaggleConnection, kaggleReadGuidance } from './kaggle-mcp.ts'
 import { webEvidence, type WebEvidence } from './direct-web-evidence.ts'
-import { allowedConnectorRead, isWebReadTool, namedWebRead, type DirectAssignedRead, type PinnedRead, type WebReadTool } from './connector-read-grants.ts'
+import { allowedConnectorRead, isWebReadTool, namedWebRead, type PinnedRead, type WebReadTool } from './connector-read-grants.ts'
 import { directInstructions, directAssistantInstructions } from './direct-instructions.ts'
 import { mekoRevision, teamMemory, teamMemoryInput, teamMemoryTool } from './meko-memory.ts'
 import { bodyDigest, stableDigest } from './sources.ts'
@@ -58,17 +58,17 @@ import type { Runtime } from './runtime.ts'
 import type { ChatConversation, ChatMessage, ChatRun } from './chat.ts'
 import type { ModelRequest, ModelResult, ToolSpec } from './model.ts'
 import type { SourceConfig } from './config.ts'
-import { AssistantPartialFailure, directHostCommandsAllowed, jobInput, type WorkItem, type WorkOwner } from './work.ts'
+import { AssistantPartialFailure, directHostCommandsAllowed, type WorkItem, type WorkOwner } from './work.ts'
 import { pendingWake, publishWake, recordWake, runWake } from './direct-wake.ts'
 import { ParentDecisions } from './direct-parent-decisions.ts'
 import { assignmentSource, consumeReports, completionGuidance, wakeReceipt, assistantReport, dispatchGuidance, needsParent, reportGuidance, reportPreview, foldedReport, savedReportsText, type AssistantReport } from './direct-coordination.ts'
 import { ApiFailure, ApiNetworkFailure } from './backends/api-failure.ts'
 import { assistantActivity, shortAssistantTitle, type AssistantPeerEvent, type AssistantStage } from './assistant-timeline.ts'
-import { ownedCommandReceipt, commandOutputMode, type CommandOutputMode } from './command-receipt.ts'
+import { ownedCommandReceipt, type CommandOutputMode } from './command-receipt.ts'
 import { DirectAssistantSessions, assistantIdentity, intersectTools, teamNode, type AssistantRole } from './direct-assistant-sessions.ts'
 import { DirectObjectives, savedWorkReport, runNativeObjective } from './direct-objectives.ts'
 import { reportCheckpointInput, reportCheckpointTool } from './direct-assistant-tools.ts'
-import { ObjectiveBudgetExhausted, artifactCheckpointInput, checkpointReport, jobProgressPosition, verificationSummary, type VerificationAttempt, type WorkspaceRecord } from '#roppo-harness'
+import { ObjectiveBudgetExhausted, artifactCheckpointInput, checkpointReport, jobProgressPosition } from '#roppo-harness'
 import { isOpenRouter } from './agent-options.ts'
 import { isApiBackend } from './backend-config.ts'
 import { preferredTeamEffort } from './model-capabilities.ts'
@@ -127,27 +127,11 @@ import { changeLocalFile, localFilePath, localFiles, localMutationTarget, parseL
 import { sharedWord } from './connected-apps/shared-word.ts'
 import { verifyAppProofs } from './connected-apps/thread-evidence.ts'
 import { isOfficeConnection, officeExtensions, officeKinds } from './connected-apps/office-operations.ts'
+import { directJobInput, assistantJobInput, jobImageTool, receivedFile, jobTool, assistantJobTool, snapshotJobTool, attachedJobTool } from './direct-job-tools.ts'
+import { response } from './direct-tool-results.ts'
+import { delivery, type Active, type Actor, type ChildInput, type ChildMount, type Materials, type DirectTurnAccess, type DirectEffects } from './direct-turn-state.ts'
+import { DirectWorkspaceIntegration } from './direct-workspace-integration.ts'
 
-
-const directJobInput = jobInput.extend({ action: z.enum([...jobInput.shape.action.options, 'input']),
-  until: z.string().min(1).max(165).optional(), after: z.string().max(64).optional(),
-  text: z.string().max(8192).optional(), eof: z.boolean().optional(), outputMode: commandOutputMode.optional() })
-const assistantJobInput = directJobInput.extend({
-  action: z.enum([...directJobInput.shape.action.options, 'report', 'workspace','recover','integrate']),
-  offset: z.number().int().default(0),
-  cursor:listInput.shape.cursor,
-  snapshot:z.number().int().min(1).max(24).optional(),
-  keepCurrent:z.boolean().optional(),
-  testCommand:z.string().trim().min(1).max(16000).optional(),
-  path:pathInput.optional(),
-  to:pathInput.optional(),
-  sourceRevision:z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  targetRevision:z.string().regex(/^(new|[a-f0-9]{64})$/).optional()
-})
-const jobImageInput=z.strictObject({path:pathInput,job:z.strictObject({id:z.string().uuid(),snapshot:assistantJobInput.shape.snapshot})})
-const jobImageTool=spec(viewImageTool.name,viewImageTool.description+
-  ' With job={id}, inspect a relative path in a completed child workspace. Add job.snapshot for a published version, required for an explicitly shared sibling version. Returns revision.',
-  jobImageInput.extend({path:localFilePath}).partial({job:true}))
 const oneFile = z.object({ path: pathInput }).strict()
 const attachmentInput = z
   .object({
@@ -163,10 +147,6 @@ const mcpSpecs = connectorToolDefinitions.map((d) => ({
     : d.description.replace('MCP tool','connector tool'),
   inputSchema: d.name==='connector_tool_search' ? z.toJSONSchema(directConnectionCatalogInput,{target:'draft-7',io:'input'}) : d.schema
 }))
-const response = (value: unknown, success = true): ToolResult => ({
-  success,
-  contentItems: [{ type: 'inputText', text: typeof value === 'string' ? value : JSON.stringify(value) }]
-})
 function rejectionDetails(name:string,error:ToolNotExecutedError) {
   const terminal = name==='direct_delegate' && error.details?.retryable===false
   return {
@@ -212,9 +192,6 @@ const snapshotPatchTool = spec('file_patch',
 const changeTool: ToolSpec = { type: 'function', name: 'file_change', description: 'Move/rename or delete a file at its revision. Use two absolute paths for a local move. Set to for a move; destination must be absent.', inputSchema: changeSchema }
 const patchTool = spec('file_patch',
   snapshotPatchTool.description + ' Or use sourceRef from direct_read instead of revision. For whole lines omit oldText and specify startLine and optional inclusive endLine. Leave out the final line break in newText.', anchoredPatch)
-const receivedFile=z.strictObject({
-  path:pathInput,revision:z.literal('new'),fromSnapshot:jobImageInput.shape.job.required().extend({path:pathInput})
-})
 const receivingPatchTool=spec('file_patch',
   patchTool.description+' Or create your own new UTF-8 file from an explicitly received version: path, revision="new", fromSnapshot={id,snapshot,path}. Omit edits and sourceRef. Up to 48000 characters.',
   anchoredPatch.extend({edits:anchoredPatch.shape.edits.optional(),fromSnapshot:receivedFile.shape.fromSnapshot.optional()}))
@@ -245,18 +222,6 @@ const reportPageInput=directResourceInput.extend({
 const conditionalReceiptTool=spec(receiptTool.name,
   receiptTool.description+' For your own active report or a direct child use checkpoint=N to read only saved note N (partial revision = latest N). Pass pageId as ifPage on the same request to skip unchanged text. Omit for a full read.',
   reportPageInput)
-const jobTool = spec(
-  'job_control',
-  'This turn’s jobs or chat interactive/background commands. input text (include newline) or eof. read offset/limit. wait until text:literal or failure (JSONL status=failed). Resume via after.',
-  directJobInput
-)
-const assistantJobTool = spec('job_control',
-  'Read, stop, input text/eof, wait. Optional wait until checkpoint, failure (JSONL status=failed) or text:literal. Resume via after. report pages child text (negative offset from end, after pins checkpoint). workspace lists/reads path. integrate verified changeSetId or path with workspace sourceRevision, direct_read targetRevision or new, optional to. recover interrupted change, keepCurrent preserves files.',
-  assistantJobInput.omit({snapshot:true}))
-const snapshotJobTool = spec(assistantJobTool.name,assistantJobTool.description+
-  ' Use snapshot from a published report for workspace or single-file integrate even while running. With snapshot omit sourceRevision.',assistantJobInput)
-const attachedJobTool=spec(assistantJobTool.name,assistantJobTool.description+
-  ' A sibling’s private workspace is unavailable. With a snapshot explicitly shared with you, use workspace with its id, snapshot and optional path for read-only access.',assistantJobInput)
 const latexInput = z.object({entry:pathInput.refine(path=>/\.tex$/i.test(path),'Choose a workspace .tex entry file')}).strict()
 const latexTool = spec('latex_build',
   'Compile a LaTeX paper to PDF using managed Tectonic and BibTeX. For Chinese use ctexart with fontset=fandol. Assemble chapter proposals first, compile the root entry once, then direct_deliver the PDF.',latexInput)
@@ -272,7 +237,6 @@ const attachmentTool = spec(
   attachmentInput
 )
 const report = (error: unknown) => (error instanceof Error ? error.message : String(error))
-type Materials = (Awaited<ReturnType<typeof sourceText>> & {executable?:number})[]
 // A tiny already-granted source can avoid a separate model/tool round trip.
 function assistantFileManifest(files: Materials, inlineSmallFiles: boolean) {
   let remaining = inlineSmallFiles ? 512 : 0
@@ -286,54 +250,6 @@ function assistantFileManifest(files: Materials, inlineSmallFiles: boolean) {
     }
     return { path, revision }
   })
-}
-
-type VerificationLog=VerificationAttempt & {attempts?:VerificationAttempt[]}
-function delivery(record:WorkspaceRecord){
-  return {changeSetId:record.id,checkpoint:record.submitted,changes:record.changes}
-}
-type WorkerEffort = NonNullable<ModelRequest['options']>['effort']
-type ChildInput = {
-  teamPath?: string[]
-  task: string
-  materials: Materials
-  proposeEdits: boolean
-  commands?: true
-  restrictions?: Restriction[]
-  inheritExecution?: true
-  profile?: ExecutionProfile
-  runtimeHint?: ReturnType<typeof interpreterHint>
-  workspaceTask?: 'explore' | 'execute'
-  localFileAccess?: true
-  sharedWord?: string
-  project?: true
-  checkpointId?: string
-  mergeBase?: string
-  updatedWorkspace?: {from:string; to:string; count?:number; files?:{path:string;status:string}[]}
-  dependencies?: string[]
-  startingPaths?: string[]
-  fromSnapshot?: {id:string;snapshot:number;folder:string;version:string}
-  adaptive?: true
-  connectorReads?: PinnedRead[]
-  implicitWeb?: true
-  pinnedConnectorsOnly?: true
-  browser?: true
-  afterReports?: 'paged'
-  upstream?: { taskId: string; report: string; revision?: string; reportCharacters?: number; delivery?:ReturnType<typeof delivery> }[]
-  template?: AssistantRole
-  toolLimit?: string[]
-  model?: string
-  backendId?: string
-  effort?: WorkerEffort
-  reasoningControl?: true | number
-  forkThread?: string
-  forkInstructions?: string
-  resumeOf?: string
-  resumeFingerprint?: string
-  handoffFrom?: string
-  peerWake?: true
-  history?: 'focused' | 'full'
-  binding?: string
 }
 
 function isAssistantResult(result: unknown): result is AssistantReport & { proposedEdits: unknown[]; artifacts?: { id: string; path: string }[] } {
@@ -385,57 +301,6 @@ function assistantResultPage(result: unknown, id: string, full: boolean, offset:
     ...readerHint
   }
 }
-type Active = {
-  steeringRevision?:number
-  steering?: { turnId: string; send(text: string, onHistory?: () => void): Promise<void> }
-  anchors: ReadAnchors
-  restrictions?: Restriction[]
-  resources?: DirectSkillResources
-  template?: TeamTemplate
-  mekoRevision?: string
-  session?: TeamSession
-  resumeAdmission?:boolean
-  ledgers: Map<string, StageLedger>
-  sourceChecks: Map<string, ReturnType<typeof teamValidator>>
-  reportBindings: Map<string, ReportBinding>
-  commandLogs?: Map<string, {taskId?:string;logPath?:string}>
-  logAttempts?: Map<string,LogAttempt>
-  stageQuestion?: StageQuestion
-  localExperiment?: {planId:string; smokeJobs:Map<string,string>; jobs:Set<string>; budgetMs?:number; launching:boolean}
-  todoHeads?: Map<string,string>
-  failures: CommandFailures
-  profiles: Map<string,ExecutionProfile>
-  runtimes: Map<string,NonNullable<ReturnType<typeof interpreterHint>>>
-  searches: InFlight<ToolResult>
-  connectors?: DirectConnectors
-  projectChanges?: DirectProjectChanges
-  projectTeam?: ProjectGrant
-  readDefaults?: DirectAssignedRead[]
-  conversationId: string
-  controller: AbortController
-  verificationCwd?:string
-  verificationAgent?:string
-  dirtyWorkspace?:boolean
-  completedWorkspace?:{version:string;at:number}
-  bindWorkspace?:(cwd:string)=>void
-  owner?: WorkOwner
-  peers: PeerTeam
-  reportReads: Map<string, ReadSpan[]>
-  progressReports?: Map<string, number>
-  peerWakes: Set<string>
-  team: TaskTeam
-  evidence: TeamEvidence
-  assignments: Map<string, ReturnType<typeof assignmentSource>>
-  decisions: ParentDecisions
-  commands: Map<string, CommandOutputMode | undefined>
-  wakeJobs: Set<string>
-  parked?: { resume?: () => void }
-  attachments: Set<string>
-  joining: boolean
-  adaptive: boolean
-  instructions?: string
-  finished: Promise<void>
-}
 type OwnerKey = Pick<WorkOwner, 'ticketId' | 'assignmentId' | 'agentId'>
 export interface DirectAssistant {
   todo?: DirectTodoPlan
@@ -471,7 +336,7 @@ export interface DirectAssistant {
 const replyJob = (id: string, index = 0) => index ? ticket(id) + ':reply:' + index : ticket(id)
 
 export class DirectHarness {
-  private active = new Map<string, Active>()
+  private readonly active = new Map<string, Active>()
   private readonly catalog: DirectMcpCatalog
   private readonly childMcp = new Map<string,DirectMcp>()
   private readonly observations=new Map<string,DirectRunFacts>()
@@ -490,7 +355,7 @@ export class DirectHarness {
     this.observations.delete(id)
   }
   runFacts(id:string){return this.observations.get(id)?.snapshot()}
-  private childMounts = new Map<string, {owner:WorkOwner; mount:{cwd:string}; sandbox:WorkOwner['sandbox']; commands:boolean;localFileAccess:boolean}>()
+  private readonly childMounts = new Map<string, ChildMount>()
   readonly peers: DirectPeers
   private readonly wakingPeers=new Map<string,Promise<void>>()
   readonly workspaces: DirectWorkspaces
@@ -498,11 +363,11 @@ export class DirectHarness {
   private readonly objectives: DirectObjectives
   private readonly recovery: DirectTurnRecovery
   skillCatalog = new CapabilityLibrary()
-  private actors = new Map<string,{resources:DirectSkillResources; input:ChildInput; owner:WorkOwner; tools:string[]; reads:PinnedRead[]; instructions:string; threadId?:string; material:(path:string)=>Materials[number]; progress:()=>void; control?:Parameters<NonNullable<ModelRequest['onActive']>>[0]}>()
+  private readonly actors = new Map<string, Actor>()
   readonly systemAccess: MacPermissions
   private desktopTurn?:string
   private desktopAgent?:string
-  private readonly publishing=new Set<string>()
+  private readonly integration: DirectWorkspaceIntegration
   private readonly approvalGate = new HostedApprovalGate()
   private preparing = new Map<string, { task: Promise<string>; controller: AbortController; users: number }>()
   constructor(
@@ -515,6 +380,24 @@ export class DirectHarness {
     this.sessions=new DirectAssistantSessions(host.store)
     this.objectives=new DirectObjectives(host.store)
     this.workspaces=new DirectWorkspaces(host.config)
+    const turn: DirectTurnAccess = {
+      active: this.active,
+      actors: this.actors,
+      childMounts: this.childMounts,
+      context: id => this.context(id),
+      assert: (owner, signal) => this.assert(owner, signal),
+      toolAllowed: (owner, name) => this.toolAllowed(owner, name),
+      limits: owner => this.limits(owner),
+      authorizeAssistantOutput: (owner, job, continuation) => this.authorizeAssistantOutput(owner, job, continuation),
+    }
+    const effects: DirectEffects = {
+      effect: this.effect.bind(this),
+      collect: this.collect.bind(this),
+    }
+    this.integration = new DirectWorkspaceIntegration(host, this.workspaces, {
+      ...turn, ...effects,
+      checkPeerGrant: this.checkPeerGrant.bind(this),
+    })
     this.recovery = new DirectTurnRecovery(host, {
       context: id => this.context(id),
       checkWorkspace: (conversation, workspace) => this.workspace(conversation, workspace),
@@ -681,7 +564,7 @@ export class DirectHarness {
     return this.workspaceFenced(session) || (!options?.allowPreparation && this.preparing.has(session)) ||
       [...this.active.values()].some(turn=>turn.conversationId===session)
   }
-  workspaceFenced(session:string){return this.publishing.has(session) || !!this.workspaces.manager.get(session)?.publication}
+  workspaceFenced(session: string) { return this.integration.fenced(session) }
   valid(owner: OwnerKey | WorkOwner) {
     const id = owner.assignmentId,
       active = this.active.get(id)
@@ -1816,7 +1699,7 @@ export class DirectHarness {
           offer.sourceJob!==room.member(letter.from)?.activation || offer.targetJob!==room.member(letter.to)?.activation ||
           (letter.sourceActivation && offer.sourceJob!==letter.sourceActivation))
         throw Error('File offer activation changed')
-      const shared=await this.attachmentAccess(active.owner,offer.targetJob,{id:offer.sourceJob,snapshot:offer.snapshot},signal)
+      const shared=await this.integration.attachmentAccess(active.owner,offer.targetJob,{id:offer.sourceJob,snapshot:offer.snapshot},signal)
       if(shared.version!==offer.version)throw Error('File offer version changed')
     }
     // Check the actual sender/reader in addition to the parent's project authority.
@@ -2050,7 +1933,7 @@ export class DirectHarness {
           !actor?.input.project || !['report_checkpoint','direct_read','job_control','assistant_message'].every(name=>
             actor.tools.includes(name) && this.toolAllowed(owner,name)))
           throw Error('This project does not permit peer file offers')
-        const shared=await this.sharedSnapshot(active.owner,parent.id,input.offerSnapshot)
+        const shared=await this.integration.sharedSnapshot(active.owner,parent.id,input.offerSnapshot)
         fileOffer={snapshot:input.offerSnapshot,version:shared.version,sourceJob:parent.id,targetJob:target.activation}
       }
       const letter={id:stableDigest(['peer',owner.assignmentId,parent.id,callId]),from,to:target.id,text:input.message,
@@ -2165,7 +2048,7 @@ export class DirectHarness {
       if(!active.control || active.control.supportsSteering===false)throw Error('Assistant cannot accept an in-flight message yet')
       const note=input.delivery==='note'
       if (note && !active.control.note) throw new ToolNotExecutedError('Non-interrupting notes are unavailable on this backend. Check team_status instead.')
-      const ref=attachment && await this.attachmentAccess(owner,item.id,attachment,signal)
+      const ref=attachment && await this.integration.attachmentAccess(owner,item.id,attachment,signal)
       this.assert(owner,signal)
       this.host.work.rememberAgentMessage(owner,key,item.id,fingerprint,'sending')
       if (note) await active.control.note!(message)
@@ -2583,11 +2466,11 @@ export class DirectHarness {
         task.checkpointId=checkpoint
         const source=tasks[i]?.fromSnapshot
         if(source){
-          const snapshot=await this.sharedSnapshot(owner,source.id,source.snapshot)
+          const snapshot=await this.integration.sharedSnapshot(owner,source.id,source.snapshot)
           task.checkpointId=await this.workspaces.manager.seedFromSnapshot(session,session,checkpoint,
             source.id,snapshot.version,source.folder,signal)
           task.fromSnapshot={...source,version:snapshot.version}
-          await this.sharedSnapshot(owner,source.id,source.snapshot)
+          await this.integration.sharedSnapshot(owner,source.id,source.snapshot)
         }
       }
     }
@@ -3133,7 +3016,7 @@ export class DirectHarness {
               if(!prior && files && notes.length>=24)throw Error('Checkpoint limit reached. Submit the final report.')
               if(prior && JSON.stringify(prior.snapshot?.files.map(f=>f.path))!==JSON.stringify(files))
                 throw Error('Checkpoint key reused with different files')
-              const snapshot=files ? prior?.snapshot ?? await this.freezeReport(processOwner,files,callSignal) : undefined
+              const snapshot=files ? prior?.snapshot ?? await this.integration.freezeReport(processOwner,files,callSignal) : undefined
               this.assert(owner,callSignal)
               const saved=this.objectives.checkpoint(item.id,{id,...note,...(snapshot && {snapshot})})
               this.assistantChanged(saved)
@@ -3160,7 +3043,7 @@ export class DirectHarness {
             if (workspaceReads.some(tool=>tool.name===name)) {
               if (!this.toolAllowed(owner,name)) throw Error('Workspace tool grant expired')
               if(name===viewImageTool.name && args && typeof args==='object' && 'job' in args && tools.includes(jobImageTool))
-                return await this.viewJobImage(processOwner,args,callSignal)
+                return await this.integration.viewJobImage(processOwner,args,callSignal)
               const result = await readGrantedResource(name, args, mount?.cwd, resources, callSignal)
               if (result) return result
             }
@@ -3184,7 +3067,7 @@ export class DirectHarness {
               return await this.call(processOwner,name,args,callSignal,id)
             if(writable && name==='file_patch' && this.toolAllowed(owner,name)){
               const copy=tools.includes(receivingPatchTool) && args && typeof args==='object' && 'fromSnapshot' in args
-                ? await this.receivedFilePatch(processOwner,receivedFile.parse(args),callSignal) : undefined
+                ? await this.integration.receivedFilePatch(processOwner,receivedFile.parse(args),callSignal) : undefined
               const change=copy?.change ?? this.active.get(owner.assignmentId)!.anchors.resolve(processOwner.agentId ?? '',args)
               if(!input.project && !input.materials.some(file=>file.path===change.path))throw Error('This path is outside the proposal grant')
               const current=change.revision==='new'?await newFileSnapshot(readRoot,change.path):await sourceText(readRoot,change.path)
@@ -3390,292 +3273,6 @@ export class DirectHarness {
     const receipt = await this.collect(owner, job, signal)
     return response(receipt, receipt.state === 'completed' && receipt.exitCode === 0)
   }
-  private async freezeReport(owner:WorkOwner,paths:string[],signal:AbortSignal){
-    const {run,conversation}=this.context(owner.assignmentId)
-    const id=owner.agentId,m=this.workspaces.manager
-    const check=()=>{
-      this.assert(owner,signal)
-      if(!id || run.startPlan || run.delegationGrant?.scope==='files' || !this.toolAllowed(owner,'direct_read') ||
-        !this.toolAllowed(owner,'report_checkpoint') || m.child(conversation.id,id).parent!==conversation.id ||
-        this.childMounts.get(id)?.mount.cwd!==owner.cwd || m.checkedPath(id,true)!==owner.cwd)
-        throw Error('No active private project workspace for this snapshot')
-    }
-    check()
-    const files=[]
-    let remaining=16*1024*1024
-    for(const path of paths){
-      const bytes=await fileBytes(owner.cwd,path,remaining)
-      remaining-=bytes.length
-      files.push({path,bytes})
-    }
-    // Recheck the set after the last read. Each individual open uses the same
-    // regular-file, path and identity checks as ordinary project reads.
-    for(const file of files){
-      if(!file.bytes.equals(await fileBytes(owner.cwd,file.path,file.bytes.length)))throw Error('Shared files changed while reading. Retry when ready.')
-    }
-    check()
-    const frozen=await m.freezeFiles(conversation.id,id!,files,signal)
-    check()
-    return frozen
-  }
-  // A note or peer offer grants access only to this recipient activation. Resolve the
-  // original publisher on every read, without granting live workspace or report access.
-  private async attachmentAccess(parent:WorkOwner,target:string,ref:{id:string;snapshot:number},signal:AbortSignal){
-    const active=this.active.get(parent.assignmentId)
-    const verify=()=>{
-      const receiver=this.host.work.agentItem(parent,target)
-      const source=this.host.work.agentItem(parent,ref.id)
-      const actor=this.actors.get(target)
-      if(parent.agentId || !active?.template?.artifactReports || target===ref.id ||
-        receiver.state!=='running' || source.userStopped || receiver.userStopped ||
-        !actor?.input.project || actor.owner.assignmentId!==parent.assignmentId ||
-        !this.toolAllowed(parent,'assistant_message') ||
-        !['assistant_message','job_control','direct_read'].every(name=>actor.tools.includes(name) && this.toolAllowed(actor.owner,name)))
-        throw Error('Snapshot attachment requires an active project sibling with matching read access')
-      return {from:assistantIdentity(source),to:assistantIdentity(receiver)}
-    }
-    const ids=verify()
-    const snapshot=await this.sharedSnapshot(parent,ref.id,ref.snapshot)
-    await this.checkPeerGrant(parent,active!.peers,ids,signal)
-    const current=verify()
-    if(current.from!==ids.from || current.to!==ids.to ||
-      active!.peers.member(ids.from)?.activation!==ref.id || active!.peers.member(ids.to)?.activation!==target)
-      throw Error('Snapshot attachment activation changed')
-    return snapshot
-  }
-  private async readableSnapshot(owner:WorkOwner,id:string,snapshot:number,signal:AbortSignal){
-    if(!owner.agentId)return this.sharedSnapshot(owner,id,snapshot)
-    const parent=this.active.get(owner.assignmentId)?.owner
-    if(!parent)throw Error('Parent assignment is unavailable')
-    const job=this.host.work.agentItem(parent,owner.agentId)
-    const receipt=Object.values(job.messageReceipts??{}).find(r=>r.state==='sent' &&
-      r.attachment?.id===id && r.attachment.snapshot===snapshot)
-    const active=this.active.get(owner.assignmentId)
-    const offered=()=>active?.template?.peerFileOffers ? active.peers.receivedFileVersion(id,job.id,snapshot) : undefined
-    const version=receipt?.attachment?.version ?? offered()
-    if(!version)throw Error('Only explicitly shared snapshots are available')
-    const ref=await this.attachmentAccess(parent,job.id,{id,snapshot},signal)
-    this.assert(owner,signal)
-    if(version!==ref.version || (!receipt?.attachment && offered()!==version))throw Error('Snapshot attachment changed')
-    return ref
-  }
-  // Resolve the recipient's immutable attachment and use the normal new-file path,
-  // including approval, patch limits and conflict checks. Never write in the sender's workspace.
-  private async receivedFilePatch(owner:WorkOwner,input:z.infer<typeof receivedFile>,signal:AbortSignal){
-    const {fromSnapshot:source,path,revision}=input
-    const access=async()=>{
-      this.assert(owner,signal)
-      if(!owner.agentId || owner.sandbox!=='workspace-write' || !this.toolAllowed(owner,'file_patch') ||
-        !this.active.get(owner.assignmentId)?.template?.peerFileOffers)
-        throw Error('A writable project and file sharing are required')
-      return this.readableSnapshot(owner,source.id,source.snapshot,signal)
-    }
-    const shared=await access()
-    const file=shared.files.find(f=>f.path===source.path)
-    if(!file)throw Error('File not shared in this snapshot')
-    if(file.bytes>3*48000)throw Error('Shared file exceeds the text patch limit')
-    const {conversation}=this.context(owner.assignmentId)
-    const root=await this.workspaces.manager.readSnapshot(conversation.id,shared.version,signal)
-    const bytes=await fileBytes(root,source.path,file.bytes)
-    if(bytes.length!==file.bytes || fileDigest(bytes)!==file.revision)
-      throw Error('Snapshot file does not match the published revision')
-    const newText=bytes.toString('utf8')
-    if(!bytes.equals(Buffer.from(newText)) || newText.includes('\0') || newText.length>48000)
-      throw Error('Copy requires UTF-8 text without NUL, up to 48000 characters')
-    const change=patchInput.parse({path,revision,edits:[{oldText:'',newText}]})
-    const check=async()=>{
-      if((await access()).version!==shared.version)throw Error('Snapshot attachment changed')
-      this.assert(owner,signal)
-    }
-    await check()
-    return {change,check,source}
-  }
-  private async sharedSnapshot(owner:WorkOwner,id:string,number:number){
-    const {run,conversation}=this.context(owner.assignmentId)
-    if(owner.agentId || run.startPlan || run.delegationGrant?.scope==='files' ||
-        !this.toolAllowed(owner,'direct_read') || !this.toolAllowed(owner,'job_control'))
-      throw Error('Snapshot requires parent project read access')
-    const item=await this.workspaceJob(owner,id)
-    const snapshot=item.reportCheckpoints?.[number-1]?.snapshot
-    const record=this.workspaces.manager.child(conversation.id,id)
-    if(!snapshot || item.agentId || record.parent!==conversation.id || !record.shared?.includes(snapshot.version))
-      throw Error('Unknown shared snapshot. Use the publishing job id and its snapshot number.')
-    return snapshot
-  }
-  private async workspaceJob(owner:WorkOwner,id:string){
-    const {run,conversation}=this.context(owner.assignmentId)
-    const item=this.host.store.get<WorkItem>('work',id)
-    const origin=item && this.host.store.get<ChatRun>('chat-run',item.assignmentId)
-    if(!run.allowSubagents || !item || item.kind!=='agent' || !origin ||
-        owner.agentId && item.agentId!==owner.agentId ||
-        origin.conversationId!==conversation.id || item.ticketId!==ticket(origin.id) || (!owner.agentId && !item.agentId && item.cwd!==owner.cwd) ||
-        this.host.memory.cleanup.blocked('work',id,item) || this.host.memory.cleanup.blocked('chat-run',origin.id,origin) ||
-        run.delegationGrant?.scope==='files' && origin.id!==run.id)throw Error('Unknown assistant workspace')
-    await this.authorizeAssistantOutput(owner,item)
-    return item
-  }
-  private async workspaceAction(owner:WorkOwner,args:unknown,signal:AbortSignal,callId:string){
-    const {id,action,testCommand,keepCurrent,path,to,snapshot,sourceRevision:requested,targetRevision}=assistantJobInput.parse(args)
-    const frozen=snapshot && await this.sharedSnapshot(owner,id,snapshot)
-    const entry=frozen ? frozen.files.find(f=>f.path===path) : undefined
-    if(frozen && (!entry || (requested && entry.revision!==requested)))throw Error('File or revision not in the shared snapshot')
-    const sourceRevision=requested??entry?.revision
-    const selective=[path,to,sourceRevision,targetRevision,snapshot].some(v=>v!==undefined)
-    if(selective && (action!=='integrate' || !path || !sourceRevision || !targetRevision || owner.agentId))
-      throw Error('Single file integration requires path, sourceRevision and targetRevision in the parent workspace.')
-    const {conversation,workspace,run}=this.context(owner.assignmentId)
-    const m=this.workspaces.manager
-    const item=await this.workspaceJob(owner,id)
-    const record=m.child(conversation.id,id)
-    if((JSON.parse(item.executionPrompt??item.prompt!) as ChildInput).workspaceTask!=='execute' || run.delegationGrant?.scope==='files' || !this.toolAllowed(owner,'job_control'))throw Error('Project workspace grant expired')
-    const recoveringSnapshot=action==='recover' && m.get(record.parent!)?.publication?.target===id && m.get(record.parent!)?.publication?.selection?.snapshot
-    if(!frozen && !recoveringSnapshot && (this.host.work.mayStillWriteHistory(item) || this.host.work.workspaceBusy(record.cwd)))
-      throw Error('Assistant is still using its workspace')
-    const verification=()=>this.host.store.get<VerificationLog>('workspace-verification',id)
-    const attempts=()=>{const log=verification();return log?.attempts ?? (log?[log]:[])}
-    if(action==='recover'){
-      const {offset,limit}=assistantJobInput.parse(args)
-      const recover=async()=>{
-        await this.workspaceJob(owner,id)
-        const result=await m.recover(conversation.id,id,signal,keepCurrent,this.workspaces.environment(workspace.settings,owner.cwd))
-        const saved=m.child(conversation.id,id)
-        const test=verification()
-        return response({id,status:result.status,...('selection' in result && result.selection && {selection:result.selection,scope:'file'}),checkpoint:saved.checkpoint,...(saved.checkpointError && {checkpointWarning:saved.checkpointError}),
-          ...(test && {verification:{...verificationSummary(attempts()),...textPage(test.output??'',offset,limit)}}),
-          ...(saved.conflicts?.length && {conflictCount:saved.conflicts.length,conflicts:saved.conflicts.slice(offset,offset+Math.min(50,limit))})})
-      }
-      if(!keepCurrent)return recover()
-      if(!this.toolAllowed(owner,'file_patch') || owner.sandbox!=='workspace-write')throw Error('Recovery requires edit access')
-      const facts={action:'retain current session files and retry integration',task:id}
-      return this.effect(owner,'job_control',{...facts,callId},facts,signal,recover)
-    }
-    if(!directHostCommandsAllowed(this.host.config.work,workspace.sandbox) || owner.sandbox!=='workspace-write' || !this.toolAllowed(owner,'file_patch') || !this.toolAllowed(owner,'workspace_shell'))
-      throw Error('Integration requires workspace edit and command access')
-    if(selective && (!frozen && item.state!=='completed' || record.status==='integrated' || !this.toolAllowed(owner,'direct_read')))
-      throw Error('Select a completed, unmerged workspace with file read access.')
-    if(record.status==='integrated' && !m.get(record.parent!)?.publication)return response({id,status:'integrated',verification:verificationSummary(attempts())})
-    const configuredTest=workspace.settings?.project?.testCommand
-    const command=configuredTest??testCommand
-    if(command)checkCommand(command,this.limits(owner))
-    if(!command)throw Error('Supply a verification testCommand for this project')
-    const pinned=(frozen ? frozen.version : record.submitted)??(await m.submit(conversation.id,id,signal)).submitted!
-    const targetId=owner.agentId ?? conversation.id
-    const target=await m.checkpoint(targetId,signal)
-    const selection=path && sourceRevision && targetRevision
-      ? {path,to:to??path,sourceRevision,targetRevision,submitted:pinned,...(frozen && {snapshot:true as const})} : undefined
-    if(selection){
-      // Frozen inputs can include figures and other non-text files. The Git
-      // driver re-hashes the pinned blob before merging the single path.
-      if(!frozen){
-        const source=await sourceText(await m.readSnapshot(conversation.id,pinned,signal),selection.path)
-        if(source.revision!==selection.sourceRevision)throw Error('Source revision changed. Read the submitted file again.')
-      }
-      const dest=selection.targetRevision==='new' ? await newFileSnapshot(owner.cwd,selection.to) : await sourceText(owner.cwd,selection.to)
-      if(dest.revision!==selection.targetRevision)throw Error('Destination revision changed. Read the current file again.')
-    }
-    const facts={action:'integrate',task:id,changeSet:pinned,target:target.id,...(selection && {selection:JSON.stringify(selection)}),testCommand:command,execution:'same command access as the primary agent'}
-    return this.effect(owner,'job_control',{...facts,callId},facts,signal,async approvalId=>{
-      if(this.publishing.has(conversation.id))throw Error('Another integration is in progress')
-      const guard=async()=>{
-        if(snapshot){
-          const current=await this.sharedSnapshot(owner,id,snapshot)
-          if(current.version!==pinned)throw Error('Snapshot changed')
-        }else await this.workspaceJob(owner,id)
-        this.assert(owner,signal)
-        const current=this.context(owner.assignmentId).workspace
-        if(!directHostCommandsAllowed(this.host.config.work,current.sandbox) ||
-          !this.toolAllowed(owner,'file_patch') || !this.toolAllowed(owner,'workspace_shell') ||
-          (selection && !this.toolAllowed(owner,'direct_read')) ||
-          current.settings?.project?.testCommand!==configuredTest)throw Error('Integration grant expired')
-        if(this.host.work.workspaceBusy(owner.cwd) || this.host.terminals.list(this.host.chat.terminalScope(conversation.id,conversation.owner)).sessions.some(s=>!s.exited))
-          throw Error('Close the session terminal or wait for workspace commands before integrating')
-      }
-      this.publishing.add(conversation.id)
-      try{
-        await guard()
-        let currentJob:string|undefined
-        const result=await m.integrate(conversation.id,id,async(cwd,testSignal)=>{
-          await this.workspaces.environment(workspace.settings,owner.cwd)?.(cwd,testSignal)
-          const active=this.active.get(owner.assignmentId)!
-          const testOwner={...owner,cwd,network:true}
-          active.verificationCwd=cwd
-          active.verificationAgent=owner.agentId
-          try{
-            await guard()
-            const job=await this.host.work.shell(testOwner,command,approvalId+'/verify',0)
-            const receipt=await this.collect(testOwner,job,testSignal,'full')
-            await this.workspaceJob(owner,id)
-            const exit=receipt.exitCode??-1
-            // Even exit 0 is provisional until the workspace driver checks the tested tree.
-            currentJob=job.id
-            const attempt:VerificationAttempt={exit,output:receipt.output,jobId:job.id,command,target:target.id,change:selection?stableDigest(selection):pinned,
-              passed:false,reason:receipt.state==='completed' && exit===0?'pending_integrity':'command_failed',
-              profile:executionProfile(command,'observed')?.version}
-            const history=attempts().filter(entry=>entry.jobId!==job.id)
-            this.host.store.put('workspace-verification',id,{...attempt,conversationId:conversation.id,runId:run.id,taskId:id,
-              attempts:[...history,attempt]})
-            return receipt.state==='completed' && exit===0
-          }finally{
-            await this.host.work.cancelOwned(owner.ticketId,owner.assignmentId,owner.agentId,'Workspace verification ended',cwd)
-            delete active.verificationCwd
-            delete active.verificationAgent
-          }
-        },guard,signal,target.id,targetId,selection)
-        const test=verification()
-        if(test && currentJob && test.jobId===currentJob){
-          const passed=result.status==='integrated'
-          const outcome={passed,reason:passed?undefined:result.verificationFailure ?? result.status}
-          this.host.store.put('workspace-verification',id,{...test,...outcome,
-            attempts:attempts().map(v=>v.jobId===currentJob?{...v,...outcome}:v)})
-        }
-        return response({id,status:result.status,...(selection && {selection,scope:'file'}),verification:verificationSummary(attempts()),
-          ...(result.status==='verification_failed' && test && {diagnostic:test.output?.slice(-640)}),...(result.files && {conflictCount:result.files.length,files:result.files.slice(0,12)})},result.status==='integrated')
-      }finally{this.publishing.delete(conversation.id)}
-    })
-  }
-  private async viewJobImage(owner:WorkOwner,args:unknown,signal:AbortSignal){
-    const {job:{id,snapshot},path}=jobImageInput.parse(args)
-    const access=()=>{
-      this.assert(owner,signal)
-      const {run}=this.context(owner.assignmentId)
-      if(!this.active.get(owner.assignmentId)?.template?.artifactReports || !run.allowSubagents ||
-        run.startPlan || run.delegationGrant?.scope==='files' ||
-        ![viewImageTool.name,'job_control','direct_read'].every(name=>this.toolAllowed(owner,name)))
-        throw Error('Assistant image preview requires project read access')
-    }
-    access()
-    if(snapshot){
-      const ref=await this.readableSnapshot(owner,id,snapshot,signal)
-      const file=ref.files.find(f=>f.path===path)
-      if(!file)throw Error('File not shared in this snapshot')
-      const root=await this.workspaces.manager.readSnapshot(this.context(owner.assignmentId).conversation.id,ref.version,signal)
-      const result=await inspectImage(root,path,signal,{id,snapshot,expected:file.revision})
-      if((await this.readableSnapshot(owner,id,snapshot,signal)).version!==ref.version)
-        throw Error('Snapshot changed')
-      access()
-      return result
-    }
-    const root=await this.resultWorkspace(owner,id,signal)
-    const result=await inspectImage(root,path,signal,{id})
-    if(await this.resultWorkspace(owner,id,signal)!==root)throw Error('Assistant workspace changed')
-    access()
-    return result
-  }
-  private async resultWorkspace(owner:WorkOwner,id:string,signal:AbortSignal){
-    if(owner.agentId || !z.string().uuid().safeParse(id).success)throw Error('Unknown assistant workspace')
-    const item=await this.workspaceJob(owner,id)
-    const record=this.workspaces.manager.get(id)
-    if(record?.parent===this.context(owner.assignmentId).conversation.id && !this.host.work.mayStillWriteHistory(item)){
-      if(record.submitted)return this.workspaces.manager.readSnapshot(record.session,record.submitted,signal)
-      return this.workspaces.manager.checkedPath(id,true)
-    }
-    if(item.state!=='completed' || !(item.result && typeof item.result==='object' && 'workspace' in item.result))
-      throw Error('Assistant workspace is unavailable')
-    await this.authorizeAssistantOutput(owner,item)
-    const root=join(realpathSync(this.host.config.stateDir),'assistant-workspaces',id)
-    if(!lstatSync(root).isDirectory() || realpathSync(root)!==root)throw Error('Assistant workspace changed')
-    return root
-  }
   private proposalLookup(owner: WorkOwner) {
     // Several slots may share the same completed job and its captured source texts.
     const jobs = new Map<string, { id:string; materials: Materials; proposals: DirectFileProposal[]; connectorReads?: PinnedRead[] } | undefined>()
@@ -3742,7 +3339,7 @@ export class DirectHarness {
       if (this.context(owner.assignmentId).run.startPlan && !planReads.has(name))throw new ToolNotExecutedError('Planning permits read-only investigation only')
       if (!owner.agentId && (name === 'direct_read' || name === 'direct_list' || name === viewImageTool.name)) {
         if(name===viewImageTool.name && args && typeof args==='object' && 'job' in args)
-          return await this.viewJobImage(owner,args,signal)
+          return await this.integration.viewJobImage(owner,args,signal)
         const result = await readGrantedResource(name, args, owner.cwd, this.active.get(owner.assignmentId)?.resources, signal)
         if (result) return result
       }
@@ -4113,28 +3710,9 @@ export class DirectHarness {
             (!('action' in args) || (args.action!=='workspace' && args.action!=='integrate')))
             throw new ToolNotExecutedError('A snapshot is only valid for workspace or integrate.')
           if(args && typeof args==='object' && 'action' in args && (args.action==='integrate'||args.action==='recover'))
-            return await this.workspaceAction(owner,args,signal,callId)
-          if(args && typeof args==='object' && 'action' in args && args.action==='workspace'){
-            const {id,path,offset,limit,cursor,snapshot}=assistantJobInput.parse(args)
-            if(snapshot){
-              const shared=await this.readableSnapshot(owner,id,snapshot,signal)
-              if(!path)return response({snapshot,files:shared.files})
-              const file=shared.files.find(f=>f.path===path)
-              if(!file)throw Error('File not shared in this snapshot')
-              const session=this.context(owner.assignmentId).conversation.id
-              const root=await this.workspaces.manager.readSnapshot(session,shared.version,signal)
-              const page=await readPage(root,readInput.parse({path,offset,limit:Math.max(4,Math.min(limit,20000))}),signal)
-              const actual='revision' in page ? page.revision : fileDigest(await fileBytes(root,path,file.bytes))
-              if(actual!==file.revision)throw Error('Snapshot file does not match the published revision')
-              await this.readableSnapshot(owner,id,snapshot,signal)
-              this.assert(owner,signal)
-              return response({...page,snapshot,revision:file.revision})
-            }
-            if(!this.toolAllowed(owner,path?'direct_read':'direct_list'))throw Error('Workspace access ended')
-            const root=await this.resultWorkspace(owner,id,signal)
-            return response(path ? await readPage(root,readInput.parse({path,offset,limit:Math.max(4,Math.min(limit,20000))}),signal)
-              : await listPage(root,listInput.parse({offset,limit:Math.min(limit,100),cursor}),signal))
-          }
+            return await this.integration.workspaceAction(owner,args,signal,callId)
+          if(args && typeof args==='object' && 'action' in args && args.action==='workspace')
+            return await this.integration.readWorkspace(owner,args,signal)
           if (args && typeof args === 'object' && 'action' in args && args.action === 'report') {
             if (!this.context(owner.assignmentId).run.allowSubagents) throw Error('Temporary assistants are disabled on this turn')
             const { id, offset, limit, after } = assistantJobInput.parse(args)
@@ -4265,7 +3843,7 @@ export class DirectHarness {
           return await this.delegate(owner, args, signal, callId)
         case 'direct_deliver': {
           const {path,taskId}=deliverInput.parse(args),
-            root=taskId?await this.resultWorkspace(owner,taskId,signal):owner.cwd,
+            root=taskId?await this.integration.resultWorkspace(owner,taskId,signal):owner.cwd,
             bytes = isAbsolute(path) && !taskId
               ? await this.localRead(owner,name,signal,()=>this.localAccess(owner).fileBytes('',path,chatDownloadMaxBytes))
               : await fileBytes(root, path, chatDownloadMaxBytes)

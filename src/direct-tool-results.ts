@@ -4,6 +4,11 @@ import { z } from 'zod'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { ConnectorAccess } from './direct-mcp.ts'
 
+export const response = (value: unknown, success = true): ToolResult => ({
+  success,
+  contentItems: [{ type: 'inputText', text: typeof value === 'string' ? value : JSON.stringify(value) }]
+})
+
 const access = new AsyncLocalStorage<Map<string, ConnectorAccess>>()
 export const directAccess = () => [...(access.getStore()?.values() ?? [])]
 export function observeDirectAccess({ connection, tool, revision, resource }: ConnectorAccess) {

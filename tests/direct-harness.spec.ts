@@ -9955,10 +9955,13 @@ it('imports one selected assistant file by revision through the existing verific
     for(const extra of [{targetRevision:undefined},{sourceRevision:fileDigest('wrong')},{to:'../outside'},{testCommand:'exit 7'}]){
       const denied=await r.onTool!('job_control',{...args,...extra},randomUUID())
       expect(denied.success).toBe(false)
+      expect(f.h.direct.workspaceFenced(f.c.id)).toBe(false)
       expect(existsSync(join(f.cwd,'accepted.txt'))).toBe(false)
     }
     const saved=await use(r,'job_control',args)
     expect(saved).toMatchObject({scope:'file',status:'integrated',selection:{sourceRevision:file.revision,to:'accepted.txt'}})
+    expect(saved.verification).toMatchObject({attempts:2,exit:0,passed:true,unresolvedChecks:1})
+    expect(f.h.direct.workspaceFenced(f.c.id)).toBe(false)
     expect(readFileSync(join(f.cwd,'accepted.txt'),'utf8')).toBe('selected\n')
     expect(existsSync(join(f.cwd,'other.txt'))).toBe(false)
     expect((await r.onTool!('job_control',args,randomUUID())).success).toBe(false)
