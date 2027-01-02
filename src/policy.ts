@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Config, SourceConfig } from './config.ts'
-import { threadKey, type Policy, type SourceScope, type Mandate } from './vendor/dsh-core/index.ts'
+import { type Policy, type SourceScope, type Mandate } from './vendor/dsh-core/index.ts'
 import {builtinSources,type SourceRegistry} from './source-plugins.ts'
 
 function rowOf(source: SourceConfig, scope: string) {

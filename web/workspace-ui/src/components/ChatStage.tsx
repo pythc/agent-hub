@@ -21,7 +21,7 @@ import {
   ReasoningEffort,
   SendShortcutMode,
 } from '../data/harness';
-import { RoppoBotState } from '../engine/roppo-player.js';
+import type { RoppoBotState } from '../data/roppo-bot-state.ts';
 import { BlobMascot, MascotVariant } from './BlobMascot';
 import { ConversationStage, messageReference, messageText } from './ConversationStage';
 import { CompanionPopover } from './CompanionPopover';

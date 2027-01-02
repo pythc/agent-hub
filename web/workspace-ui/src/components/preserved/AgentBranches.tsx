@@ -7,7 +7,7 @@ import { Check, ChevronDown, ChevronRight, ListChecks } from 'lucide-react';
 import type { TimelineUsage } from '../../../../../src/usage-contract';
 import { BlobMascot } from '../BlobMascot';
 import { RoppoTodoList } from '../RoppoTodoList';
-import type { RoppoBotState } from '../../engine/roppo-player.js';
+import type { RoppoBotState } from '../../data/roppo-bot-state.ts';
 import { timelineWindowMs, useTimelineMotion, useTimelineViewport } from './use-timeline-viewport';
 import { TimelineTrack } from './timeline-track';
 import { leadTimeline, type LeadPeriod } from './lead-timeline';

@@ -1,7 +1,7 @@
 import { useReducedMotionConfig } from 'framer-motion';
 import React, { useEffect, useImperativeHandle, useRef } from 'react';
 import roppoBodyUrl from '../assets/roppo/roppo-body.webp';
-import { RoppoBotState } from '../engine/roppo-player.js';
+import type { RoppoBotState } from '../data/roppo-bot-state.ts';
 import { roppoSkinFor, roppoVariantFor, type MascotVariant } from '../data/mascot-variant';
 import { useUiText } from '../live/interfaceText';
 import { roppoAppearances, roppoColors, type RoppoSkin } from '../../../../src/roppo-palette.ts';

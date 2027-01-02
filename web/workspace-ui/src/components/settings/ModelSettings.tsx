@@ -7,9 +7,9 @@ import { DecisionLayerSection } from './DecisionLayerSection';
 import { EFFORT_LABELS, type ReasoningEffort } from '../../data/harness';
 import { command } from '../../live/api';
 import { useWorkspaceData } from '../../live/WorkspaceData';
-import { SettingsButton, SettingsDisclosure, SettingsField, SettingsInput, SettingsNotice, SettingsRow, SettingsSection, SettingsSelect, SettingsSegments, SettingsSwitch } from './SettingsControls';
+import { SettingsButton, SettingsInput, SettingsNotice, SettingsRow, SettingsSection, SettingsSelect, SettingsSegments, SettingsSwitch } from './SettingsControls';
 import { applyModelConnection, ExistingModelConnection } from './ModelConnectionEditor';
-import { type ConfigurationResource, type DecisionSettings, type ModelConnectionCheck, saveConfiguration, useConfiguration, useSettingsAction } from './settings-data';
+import { type ModelConnectionCheck, saveConfiguration, useConfiguration, useSettingsAction } from './settings-data';
 
 export function ModelSettings() {
   const workspace = useWorkspaceData();

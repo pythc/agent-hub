@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Clock, FileText } from 'lucide-react';
 import { BotProfile } from '../data/bots';
-import { RoppoBotState } from '../engine/roppo-player.js';
+import type { RoppoBotState } from '../data/roppo-bot-state.ts';
 import { BlobMascot, type MascotVariant } from './BlobMascot';
 import { RoppoPalette } from './RoppoPalette';
 import { ROPPO_SPRING_SNAPPY } from './ui/RoppoPrimitives';
