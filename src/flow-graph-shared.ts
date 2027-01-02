@@ -1,5 +1,7 @@
 import type {FlowBlock, FlowDocument} from './flow-contract.ts'
 
+export const MAX_FLOW_BYTES = 512_000
+
 export interface FlowCompileDiagnostic {code:string; message:string; nodeId?:string; edgeId?:string; field?:string; line?:number}
 export interface CanvasNode {id:string; position:{x:number;y:number}; data:{block?:FlowBlock;owner?:string}}
 export interface CanvasEdge {id:string;source:string;target:string;sourceHandle?:string}

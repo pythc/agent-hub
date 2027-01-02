@@ -95,17 +95,22 @@ export class FlowPortability{
       return result
     })
   }
-  async importFlow(raw:string,requestId:string){
+  async importFlow(raw:string,requestId:string,create?:{bindings:LocalBindings}){
     const doc=readFlowDocument(raw),compiled=await compileFlowDocument(doc)
     if(!compiled.ok)throw Error(JSON.stringify(compiled.diagnostics))
-    return this.command(requestId,['import',doc],()=>{
+    if(create)await this.validateBindings(doc,create.bindings)
+    const input=create?['create',doc,create.bindings]:['import',doc]
+    return this.command(requestId,input,()=>{
+      // Only the legacy import command can replace an existing workflow. The library
+      // checks for conflicts in the same transaction as both writes, after replay.
+      if(create&&this.host.store.get('flow-definition',doc.id))throw Error('flow_already_exists')
+      const state:FlowBindings['state']=create?'active':'unbound'
       this.host.store.put('flow-definition',doc.id,doc)
-      this.host.store.put('flow-binding',doc.id,{state:'unbound',digest:computeFlowExecutionDigest(doc)})
-      return {flowId:doc.id,bindingState:'unbound' as const}
+      this.host.store.put('flow-binding',doc.id,{...create?.bindings,state,digest:computeFlowExecutionDigest(doc)})
+      return {flowId:doc.id,bindingState:state}
     })
   }
-  async bindFlow(id:string,bindings:LocalBindings,requestId:string,scopeId?:string){
-    const doc=this.host.flows.getFlow(id)
+  private async validateBindings(doc:FlowDocument,bindings:LocalBindings){
     const {suggestions}=await this.previewImport(JSON.stringify(doc))
     const exact=(actual:object,expected:object)=>Object.keys(actual).sort().join('|')===Object.keys(expected).sort().join('|')
     if(!exact(bindings.modelBindings,suggestions.models)||!exact(bindings.toolBindings,suggestions.tools)||!exact(bindings.connectorBindings,suggestions.connectors))throw Error('Binding slots differ')
@@ -115,6 +120,10 @@ export class FlowPortability{
     }
     for(const [key,binding] of Object.entries(bindings.toolBindings))if(!suggestions.tools[key]?.includes(binding.connection))throw Error('Unavailable tool slot '+key)
     for(const [key,id] of Object.entries(bindings.connectorBindings))if(!suggestions.connectors[key]?.includes(id))throw Error('Unavailable connector slot '+key)
+  }
+  async bindFlow(id:string,bindings:LocalBindings,requestId:string,scopeId?:string){
+    const doc=this.host.flows.getFlow(id)
+    await this.validateBindings(doc,bindings)
     return this.command(requestId,['bind',id,computeFlowExecutionDigest(doc),bindings,scopeId??null],()=>{
       if(stableDigest(this.host.flows.getFlow(id))!==stableDigest(doc))throw Error('Flow changed while binding')
       this.host.store.put('flow-binding',id,{...bindings,state:'active',scopeId,digest:computeFlowExecutionDigest(doc)})

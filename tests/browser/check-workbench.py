@@ -21,7 +21,7 @@ SCRIPTS = (
     'workbench-resilience', 'workbench-quotes', 'work-search', 'workbench_patch_ranges',
     'workbench-draft-patches', 'workbench-fork', 'run-comparison', 'run-sources',
     'job-evidence', 'command-search', 'usage-coverage', 'call-history', 'task-calls',
-    'workspace-rooms', 'workflow-canvas', 'workbench-loading', 'workbench-focus',
+    'workspace-rooms', 'workflow-canvas', 'workflow-import', 'workbench-loading', 'workbench-focus',
     'remote-station', 'remote-receipts', 'remote-switching',
 )
 CASES = {name: (name, [], {}) for name in SCRIPTS}
@@ -33,7 +33,7 @@ for variant, width in [('desktop', 1470), ('touch', 390), ('mobile', 320), ('han
         'STEERING_HANDOFF': 'queued' if variant == 'handoff' else '',
     })
 SHOT_OPTIONS = {'workbench-review', 'workbench-drafts', 'workbench_patch_ranges',
-                'workbench-fork', 'workflow-canvas'}
+                'workbench-fork', 'workflow-canvas', 'workflow-import'}
 SHOT_ENV = ('CHAT_SCREENSHOTS', 'JOB_SHOTS', 'TASK_CALL_SHOTS', 'ROOM_SHOTS')
 
 

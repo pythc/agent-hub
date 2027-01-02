@@ -266,6 +266,10 @@ export async function flowHttp(runtime:Runtime,method:string,path:string,body:un
     return parseNodeEdit(edit.nodeId,edit.nodeType,edit.value)
   }
   if(parts.join('/')==='import/preview')return portable.previewImport(z.strictObject({raw:id}).parse(body).raw)
+  if(parts.join('/')==='import/create'){
+    const p=z.strictObject({raw:id,requestId:id,bindings}).parse(body)
+    return portable.importFlow(p.raw,p.requestId,{bindings:p.bindings})
+  }
   if(parts.join('/')==='import'){const p=z.strictObject({raw:id,requestId:id}).parse(body);return portable.importFlow(p.raw,p.requestId)}
   if(parts.join('/')==='save'){
     const {raw,revision}=z.strictObject({raw:id,revision:z.boolean().optional()}).parse(body)
