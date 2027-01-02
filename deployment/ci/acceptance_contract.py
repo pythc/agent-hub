@@ -59,6 +59,7 @@ def bwrap_classification(result):
     messages = (('Failed to make / slave', 'root_propagation_failed'),
                 ('Failed to mount tmpfs', 'temporary_root_mount_failed'),
                 ('setting up newroot bind', 'root_bind_failed'),
+                ('bwrap: mounting proc:', 'bootstrap_proc_bind_failed'),
                 ("Can't mount proc", 'proc_mount_failed'),
                 ("Can't mount devpts", 'devpts_mount_failed'),
                 ("Can't bind mount", 'bind_mount_failed'),

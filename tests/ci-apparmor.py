@@ -117,6 +117,22 @@ class CiAppArmorTest(unittest.TestCase):
         self.assertIn('mount options=(rw,rbind) /oldroot/ -> /newroot/,', rules)
         self.assertEqual([line for line in rules if line.startswith('remount ')], ['remount /newroot/,', 'remount /newroot/**,'])
 
+    def test_bootstrap_proc_bind_is_limited_to_the_old_root_proc_directory(self):
+        rules = [line.strip() for line in control.POLICY.read_text().splitlines()
+                 if line.strip().startswith('mount ')]
+        self.assertEqual([rule for rule in rules if ' -> /proc' in rule or '/oldroot/proc' in rule],
+                         ['mount options=(rw,rbind) /oldroot/proc/ -> /proc/,'])
+        self.assertEqual([rule for rule in rules if 'fstype=proc' in rule],
+                         ['mount fstype=proc -> /newroot/**,'])
+
+    def test_bootstrap_proc_failure_is_distinct_from_sandbox_proc_mount(self):
+        import subprocess
+        for message, stage in (('mounting proc', 'bootstrap_proc_bind_failed'),
+                               ("Can't mount proc on /proc", 'proc_mount_failed')):
+            result = subprocess.CompletedProcess([], 1, '', 'PRIVATE\nbwrap: ' + message + ': Permission denied\n')
+            self.assertEqual(acceptance.bwrap_classification(result), stage)
+            self.assertEqual(acceptance.bwrap_error(result), 'permission_denied')
+
     def test_bwrap_errno_is_independent_of_stage_and_never_echoes_secrets(self):
         import subprocess
         for text, expected in (('Permission denied', 'permission_denied'),

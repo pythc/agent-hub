@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # CI-only derivative of moby/profiles f862455628f78f84c937e967e4a03902fb1dee11
 # apparmor/template.go; license: ../MOBY-PROFILES-LICENSE.
-# New mount permissions cover a subset of operations used by Bubblewrap v0.8.0.
+# Mount permissions cover the Bubblewrap setup operations documented in README.md.
 # This profile applies to ALL processes in the opted-in CI container.
 abi <abi/3.0>,
 #include <tunables/global>
@@ -60,6 +60,8 @@ profile agenthub-bubblewrap-ci flags=(attach_disconnected,mediate_deleted) {
   # v0.8.0 initial recursive self-bind targets the directory itself, not children.
   # aa_bind_mount masks flags to MS_BIND|MS_REC; directory paths end in slash.
   mount options=(rw,rbind) /tmp/newroot/ -> /tmp/newroot/,
+  # After its first pivot, v0.12.0 needs /proc/self/fd for fd-based mounts.
+  mount options=(rw,rbind) /oldroot/proc/ -> /proc/,
   # --ro-bind / / binds the old root onto the new root itself after first pivot.
   mount options=(rw,rbind) /oldroot/ -> /newroot/,
   # Selected source binds, before/after first pivot.

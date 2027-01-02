@@ -1,3 +1,6 @@
+import type { PinnedRead } from './connector-read-grants.ts'
+import type { ChildInput, Materials } from './direct-turn-state.ts'
+import type { WorkManager, WorkOwner } from './work.ts'
 import { applyTextReplacements, createArtifactReader, planTextReplacements, patchMismatch, reviewProposal, type ArtifactPage } from '#roppo-harness'
 import { z } from 'zod'
 import { fileDigest, patchInput, validateEdit, type sourceText } from './direct-files.ts'
@@ -66,4 +69,22 @@ export function privateWorkspaceProposal(base:Snapshot, final:Snapshot):DirectFi
   let end=before.length, next=after.length
   while(end>start && next>start && before[end-1]===after[next-1]){end--;next--}
   return {base,path:base.path,revision:final.revision,batches:[[{at:start,end,text:after.slice(start,next)}]]}
+}
+
+export function proposalLookup(work: Pick<WorkManager, 'directProposalJob'>, owner: WorkOwner) {
+  // Several slots may share the same completed job and its captured source texts.
+  const jobs = new Map<string, { id:string; materials: Materials; proposals: DirectFileProposal[]; connectorReads?: PinnedRead[] } | undefined>()
+  return (id: string) => {
+    const [jobId, slot] = id.split('.') as [string, string]
+    if (!jobs.has(jobId)) {
+      const item = work.directProposalJob(owner, jobId)
+      jobs.set(jobId, item && { id:jobId, materials: (JSON.parse(item.prompt) as ChildInput).materials, proposals: item.proposals, connectorReads: item.connectorReads })
+    }
+    const job = jobs.get(jobId)
+    const proposal = job?.proposals[Number(slot) - 1]
+    if (!job || !proposal) return undefined
+    const source = proposal.base ?? job.materials.find(file => file.path === proposal.path)
+    if (!source) throw Error('Proposal source is unavailable')
+    return { source, proposal, author: job }
+  }
 }

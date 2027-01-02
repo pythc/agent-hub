@@ -185,3 +185,8 @@ export function wakeReceipt<T extends {
   if (output === '' && outputCharacters === 0 && outputOffset === 0 && nextOffset === null) return rest
   return receipt
 }
+
+export function isAssistantResult(result: unknown): result is AssistantReport & { proposedEdits: unknown[]; artifacts?: { id: string; path: string }[] } {
+  return !!result && typeof result === 'object' && 'report' in result && typeof result.report === 'string'
+    && 'proposedEdits' in result && Array.isArray(result.proposedEdits)
+}

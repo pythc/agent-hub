@@ -845,7 +845,7 @@ it('routes approved local desktop input to Cua Driver and withholds it from othe
       return 'No desktop grant.'
     }
     expect(request.tools?.some(tool=>tool.name==='desktop_control')).toBe(true)
-    await use(request,'desktop_control',{action:'click',arguments:{pid:123,window_id:456,x:25,y:30},requestId:'click-fixture'})
+    await use(request,'desktop_control',{action:'click',arguments:{pid:123,window_id:456,x:25,y:30},requestId:'click-'+request.activity!.triggerId})
     return 'Cua Driver click completed.'
   })
   vi.spyOn(f.h.desktop.runtime,'access').mockResolvedValue({state:'ready',accessibility:true,screenRecording:true})
@@ -854,14 +854,17 @@ it('routes approved local desktop input to Cua Driver and withholds it from othe
   })
   await f.settle(f.send('Remote turn'))
   f.h.chat.setApprovalMode('owner','ask')
-  const {runId}=f.h.chat.send(f.c.id,'owner',{text:'Local click',clientMessageId:randomUUID(),localUi:true})
   const pending=()=>f.h.permissions.forChat(f.c.id).find(action=>action.tool==='desktop_control'&&action.phase==='pending')
-  await f.wait(()=>!!pending())
-  expect(native).not.toHaveBeenCalled()
-  expect(pending()?.facts).toMatchObject({action:'click',pid:'123',window_id:'456'})
-  await f.h.chat.answerApproval(f.c.id,'owner',pending()!.id,'accept')
-  await f.settle(runId)
-  expect(native).toHaveBeenCalledTimes(1)
+  // Finishing a turn must release the desktop for the next approved caller.
+  for (const index of [0, 1]) {
+    const {runId}=f.h.chat.send(f.c.id,'owner',{text:'Local click',clientMessageId:randomUUID(),localUi:true})
+    await f.wait(()=>!!pending())
+    expect(native).toHaveBeenCalledTimes(index)
+    expect(pending()?.facts).toMatchObject({action:'click',pid:'123',window_id:'456'})
+    await f.h.chat.answerApproval(f.c.id,'owner',pending()!.id,'accept')
+    await f.settle(runId)
+    expect(native).toHaveBeenCalledTimes(index+1)
+  }
   expect(native.mock.calls[0]![1]).toMatchObject({action:'click',arguments:{pid:123,window_id:456,x:25,y:30}})
 })
 
@@ -1861,6 +1864,34 @@ it.each([8,16])('runs %i assistants in one batch and rejects overflow while acti
   await f.settle(run)
   expect(f.h.work.list('direct:'+run).filter(job=>job.state==='completed')).toHaveLength(limit)
 })
+it('leaves no reservations when capturing a later task fails and reuses the repaired batch on retry', async () => {
+  const started: string[] = []
+  const f = fixture(async r => {
+    if (r.role === 'subagent') {
+      const { task } = JSON.parse(r.input)
+      started.push(task)
+      return task
+    }
+    const callId = randomUUID()
+    const dispatch = () => r.onTool!('direct_delegate', {
+      tasks: [{ task: 'first', files: [] }, { task: 'second', files: ['later.txt'] }],
+    }, callId)
+    const failed = await dispatch()
+    expect(failed.success).toBe(false)
+    expect(f.h.work.list('direct:' + r.activity!.triggerId)).toEqual([])
+    writeFileSync(join(f.cwd, 'later.txt'), 'ready')
+    const accepted = await dispatch()
+    expect(accepted.success, accepted.contentItems[0]?.text).toBe(true)
+    const replay = await dispatch()
+    expect(replay.success, replay.contentItems[0]?.text).toBe(true)
+    const ids = (text: string) => JSON.parse(text).map((job: { id: string }) => job.id)
+    expect(ids(replay.contentItems[0]!.text!)).toEqual(ids(accepted.contentItems[0]!.text!))
+    return 'done'
+  })
+  await f.settle(f.send('Check capture and retry', true))
+  expect(started.sort()).toEqual(['first', 'second'])
+})
+
 it('admits a Direct batch in full, including a replayed child when the remaining slots are limited', async () => {
   const gate = gateForSibling(), started: string[] = []
   const f = fixture(async r => {
@@ -9955,10 +9986,13 @@ it('imports one selected assistant file by revision through the existing verific
     for(const extra of [{targetRevision:undefined},{sourceRevision:fileDigest('wrong')},{to:'../outside'},{testCommand:'exit 7'}]){
       const denied=await r.onTool!('job_control',{...args,...extra},randomUUID())
       expect(denied.success).toBe(false)
+      expect(f.h.direct.workspaceFenced(f.c.id)).toBe(false)
       expect(existsSync(join(f.cwd,'accepted.txt'))).toBe(false)
     }
     const saved=await use(r,'job_control',args)
     expect(saved).toMatchObject({scope:'file',status:'integrated',selection:{sourceRevision:file.revision,to:'accepted.txt'}})
+    expect(saved.verification).toMatchObject({attempts:2,exit:0,passed:true,unresolvedChecks:1})
+    expect(f.h.direct.workspaceFenced(f.c.id)).toBe(false)
     expect(readFileSync(join(f.cwd,'accepted.txt'),'utf8')).toBe('selected\n')
     expect(existsSync(join(f.cwd,'other.txt'))).toBe(false)
     expect((await r.onTool!('job_control',args,randomUUID())).success).toBe(false)
