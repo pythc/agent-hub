@@ -16,7 +16,6 @@ import {readPausedTurn,relatedPause,type ResumedWorker} from '../src/paused-work
 import type {Run} from '../src/store.ts'
 import {managedWorkspacePath} from '../src/workspace.ts'
 import {deploymentMaintenance,deploymentBlockers} from '../src/deployment-maintenance.ts'
-import {pendingWaitLabel} from '../web/shared/companion-state.ts'
 import {handedOffFiles} from '../src/chat-file-handoff.ts'
 
 const roots:string[]=[],hosts=new Set<Runtime>()
@@ -519,7 +518,7 @@ it.each(['resume','resume_many'])('keeps an unanswered decision attached when Ch
  expect(h.goals.get(g.id)).toEqual(g)
  expect(view().run?.state).toBe('waiting')
  expect(view().pendingCards).toEqual([card])
- expect(pendingWaitLabel(view(),en=>en)).toBe('Awaiting your answer')
+ expect(view().pendingCards[0]).toMatchObject({kind:'question',question:{question}})
  expect(s.get<any>('router-dispatch','router:'+run)?.items).toContainEqual({kind:'question',id:g.id,label:g.title,reason:question})
  expect(attempts).toBe(1)
  // A residual question must not hide an uncertain execution.

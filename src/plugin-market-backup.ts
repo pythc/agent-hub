@@ -1,4 +1,4 @@
-import {mkdirSync,copyFileSync,existsSync,readFileSync} from 'node:fs'
+import {mkdirSync,copyFileSync,existsSync} from 'node:fs'
 import {join} from 'node:path'
 import type {DatabaseSync} from 'node:sqlite'
 import {readViewPackage,installViewPackage} from './workspace-view-package.ts'

@@ -1,6 +1,6 @@
 import React from 'react';
 import { useInterfacePreferences } from '../../live/interfacePreferences';
-import { Globe, Server, Sparkles, Terminal } from 'lucide-react';
+import { Globe, Sparkles, Terminal } from 'lucide-react';
 import anthropicIcon from '../../assets/brands/anthropic.ico';
 import codexIcon from '../../assets/brands/codex.png';
 import deepseekIcon from '../../assets/brands/deepseek.png';
@@ -187,5 +187,3 @@ export const ConnectionTypeBadge: React.FC<{
     </span>
   );
 };
-
-export const FallbackServerIcon = Server;

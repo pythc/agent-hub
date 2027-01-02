@@ -91,7 +91,7 @@ function addGates(block:FlowBlock,doc:Candidate,trace:NormalizedTrialTrace,recei
   }
 }
 export async function distillWorkflowFromTrial(options:DistillOptions){
-  const {runtime,source,signal}=options
+  const {runtime,source}=options
   const trace=await extractTrialTrace(runtime,source)
   return {...await compileDraft(options,trace),trace}
 }

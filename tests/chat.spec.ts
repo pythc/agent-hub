@@ -5,7 +5,6 @@ import {Readable} from 'node:stream'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
-import {deliveryHref,downloadUrl} from '../web/shared/delivery-links.ts'
 import {memoryWorkspace} from '../src/memory-workspace.ts'
 import {Runtime} from '../src/runtime.ts'
 import {terminalTask} from '../src/terminal/tasks.ts'
@@ -2322,10 +2321,6 @@ it('publishes immutable Worker deliverables to their Chat and clears their bytes
   const view=h.chat.view(c.id,'owner'),[file]=view.deliveries
   expect(file).toMatchObject({name:'results.bin',size:bytes.length,workerId:'research',preview:null})
   expect(view.messages.filter(m=>m.deliveries?.length).map(m=>m.deliveries![0]!.id)).toEqual([file!.id])
-  expect(deliveryHref('results.bin',[file!])).toBe(downloadUrl(file!))
-  expect(deliveryHref('sandbox:/mnt/data/results.bin',[file!])).toBe(downloadUrl(file!))
-  expect(deliveryHref('https://example.org/results.bin',[file!])).toBe('https://example.org/results.bin')
-  expect(deliveryHref('missing.bin',[file!])).toBe('')
   writeFileSync(join(workspace,'results.bin'),'changed')
   expect(Buffer.from(h.chat.delivery(c.id,'owner',file!.id).bytes)).toEqual(bytes)
   const other=h.chat.create('other')

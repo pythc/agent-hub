@@ -10,7 +10,7 @@ import {serve} from '../src/server.ts'
 import {viewRuntime,seedViewRuntime} from './fixtures/workspace-view-runtime.ts'
 import {Settings} from '../src/settings.ts'
 import type {Runtime} from '../src/runtime.ts'
-import {parseViewCommand,viewDestination,viewDocument} from '../web/shared/workspace-view-bridge.ts'
+import {parseViewCommand,viewDestination,viewDocument} from './fixtures/workspace-view-bridge.ts'
 
 const roots:string[]=[],hosts:Runtime[]=[],servers:(()=>Promise<void>)[]=[]
 afterEach(async()=>{for(const close of servers.splice(0))await close();for(const host of hosts.splice(0))await host.close();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true})})

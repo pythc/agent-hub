@@ -1,6 +1,6 @@
 import {Ajv2020} from 'ajv/dist/2020.js'
 import {randomUUID} from 'node:crypto'
-import {mkdtempSync,rmSync,readFileSync,mkdirSync} from 'node:fs'
+import {mkdtempSync,rmSync,mkdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {Script} from 'node:vm'
 import {z} from 'zod'

@@ -19,7 +19,7 @@ import { agentDisplayName, type BotProfile, type ChoiceOption } from './data/bot
 import type { AttachedFileItem, ChatSkillItem, DirectProject, QuotedMessageRef } from './data/harness';
 import { clearChatDrafts, read, workerDiffStorageKey, write } from '../../shared/chat-preference-storage';
 import { parseSendShortcut, sendModifier, sendShortcutStorageKey, type SendShortcut } from '../../shared/send-shortcut';
-import type { RoppoBotState } from './engine/roppo-player.js';
+import type { RoppoBotState } from './data/roppo-bot-state.ts';
 import { useMascotState } from './live/mascot-state';
 import { preferences } from './live/api';
 import { useAppearance } from '../../shared/appearance-store';

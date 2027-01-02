@@ -1,6 +1,6 @@
-import type { LeadCall, TimelineAssistant } from './timeline-types';
-import { visibleCall } from '../../live/call-summary';
-import { delegatedByLead } from './assistant-lanes';
+import type { LeadCall, TimelineAssistant } from './timeline-types.ts';
+import { visibleCall } from '../../live/call-observation.ts';
+import { delegatedByLead } from './assistant-lanes.ts';
 
 type Period = { id: string; start: number; end?: number };
 type ToolPeriod = Period & { kind: 'tool'; calls: [LeadCall, ...LeadCall[]] };

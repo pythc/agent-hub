@@ -4,7 +4,7 @@ import { LayoutGroup, MotionConfig, motion, useReducedMotion } from 'framer-moti
 import { BarChart3, Blocks, Brain, ChevronLeft, Cpu, GitBranch, Globe, Plug, Search, Server, ShieldCheck, SlidersHorizontal, UserRound, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useAppearance } from '../../../../shared/appearance-store';
-import { sendModifier, type SendShortcut } from '../../../../shared/send-shortcut';
+import { sendModifier } from '../../../../shared/send-shortcut';
 import { useWorkspaceData } from '../../live/WorkspaceData';
 import { ROPPO_SPRING_GLIDE, ROPPO_SPRING_SNAPPY } from '../ui/RoppoPrimitives';
 import { AccountSettings, GeneralSettings, type GeneralPreferences } from './GeneralSettings';
